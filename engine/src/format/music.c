@@ -31,13 +31,14 @@ static char const *music_files[5] = {
 
 enum { MUSIC_FILE_SONG = -2 };   /* m->song for a song played from a file (bust_music_play_file) */
 
-/* A song's sectors as they are read. MEM: all of them in memory, about 6.7 MB (the disc tree's .XA file read once front to
- * back, the song's sectors kept; a pack before the chunked entries: its whole-song entry, or the song copied out of a
- * whole file/XA/ entry). CHUNKS: a pack's xa/songNN.xac,
+/* A song's sectors as they are read. MEM: all of them in memory, about 6.7 MB (a pack before the chunked entries: its
+ * whole-song entry, or the song copied out of a whole file/XA/ entry). CHUNKS: a pack's xa/songNN.xac,
  * deflated in chunks of BUST_MUSIC_CHUNK sectors with an index, one chunk inflated at a time (about 150 KB). The sectors
  * are RAW (2352 bytes, all eighteen sound groups and a subheader) or the ISO's logical 2048. Read by the audio thread
- * once the song plays; made on any. */
-enum { SRC_MEM, SRC_CHUNKS };
+ * once the song plays; made on any. FILE: the disc tree's .XA file, the song's own sectors read from it as they play, as the
+ * console's drive passes them (file_work): the chunk the player is in and the next one, about 300 KB, where the whole
+ * file read at the song's start kept 6.7 MB. */
+enum { SRC_MEM, SRC_CHUNKS, SRC_FILE };
 typedef struct {
 	int kind;
 	u32 sectors;
@@ -61,12 +62,21 @@ typedef struct {
 	bust_cds_reader rd;
 	u8 *sound;
 	u32 run_crc;
-	struct ahead_slot { s64 chunk; u32 n, made; bool bad; u8 *buf; } cur, nxt;   /* chunk -1: none */
+	struct ahead_slot { s64 chunk; u32 n, made; bool bad; u8 *buf; u32 pos; } cur, nxt;   /* chunk -1: none; pos (FILE): the file's slot after its last sector */
 	s64 want;                   /* the chunk the player is in: cur is made for it, nxt for the one after */
 	pthread_t ahead;
 	pthread_mutex_t mu;
 	pthread_cond_t wake, made_cv;
 	bool ahead_on, quit;
+	/* FILE: the open file, its sectors, the song's channel, and where in the file each chunk of the song starts (the sector
+	 * index of its first sound sector's slot; found as the chunks are read, since padding sectors inside a song shift
+	 * what follows) */
+	FILE *file;
+	char path[1024];
+	u32 file_sectors;
+	int channel;
+	u32 *chunk_slot;
+	u32 slots_known;            /* chunk_slot[0 .. slots_known - 1] are set */
 	u8 *buf;                    /* CHUNKS: one chunk */
 	s64 buf_at;                 /* the chunk in buf; -1 none */
 } song_src;
@@ -179,7 +189,9 @@ static bool keep_sector(u8 const *sec, u32 idx, int const channel, bool const ra
 	if ((idx % BUST_XA_CHANNELS) != (u32)channel) {
 		return false;
 	}
-	return !(raw ? raw_sector_is_padding(sec) : sector_is_padding(sec));
+	/* a raw sector says what it is: sound has its subheader's audio bit (submode bit 2), which is what the console's
+	 * drive plays. After a song's last sound sector its channel's slots hold sectors without it, some with data: not sound */
+	return raw ? (sec[BUST_XA_RAW_SUBMODE] & BUST_XA_SUBMODE_AUDIO) && !raw_sector_is_padding(sec) : !sector_is_padding(sec);
 }
 
 _Static_assert((int)BUST_CDS_SOUND == (int)BUST_XAC_SECTOR, "a sector's sound apart is the coder's sector");
@@ -202,6 +214,10 @@ static void src_free(song_src *src)
 		pthread_cond_destroy(&src->wake);
 		pthread_cond_destroy(&src->made_cv);
 	}
+	if (src->file) {
+		fclose(src->file);
+	}
+	bust_free(src->chunk_slot);
 	bust_free(src->form);
 	bust_free(src->model);
 	bust_free(src->dec);
@@ -316,16 +332,170 @@ static u8 const *ahead_sector(song_src *src, u32 k)
 		src->want = c;
 		pthread_cond_signal(&src->wake);
 	}
-	while (!(src->cur.chunk == c && (src->cur.bad || src->cur.made > i))) {
+	while (!(src->cur.chunk == c && (src->cur.bad || src->cur.made > i)) && k < src->sectors) {   /* FILE: the song's end found */
 		pthread_cond_wait(&src->made_cv, &src->mu);
 	}
-	if (src->cur.made > i) {
+	if (src->cur.chunk == c && src->cur.made > i) {
 		out = src->cur.buf + (size_t)i * src->ssize;
-	} else if (src->cur.bad) {
+	} else if (src->cur.chunk == c && src->cur.bad) {
 		src->cur.chunk = -1;   /* asked again, it is tried again */
 	}
 	pthread_mutex_unlock(&src->mu);
 	return out;
+}
+
+/* The next sound sector of the song at or after file sector `*pos` (one of its channel's slots), into `out`; `*pos` is then
+ * the slot after it. False at the file's end. One sector is read at a time: the song's own bytes, an eighth of the file. */
+static bool file_next(song_src *const src, u32 *const pos, u8 *const out)
+{
+	while (*pos < src->file_sectors) {
+		u32 const at = *pos;
+		*pos += BUST_XA_CHANNELS;
+		if (fseek(src->file, (long)((size_t)at * src->ssize), SEEK_SET) != 0 || fread(out, src->ssize, 1, src->file) != 1) {
+			return false;
+		}
+		bust_slow_io(src->path, (u64)at * src->ssize, src->ssize);   /* BUST_SLOW_IO: the simulated slow drive */
+		if (keep_sector(out, at, src->channel, src->raw)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The thread that reads a tree's song ahead of the player (SRC_FILE; ahead_work's slots and rules): the chunk the player
+ * is in, then the next. A chunk's place in the file is known once the chunk before it has been read; a jump past what
+ * is known reads its way there. The song's end, when the file's is reached, cuts `sectors` to what was found. */
+static void *file_work(void *const arg)
+{
+	song_src *src = (song_src *)arg;
+	u8 *const skip = bust_alloc(src->ssize);
+	pthread_mutex_lock(&src->mu);
+	while (!src->quit && skip) {
+		struct ahead_slot *sl = NULL;
+		bool start = false;
+		if (src->want >= 0 && src->cur.chunk != src->want) {
+			src->cur.chunk = src->want; start = true; sl = &src->cur;
+		} else if (src->want >= 0 && !src->cur.bad && src->cur.made < src->cur.n) {
+			sl = &src->cur;
+		} else if (src->want >= 0 && src->want + 1 < (s64)src->chunks && src->nxt.chunk != src->want + 1) {
+			src->nxt.chunk = src->want + 1; start = true; sl = &src->nxt;
+		} else if (src->nxt.chunk == src->want + 1 && !src->nxt.bad && src->nxt.made < src->nxt.n) {
+			sl = &src->nxt;
+		}
+		if (!sl) {
+			pthread_cond_wait(&src->wake, &src->mu); continue;
+		}
+		if (start) {
+			sl->made = 0; sl->bad = false; sl->n = chunk_sectors(src, sl->chunk);
+		}
+		s64 const c = sl->chunk;
+		u32 const index = sl->made;
+		u8 *const out = sl->buf + (size_t)index * src->ssize;
+		u32 known = src->slots_known, pos = sl->pos;
+		pthread_mutex_unlock(&src->mu);
+		bool end = false;
+		u32 total = 0;   /* at the file's end: the song's sectors */
+		/* the chunks before this one, not read yet (a jump forward): passed over, their places noted */
+		while (!end && known <= (u32)c) {
+			u32 at = src->chunk_slot[known - 1], i = 0;
+			for (; i < src->per_chunk && !end; i++) {
+				end = !file_next(src, &at, skip);
+			}
+			if (end) {
+				total = (known - 1) * src->per_chunk + i - 1;
+			} else {
+				src->chunk_slot[known++] = at;
+			}
+		}
+		if (!end) {
+			if (index == 0) {
+				pos = src->chunk_slot[c];
+			}
+			end = !file_next(src, &pos, out);
+			total = (u32)c * src->per_chunk + index;
+		}
+		pthread_mutex_lock(&src->mu);
+		src->slots_known = known;
+		if (end) {
+			/* the file's end: the song is the sectors found before it */
+			if (total < src->sectors) {
+				src->sectors = total;
+				src->chunks = (total + src->per_chunk - 1) / src->per_chunk;
+			}
+			if (src->cur.chunk == c) {
+				src->cur.n = src->cur.made;
+			}
+			if (src->nxt.chunk == c) {
+				src->nxt.n = src->nxt.made;
+			}
+			pthread_cond_broadcast(&src->made_cv);
+			continue;
+		}
+		sl = src->cur.chunk == c ? &src->cur : src->nxt.chunk == c ? &src->nxt : NULL;
+		if (!sl || sl->made != index || sl->buf + (size_t)index * src->ssize != out) {
+			continue;   /* the player jumped meanwhile: what was read is dropped */
+		}
+		sl->made++;
+		sl->pos = pos;
+		if (sl->made == src->per_chunk && (u32)c + 1 == src->slots_known) {
+			src->chunk_slot[src->slots_known++] = pos;   /* where the next chunk starts */
+		}
+		pthread_cond_broadcast(&src->made_cv);
+	}
+	pthread_mutex_unlock(&src->mu);
+	bust_free(skip);
+	return NULL;
+}
+
+/* A tree's song read as it plays: the file opened and measured, the thread started, nothing read but its first bytes. */
+static song_src *src_file(char const *const path, int const channel)
+{
+	FILE *const f = fopen(path, "rb");
+	if (!f) {
+		return NULL;
+	}
+	u8 head[12] = { 0 };
+	long size = -1;
+	if (fseek(f, 0, SEEK_END) == 0) {
+		size = ftell(f);
+	}
+	bool ok = size > 0 && fseek(f, 0, SEEK_SET) == 0;
+	bool const raw = ok && size >= BUST_XA_SECTOR_SIZE && size % BUST_XA_SECTOR_SIZE == 0
+		&& fread(head, 1, sizeof head, f) == sizeof head && memcmp(head, raw_sync, sizeof raw_sync) == 0;
+	song_src *const src = ok ? src_new(SRC_FILE, raw) : NULL;
+	if (!src) {
+		fclose(f); return NULL;
+	}
+	src->file = f;
+	snprintf(src->path, sizeof src->path, "%s", path);
+	src->channel = channel;
+	src->file_sectors = (u32)((size_t)size / src->ssize);
+	src->per_chunk = BUST_MUSIC_CHUNK;
+	src->sectors = src->file_sectors > (u32)channel ? (src->file_sectors - (u32)channel + BUST_XA_CHANNELS - 1) / BUST_XA_CHANNELS : 0;   /* at most: every slot */
+	src->chunks = (src->sectors + src->per_chunk - 1) / src->per_chunk;
+	src->chunk_slot = bust_alloc(((size_t)src->chunks + 2) * sizeof(u32));
+	src->cur.buf = bust_alloc((size_t)src->per_chunk * src->ssize);
+	src->nxt.buf = bust_alloc((size_t)src->per_chunk * src->ssize);
+	src->cur.chunk = src->nxt.chunk = src->want = -1;
+	ok = src->sectors && src->chunk_slot && src->cur.buf && src->nxt.buf;
+	if (ok) {
+		src->chunk_slot[0] = (u32)channel;
+		src->slots_known = 1;
+		pthread_mutex_init(&src->mu, NULL);
+		pthread_cond_init(&src->wake, NULL);
+		pthread_cond_init(&src->made_cv, NULL);
+		src->ahead_on = pthread_create(&src->ahead, NULL, file_work, src) == 0;
+		if (!src->ahead_on) {
+			pthread_mutex_destroy(&src->mu);
+			pthread_cond_destroy(&src->wake);
+			pthread_cond_destroy(&src->made_cv);
+			ok = false;
+		}
+	}
+	if (!ok) {
+		src_free(src); return NULL;
+	}
+	return src;
 }
 
 /* The song's sector k (0 .. sectors - 1), or NULL when it cannot be read. */
@@ -614,7 +784,7 @@ u8 *bust_music_song_entry(u8 const *d, u32 n, bool const raw, bool coded, size_t
 	return e;
 }
 
-/* The song's sectors: from the unpacked tree, the channel's own (one in eight) kept from one pass over the file; from a pack, its chunked entry, else its whole-song entry, else the whole file/XA/ entry's
+/* The song's sectors: from the unpacked tree, the channel's own (one in eight) read from the file as they play; from a pack, its chunked entry, else its whole-song entry, else the whole file/XA/ entry's
  * song copied out. */
 static song_src *music_read_song(bust_music *m, int const song)
 {
@@ -626,48 +796,9 @@ static song_src *music_read_song(bust_music *m, int const song)
 	if (m->root[0]) {
 		char path[1024];
 		snprintf(path, sizeof(path), "%s/%s", m->root, name);
-		FILE *f = fopen(path, "rb");
-		if (f) {
-			u8 head[12] = { 0 };
-			long size = -1;
-			if (fseek(f, 0, SEEK_END) == 0) {
-				size = ftell(f);
-			}
-			bool ok = size > 0 && fseek(f, 0, SEEK_SET) == 0;
-			bool const raw = ok && size >= BUST_XA_SECTOR_SIZE && size % BUST_XA_SECTOR_SIZE == 0
-				&& fread(head, 1, sizeof head, f) == sizeof head && memcmp(head, raw_sync, sizeof raw_sync) == 0;
-			/* the file read front to back in blocks of 512 sectors, the song's one sector in eight kept: on flash storage a
-			 * whole 47 MB file read in order takes a quarter (eMMC) to four fifths (an SD card) of the time the song's
-			 * 2500 sectors sought one by one do, and the song then plays from memory, with no read in the round */
-			song_src *src = ok ? src_new(SRC_MEM, raw) : NULL;
-			u32 const total = src ? (u32)((size_t)size / src->ssize) : 0;
-			enum { BLOCK = 64 * BUST_XA_CHANNELS };
-			u8 *block = src ? bust_alloc((size_t)BLOCK * src->ssize) : NULL;
-			u32 n = 0;
-			if (src) {
-				src->mem = bust_alloc(((size_t)total / BUST_XA_CHANNELS + 1) * src->ssize);
-			}
-			ok = src && src->mem && block && fseek(f, 0, SEEK_SET) == 0;
-			for (u32 first = 0; ok && first < total; first += BLOCK) {
-				u32 const want = total - first < BLOCK ? total - first : BLOCK;
-				if (fread(block, src->ssize, want, f) != want) {
-					break;
-				}
-				bust_slow_io(path, (u64)first * src->ssize, (u64)want * src->ssize);   /* BUST_SLOW_IO: the simulated slow drive */
-				for (u32 k = (u32)xs->channel; k < want; k += BUST_XA_CHANNELS) {
-					if (keep_sector(block + (size_t)k * src->ssize, first + k, xs->channel, raw)) {
-						memcpy(src->mem + (size_t)n++ * src->ssize, block + (size_t)k * src->ssize, src->ssize);
-					}
-				}
-			}
-			bust_free(block);
-			fclose(f);
-			if (ok && n) {
-				src->sectors = n; return src;
-			}
-			if (src) {
-				src_free(src);
-			}
+		song_src *const src = src_file(path, xs->channel);
+		if (src) {
+			return src;
 		}
 	}
 	if (m->assets && bust_assets_pack(m->assets)) {
@@ -829,17 +960,22 @@ bool bust_music_song_sectors(bust_music *const m, int const song, u8 **data, u32
 	if (!src) {
 		return false;
 	}
+	/* a tree's song knows its end only when its file's is reached (SRC_FILE): `sectors` is at most this until then */
 	u8 *const d = bust_alloc((size_t)src->sectors * src->ssize);
 	bool ok = d != NULL;
-	for (u32 k = 0; ok && k < src->sectors; k++) {
+	u32 k = 0;
+	for (; ok && k < src->sectors; k++) {
 		u8 const *const sec = src_sector(src, k);
 		if (sec) {
 			memcpy(d + (size_t)k * src->ssize, sec, src->ssize);
+		} else if (k >= src->sectors) {
+			break;   /* the end, found by this read */
 		} else {
 			ok = false;
 		}
 	}
-	*sectors = src->sectors;
+	ok = ok && k > 0;
+	*sectors = k;
 	*raw = src->raw;
 	src_free(src);
 	if (!ok) {

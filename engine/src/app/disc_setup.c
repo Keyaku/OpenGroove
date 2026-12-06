@@ -541,9 +541,9 @@ static bool ask_language(setup *s, bool const once)
 /* Each edition's pack, smaller and quicker, in bytes, as this version makes it (tests/test_disc_setup.c checks them
  * against a pack made from the disc it is given). */
 static u64 const pack_bytes[BUST_REGION_COUNT][2] = {
-	{ 204728671u, 257453799u },   /* PAL */
-	{ 205690797u, 258418501u },   /* NTSC-U */
-	{ 165368968u, 211764080u },   /* Japanese */
+	{ 203998463u, 256716031u },   /* PAL */
+	{ 204960637u, 257680741u },   /* NTSC-U */
+	{ 164563952u, 210952704u },   /* Japanese */
 };
 
 u64 bust_disc_pack_bytes(int const region, bool const quick)

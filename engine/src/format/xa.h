@@ -65,6 +65,8 @@ enum {
 	BUST_XA_GROUPS_PER_LOGICAL = 16,
 	BUST_XA_SUBHEADER_OFFSET = 0x10,
 	BUST_XA_GROUP_OFFSET = 0x18,
+	BUST_XA_RAW_SUBMODE = 0x12,     /* a raw sector's subheader: file, channel, submode, coding at 0x10 (and again at 0x14) */
+	BUST_XA_SUBMODE_AUDIO = 0x04,   /* the submode's audio bit: the sector is sound */
 	BUST_XA_PAYLOAD_SIZE = BUST_XA_GROUPS_PER_SECTOR * BUST_XA_GROUP_SIZE,
 	BUST_XA_LOGICAL_SIZE = 2048,
 };
