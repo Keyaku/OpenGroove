@@ -3896,7 +3896,9 @@ static int pace_background(app *a)
 	if (a->plat.vsync != (bust_settings_vsync(a->settings) ? 1 : 0)) {
 		bust_platform_set_vsync(&a->plat, bust_settings_vsync(a->settings) ? 1 : 0);
 	}
-	bust_platform_set_render_rate(&a->plat, bust_settings_render_hz(a->settings));
+	if (bust_platform_render_rate(&a->plat) != bust_settings_render_hz(a->settings)) {   /* Android asks the window anew at each call */
+		bust_platform_set_render_rate(&a->plat, bust_settings_render_hz(a->settings));
+	}
 	bust_platform_lock_to_game_rate(&a->plat, bust_settings_lock_rate(a->settings));
 	return LOOP_RUN;
 }
