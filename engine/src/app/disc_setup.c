@@ -863,6 +863,7 @@ bust_setup_result bust_disc_setup_run(char const *const exe_dir, char const *con
 		if (act == 1 && !browse(image, sizeof image)) {
 			image[0] = 0;
 		}
+		bust_platform_host_path(image, sizeof image);   /* a Flatpak's portal copy names the .cue alone: its .bin is beside the host's */
 		if (act >= 2) {
 			snprintf(out, n, "%s", s.packs[act - 2].path); done = true; break;
 		}

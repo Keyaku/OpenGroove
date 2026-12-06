@@ -216,6 +216,9 @@ bool bust_platform_name_keyboard_shown(bust_platform const *p);
 /* The system's first preferred language as two lower-case letters ("en"); false when it tells none. */
 bool bust_platform_system_language(char out[3]);
 bool bust_platform_pick_file(char const *title, char const *filter_name, char const *filter_exts, char *out, size_t n);
+/* A file handed over by the document portal (a Flatpak's file dialog or drop: /run/user/<uid>/doc/<id>/<name>, that file
+ * alone) becomes its host path when the sandbox reads that path (a .cue's .bin beside it); any other path stays. */
+void bust_platform_host_path(char *path, size_t n);
 
 /* The largest side of a window the platform asks for, and a size brought inside it with its shape kept
  * (bust_window_size_fit: every window made goes through it). */

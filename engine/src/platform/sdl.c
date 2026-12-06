@@ -12,6 +12,10 @@
 #if defined(__unix__) || defined(__APPLE__)
 #include <time.h>
 #endif
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/xattr.h>
+#include <unistd.h>
+#endif
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -303,6 +307,27 @@ static void SDLCALL pick_done(void *const ud, char const *const *files, int filt
 	} else {
 		s->done = -1;   /* cancelled (files[0] NULL) or failed (files NULL) */
 	}
+}
+
+void bust_platform_host_path(char *const path, size_t const n)
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (!path || strncmp(path, "/run/", 5) || !strstr(path, "/doc/")) {
+		return;
+	}
+	char host[1024];
+	ssize_t const k = getxattr(path, "user.document-portal.host-path", host, sizeof host - 1);
+	if (k <= 0) {
+		return;
+	}
+	host[k] = 0;
+	if (access(host, R_OK) == 0 && strlen(host) < n) {
+		memcpy(path, host, strlen(host) + 1);
+	}
+#else
+	(void)path;
+	(void)n;
+#endif
 }
 
 bool bust_platform_system_language(char out[3])
