@@ -260,18 +260,6 @@ manual.dancers.01=Chaque danseur a une scène, une chanson et des mouvements bie
 manual.dancers.02=D'autres danseurs rejoignent la troupe une fois la PARTIE 1J terminée.
 # the manual's dancers
 manual.dancer.locked=Vous n'avez pas encore rencontré ce danseur.
-manual.dancer.HEAT=Un ancien pilote de course de 19 ans. Un accident l'a gravement brûlé, mais il s'en est remis par miracle, et la mystérieuse énergie venue de l'espace du Groove-a-tron lui permet depuis de maîtriser le feu à volonté.
-manual.dancer.FRIE=À 17 ans, elle travaille déjà comme graphiste. Elle a tellement le groove dans la peau que le Groove-a-tron inspire ses images, et l'on dit que son art danse avec elle.
-manual.dancer.STRI=Membre d'un gang de rue, 21 ans, actuellement derrière les barreaux, où les autres détenus le considèrent comme leur chef. Il a monté une troupe de danse avec ses compagnons de cellule. Son mot préféré : liberté.
-manual.dancer.HAM=Ancien danseur, aujourd'hui âgé de 30 ans, il a succombé au fast-food et travaille dans un restaurant de hamburgers. Il espère que le pouvoir du Groove-a-tron l'aidera à suivre son régime.
-manual.dancer.KERY=Le jour, cette jeune femme de 23 ans travaille dans un bureau. La nuit, elle se déguise et court les soirées privées. Son plus grand souci du moment : rembourser l'argent emprunté pour son dernier costume.
-manual.dancer.SYOW=Âgée de 12 ans seulement, elle est la fille d'un diplomate et d'une top-modèle. Elle adore les animaux, les sucreries et les jeux, et sa dernière lubie est de collectionner les tubes sur cassette.
-manual.dancer.HIRO=À 20 ans, il vit seul dans un immeuble délabré et passe ses journées devant son ordinateur. Mais chaque samedi soir, il sort danser avec classe.
-manual.dancer.PINK=Une danseuse professionnelle douée pour lire l'avenir. Elle reste mystérieuse à bien des égards, et la rumeur veut que la danse ne soit pas son seul métier.
-manual.dancer.GAS=Il rêve d'être scientifique depuis qu'il a lu de la science-fiction à 8 ans, et il s'est construit un laboratoire souterrain à 14 ans. À 15 ans, ce savant fou espère que le Groove-a-tron l'aidera à inventer de nouveaux gaz toxiques.
-manual.dancer.KITY=Une petite vedette de la télévision, 16 ans, qui s'offre une pause secrète loin de sa série. Son rêve : utiliser le pouvoir du Groove-a-tron pour devenir une grande idole de l'écran.
-manual.dancer.KAPO=Des visiteurs d'une planète lointaine qui disent vouloir que le Groove-a-tron serve la paix. Leur vraie raison : leur passion pour les vieilles enseignes en métal, depuis qu'ils sont tombés amoureux du modèle figurant sur l'une d'elles.
-manual.dancer.ROBO=Un robot géant contrôlé par une organisation secrète qui convoite le Groove-a-tron à des fins maléfiques. À part sa taille et son talent pour le voguing, on ne sait presque rien de lui.
 # the GAME page's ON LOSS row (help), and the continue countdown's two buttons (by id)
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=QUESTION : réessayer ou quitter après une défaite. COMPTE À REBOURS : le CONTINUER ? d'origine, boutons indiqués.
 hud.count.retry=Réessayer

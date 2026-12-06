@@ -44,6 +44,7 @@ A disc given as an image is unpacked to `<data dir>/discs/<image name>/`, so rul
 | `data/rules_default.bdat` | the engine's own rule set, for content without the disc's |
 | `data/text.bdat`, `data/labels.bdat` | the engine's words by id, the words on the disc's text-bearing images |
 | `data/layout/<set>.bdat`, `assets/art/<set>.bdat`, `assets/icons/` | where the screens draw, which archive entries the front end's pictures are, the controller icons |
+| `assets/lore/dancers.bdat` | the dancers' notes beside their cards in the manual, every language in one file; shown only with the disc's pictures |
 | `stages/*.lua`, `stages/horizon/`, `stages/debug/` | stage behaviour modules, the sky band scripts, the debug stage's package |
 | `effects/*.lua` | dancer attack effects |
 | `auto/*.lua` | automation scripts ([testing.md](testing.md)) |

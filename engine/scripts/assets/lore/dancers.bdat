@@ -1,0 +1,89 @@
+# The dancers' notes: a few lines about each dancer, in the port's own words, by dancer code, shown beside the dancer's
+# card on the manual's DANCERS pages once that dancer is open (app/manual_screen.c). Like the rest of scripts/assets/,
+# this is read only to go with a disc's data: the cards themselves are the disc's pictures, and a run without the disc
+# never shows them. One section a language, named by the language's letter (format/lang.h bust_lang_text_letter); a
+# language without a dancer's row shows its English. A mod's copy of this file wins (script/menu.h bust_asset_file).
+
+[E: code text]
+HEAT "A 19-year-old former racing driver. A crash left him badly burned, yet he made a miraculous recovery, and the Groove-a-tron's mysterious energy from outer space has let him control fire at will ever since."
+FRIE "At 17 she already works as a graphic artist. She is so in tune with the groove that the Groove-a-tron inspires her pictures, and people say her art dances along with her."
+STRI "A 21-year-old street gang member, currently behind bars, where the other inmates look up to him as their leader. He has formed a dance team with his fellow prisoners. His favourite word is freedom."
+HAM  "Once a dancer, now 30, he fell for fast food and took a job in a hamburger restaurant. He hopes the power of the Groove-a-tron will help him with his diet."
+KERY "By day this 23-year-old works in an office. By night she dresses up in costumes and goes to exclusive parties. Her biggest worry right now is paying back the money she borrowed for her latest outfit."
+SYOW "Only 12 years old, she is the daughter of a diplomat and a supermodel. She loves animals, sweets and games, and her latest craze is collecting pop hits on cassette."
+HIRO "A 20-year-old who lives alone in a run-down apartment building and spends his days at his computer. Every Saturday night, though, he goes out dancing in style."
+PINK "A professional dancer with a talent for reading fortunes. She is mysterious in many ways, and rumour has it that dancing is not her only line of work."
+GAS  "He has wanted to be a scientist ever since he read science fiction at the age of 8, and he built his own underground laboratory at 14. Now 15, this mad scientist hopes the Groove-a-tron will help him invent new poison gases."
+KITY "A minor television star, 16 years old, on a secret break from her series. Her dream is to use the power of the Groove-a-tron to become a major screen idol."
+KAPO "Visitors from a distant planet who say they have come to see the Groove-a-tron used for peace. Their real reason is a love of old metal signboards, ever since they fell for the model pictured on one."
+ROBO "A giant robot controlled by a secret organisation that wants the Groove-a-tron for its own evil ends. Apart from its size and its talent for vogueing, very little is known about it."
+
+[F: code text]
+HEAT "Un ancien pilote de course de 19 ans. Un accident l'a gravement brûlé, mais il s'en est remis par miracle, et la mystérieuse énergie venue de l'espace du Groove-a-tron lui permet depuis de maîtriser le feu à volonté."
+FRIE "À 17 ans, elle travaille déjà comme graphiste. Elle a tellement le groove dans la peau que le Groove-a-tron inspire ses images, et l'on dit que son art danse avec elle."
+STRI "Membre d'un gang de rue, 21 ans, actuellement derrière les barreaux, où les autres détenus le considèrent comme leur chef. Il a monté une troupe de danse avec ses compagnons de cellule. Son mot préféré : liberté."
+HAM  "Ancien danseur, aujourd'hui âgé de 30 ans, il a succombé au fast-food et travaille dans un restaurant de hamburgers. Il espère que le pouvoir du Groove-a-tron l'aidera à suivre son régime."
+KERY "Le jour, cette jeune femme de 23 ans travaille dans un bureau. La nuit, elle se déguise et court les soirées privées. Son plus grand souci du moment : rembourser l'argent emprunté pour son dernier costume."
+SYOW "Âgée de 12 ans seulement, elle est la fille d'un diplomate et d'une top-modèle. Elle adore les animaux, les sucreries et les jeux, et sa dernière lubie est de collectionner les tubes sur cassette."
+HIRO "À 20 ans, il vit seul dans un immeuble délabré et passe ses journées devant son ordinateur. Mais chaque samedi soir, il sort danser avec classe."
+PINK "Une danseuse professionnelle douée pour lire l'avenir. Elle reste mystérieuse à bien des égards, et la rumeur veut que la danse ne soit pas son seul métier."
+GAS  "Il rêve d'être scientifique depuis qu'il a lu de la science-fiction à 8 ans, et il s'est construit un laboratoire souterrain à 14 ans. À 15 ans, ce savant fou espère que le Groove-a-tron l'aidera à inventer de nouveaux gaz toxiques."
+KITY "Une petite vedette de la télévision, 16 ans, qui s'offre une pause secrète loin de sa série. Son rêve : utiliser le pouvoir du Groove-a-tron pour devenir une grande idole de l'écran."
+KAPO "Des visiteurs d'une planète lointaine qui disent vouloir que le Groove-a-tron serve la paix. Leur vraie raison : leur passion pour les vieilles enseignes en métal, depuis qu'ils sont tombés amoureux du modèle figurant sur l'une d'elles."
+ROBO "Un robot géant contrôlé par une organisation secrète qui convoite le Groove-a-tron à des fins maléfiques. À part sa taille et son talent pour le voguing, on ne sait presque rien de lui."
+
+[G: code text]
+HEAT "Ein 19-jähriger ehemaliger Rennfahrer. Bei einem Unfall erlitt er schwere Verbrennungen, erholte sich aber wie durch ein Wunder. Seitdem lässt ihn die geheimnisvolle Energie des Groove-a-tron aus dem All das Feuer beherrschen."
+FRIE "Mit 17 arbeitet sie schon als Grafikerin. Sie hat den Groove so im Blut, dass das Groove-a-tron ihre Bilder inspiriert, und man sagt, ihre Kunst tanze mit ihr."
+STRI "Ein 21-jähriges Mitglied einer Straßengang, zurzeit hinter Gittern, wo die anderen Häftlinge ihn als Anführer achten. Mit seinen Mitgefangenen hat er eine Tanzgruppe gegründet. Sein Lieblingswort ist Freiheit."
+HAM  "Einst Tänzer, heute 30, ist er dem Fast Food verfallen und arbeitet in einem Hamburger-Restaurant. Er hofft, dass ihm die Kraft des Groove-a-tron bei seiner Diät hilft."
+KERY "Tagsüber arbeitet die 23-Jährige im Büro. Nachts verkleidet sie sich und geht auf exklusive Partys. Ihre größte Sorge ist im Moment, das Geld zurückzuzahlen, das sie sich für ihr neuestes Kostüm geliehen hat."
+SYOW "Sie ist erst 12 Jahre alt, Tochter eines Diplomaten und eines Supermodels. Sie liebt Tiere, Süßigkeiten und Spiele, und ihr neuester Tick ist das Sammeln von Pop-Hits auf Kassette."
+HIRO "Ein 20-Jähriger, der allein in einem heruntergekommenen Mietshaus lebt und seine Tage am Computer verbringt. Jeden Samstagabend aber geht er stilvoll tanzen."
+PINK "Eine professionelle Tänzerin mit einem Talent fürs Wahrsagen. Sie ist in vieler Hinsicht geheimnisvoll, und man munkelt, dass Tanzen nicht ihr einziger Beruf ist."
+GAS  "Seit er mit 8 Jahren Science-Fiction las, will er Wissenschaftler werden, und mit 14 baute er sich ein eigenes unterirdisches Labor. Jetzt, mit 15, hofft der verrückte Forscher, mit dem Groove-a-tron neue Giftgase zu erfinden."
+KITY "Ein kleiner Fernsehstar, 16 Jahre alt, in einer heimlichen Pause von ihrer Serie. Ihr Traum ist es, mit der Kraft des Groove-a-tron ein großes Leinwandidol zu werden."
+KAPO "Besucher von einem fernen Planeten, die angeblich wollen, dass das Groove-a-tron dem Frieden dient. Der wahre Grund ist ihre Liebe zu alten Blechschildern, seit sie sich in das Model auf einem davon verliebt haben."
+ROBO "Ein Riesenroboter, gesteuert von einer Geheimorganisation, die das Groove-a-tron für ihre finsteren Zwecke will. Außer seiner Größe und seinem Talent fürs Voguing ist kaum etwas über ihn bekannt."
+
+[I: code text]
+HEAT "Un ex pilota di 19 anni. Un incidente lo ha lasciato gravemente ustionato, ma si è ripreso per miracolo, e da allora la misteriosa energia spaziale del Groove-a-tron gli permette di controllare il fuoco a piacimento."
+FRIE "A 17 anni lavora già come grafica. È così in sintonia con il groove che il Groove-a-tron ispira i suoi disegni, e si dice che la sua arte balli insieme a lei."
+STRI "Membro di una gang di strada, 21 anni, attualmente dietro le sbarre, dove gli altri detenuti lo considerano il loro capo. Con i compagni di cella ha formato un gruppo di ballo. La sua parola preferita è libertà."
+HAM  "Ex ballerino, oggi trentenne, ha ceduto al fast food e lavora in un ristorante di hamburger. Spera che il potere del Groove-a-tron lo aiuti con la dieta."
+KERY "Di giorno questa ventitreenne lavora in ufficio. Di notte si traveste e frequenta feste esclusive. La sua preoccupazione più grande, al momento, è restituire i soldi presi in prestito per l'ultimo costume."
+SYOW "Ha solo 12 anni ed è figlia di un diplomatico e di una top model. Adora gli animali, i dolci e i giochi, e la sua ultima mania è collezionare successi pop su cassetta."
+HIRO "Un ventenne che vive da solo in un palazzo malandato e passa le giornate al computer. Ogni sabato sera, però, esce a ballare con stile."
+PINK "Una ballerina professionista con un talento per leggere il futuro. È misteriosa sotto molti aspetti, e si dice che ballare non sia il suo unico mestiere."
+GAS  "Sogna di fare lo scienziato da quando, a 8 anni, lesse dei libri di fantascienza, e a 14 si è costruito un laboratorio sotterraneo. Ora, a 15 anni, questo scienziato pazzo spera che il Groove-a-tron lo aiuti a inventare nuovi gas velenosi."
+KITY "Una piccola stella della televisione, 16 anni, in pausa segreta dalla sua serie. Il suo sogno è usare il potere del Groove-a-tron per diventare una grande diva dello schermo."
+KAPO "Visitatori di un pianeta lontano che dicono di volere che il Groove-a-tron serva la pace. Il vero motivo è la passione per le vecchie insegne di metallo, da quando si sono innamorati della modella ritratta su una di esse."
+ROBO "Un robot gigante controllato da un'organizzazione segreta che vuole il Groove-a-tron per i propri scopi malvagi. A parte la stazza e il talento per il voguing, di lui si sa pochissimo."
+
+[S: code text]
+HEAT "Un antiguo piloto de carreras de 19 años. Un accidente le dejó graves quemaduras, pero se recuperó de milagro, y desde entonces la misteriosa energía espacial del Groove-a-tron le permite controlar el fuego a voluntad."
+FRIE "Con 17 años ya trabaja como artista gráfica. Lleva tan dentro el groove que el Groove-a-tron inspira sus dibujos, y se dice que su arte baila con ella."
+STRI "Miembro de una banda callejera, 21 años, ahora entre rejas, donde los demás presos lo tienen por su líder. Ha formado un grupo de baile con sus compañeros de prisión. Su palabra favorita es libertad."
+HAM  "Fue bailarín y ahora, con 30 años, se ha rendido a la comida rápida y trabaja en una hamburguesería. Espera que el poder del Groove-a-tron le ayude con la dieta."
+KERY "De día, esta joven de 23 años trabaja en una oficina. De noche se disfraza y va a fiestas exclusivas. Ahora mismo su mayor preocupación es devolver el dinero que pidió para su último traje."
+SYOW "Con solo 12 años, es hija de un diplomático y de una supermodelo. Le encantan los animales, los dulces y los juegos, y su última manía es coleccionar éxitos del pop en casete."
+HIRO "Un joven de 20 años que vive solo en un edificio destartalado y se pasa los días con su ordenador. Pero cada sábado por la noche sale a bailar con estilo."
+PINK "Una bailarina profesional con talento para leer el futuro. Es misteriosa en muchos sentidos, y se rumorea que el baile no es su único oficio."
+GAS  "Quiere ser científico desde que leyó ciencia ficción a los 8 años, y a los 14 se construyó su propio laboratorio subterráneo. Ahora, con 15, este científico loco espera que el Groove-a-tron le ayude a inventar nuevos gases venenosos."
+KITY "Una pequeña estrella de la televisión, de 16 años, que se ha tomado un descanso secreto de su serie. Su sueño es usar el poder del Groove-a-tron para convertirse en un gran ídolo de la pantalla."
+KAPO "Visitantes de un planeta lejano que dicen querer que el Groove-a-tron sirva a la paz. Su verdadero motivo es su amor por los viejos letreros de metal, desde que se enamoraron de la modelo que aparecía en uno."
+ROBO "Un robot gigante controlado por una organización secreta que quiere el Groove-a-tron para sus malvados fines. Aparte de su tamaño y de su talento para el voguing, se sabe muy poco de él."
+
+[J: code text]
+HEAT "19歳の元レーサー。事故で全身に大やけどを負いましたが、奇跡的に回復。それ以来、宇宙から来たグルーヴ・ア・トロンの不思議なエネルギーで、炎を自在に操れるようになりました。"
+FRIE "17歳にしてグラフィックアーティストとして活躍中。グルーヴと一体になっていて、作品はグルーヴ・ア・トロンから着想を得ています。彼女のアートは一緒に踊り出すと言われています。"
+STRI "ストリートギャングの一員で21歳。現在は服役中で、囚人たちからリーダーとして慕われています。刑務所の仲間とダンスチームを結成しました。好きな言葉は「自由」。"
+HAM  "元ダンサーの30歳。ファストフードにはまり、ハンバーガーショップで働いています。グルーヴ・ア・トロンの力がダイエットの助けになると期待しています。"
+KERY "23歳。昼は会社勤め、夜はコスチュームに着替えて会員制のパーティーへ出かけます。今いちばんの悩みは、新しい衣装のために借りたお金の返済です。"
+SYOW "まだ12歳。父は外交官、母はスーパーモデルです。動物とお菓子とゲームが大好きで、最近はポップスのカセット集めに夢中です。"
+HIRO "20歳。古びたアパートで一人暮らしをし、昼間はコンピューターに向かって過ごします。でも土曜の夜になると、華麗に踊りに出かけます。"
+PINK "占いの才能を持つプロのダンサー。多くの謎に包まれていて、ダンスだけが仕事ではないという噂もあります。"
+GAS  "8歳でSF小説を読んで以来、科学者を目指しています。14歳で自分の地下研究室を作りました。現在15歳のマッドサイエンティストで、グルーヴ・ア・トロンの力で新しい毒ガスを作ろうとしています。"
+KITY "16歳のテレビの人気タレント。出演中の番組をこっそり休んでいます。夢はグルーヴ・ア・トロンの力で大スターになることです。"
+KAPO "遠い惑星からやって来た訪問者。グルーヴ・ア・トロンを平和のために使ってほしいと言っていますが、本当の目的は古い金属製の看板集め。ある看板に描かれたモデルに恋をしたのがきっかけです。"
+ROBO "秘密組織に操られる巨大ロボット。組織はグルーヴ・ア・トロンを悪事に使おうとしています。大きいことと、ヴォーギングが得意なこと以外は、ほとんど何もわかっていません。"

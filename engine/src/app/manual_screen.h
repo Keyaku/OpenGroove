@@ -51,6 +51,9 @@ int bust_manual_page_room(void);
 /* Block `i` of a page: its kind's name, English text and the text's id in the languages' sentence files (false past the
  * page's blocks). */
 bool bust_manual_block(int tab, int page, int i, char const **kind, char const **text, char const **id);
+/* A dancer's notes beside its card (scripts/assets/lore/dancers.bdat, read with the disc's other assets: a mod's copy
+ * wins) in the running language, else its English, into out; false when there are none. */
+bool bust_manual_dancer_notes(char const *code, char *out, size_t n);
 /* The width a `key` block's button (its name in the data file: up, circle, attack, start, ...) is drawn at in the icon set
  * in force, 0 for a name that is none: for checking that every set draws every button the manual names. */
 int bust_manual_button_width(bust_hud_art const *hud, char const *name);

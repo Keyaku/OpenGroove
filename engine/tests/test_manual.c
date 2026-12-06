@@ -33,12 +33,26 @@ int main(int const argc, char **const argv)
 	}
 	printf("manual: %d sections, %d pages, %d lines a page\n", tabs, pages, bust_manual_page_room());
 
-	/* every page in every language: a title first, its blocks inside the page's lines, every sentence translated */
+	/* every page in every language: a title first, its blocks inside the page's lines (the dancers' notes beside their
+	 * cards), every sentence and every dancer's notes translated */
+	static char const *const dancers[] = { "HEAT", "FRIE", "STRI", "HAM", "KERY", "SYOW", "HIRO", "PINK", "GAS", "KITY", "KAPO", "ROBO" };
+	enum { DANCERS = sizeof dancers / sizeof *dancers };
+	static char english[DANCERS][1024];
 	for (int choice = 0; choice < BUST_LANG_CHOICES; choice++) {
 		bust_lang_choose(choice);
 		bust_tr_reload(scripts);
 		if (choice == BUST_LANG_JAPANESE && !bust_font_text_available(BUST_TF_JAPANESE)) {
 			continue;
+		}
+		for (int d = 0; d < DANCERS; d++) {
+			char notes[1024];
+			bool const have = bust_manual_dancer_notes(dancers[d], notes, sizeof notes) && notes[0];
+			CHECK(have, "%c: no notes for %s", bust_lang_text_letter(), dancers[d]);
+			if (have && choice == 0) {
+				snprintf(english[d], sizeof english[d], "%s", notes);
+			} else if (have) {
+				CHECK(strcmp(notes, english[d]) != 0, "%c: %s's notes are not translated", bust_lang_text_letter(), dancers[d]);
+			}
 		}
 		for (int t = 0; t < tabs; t++) {
 			for (int p = 0; p < bust_manual_pages(t); p++) {

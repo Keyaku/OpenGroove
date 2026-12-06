@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../format/lang.h"
 #include "../game/matcher.h"
 #include "../script/bdat.h"
 #include "../script/layout.h"
@@ -31,6 +32,7 @@ static char const *const g_button_name[B_COUNT] = { "up", "down", "left", "right
 
 enum {
 	BLOCKS_MAX = 256, TEXT_MAX = 256, PAGES_MAX = 16,
+	NOTES_MAX = 1024,   /* a dancer's notes in any language (UTF-8) */
 	MARGIN_X = 36,        /* the page's side margins in the 512-wide frame */
 	KEY_W = 50,           /* a key block's button column (the widest cap: a pad's OPTIONS) */
 	ITEM_W = 8,           /* an item's bullet column */
@@ -185,6 +187,32 @@ bool bust_manual_block(int const tab, int const page, int i, char const **const 
 /* The page's text column. */
 static int text_width(void) { return 512 - 2 * MARGIN_X; }
 
+bool bust_manual_dancer_notes(char const *const code, char *const out, size_t const n)
+{
+	bdat const *const f = bust_asset_file("lore/dancers");
+	char const letter[2] = { bust_lang_text_letter(), 0 };
+	char const *const langs[2] = { letter, "E" };
+	for (int l = 0; f && code && l < 2; l++) {
+		int const sec = bdat_section(f, langs[l]);
+		for (int r = 0; sec >= 0 && r < bdat_rows(f, sec); r++) {
+			char c[8];
+			if (bdat_row_text(f, sec, r, 0, c, sizeof c) && !strcmp(c, code)) {
+				return bdat_row_text(f, sec, r, 1, out, n);
+			}
+		}
+	}
+	return false;
+}
+
+/* A dancer block's lines: the dancer's notes (into buf), or the common line while the dancer is not open yet. */
+static char const *dancer_text(block const *const b, bool const open, char *const buf, size_t const n)
+{
+	if (!open) {
+		return bust_tr_id("manual.dancer.locked", "You have yet to meet this dancer.");
+	}
+	return bust_manual_dancer_notes(b->code, buf, n) ? buf : "";
+}
+
 /* A dancer block's text ran past its card's lines since the last bust_manual_page_height (the check's). */
 static bool g_dancer_over;
 
@@ -201,7 +229,8 @@ static int block_lines(block const *const b, char lines[LINES_MAX][BUST_UI_LINE_
 	}
 	bool over = false;
 	int const w = text_width() - (b->kind == K_KEY ? KEY_W : b->kind == K_ITEM ? ITEM_W : b->kind == K_DANCER ? CARD_W + CARD_GAP : 0);
-	int const n = bust_ui_text_wrap(bust_tr_id(b->id, b->text), w, lines, LINES_MAX, &over);
+	char notes[NOTES_MAX];
+	int const n = bust_ui_text_wrap(b->kind == K_DANCER ? dancer_text(b, true, notes, sizeof notes) : bust_tr_id(b->id, b->text), w, lines, LINES_MAX, &over);
 	*h = n * BUST_UI_FONT_LINE;
 	if (b->kind == K_DANCER) {
 		g_dancer_over = g_dancer_over || over || *h > CARD_H;
@@ -486,8 +515,8 @@ static void draw_page(bust_renderer *const r, bust_fe_art const *const art, bust
 			bust_fe_draw_dancer_card(art, r, fe, slot, x, y, CARD_W, CARD_H);
 			char dl[LINES_MAX][BUST_UI_LINE_MAX];
 			bool over = false;
-			char const *const text = bust_fe_dancer_card_open(fe, slot) ? bust_tr_id(b->id, b->text)
-				: bust_tr_id("manual.dancer.locked", "You have yet to meet this dancer.");
+			char notes[NOTES_MAX];
+			char const *const text = dancer_text(b, bust_fe_dancer_card_open(fe, slot), notes, sizeof notes);
 			int const dn = bust_ui_text_wrap(text, text_width() - CARD_W - CARD_GAP, dl, LINES_MAX, &over);
 			for (int l = 0; l < dn && (l + 1) * BUST_UI_FONT_LINE <= CARD_H + 2; l++) {
 				bust_ui_text(r, x + CARD_W + CARD_GAP, y + 2 + l * BUST_UI_FONT_LINE, dl[l], 0xf0f0f0u);

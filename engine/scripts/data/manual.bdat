@@ -14,9 +14,10 @@
 #   figure   a picture drawn from the player's disc: prompts (a move in its bar), confirms (the two confirm buttons),
 #            beat_bar (practice's bar), levels (the gauge at levels 1, 4 and 7), attacks (the attack icons), routes (a
 #            solo's two bars)
-#   dancer   a dancer's card (the portrait and name from the disc) with a few lines about them beside it: the dancer's
-#            code, then the text; a dancer not open yet shows no text of its own. Every dancer with a stage of their
-#            own has one; the others have none
+#   dancer   a dancer's card (the portrait and name from the disc) with the dancer's notes beside it: the dancer's
+#            code, no id and no text; the notes, in every language, are scripts/assets/lore/dancers.bdat's, with the
+#            disc's other assets. A dancer not open yet shows the common line. Every dancer with a stage of their own has
+#            one; the others have none
 #   page     ends the page
 # A page that would run past the frame is a failure of tests/test_manual.c, in every language.
 
@@ -134,25 +135,25 @@ DANCERS text - dancers.01 "Every dancer has a stage, a song and a set of moves a
 DANCERS text - dancers.02 "More dancers join the line-up once you have cleared the 1 PLAYER GAME."
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer HEAT dancer.HEAT "A 19-year-old former racing driver. A crash left him badly burned, yet he made a miraculous recovery, and the Groove-a-tron's mysterious energy from outer space has let him control fire at will ever since."
-DANCERS dancer FRIE dancer.FRIE "At 17 she already works as a graphic artist. She is so in tune with the groove that the Groove-a-tron inspires her pictures, and people say her art dances along with her."
+DANCERS dancer HEAT - ""
+DANCERS dancer FRIE - ""
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer STRI dancer.STRI "A 21-year-old street gang member, currently behind bars, where the other inmates look up to him as their leader. He has formed a dance team with his fellow prisoners. His favourite word is freedom."
-DANCERS dancer HAM dancer.HAM "Once a dancer, now 30, he fell for fast food and took a job in a hamburger restaurant. He hopes the power of the Groove-a-tron will help him with his diet."
+DANCERS dancer STRI - ""
+DANCERS dancer HAM - ""
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer KERY dancer.KERY "By day this 23-year-old works in an office. By night she dresses up in costumes and goes to exclusive parties. Her biggest worry right now is paying back the money she borrowed for her latest outfit."
-DANCERS dancer SYOW dancer.SYOW "Only 12 years old, she is the daughter of a diplomat and a supermodel. She loves animals, sweets and games, and her latest craze is collecting pop hits on cassette."
+DANCERS dancer KERY - ""
+DANCERS dancer SYOW - ""
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer HIRO dancer.HIRO "A 20-year-old who lives alone in a run-down apartment building and spends his days at his computer. Every Saturday night, though, he goes out dancing in style."
-DANCERS dancer PINK dancer.PINK "A professional dancer with a talent for reading fortunes. She is mysterious in many ways, and rumour has it that dancing is not her only line of work."
+DANCERS dancer HIRO - ""
+DANCERS dancer PINK - ""
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer GAS dancer.GAS "He has wanted to be a scientist ever since he read science fiction at the age of 8, and he built his own underground laboratory at 14. Now 15, this mad scientist hopes the Groove-a-tron will help him invent new poison gases."
-DANCERS dancer KITY dancer.KITY "A minor television star, 16 years old, on a secret break from her series. Her dream is to use the power of the Groove-a-tron to become a major screen idol."
+DANCERS dancer GAS - ""
+DANCERS dancer KITY - ""
 DANCERS page - - ""
 DANCERS title - - "THE DANCERS"
-DANCERS dancer KAPO dancer.KAPO "Visitors from a distant planet who say they have come to see the Groove-a-tron used for peace. Their real reason is a love of old metal signboards, ever since they fell for the model pictured on one."
-DANCERS dancer ROBO dancer.ROBO "A giant robot controlled by a secret organisation that wants the Groove-a-tron for its own evil ends. Apart from its size and its talent for vogueing, very little is known about it."
+DANCERS dancer KAPO - ""
+DANCERS dancer ROBO - ""
