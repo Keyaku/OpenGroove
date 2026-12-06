@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=この移植版のエクストラ：チート、ハンデ、チャレンジ。
 Song version, stereo or mono, volumes, and the music and sound tests.=曲のバージョン、ステレオかモノラル、音量、音楽と効果音のテスト。
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=ゲーム設定：難易度、ストーリーのステージ順、フリープレイの相手の強さ、イントロのポーズ、ボタン表示。
-Choose, start or delete a save slot. Progress is saved automatically.=セーブスロットを選ぶ、始める、消す。進行は自動でセーブされます。
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=セーブスロットを選ぶ、始める、消す。自動セーブ、コピーを起動時に確認。
 Keyboard keys and controller buttons for every action.=各操作のキーボードのキーとコントローラーのボタン。
 Display, graphics, interface and startup settings of this port.=この移植版の表示、グラフィック、インターフェース、起動の設定。
 Return to the previous menu.=前のメニューに戻ります。
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=かいひするコントローラーのボタン（元の□）。ムーブ2は残りのボタンです。
 Which controller face button ends a move as MOVE 1 (the original's Circle).=ムーブ1としてムーブを決めるボタン（元の○）。
 Which controller face button attacks (the original's Triangle).=アタックするコントローラーのボタン（元の△）。
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=スロットとコピーが食い違っています。はいでコピー、いいえでスロット。
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=セーブスロット：決定でロード、開始、名前の変更、消去。％は進み具合です。
 Start this stage again.=このステージをやり直します。
 Leave the battle.=バトルをやめます。
@@ -249,7 +250,7 @@ manual.menus.06=このボタンを押したまま決定すると、もう1つの
 manual.menus.07=1人用をクリアしたダンサーの横には星が付きます。
 manual.menus.08=サウンドでは曲のバージョンを選び、音量を調整し、音の遅れを補正できます。
 manual.menus.09=ゲームでは難易度、入力タイミング、ダンスコマンドの表示方法を設定できます。
-manual.menus.10=セーブにはセーブスロットがあります。進行状況は自動的に保存されます。
+manual.menus.10=セーブにはセーブスロットがあります。進行状況は自動的に保存され、各スロットのコピーが起動のたびに確認されます。
 manual.menus.11=操作ではすべてのキーとボタンを割り当てられます。
 manual.menus.12=システムには画面、グラフィック、言語、インターフェースの設定があります。
 manual.menus.13=マニュアルはこの冊子を開きます。

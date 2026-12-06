@@ -28,7 +28,8 @@ typedef enum {
 	BUST_SLOT_ERASE,      /* confirming an erase */
 	BUST_SLOT_ACTION,     /* choosing what to do with the slot */
 	BUST_SLOT_COPY,       /* confirming the copy over a used slot */
-	BUST_SLOT_RENAME      /* editing the slot's name */
+	BUST_SLOT_RENAME,     /* editing the slot's name */
+	BUST_SLOT_RESTORE     /* a slot and its autosave copy each hold progress the other lacks: the copy over it, or not */
 } bust_slot_screen_mode;
 
 typedef struct {
@@ -51,6 +52,7 @@ typedef struct {
 	int gx, gy;              /* RENAME: the grid's cursor (gy BUST_SLOT_GRID_ROWS: SPACE, EXIT, FINISH as gx 0..2) */
 	int ask;                 /* RENAME: 0, or the question up: 1 leave without the name, 2 keep it (sub: NO / YES) */
 	int pct[BUST_SLOT_COUNT];   /* each slot's completion (-1 unknown), as of the screen's last change */
+	bool restore_close;      /* RESTORE: the screen closes once every marked slot is answered (else it goes on to the slots) */
 	bust_rng name_rng;       /* RENAME's Triangle: the random dancer's name (the engine's own stream, not the C library's rand) */
 } bust_slot_screen;
 
@@ -64,6 +66,11 @@ enum { BUST_SLOT_GRID_SPACE, BUST_SLOT_GRID_BACKSPACE, BUST_SLOT_GRID_FINISH };
 
 /* Opens the screen. */
 void bust_slot_screen_open(bust_slot_screen *sc, bust_slots *slots);
+
+/* Opens it on the question of a slot marked at load (slots.h bust_slots_conflict), NO first: YES takes the autosave copy over
+ * the slot, NO or BACK keeps the slot (bust_slots_resolve); the next marked slot is asked next. Once none is left the screen
+ * closes (close) or shows the slots. */
+void bust_slot_screen_open_restore(bust_slot_screen *sc, bust_slots *slots, bool close);
 
 /* Draws the screen in the menus' look (frontend_draw.h bust_fe_draw_list), in the frame's polygon pass; nothing without the
  * art. */

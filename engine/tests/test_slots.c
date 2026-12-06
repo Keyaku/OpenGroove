@@ -18,6 +18,118 @@ static int failures;
 } while (0)
 
 static char const *DIR = "/tmp/bust-test-slots";
+static char const *CDIR = "/tmp/bust-test-slots-copy";
+
+/* CDIR's slot 1 (index 0) autosaved with `songs` played and, when `flag`, dancer 3's clear: the slot and its copy alike. */
+static void autosaved(int const songs, bool const flag)
+{
+	bust_slots *const t = bust_slots_create();
+	bust_slots_load(t, CDIR);
+	bust_slots_select(t, 0);
+	bust_slot *const sl = bust_slots_current(t);
+	sl->used = true;
+	sl->progress.songs_played = songs;
+	sl->progress.records.cleared[3] = flag ? 1 : 0;
+	bust_slots_autosave(t);
+	bust_slots_destroy(t);
+}
+
+static int sh(char const *const fmt, char const *const a)
+{
+	char cmd[512];
+	snprintf(cmd, sizeof cmd, fmt, a, a, a, a);
+	return system(cmd);
+}
+
+/* A fresh load of CDIR: slot 1's songs, cleared flag and the conflict mark (-1 an empty slot). */
+static int loaded(int *const flag, int *const conflict)
+{
+	bust_slots *const t = bust_slots_create();
+	bust_slots_load(t, CDIR);
+	int const songs = t->slots[0].used ? t->slots[0].progress.songs_played : -1;
+	*flag = t->slots[0].progress.records.cleared[3];
+	*conflict = bust_slots_conflict(t);
+	bust_slots_destroy(t);
+	return songs;
+}
+
+/* The autosave copy (slots.h): written with every autosave, checked against the slot at load. */
+static void test_copy(void)
+{
+	int flag = 0, conflict = 0, songs = 0;
+	sh("rm -rf %s && mkdir -p %s", CDIR);
+	autosaved(5, false);
+	CHECK(sh("cmp -s %s/slot0.bin %s/slot0.bin.autosave && cmp -s %s/slot0.bin.keys %s/slot0.bin.autosave.keys", CDIR) == 0,
+		"the autosave writes the slot's copy, the same bytes");
+	sh("cp %s/slot0.bin %s/older.bin", CDIR);
+	autosaved(10, false);
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10 && conflict < 0, "slot and copy alike: loaded as they are (%d, conflict %d)", songs, conflict);
+
+	sh("cp %s/older.bin %s/slot0.bin", CDIR);   /* the slot behind its copy */
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10 && conflict < 0, "a slot behind its copy takes it (%d)", songs);
+	CHECK(sh("cmp -s %s/slot0.bin %s/slot0.bin.autosave", CDIR) == 0, "and the slot's file is written again from it");
+
+	sh("cp %s/older.bin %s/slot0.bin.autosave", CDIR);   /* the copy behind */
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10 && conflict < 0, "a copy behind its slot: the slot stays (%d)", songs);
+	CHECK(sh("cmp -s %s/slot0.bin %s/slot0.bin.autosave", CDIR) == 0, "and the copy is written again from it");
+
+	sh("printf 'damaged' > %s/slot0.bin", CDIR);
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10, "a damaged slot is restored from its copy (%d)", songs);
+	CHECK(sh("cmp -s %s/slot0.bin %s/slot0.bin.autosave", CDIR) == 0, "and its file written again");
+
+	sh("rm %s/slot0.bin %s/slot0.bin.keys", CDIR);
+	CHECK(loaded(&flag, &conflict) == 10, "a missing slot is restored from its copy");
+
+	sh("rm %s/slot0.bin.autosave %s/slot0.bin.autosave.keys", CDIR);   /* a save from before the copies */
+	CHECK(loaded(&flag, &conflict) == 10, "a slot without a copy loads");
+	CHECK(sh("cmp -s %s/slot0.bin %s/slot0.bin.autosave", CDIR) == 0, "and its copy is written");
+
+	/* each holds progress the other lacks: more songs in the slot, a clear in the copy */
+	autosaved(3, true);
+	sh("cp %s/slot0.bin %s/flagged.bin", CDIR);
+	autosaved(10, false);
+	sh("cp %s/flagged.bin %s/slot0.bin.autosave", CDIR);
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10 && !flag && conflict == 0, "a conflict: the slot loaded as it is (%d, %d) and marked (%d)", songs, flag, conflict);
+	CHECK(loaded(&flag, &conflict) == 10 && conflict == 0, "unanswered, it is asked again at the next start");
+	{
+		bust_slots *const t = bust_slots_create();
+		bust_slots_load(t, CDIR);
+		bust_slots_select(t, 0);
+		CHECK(bust_slots_resolve(t, 0, true), "YES takes the copy");
+		CHECK(t->slots[0].progress.songs_played == 3 && t->slots[0].progress.records.cleared[3] == 1 && bust_slots_conflict(t) < 0,
+			"the slot holds the copy's progress");
+		CHECK(!bust_slots_changed(t), "the slot in use is saved as it stands");
+		bust_slots_destroy(t);
+	}
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 3 && flag && conflict < 0, "after YES the files agree (%d, %d, %d)", songs, flag, conflict);
+
+	autosaved(10, false);
+	sh("cp %s/flagged.bin %s/slot0.bin.autosave", CDIR);
+	{
+		bust_slots *const t = bust_slots_create();
+		bust_slots_load(t, CDIR);
+		CHECK(bust_slots_resolve(t, 0, false), "NO keeps the slot");
+		CHECK(!bust_slots_resolve(t, 0, false), "a slot answered is no longer marked");
+		bust_slots_destroy(t);
+	}
+	songs = loaded(&flag, &conflict);
+	CHECK(songs == 10 && !flag && conflict < 0, "after NO the copy follows the slot (%d, %d, %d)", songs, flag, conflict);
+
+	{
+		bust_slots *const t = bust_slots_create();
+		bust_slots_load(t, CDIR);
+		bust_slots_delete(t, 0);
+		bust_slots_destroy(t);
+	}
+	CHECK(loaded(&flag, &conflict) == -1, "ERASE removes the copy too: the slot stays empty");
+	sh("rm -rf %s", CDIR);
+}
 
 int main(void)
 {
@@ -262,9 +374,18 @@ int main(void)
 			fputc(BUST_SAVE_FORMAT, cf);   /* the CRC marker becomes the old one */
 			fclose(cf);
 		}
+		char f2c[320];
+		snprintf(f2c, sizeof f2c, "%s.autosave", f2);
+		CHECK(rename(f2c, "/tmp/bust-test-slots-copy.bin") == 0, "set the autosave copy aside");
 		e = bust_slots_create();
 		bust_slots_load(e, DIR);
 		CHECK(!e->slots[2].used, "a flipped marker byte is detected");
+		bust_slots_destroy(e);
+		/* with its autosave copy back (the slot's file still damaged: nothing wrote it), the slot is restored from it */
+		CHECK(rename("/tmp/bust-test-slots-copy.bin", f2c) == 0, "put the copy back");
+		e = bust_slots_create();
+		bust_slots_load(e, DIR);
+		CHECK(e->slots[2].used && e->slots[2].progress.best_score == 42, "a damaged slot comes back from its autosave copy (%d)", e->slots[2].progress.best_score);
 		bust_slots_destroy(e);
 	}
 
@@ -325,6 +446,8 @@ int main(void)
 			&& bust_settings_projection(e->settings) == BUST_PROJECTION_ENHANCED, "the player's own change is saved");
 		bust_slots_destroy(e);
 	}
+
+	test_copy();
 
 	printf("%s\n", failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;

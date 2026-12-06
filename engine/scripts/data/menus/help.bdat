@@ -13,7 +13,7 @@ main EXTRA "Extras added by this port: cheats, handicaps and challenges."
 
 options SOUND "Song version, stereo or mono, volumes, and the music and sound tests."
 options GAME "Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts."
-options SAVES "Choose, start or delete a save slot. Progress is saved automatically."
+options SAVES "Choose, start or delete a save slot. Saved automatically, with a copy checked at each start."
 options CONTROLS "Keyboard keys and controller buttons for every action."
 options SYSTEM "Display, graphics, interface and startup settings of this port."
 options BACK "Return to the previous menu."
@@ -122,6 +122,7 @@ controls "MOVE 1 BUTTON" "Which controller face button ends a move as MOVE 1 (th
 controls "ATTACK BUTTON" "Which controller face button attacks (the original's Triangle)."
 controls * "Two keys an action: Left and Right pick one, confirm then press the new key, Delete clears it."
 
+saves RESTORE "The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot."
 saves * "Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is."
 
 pause RETRY "Start this stage again."

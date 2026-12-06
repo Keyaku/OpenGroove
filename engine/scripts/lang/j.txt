@@ -191,6 +191,7 @@ KEEP THIS NAME?=この名前にしますか？
 L1/R1: MODE=L1/R1：モード
 LATE=遅め
 LEAVE WITHOUT THE NEW NAME?=新しい名前を付けずに戻りますか？
+TAKE THE AUTOSAVE COPY FOR=オートセーブのコピーを使う：
 RENAME TO=名前を変更：
 COPY THE CURRENT SAVE OVER=現在のセーブを上書きコピー：
 LEAVE?=戻りますか？

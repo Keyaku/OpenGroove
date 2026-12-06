@@ -263,7 +263,7 @@ The engine keeps four budgets with the original assets (no mods, no custom shade
 What the engine does to stay within them:
 
 - **Reads.** After a round's load nothing more is read from a tree; a pack's song is read a chunk at a time, fetched ahead by the system. A tree's song file is read in order in large blocks rather than sought sector by sector.
-- **Writes.** The settings, the slot in use and the `last` marker are written through a temporary file and a rename. The autosave hashes what it would write and writes nothing when the files already hold it.
+- **Writes.** The settings, the slot in use and the `last` marker are written through a temporary file and a rename. The autosave hashes what it would write and writes nothing when the files already hold it. Each slot write also writes the slot's autosave copy (`slotN.bin.autosave`, with its `.keys`), which the next start checks the slot against (below).
 - **CPU.** Repeated pictures are not redrawn; the frame wait sleeps instead of spinning; the mesh pass runs on the GPU under the non-PS1 types; polygons outside the picture stop before lighting; the stage scripts' per-tick objects are retained and drawn without running Lua in the draw.
 - **GPU.** The fragment shaders do only what differs from pixel to pixel; on tile-based GPUs the frame is ordered so that solid polygons are shaded once and hide what lies behind them, and each image gets as few passes as the frame needs.
 

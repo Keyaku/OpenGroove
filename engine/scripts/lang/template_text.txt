@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=
 Song version, stereo or mono, volumes, and the music and sound tests.=
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=
-Choose, start or delete a save slot. Progress is saved automatically.=
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=
 Keyboard keys and controller buttons for every action.=
 Display, graphics, interface and startup settings of this port.=
 Return to the previous menu.=
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=
 Which controller face button ends a move as MOVE 1 (the original's Circle).=
 Which controller face button attacks (the original's Triangle).=
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=
 Start this stage again.=
 Leave the battle.=
@@ -318,7 +319,7 @@ manual.menus.07=
 manual.menus.08=
 # GAME covers the difficulty level, the press timing and the way dance commands are displayed.
 manual.menus.09=
-# SAVES holds your save slots. Your progress is saved automatically.
+# SAVES holds your save slots. Your progress is saved automatically, and an autosave copy of each slot is checked at every start.
 manual.menus.10=
 # CONTROLS lets you assign every key and button.
 manual.menus.11=

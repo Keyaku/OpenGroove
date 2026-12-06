@@ -61,6 +61,8 @@ typedef struct {
 	/* The hash of what the files hold for the slot in use (bust_slots_changed), valid once loaded or autosaved. */
 	u64 saved_hash;
 	bool saved_valid;
+	/* Slots whose autosave copy holds progress the slot lacks while the slot holds some the copy lacks (bust_slots_conflict). */
+	bool conflict[BUST_SLOT_COUNT];
 } bust_slots;
 
 /* Sets the projection for this run only: the settings file keeps the one it had unless the player changes it. */
@@ -90,6 +92,20 @@ bool bust_slots_autosave(bust_slots *s);
 /* Whether bust_slots_autosave would write anything: the settings, the slot in use or the choice of slot differ from what
  * was last loaded or written. */
 bool bust_slots_changed(bust_slots const *s);
+
+/* The autosave copy: every write of a slot (bust_slots_autosave, bust_slots_save) writes the same block and bindings again
+ * beside it, slotN.bin.autosave and its .keys (not the roster file). Loading checks each slot against its copy: a slot damaged
+ * or missing is restored from the copy, a slot behind its copy (the copy holds more progress and none less: the counters,
+ * the best scores, the clear and unlock record) takes it, and a copy missing, damaged, behind, or differing only in what is
+ * no progress (the name, the bindings, the difficulty, the mods) is written again from the slot. A slot and a copy each
+ * holding progress the other lacks stay as they are: the slot is loaded and marked for the player to choose. */
+
+/* The first slot marked so, -1 none. */
+int bust_slots_conflict(bust_slots const *s);
+
+/* The player's choice for a marked slot: its autosave copy over it (use_copy), or the slot kept and the copy written again
+ * from it. False when the slot was not marked or a file could not be read or written. */
+bool bust_slots_resolve(bust_slots *s, int slot, bool use_copy);
 
 /* Selects a slot. Returns false if the slot is out of range. */
 bool bust_slots_select(bust_slots *s, int slot);

@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=Extra aggiunti da questo port: trucchi, handicap e sfide.
 Song version, stereo or mono, volumes, and the music and sound tests.=Versione delle canzoni, stereo o mono, volumi, e test musica e suoni.
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=Gioco: difficoltà, ordine dei livelli, avversario in Gioco libero, pose iniziali, indicazioni.
-Choose, start or delete a save slot. Progress is saved automatically.=Scegli, avvia o cancella uno slot. I progressi si salvano da soli.
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=Scegli, avvia o cancella uno slot. Salvataggio automatico, con una copia controllata all'avvio.
 Keyboard keys and controller buttons for every action.=Tasti della tastiera e pulsanti del controller per ogni azione.
 Display, graphics, interface and startup settings of this port.=Schermo, grafica, interfaccia e avvio di questo port.
 Return to the previous menu.=Torna al menu precedente.
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=Quale tasto del controller schiva (il Quadrato dell'originale). MOSSA 2 prende quello che resta.
 Which controller face button ends a move as MOVE 1 (the original's Circle).=Quale tasto del controller conclude una mossa come MOSSA 1 (il Cerchio dell'originale).
 Which controller face button attacks (the original's Triangle).=Quale tasto del controller attacca (il Triangolo dell'originale).
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=Lo slot e la sua copia hanno progressi diversi. SÌ prende la copia, NO tiene lo slot.
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=Slot: conferma per caricare, avviare, rinominare o cancellare. La percentuale indica i progressi.
 Start this stage again.=Ricomincia questo livello.
 Leave the battle.=Lascia la sfida.
@@ -249,7 +250,7 @@ manual.menus.06=Tieni premuto questo pulsante mentre confermi per indossare l'al
 manual.menus.07=Accanto a ogni ballerino che ha completato la PARTITA A 1 GIOCATORE compare una stella.
 manual.menus.08=SUONO ti permette di scegliere la versione delle canzoni, regolare i volumi e correggere un eventuale ritardo del suono.
 manual.menus.09=GIOCO comprende il livello di difficoltà, il tempo di pressione e la visualizzazione dei comandi di ballo.
-manual.menus.10=SALVATAGGI contiene i tuoi slot di salvataggio. I progressi vengono salvati automaticamente.
+manual.menus.10=SALVATAGGI contiene i tuoi slot di salvataggio. I progressi vengono salvati automaticamente, e una copia di ogni slot viene controllata a ogni avvio.
 manual.menus.11=COMANDI ti permette di assegnare ogni tasto e pulsante.
 manual.menus.12=SISTEMA raccoglie le impostazioni di schermo, grafica, lingua e interfaccia.
 manual.menus.13=MANUALE apre questo libretto.

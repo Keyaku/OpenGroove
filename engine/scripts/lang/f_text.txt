@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=Extras ajoutés par ce portage : trucs, handicaps et défis.
 Song version, stereo or mono, volumes, and the music and sound tests.=Version des chansons, stéréo ou mono, volumes, et tests musique et son.
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=Réglages de jeu : difficulté, ordre des scènes, adversaire en Partie libre, poses d'intro, indications.
-Choose, start or delete a save slot. Progress is saved automatically.=Choisir, lancer ou effacer un emplacement. La progression est sauvegardée seule.
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=Choisir, lancer ou effacer un emplacement. Sauvegarde auto, avec une copie vérifiée au démarrage.
 Keyboard keys and controller buttons for every action.=Touches du clavier et boutons de la manette pour chaque action.
 Display, graphics, interface and startup settings of this port.=Affichage, graphismes, interface et démarrage de ce portage.
 Return to the previous menu.=Revenir au menu précédent.
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=Quel bouton de la manette esquive (le Carré de l'original). FIGURE 2 prend celui qui reste.
 Which controller face button ends a move as MOVE 1 (the original's Circle).=Quel bouton de la manette termine une figure en FIGURE 1 (le Rond de l'original).
 Which controller face button attacks (the original's Triangle).=Quel bouton de la manette attaque (le Triangle de l'original).
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=L'emplacement et sa copie auto ont chacun des progrès en plus. OUI prend la copie, NON garde l'emplacement.
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=Emplacements : confirmez pour charger, lancer, renommer ou effacer. Le pourcentage indique l'avancement.
 Start this stage again.=Recommencer cette scène.
 Leave the battle.=Quitter le combat.
@@ -249,7 +250,7 @@ manual.menus.06=Maintenez ce bouton en validant pour porter l'autre costume. Vou
 manual.menus.07=Une étoile apparaît à côté de chaque danseur qui a terminé la PARTIE 1J.
 manual.menus.08=SON vous permet de choisir la version des chansons, de régler les volumes et de corriger un éventuel retard du son.
 manual.menus.09=JEU regroupe le niveau de difficulté, le timing d'appui et l'affichage des commandes de danse.
-manual.menus.10=SAUVEGARDES contient vos emplacements de sauvegarde. Votre progression est enregistrée automatiquement.
+manual.menus.10=SAUVEGARDES contient vos emplacements de sauvegarde. Votre progression est enregistrée automatiquement, et une copie de chaque emplacement est vérifiée à chaque démarrage.
 manual.menus.11=COMMANDES vous permet d'attribuer chaque touche et chaque bouton.
 manual.menus.12=SYSTÈME réunit les réglages d'affichage, de graphismes, de langue et d'interface.
 manual.menus.13=MANUEL ouvre ce livret.

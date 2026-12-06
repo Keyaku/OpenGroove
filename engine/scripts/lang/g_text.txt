@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=Extras dieser Portierung: Cheats, Handicaps und Herausforderungen.
 Song version, stereo or mono, volumes, and the music and sound tests.=Liedfassung, Stereo oder Mono, Lautstärken, Musik- und Soundtest.
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=Spieleinstellungen: Schwierigkeit, Bühnenfolge, Gegnerstärke im freien Spiel, Intro-Posen, Anzeigen.
-Choose, start or delete a save slot. Progress is saved automatically.=Speicherplatz wählen, starten oder löschen. Der Fortschritt wird automatisch gespeichert.
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=Speicherplatz wählen, starten oder löschen. Automatisch gespeichert, Kopie beim Start geprüft.
 Keyboard keys and controller buttons for every action.=Tasten und Controller-Knöpfe für jede Aktion.
 Display, graphics, interface and startup settings of this port.=Anzeige, Grafik, Oberfläche und Start dieser Portierung.
 Return to the previous menu.=Zurück zum vorigen Menü.
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=Welche Controllertaste ausweicht (das Quadrat des Originals). SCHRITT 2 nimmt die übrige.
 Which controller face button ends a move as MOVE 1 (the original's Circle).=Welche Controllertaste einen Schritt als SCHRITT 1 beendet (der Kreis des Originals).
 Which controller face button attacks (the original's Triangle).=Welche Controllertaste angreift (das Dreieck des Originals).
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=Speicherplatz und Autokopie haben je eigenen Fortschritt. JA nimmt die Kopie, NEIN behält den Platz.
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=Speicherplätze: bestätigen zum Laden, Starten, Umbenennen oder Löschen. Der Prozentwert zeigt den Fortschritt.
 Start this stage again.=Diese Bühne neu starten.
 Leave the battle.=Den Kampf verlassen.
@@ -249,7 +250,7 @@ manual.menus.06=Halte diese Taste beim Bestätigen gedrückt, um das andere Kost
 manual.menus.07=Neben jedem Tänzer, der den Modus 1 SPIELER geschafft hat, erscheint ein Stern.
 manual.menus.08=Unter TON wählst du die Version der Songs, stellst die Lautstärken ein und gleichst einen Tonverzug aus.
 manual.menus.09=SPIEL umfasst den Schwierigkeitsgrad, das Drück-Timing und die Anzeige der Tanzkommandos.
-manual.menus.10=SPEICHER enthält deine Speicherplätze. Dein Fortschritt wird automatisch gespeichert.
+manual.menus.10=SPEICHER enthält deine Speicherplätze. Dein Fortschritt wird automatisch gespeichert, und eine Kopie jedes Speicherplatzes wird bei jedem Start geprüft.
 manual.menus.11=Unter STEUERUNG belegst du jede Taste.
 manual.menus.12=SYSTEM enthält die Einstellungen für Anzeige, Grafik, Sprache und Oberfläche.
 manual.menus.13=HANDBUCH öffnet dieses Heft.

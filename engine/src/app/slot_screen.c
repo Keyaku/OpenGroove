@@ -47,11 +47,23 @@ void bust_slot_screen_open(bust_slot_screen *const sc, bust_slots *const slots)
 	bust_slot_screen_refresh(sc);
 }
 
+void bust_slot_screen_open_restore(bust_slot_screen *const sc, bust_slots *const slots, bool const close)
+{
+	int const i = bust_slots_conflict(slots);
+	if (!sc || i < 0) {
+		return;
+	}
+	bust_slot_screen_open(sc, slots);
+	sc->mode = BUST_SLOT_RESTORE; sc->erase_slot = i; sc->cursor = i; sc->sub = 0;
+	sc->restore_close = close;
+}
+
 bool bust_slot_screen_typing(bust_slot_screen const *const sc) { return sc && sc->open && sc->mode == BUST_SLOT_RENAME; }
 
 bool bust_slot_screen_asking(bust_slot_screen const *const sc)
 {
-	return sc && sc->open && ((sc->mode == BUST_SLOT_RENAME && sc->ask) || sc->mode == BUST_SLOT_ERASE || sc->mode == BUST_SLOT_COPY);
+	return sc && sc->open && ((sc->mode == BUST_SLOT_RENAME && sc->ask) || sc->mode == BUST_SLOT_ERASE || sc->mode == BUST_SLOT_COPY
+		|| sc->mode == BUST_SLOT_RESTORE);
 }
 
 int bust_slot_screen_choice(bust_slot_screen const *const sc)
@@ -152,7 +164,8 @@ int bust_slot_screen_rows_v(bust_slot_screen const *sc, char rows[][48], char va
 	} else {   /* a slot's action asking, on the actions' screen: the question, then NO and YES */
 		snprintf(title, (size_t)title_size, "%s", bust_text("slots.saves"));
 		if (max >= 3) {
-			snprintf(rows[0], 48, "%s %.20s?", bust_text(sc->mode == BUST_SLOT_ERASE ? "slots.erase" : "slots.copy_over"), name);
+			char const *const q = sc->mode == BUST_SLOT_ERASE ? "slots.erase" : sc->mode == BUST_SLOT_RESTORE ? "slots.use_autosave" : "slots.copy_over";
+			snprintf(rows[0], 48, "%s %.20s?", bust_text(q), name);
 			snprintf(rows[1], 48, "%s", bust_text("list.no")); snprintf(rows[2], 48, "%s", bust_text("list.yes")); n = 3;
 		}
 		*cursor = 1 + sc->sub;
@@ -609,6 +622,17 @@ static bool input(bust_slot_screen *const sc, u32 const buttons)
 	/* the confirmations: NO (first) or YES, side by side */
 	if (dir || (buttons & (BUST_PAD_LEFT | BUST_PAD_RIGHT))) {
 		sc->sub ^= 1;
+	} else if (sc->mode == BUST_SLOT_RESTORE && (back || ok)) {
+		bust_slots_resolve(sc->slots, sc->erase_slot, ok && sc->sub == 1);   /* BACK and NO keep the slot */
+		int const next = bust_slots_conflict(sc->slots);
+		if (next >= 0) {
+			sc->erase_slot = next; sc->cursor = next; sc->sub = 0;
+		} else if (sc->restore_close) {
+			sc->open = false;
+		} else {
+			sc->mode = BUST_SLOT_PICK;
+		}
+		bust_slot_screen_refresh(sc);
 	} else if (back || (ok && sc->sub == 0)) {
 		sc->mode = BUST_SLOT_ACTION, sc->sub = 0;
 	} else if (ok) {

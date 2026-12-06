@@ -768,6 +768,9 @@ static char const *help_target(bust_frontend const *const fe, bool const fe_acti
 		return page_screen;
 	}
 	if (slot_screen->open) {
+		if (slot_screen->mode == BUST_SLOT_RESTORE) {
+			*key = "RESTORE";   /* why it asks */
+		}
 		return "saves";
 	}
 	if (pause && pause->active) {
@@ -2979,6 +2982,8 @@ static int boot_slots(app *const a)
 	if (!a->pick_slot) {
 		a->slot_screen.open = false;
 	}
+	/* a slot and its autosave copy each holding progress the other lacks (slots.h): the player chooses first */
+	bust_slot_screen_open_restore(&a->slot_screen, a->slots, !a->pick_slot);
 	g_autosave_slots = a->slots;
 
 	/* The slot in use: it holds the progression and the bindings. */
@@ -3227,6 +3232,7 @@ static void content_slots(app *const a)
 	}
 	take_slot(a);
 	bust_slot_screen_refresh(&a->slot_screen);
+	bust_slot_screen_open_restore(&a->slot_screen, a->slots, true);
 	bust_log("slots: the content's own (%s)", key ? "modded" : "the original");
 }
 

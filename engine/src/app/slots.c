@@ -451,6 +451,98 @@ static bool slot_read(bust_slot *const slot, char const *const path)
 	return true;
 }
 
+/* The autosave's copy of a slot file: slotN.bin.autosave, and its .keys beside it (slot_write's own pair). */
+static void copy_path(char *const out, size_t const n, char const *const slot_file) { snprintf(out, n, "%.*s.autosave", (int)(n - 10), slot_file); }
+
+/* A slot's block and bindings as its files hold them: two slots with the same hash write the same bytes. */
+static u64 slot_hash(bust_slot const *const slot)
+{
+	bust_sink o;
+	bust_sink_init(&o, NULL);
+	bust_save b;
+	slot_pack(slot, &b);
+	bust_sink_write(&o, b.payload, BUST_SAVE_PAYLOAD_SIZE);
+	keys_emit(slot, &o);
+	return o.hash;
+}
+
+/* What each of two progresses holds that the other lacks: the counters and the best scores only grow, the clear and unlock
+ * record only gains flags, so the one further along holds more of them and nothing less. */
+enum { AHEAD_SLOT = 1, AHEAD_COPY = 2, AHEAD_BOTH = AHEAD_SLOT | AHEAD_COPY };
+
+static int order(int const a, int const b) { return a > b ? AHEAD_SLOT : a < b ? AHEAD_COPY : 0; }
+static int order_flags(u8 const a, u8 const b) { return ((a & ~b) ? AHEAD_SLOT : 0) | ((b & ~a) ? AHEAD_COPY : 0); }
+
+static int progress_order(bust_progress const *const a, bust_progress const *const b)
+{
+	int r = order(a->songs_played, b->songs_played) | order(a->songs_cleared, b->songs_cleared) | order(a->best_score, b->best_score)
+		| order(a->best_combo, b->best_combo) | order(a->total_score, b->total_score) | order(a->story_wins, b->story_wins)
+		| order(a->story_win_score, b->story_win_score);
+	for (int i = 0; i < BUST_ROSTER_DISC; i++) {
+		r |= order(a->dancer[i].played, b->dancer[i].played) | order(a->dancer[i].best_score, b->dancer[i].best_score)
+			| order(a->dancer[i].total_score, b->dancer[i].total_score);
+	}
+	bust_records const *const ra = &a->records, *const rb = &b->records;
+	r |= order_flags(ra->clear_a, rb->clear_a) | order_flags(ra->clear_b, rb->clear_b) | order_flags(ra->unlock5, rb->unlock5)
+		| order_flags(ra->unlock3, rb->unlock3);
+	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
+		r |= order_flags(ra->cleared[i], rb->cleared[i]);
+	}
+	return r;
+}
+
+/* A slot read from `path` into a fresh state: the defaults first, so a damaged file leaves nothing stale. */
+static bool slot_read_fresh(bust_slot *const slot, char const *const path)
+{
+	progress_reset(&slot->progress);
+	bust_input_map_default(&slot->input);
+	bust_rebind_default(&slot->rebind);
+	slot->name[0] = 0;
+	return slot_read(slot, path);
+}
+
+/* Slot i (its file `p`, read or not: `ok`) against its autosave copy, at load. The copy repairs or replaces a slot that is
+ * damaged, missing or behind it; a copy missing, damaged or behind is written again; a slot and a copy each holding progress
+ * the other lacks are left for the player (conflict). Returns whether the slot holds a save. */
+static bool check_copy(bust_slots *const s, int const i, char const *const p, bool ok)
+{
+	bust_slot *const slot = &s->slots[i];
+	char cp[1300];
+	copy_path(cp, sizeof cp, p);
+	bust_slot c = *slot;
+	bool const copy_ok = slot_read_fresh(&c, cp);
+	if (!ok && !copy_ok) {
+		return false;
+	}
+	if (!ok) {
+		*slot = c;
+		bust_log("slots: slot %d was damaged or missing, restored from its autosave copy", i + 1);
+		slot_write(slot, p);   /* restored in memory even when the file cannot be written now */
+		return true;
+	}
+	if (!copy_ok) {
+		slot_write(slot, cp);   /* none yet (a save from before the copies), or a damaged one */
+		return true;
+	}
+	if (slot_hash(slot) == slot_hash(&c)) {
+		return true;
+	}
+	int const ahead = progress_order(&slot->progress, &c.progress);
+	if (ahead == AHEAD_BOTH) {
+		s->conflict[i] = true;
+		bust_log("slots: slot %d and its autosave copy each hold progress the other lacks: the player chooses", i + 1);
+		return true;
+	}
+	if (ahead == AHEAD_COPY) {
+		*slot = c;
+		bust_log("slots: slot %d was behind its autosave copy, the copy taken", i + 1);
+		slot_write(slot, p);
+		return true;
+	}
+	slot_write(slot, cp);   /* the slot further along, or the same progress with other settings: the slot's are kept */
+	return true;
+}
+
 /* Writes the shared settings, with a one-run projection replaced by the file's own. */
 static void save_settings(bust_slots const *const s, char const *const path)
 {
@@ -520,6 +612,8 @@ static void load_slot_files(bust_slots *const s)
 			progress_reset(&slot->progress);
 			ok = slot_read(slot, tp);
 		}
+		s->conflict[i] = false;
+		ok = check_copy(s, i, p, ok);
 		if (ok) {
 			roster_read(slot, p, g_roster_kept[i].kept);
 		} else {
@@ -620,7 +714,9 @@ bool bust_slots_save(bust_slots *const s, char const *const dir)
 		}
 		char p[1200];
 		slot_path(p, sizeof(p), sd, i);
-		if (!slot_write(&s->slots[i], p) || !roster_write(&s->slots[i], p, g_roster_kept[i].kept)) {
+		char cp[1300];
+		copy_path(cp, sizeof cp, p);
+		if (!slot_write(&s->slots[i], p) || !slot_write(&s->slots[i], cp) || !roster_write(&s->slots[i], p, g_roster_kept[i].kept)) {
 			ok = false;
 		}
 	}
@@ -701,10 +797,17 @@ bool bust_slots_autosave(bust_slots *const s)
 	if (!slot_write(cur, tmp)) {
 		bust_errorf("autosave: could not write %s\n", tmp); return false;
 	}
-	bool const ok = bust_replace_file(tmp, path) && bust_replace_file(tmpkeys, keys) && roster_write(cur, path, g_roster_kept[s->current].kept);
+	bool ok = bust_replace_file(tmp, path) && bust_replace_file(tmpkeys, keys) && roster_write(cur, path, g_roster_kept[s->current].kept);
 	if (!ok) {
 		bust_errorf("autosave: could not replace %s\n", path);
 	}
+	char cp[1300];
+	copy_path(cp, sizeof cp, path);
+	if (ok && !slot_write(cur, cp)) {   /* the copy, after the slot: the next start checks one against the other */
+		bust_errorf("autosave: could not write %s\n", cp);
+		ok = false;
+	}
+	s->conflict[s->current] = false;
 	write_last(s);
 	s->saved_valid = ok;
 	s->saved_hash = fp;
@@ -763,6 +866,12 @@ bool bust_slots_delete(bust_slots *const s, int const slot)
 		char rp[BUST_SLOT_DIR_MAX + 80];
 		roster_path(rp, sizeof rp, p);
 		remove(rp);
+		char cp[BUST_SLOT_DIR_MAX + 80], ck[BUST_SLOT_DIR_MAX + 90];
+		copy_path(cp, sizeof cp, p);
+		snprintf(ck, sizeof ck, "%s.keys", cp);
+		remove(cp);
+		remove(ck);   /* the autosave copy would bring the slot back at the next load */
+		s->conflict[slot] = false;
 		g_roster_kept[slot].kept[0] = 0;
 	}
 	bust_slot *const sl = &s->slots[slot];
@@ -781,6 +890,47 @@ bool bust_slots_delete(bust_slots *const s, int const slot)
 		}
 	}
 	return true;
+}
+
+int bust_slots_conflict(bust_slots const *const s)
+{
+	for (int i = 0; s && i < BUST_SLOT_COUNT; i++) {
+		if (s->conflict[i]) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+bool bust_slots_resolve(bust_slots *const s, int const slot, bool const use_copy)
+{
+	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT || !s->conflict[slot] || !s->dir[0]) {
+		return false;
+	}
+	s->conflict[slot] = false;
+	char sd[BUST_SLOT_DIR_MAX], p[BUST_SLOT_DIR_MAX + 64], cp[BUST_SLOT_DIR_MAX + 80];
+	slot_dir(s, sd, sizeof sd);
+	slot_path(p, sizeof p, sd, slot);
+	copy_path(cp, sizeof cp, p);
+	bust_slot *const sl = &s->slots[slot];
+	bool ok;
+	if (use_copy) {
+		bust_slot c = *sl;
+		if (!slot_read_fresh(&c, cp)) {
+			return false;
+		}
+		*sl = c;
+		ok = slot_write(sl, p);
+	} else {
+		ok = slot_write(sl, cp);
+	}
+	bust_log("slots: slot %d %s", slot + 1, use_copy ? "takes its autosave copy" : "kept, its autosave copy written again");
+	if (slot == s->current) {
+		apply_slot_difficulty(s);
+		s->saved_valid = ok;
+		s->saved_hash = slots_fingerprint(s, sl);
+	}
+	return ok;
 }
 
 void bust_slots_slot_name(bust_slots const *const s, int const slot, char *const out, int const out_size)

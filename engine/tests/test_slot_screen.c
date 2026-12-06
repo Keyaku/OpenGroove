@@ -162,6 +162,30 @@ int main(void)
 	bust_slot_screen_input(&sc, BUST_PAD_BACK);
 	CHECK(!sc.open && sc.cue == BUST_FE_CUE_BACK, "BACK closes");
 	bust_slots_destroy(s);
+	{   /* RESTORE: the slots marked at load asked in turn, NO first; BACK and NO keep the slot; then the screen closes */
+		bust_slots *const m = bust_slots_create();
+		snprintf(m->dir, sizeof m->dir, "/tmp/bust-test-slot-screen-restore");
+		CHECK(system("rm -rf /tmp/bust-test-slot-screen-restore && mkdir -p /tmp/bust-test-slot-screen-restore") == 0, "a scratch directory");
+		m->slots[0].used = m->slots[3].used = true;
+		bust_slots_select(m, 0);
+		bust_slot_screen q;
+		bust_slot_screen_open_restore(&q, m, true);
+		CHECK(!q.open, "nothing marked: nothing asked");
+		m->conflict[0] = m->conflict[3] = true;
+		bust_slot_screen_open_restore(&q, m, true);
+		char qr[8][48];
+		int qc = -1, qn = rows(&q, qr, &qc);
+		CHECK(q.open && q.mode == BUST_SLOT_RESTORE && qn == 3 && strstr(qr[0], "AUTOSAVE") && strstr(qr[0], "SLOT 1") && qc == 1,
+			"the first marked slot asked, NO under the cursor (%s, %d)", qr[0], qc);
+		CHECK(bust_slot_screen_asking(&q), "a question is up");
+		bust_slot_screen_input(&q, BUST_PAD_BACK);
+		qn = rows(&q, qr, &qc);
+		CHECK(q.open && !m->conflict[0] && strstr(qr[0], "SLOT 4"), "BACK keeps slot 1 and asks slot 4 next (%s)", qr[0]);
+		bust_slot_screen_input(&q, BUST_PAD_CROSS);
+		CHECK(!q.open && bust_slots_conflict(m) < 0, "NO keeps slot 4; none left: the screen closes");
+		system("rm -rf /tmp/bust-test-slot-screen-restore");
+		bust_slots_destroy(m);
+	}
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;
 	}

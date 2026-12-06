@@ -7,7 +7,7 @@ Watch any dancer's moves and pick the camera. Opens after a Story run is cleared
 Extras added by this port: cheats, handicaps and challenges.=Extras de esta versión: trucos, desventajas y desafíos.
 Song version, stereo or mono, volumes, and the music and sound tests.=Versión de las canciones, estéreo o mono, volúmenes, y pruebas de música y sonido.
 Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=Juego: dificultad, orden de escenas, rival en Juego libre, poses de intro, indicaciones.
-Choose, start or delete a save slot. Progress is saved automatically.=Elige, empieza o borra una ranura. El progreso se guarda solo.
+Choose, start or delete a save slot. Saved automatically, with a copy checked at each start.=Elige, empieza o borra una ranura. Se guarda solo, con una copia comprobada al iniciar.
 Keyboard keys and controller buttons for every action.=Teclas y botones del mando para cada acción.
 Display, graphics, interface and startup settings of this port.=Pantalla, gráficos, interfaz e inicio de esta versión.
 Return to the previous menu.=Volver al menú anterior.
@@ -100,6 +100,7 @@ Two keys an action: Left and Right pick one, confirm then press the new key, Del
 Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=Qué botón del mando esquiva (el Cuadrado del original). PASO 2 toma el que queda.
 Which controller face button ends a move as MOVE 1 (the original's Circle).=Qué botón del mando termina un paso como PASO 1 (el Círculo del original).
 Which controller face button attacks (the original's Triangle).=Qué botón del mando ataca (el Triángulo del original).
+The slot and its autosave copy each hold progress the other lacks. YES takes the copy, NO keeps the slot.=La ranura y su copia tienen progresos distintos. SÍ toma la copia, NO conserva la ranura.
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=Ranuras: confirma para cargar, empezar, renombrar o borrar. El porcentaje indica el progreso.
 Start this stage again.=Empezar de nuevo esta escena.
 Leave the battle.=Salir del duelo.
@@ -249,7 +250,7 @@ manual.menus.06=Mantén pulsado este botón al confirmar para llevar el otro tra
 manual.menus.07=Junto a cada bailarín que ha completado el modo de 1 JUGADOR aparece una estrella.
 manual.menus.08=SONIDO te permite elegir la versión de las canciones, ajustar los volúmenes y corregir cualquier retraso del sonido.
 manual.menus.09=JUEGO abarca el nivel de dificultad, el tiempo de pulsación y la forma de mostrar los comandos de baile.
-manual.menus.10=PARTIDAS contiene tus partidas guardadas. Tu progreso se guarda automáticamente.
+manual.menus.10=PARTIDAS contiene tus partidas guardadas. Tu progreso se guarda automáticamente, y una copia de cada ranura se comprueba en cada inicio.
 manual.menus.11=CONTROLES te permite asignar cada tecla y cada botón.
 manual.menus.12=SISTEMA reúne los ajustes de pantalla, gráficos, idioma e interfaz.
 manual.menus.13=MANUAL abre este librito.
