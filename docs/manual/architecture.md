@@ -66,7 +66,7 @@ The loop runs one **pass** per drawn picture. A pass has five parts, in this ord
 |---|---|
 | `loop_pace` | waits for the draw's deadline and returns how many ticks passed since the last pass; skips the pass when no tick passed, no event came and nothing is drawn between ticks (the window keeps its picture); handles the debug freeze |
 | `loop_settings` | applies the settings: the colour, the depth, lighting and fog modes, the picture's shape and filter every pass; on a change flag, the framebuffer's size, the projection, a renderer switch, a language change |
-| `loop_draw` | runs and draws one screen: the front end, the credits, the loading page, practice's level select, the Dance View, or a battle (`battle_frame`) |
+| `loop_draw` | runs and draws one screen: the front end, the credits, the loading page, practice's level select, or a round (`battle_frame`: a battle, practice, the Dance View) |
 | `loop_finish` | the notices, the screenshots, the end of a capture run |
 | `loop_input` | presents the picture and reads the window's events, the pads and the automation script's presses; hands them to the touch buttons, Esc, the debug keys, the overlays, the run's end, the front end, the modes, the pause and the battle, in that order |
 

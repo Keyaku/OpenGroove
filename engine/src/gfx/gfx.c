@@ -948,6 +948,23 @@ u32 const *bust_gfx_pixels(bust_renderer *r)
 	return r->fb;
 }
 
+void bust_gfx_release_readback(bust_renderer *const r)
+{
+	if (!r || !gpu(r)) {
+		return;
+	}
+	u32 *const fb = bust_calloc((size_t)r->width * r->height, sizeof(u32));   /* zeroed, its pages untouched (bust_gfx_create) */
+	if (fb) {
+		bust_free(r->fb);
+		r->fb = fb;
+	}
+	if (r->gl) {
+		bust_gl_release_readback(r->gl);
+	}
+	VK_CALL(bust_vk_release_readback(r->vk));
+	bust_heap_trim();
+}
+
 u32 const *bust_gfx_present_pixels(bust_renderer *const r, int *const w, int *const h)
 {
 	if (!r) {

@@ -123,6 +123,8 @@ void bust_gl_read_rect(bust_gl *g, int x, int y, int w, int h, u32 *out);
  * renderer's present through GL (main.c), with the copy to the GPU asynchronous. A GL that draws (bust_gl_end) must not
  * be given one. */
 void bust_gl_upload_frame(bust_gl *g, u32 const *px, int w, int h);
+/* Frees the storage of bust_gl_upload_frame's pixel buffers; the next upload makes it again. */
+void bust_gl_release_readback(bust_gl *g);
 
 /* ── Shader effects (.claude/docs/engine/SHADERS.md) ──────────────────────────────── */
 

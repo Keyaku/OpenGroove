@@ -43,6 +43,8 @@ typedef struct {
 	int dist;           /* 2000..6000 (0x801da796) */
 	u8 hold[BUST_DVIEW_ROWS];   /* the repeat counters of up / down / left / right, in ticks (0x801da7d8..) */
 	u32 prev;           /* the buttons held last frame */
+	u32 seen;           /* the buttons held on the ticks since the last game frame (bust_dview_step) */
+	int wheel;          /* the pointer's wheel notches not yet applied to the chosen row (bust_dview_wheel) */
 	bust_ascifont font;
 	u32 ui;             /* DAN_VIEW.DFS entry 1: the button icons */
 } bust_dance_view;
@@ -53,6 +55,13 @@ void bust_dview_start(bust_dance_view *v, bust_battle_state *b, bust_battle_setu
 
 /* One game frame (2 ticks) with the held buttons. Returns true when the player leaves. */
 bool bust_dview_tick(bust_dance_view *v, u32 held, bust_battle_state *b, bust_battle_setup *s);
+/* One tick of the game's clock (a vblank), as a battle's pass counts them: the game frame's menu and move player on the
+ * even ticks (the original's hook runs once a game frame, two vblanks), the clock and the dancer's placement every tick.
+ * A button held on a tick between two game frames reaches the next one. Returns true when the player leaves. */
+bool bust_dview_step(bust_dance_view *v, u32 held, bust_battle_state *b, bust_battle_setup *s);
+/* The pointer's wheel, `notches` positive for the next value: on the menu every notch is a step of the chosen row's value at
+ * the next game frame (none is lost, however fast it turns); under the free camera, the distance. */
+void bust_dview_wheel(bust_dance_view *v, int notches);
 
 /* In the free camera: puts the camera on its orbit around the dancer; with the port's own rows (`own_cams`, a row above 0),
  * on that row's shot. */

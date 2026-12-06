@@ -354,6 +354,8 @@ void bust_fe_open_versus(bust_frontend *f);
 void bust_fe_open_menu(bust_frontend *f);
 /* The single player select after a Free Play round (the port's EXIT STAGE), in Story Mode as every way back in. */
 void bust_fe_open_free_play(bust_frontend *f);
+/* The Dance View's select (the port's: its dialog's QUIT; the original leaves to the title, mode 31 {5}). */
+void bust_fe_open_dance_view(bust_frontend *f);
 /* The second side shows a dancer of its own: Free Play's opponent pick, the Tutorial's roulette. */
 static inline bool bust_fe_second_pick(bust_frontend const *f) { return (f->free_play || f->tutorial) && f->fp_phase >= 1; }
 /* The Tutorial's roulette runs (the second side's dancer is drawn dimmed, as one not open). */

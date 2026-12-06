@@ -449,7 +449,7 @@ static void ambience_volume(bust_sfx const *sfx, bust_platform *plat, int const 
 
 /* The crowd ambience (ambience_init 0x8002673c and the fader's writes): the pair of looping voices at
  * level 7, then the levels the fader gives; the voices stop with the round. */
-static void run_ambience(bust_battle_state *const b, bust_sfx *sfx, bust_platform *plat)
+static void run_ambience(bust_battle_state *const b, bust_sfx *sfx, bust_platform *plat, bool const quiet)
 {
 	/* the port's FEVER TIME SKIP: the loops fade out over AMB_FADE ticks at the round's end, from the level they are at,
 	 * instead of the cut (the win that would have led into the finale ends here, and the cut was abrupt) */
@@ -460,7 +460,8 @@ static void run_ambience(bust_battle_state *const b, bust_sfx *sfx, bust_platfor
 		amb_vol = BUST_AMBIENCE_BASE * 128 / 127;
 		amb_fade = -1;
 		stop_ambience(plat);
-		if (sfx && b->rules && !b->practice) {
+		/* no crowd where nobody competes (the port's): practice, the Tutorial, the Dance View */
+		if (sfx && b->rules && !b->practice && !quiet) {
 			bust_sfx_play_cue_ex(sfx, BUST_AMBIENCE_CUE_L, BUST_SFX_SIDE_ANY, BUST_AMBIENCE_SLOT_L, BUST_AMBIENCE_BASE, 0);
 			bust_sfx_play_cue_ex(sfx, BUST_AMBIENCE_CUE_R, BUST_SFX_SIDE_ANY, BUST_AMBIENCE_SLOT_R, 0, BUST_AMBIENCE_BASE);
 		}
@@ -2313,6 +2314,8 @@ typedef struct app {
 	bool con_resume;   /* the console froze a running game: closing it resumes (opened in the debug freeze: stays frozen) */
 	bust_dance_view dview;
 	u32 dview_pad;   /* the Dance View's held buttons for the next frame */
+	u32 dview_latch; /* those held in a pass since the last tick: a tap inside a tick reaches it */
+	bool dview_left; /* the Dance View's own Start ended it on this pass's tick */
 	int prac_state;   /* 1 is unused: the level select runs over the play (2) */
 	int prac_level;
 	int prac_choice;
@@ -3537,6 +3540,8 @@ static int init_modes(app *a)
 	bust_dview_load(&a->dview, a->assets, a->r);
 	bust_fe_set_button_sheet(a->dview.ui);   /* the disc's own button pictures, for the manual and the Tutorial */
 	a->dview_pad = 0;
+	a->dview_latch = 0;
+	a->dview_left = false;
 	/* Practice (mode 0x16): 0 off, 1 start-level select, 2 playing, 3 result screen. */
 	a->prac_state = 0; a->prac_level = 0; a->prac_choice = 0;
 	a->prac_costume = false;
@@ -4146,6 +4151,19 @@ static void dbg_pictures(app *a, size_t const n)
 	a->dbg_clean = bust_alloc(n * 4); a->dbg_info = bust_alloc(n * 4); a->con_px = bust_alloc(n * 4); a->dbg_px = n;
 }
 
+/* The freeze is over: its pictures go, and what the renderer kept of their read-back and upload (three pictures of the
+ * frame's size here, a fourth and two buffers of the GPU's there, otherwise held to the program's end). */
+static void dbg_pictures_free(app *a)
+{
+	if (!a->dbg_px) {
+		return;
+	}
+	bust_free(a->dbg_clean); bust_free(a->dbg_info); bust_free(a->con_px);
+	a->dbg_clean = a->dbg_info = a->con_px = NULL;
+	a->dbg_px = 0;
+	bust_gfx_release_readback(a->r);
+}
+
 static int debug_freeze(app *a)
 {
 	/* the free camera still moves in the freeze: the frozen scene is drawn again from the new eye (no game
@@ -4357,6 +4375,7 @@ static int debug_freeze(app *a)
 		a->con_resume = false;
 		a->frozen = false;
 		bust_platform_set_audio_paused(&a->plat, false);
+		dbg_pictures_free(a);
 	} else if (!typing && (bust_key_on(a->plat.keys_pressed, 'n') || (bust_key_on(a->plat.keys_down, 'n') && bust_platform_micros() >= a->step_next_us))) {
 		/* N: one game frame, then frozen again (the audio stays stopped); held, another after 0.3 s, then every 0.1 s */
 		a->step_next_us = bust_platform_micros() + (bust_key_on(a->plat.keys_pressed, 'n') ? 300000u : 100000u);
@@ -5126,71 +5145,6 @@ static bool draw_practice_idle(app *a, int elapsed)   /* practice's level select
 	return true;
 }
 
-/* The Dance View: the dancer on its stage, the original's menu over it. */
-
-/* The Dance View's pass; false when it drew nothing (the PS1 look's held picture). */
-static bool draw_dance_view(app *a, int elapsed)
-{
-	bool dview_done = false;
-	static bool moving;   /* the clock moved on the last game frame: drawn between ticks only then (a held clip stays still) */
-	u32 const t0 = a->battle.clock.tick;
-	for (int k = 0; k < elapsed; k++) {
-		if (dview_done) {
-			break;
-		}
-		dview_done = bust_dview_tick(&a->dview, a->dview_pad, &a->battle, &a->setup);   /* per game frame */
-	}
-	if (elapsed > 0) {
-		moving = a->battle.clock.tick != t0;
-	}
-	if (dview_done || a->dview_quit) {
-		a->dview_quit = false;
-		a->view_dlg.active = false;
-		a->dview.active = false;
-		a->setup.dview = false;
-		bust_music_stop(a->music);
-		a->scene.actor_count = 2;
-		bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);   /* view_mode_update's QUIT: mode 31 {5}, the title */
-		a->fe_active = true;
-		return true;
-	}
-	/* the Dance View's clock moves two ticks a step: its steps' own parity is the game frame's half */
-	static u32 steps, still;   /* the game frames' parity; the passes since one advanced (a held clock draws as usual) */
-	steps += (u32)(elapsed > 0 ? elapsed : 0);
-	still = elapsed > 0 ? 0 : still + 1;
-	if (ps1_hold(a, ps1_second(a, (steps & 1u) && still < 4)) && !a->view_dlg.active) {
-		return false;
-	}
-	a->battle_drawn = true;
-	if (bust_dview_places_camera(&a->dview)) {
-		bust_dview_camera(&a->dview, &a->setup);
-	} else {
-		bust_setup_step_camera(&a->setup, 2);
-	}
-	a->setup.draws_between = scene_between_ticks(a) && !a->view_dlg.active;
-	a->battle.render_sub = moving && a->setup.draws_between ? bust_platform_game_fraction() : 0.0f;
-	a->scene.draw_sub = a->battle.render_sub;
-	pose_dancers(&a->setup, &a->battle);
-	bust_gfx_begin(a->r, 0x00000000u);
-	{
-		char const *const pd = poly_dump_env();   /* debug: the shot frame's polygons, the menu's after the H line */
-	  if (pd && *pd && ((a->shot && a->frame == a->shot_frame) || a->auto_shot[0])) {
-		bust_gfx_poly_dump = fopen(poly_dump_path(a, pd), "w");
-	}
-	}
-	bust_scene_render(&a->scene, a->r);
-	if (bust_gfx_poly_dump) {
-		fprintf((FILE *)bust_gfx_poly_dump, "H\n");
-	}
-	bust_gfx_flat_begin(a->r);
-	bust_dview_draw(&a->dview, a->r);
-	if (bust_gfx_poly_dump) {
-		fclose((FILE *)bust_gfx_poly_dump); bust_gfx_poly_dump = NULL;
-	}
-	end_frame(a->r);   /* the CANCEL / QUIT dialog, when it is up (prompts_draw) */
-	return true;
-}
-
 /* BUST_INPUT_LOG=<file>: the human player's presses and what the judgement made of them, a line each (tab-separated
  * key=value). `press` names the buttons newly held at the tick that sampled them, `latched` those of them already
  * released (a tap kept by bat_latch), `wait_us` how long after the pass read the press the tick sampled it; `onset` is
@@ -5412,6 +5366,20 @@ static bool battle_game_frame(app *a, bool const in_pause, int e)
 	a->battle.voice_busy = !a->headless && bust_platform_slot_playing(&a->plat, BUST_CUE_REACTION_SLOT);
 	if (in_pause) {
 		a->battle.clock.tick++;
+	} else if (a->dview.active) {
+		/* the Dance View (modes 23 / 24): the round's pass with the VIEW overlay's hook in the battle's place */
+		a->battle.roam = bust_settings_dancer_roam(a->settings);
+		u32 const pad = a->dview_pad | a->dview_latch;
+		a->dview_latch = 0;
+		if (bust_dview_step(&a->dview, pad, &a->battle, &a->setup)) {
+			a->dview_left = true;
+			return true;
+		}
+		/* the song from its start again at its end: the round's opener asks no stop at the end (xa_open's flags 0,
+		 * 0x80021988), and nothing here ends with the song as a battle does */
+		if (a->music && !music_held && bust_music_finished(a->music)) {
+			start_round_music(a->music, &a->plat, a->music_song, a->battle.stage, &a->music_playing);
+		}
 	} else {
 		bust_battle_set_intro_poses(bust_settings_intro_poses(a->settings));
 		a->battle.ctx.pad_scan_skip = bust_settings_press_early(a->settings);
@@ -5459,7 +5427,7 @@ static bool battle_game_frame(app *a, bool const in_pause, int e)
 	a->scene.smooth_props = !ps1_stepped(a);
 	a->battle.render_smooth = a->scene.smooth_props;
 	bust_stage_behaviours_tick(&a->setup, &a->battle, a->r, stage_tier);   /* the stage's behaviours and the lights' frame */
-	run_ambience(&a->battle, a->setup.sfx, &a->plat);
+	run_ambience(&a->battle, a->setup.sfx, &a->plat, a->dview.active || a->battle.tutorial != BUST_TUT_NONE);
 	if (a->battle.music_fade_request > 0) {
 		bust_music_fade_start(&music_fade, (u8)a->battle.music_fade_request);
 		a->battle.music_fade_request = 0;
@@ -5483,7 +5451,7 @@ static bool battle_game_frame(app *a, bool const in_pause, int e)
 			bust_platform_set_music_volume(&a->plat, song_base);
 		}
 	}
-	int const next = !in_pause && a->prac_state == 0 && a->versus_state == 0 && a->free_state == 0 && a->demo_state == 0
+	int const next = !in_pause && a->prac_state == 0 && a->versus_state == 0 && a->free_state == 0 && a->demo_state == 0 && !a->dview.active
 		? step_run(&a->run, &a->battle, &a->setup, a->progress, &a->round_reported) : 0;
 	if (next == 2) {
 		restart_round(&a->battle, &a->setup, &a->plat, a->music, a->music_song, &a->music_playing, &a->sfx_ctx);
@@ -5581,6 +5549,9 @@ static void battle_overlays(app *a, bool const in_pause)
 		bust_gfx_set_group(a->r, BUST_GROUP_NONE);
 	}
 	bust_gfx_flat_begin(a->r);   /* the rest is 2D, to the frame's end */
+	if (a->dview.active) {
+		bust_dview_draw(&a->dview, a->r);   /* the VIEW overlay's menu */
+	}
 	if (a->prac_state == 2 && bust_ascifont_ready(&a->fe_art.font) && !a->battle.practice_select && !in_pause) {   /* hidden with the HUD */
 		bust_practice_screen_draw_play(&a->prac_screen, a->r, &a->fe_art.font, &a->battle);
 	}
@@ -5680,7 +5651,7 @@ static void battle_picture(app *a, bool const in_pause, bool const held)
 	if (a->scene.draw_sub > 0.0f) {   /* the lights at the drawn time, from the frame before's toward this one's (lagging a frame) */
 		bust_scene_blend_lights(&a->scene, ((f32)(a->battle.clock.tick - a->scene.light_tick) + a->scene.draw_sub) * 0.5f);
 	}
-	draw_battle_scene(a, (!in_pause || held) && !g_con.hide_hud);
+	draw_battle_scene(a, (!in_pause || held) && !g_con.hide_hud && !a->dview.active);
 	bust_scene_unblend_lights(&a->scene);
 	battle_overlays(a, in_pause && !held);
 	int fade = 0;
@@ -5698,7 +5669,7 @@ static void battle_picture(app *a, bool const in_pause, bool const held)
 		fclose((FILE *)bust_gfx_poly_dump); bust_gfx_poly_dump = NULL;
 	}
 	end_frame(a->r);
-	if ((!in_pause || held) && !g_con.hide_hud && fade == 0) {
+	if ((!in_pause || held) && !g_con.hide_hud && fade == 0 && !a->dview.active) {
 		bust_hud_draw(a->r, &a->battle, a->settings);   /* the HUD goes with the fade */
 	}
 	if (a->dbg_auto || a->dbg_freecam || a->dbg_tier >= 0) {   /* the debug keys' state (F5 / F6 / F7) */
@@ -5713,6 +5684,28 @@ static void battle_picture(app *a, bool const in_pause, bool const held)
 }
 
 /* A round's pass; false when it drew nothing (the PS1 look's held picture). */
+/* The director does not place the camera: the debug free camera, the Tutorial's fixed one, or the Dance View's own. */
+static bool camera_held(app const *const a)
+{
+	return a->dbg_freecam || tutorial_cam(a) || (a->dview.active && bust_dview_places_camera(&a->dview));
+}
+
+/* The Dance View ends (view_mode_update's QUIT). */
+static void dance_view_leave(app *const a)
+{
+	a->dview_quit = false;
+	a->dview_left = false;
+	a->dview_latch = 0;
+	a->view_dlg.active = false;
+	a->dview.active = false;
+	a->setup.dview = false;
+	bust_music_stop(a->music);
+	a->scene.actor_count = 2;
+	bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
+	bust_fe_open_dance_view(&a->fe);   /* the port's: its own select, as the other modes' QUIT (the original: the title) */
+	a->fe_active = true;
+}
+
 static bool battle_frame(app *a, int elapsed)
 {
 	/* The pause menu (mode substate 100, 0x8001f318): only the camera driver (0x80018634) and the stage's draw
@@ -5736,6 +5729,14 @@ static bool battle_frame(app *a, int elapsed)
 		held_was = held;
 	}
 	bool const in_pause = a->pause.active || a->prac_state == 3 || held;
+	/* The Dance View is a round's pass like any other: its stage, sky, lights, scripts, camera and song run as a battle's
+	 * do. What differs is the tick (battle_game_frame), the clock (its own, not the song's), who may place the camera
+	 * (camera_held) and what is drawn over the scene (battle_picture). */
+	bool const view = a->dview.active;
+	if (view && a->dview_quit) {
+		dance_view_leave(a);
+		return true;
+	}
 	/* the Tutorial: the pass's presses and ticks to its director; a lesson up, no game frame passes */
 	if (tutorial_live(a)) {
 		tutorial_event(a, bust_tutorial_frame(&a->tut, &a->battle, a->pause.active ? 0 : elapsed, a->tut_pressed, a->tut_confirm));
@@ -5767,12 +5768,12 @@ static bool battle_frame(app *a, int elapsed)
 	/* the debug freeze's step (N, the console's step): exactly its game frames, never forwarded to the music */
 	bool const stepping = a->dbg_step > 0 || a->dbg_refreeze;
 	speed_music(a->music, &a->plat, &a->battle);
-	if (!stepping && !music_sped && !lesson) {
+	if (!stepping && !music_sped && !lesson && !view) {
 		elapsed = heard_clock(a, elapsed, in_pause);
 	}
 	/* With music, the song's own position is the clock (the original builds the chart's beat table from the song's start,
 	 * so the bar follows the music): after a stall the clock catches up by the ticks it fell behind, run in this pass. */
-	if (a->music && !in_pause && !music_held && !music_sped && !stepping && !lesson) {
+	if (a->music && !in_pause && !music_held && !music_sped && !stepping && !lesson && !view) {
 		double heard;
 		bool const live = !a->headless && !a->shot && bust_platform_music_heard(&a->plat, &heard);
 		int const behind = bust_battle_music_behind(&a->battle, (live ? heard - bust_platform_input_latency(&a->plat) : bust_music_position(a->music)) - g_music_shift);
@@ -5788,7 +5789,7 @@ static bool battle_frame(app *a, int elapsed)
 	 * then changes nothing (the last tick's camera before the next pass's pose would swap the director's draws with the
 	 * dancers' on a tick where both draw), so a round is the same at any draw rate and speed. The between-ticks pose
 	 * below only draws the motion (the tick's attacks have stepped: battle_setup.c tick_posed). */
-	a->setup.cam_owned = a->dbg_freecam || tutorial_cam(a);
+	a->setup.cam_owned = camera_held(a);
 	a->setup.draws_between = between;
 	int cam_stepped = 0;
 	if (lesson) {
@@ -5802,7 +5803,7 @@ static bool battle_frame(app *a, int elapsed)
 		if (!in_pause && a->battle.running) {
 			pose_dancers(&a->setup, &a->battle);
 		}
-		a->setup.cam_owned = a->dbg_freecam || tutorial_cam(a);
+		a->setup.cam_owned = camera_held(a);
 		bust_setup_step_camera(&a->setup, 1);
 		cam_stepped++;
 		tutorial_hold(a);
@@ -5810,6 +5811,10 @@ static bool battle_frame(app *a, int elapsed)
 			elapsed = cam_stepped;
 			break;
 		}
+	}
+	if (a->dview_left) {
+		dance_view_leave(a);
+		return true;
 	}
 	if (elapsed > 0) {
 		clock_moving = a->battle.clock.tick != clock_before;
@@ -5827,12 +5832,17 @@ static bool battle_frame(app *a, int elapsed)
 	if (a->scene.draw_sub > 0.0f && a->scene.stage_world_on) {   /* a glTF set's own animation at the drawn time */
 		bust_stage_world_at(&a->setup, (f64)a->battle.clock.tick + (f64)a->scene.draw_sub);
 	}
-	battle_round_ends(a);
+	if (!view) {
+		battle_round_ends(a);
+	}
 	/* The camera's playhead moves with the same clock (the ticks a round's restart broke off; else none: the eye's glide at
 	 * the drawn time); the free camera owns the camera while it is on. */
-	a->setup.cam_owned = a->dbg_freecam || tutorial_cam(a);
+	a->setup.cam_owned = camera_held(a);
 	bust_setup_step_camera(&a->setup, elapsed - cam_stepped);
 	tutorial_camera(a);
+	if (view && bust_dview_places_camera(&a->dview) && !a->dbg_freecam) {
+		bust_dview_camera(&a->dview, &a->setup);   /* its free orbit, or one of the port's own shots */
+	}
 	a->battle.autoplay = a->dbg_auto ? a->dbg_auto_level : BUST_AUTO_OFF;
 	if (a->dbg_freecam) {
 		freecam_step(&a->plat, elapsed, &a->fc, &a->setup, &a->scene);
@@ -5959,10 +5969,6 @@ static void loop_draw(app *a, int const elapsed)
 		if (!draw_practice_idle(a, elapsed)) {
 			a->held = true; return;
 		}
-	} else if (a->dview.active) {
-		if (!draw_dance_view(a, elapsed)) {
-			a->held = true; return;
-		}
 	} else if (!battle_frame(a, elapsed)) {
 		a->held = true; return;
 	}   /* a held picture (the PS1 look): nothing drawn this pass */
@@ -5970,6 +5976,24 @@ static void loop_draw(app *a, int const elapsed)
 		a->battle_drawn = false;   /* another screen: a round's first picture is never a hold */
 	}
 	show_fps(a->r, a->settings);   /* every screen's, over everything */
+}
+
+/* BUST_MEM_LOG=TICK: once, when a round's clock reaches TICK, the GPU memory the Vulkan back end holds, block by block
+ * (RESOURCES.md "Memory"). */
+static void mem_log(app *const a)
+{
+	static int at = -2;
+	if (at == -2) {
+		char const *const e = getenv("BUST_MEM_LOG");
+		at = e && *e ? atoi(e) : -1;
+	}
+	if (at < 0 || a->fe_active || !a->battle.running || a->battle.clock.tick < (u32)at) {
+		return;
+	}
+	at = -1;
+#ifdef BUST_VULKAN
+	bust_vk_memory_report(bust_gfx_vk(a->r));
+#endif
 }
 
 /* BUST_GPU_MESH_CHECK=1: every 250 battle ticks the scene as it stands is drawn again with the mesh pass on the CPU and
@@ -6099,6 +6123,7 @@ static bool loop_finish(app *a)
 		}
 	}
 	gpu_mesh_check(a);
+	mem_log(a);
 	return false;
 }
 
@@ -7097,7 +7122,10 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				break;
 			case BUST_HIT_DVIEW:
 				if (a->dview.active && a->dview.menu && !a->dview.free_cam && hi >= 0 && hi <= 18) {
-					a->dview.row = hi;
+					a->dview.row = hi;   /* pointed at or clicked: the row is chosen */
+					if (click && hi == 18) {
+						a->pad_mask |= BUST_PAD_CROSS;   /* the camera row's own press: the free camera */
+					}
 				}
 				confirm = false;
 				break;
@@ -7121,13 +7149,11 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 		if (a->plat.mouse_pressed & BUST_MOUSE_MIDDLE) {
 			a->pad_mask |= BUST_PAD_TRIANGLE;
 		}
-		/* the wheel scrolls the list shown, the selection stays; the Dance View's menu, no
-		 * scrolling list, keeps Up / Down */
-		if (a->dview.active && a->dview.menu && !a->dview.free_cam) {
-			if (a->plat.mouse_wheel > 0) {
-				a->pad_mask |= BUST_PAD_UP;
-			} else if (a->plat.mouse_wheel < 0) {
-				a->pad_mask |= BUST_PAD_DOWN;
+		/* the wheel scrolls the list shown, the selection stays. The Dance View's menu has no scrolling list: there the
+		 * wheel steps the chosen row's value (down: the next), and under its free camera the distance */
+		if (a->dview.active && !prompt_up(a)) {
+			if (a->plat.mouse_wheel) {
+				bust_dview_wheel(&a->dview, -a->plat.mouse_wheel);
 			}
 		} else if (a->plat.mouse_wheel) {
 			bust_hit_add_wheel(-a->plat.mouse_wheel);
@@ -7330,7 +7356,7 @@ static bool input_escape(app *const a, pass_input const *const in)
 		if (!menus_prompt_up(a) && !(g_con.hold && a->battle.running) && !(tutorial_live(a) && (a->tut.frozen || a->tut_wait))) {   /* the console's hold and a lesson's keep their own */
 			bust_platform_set_audio_hold(&a->plat, BUST_MIXER_HOLD_NONE, 0);
 		}
-		bust_hit_set_under_prompt(menus_prompt_up(a));
+		bust_hit_set_under_prompt(prompt_up(a) != NULL);   /* every prompt: what is under it takes no pointer */
 	}
 
 	return false;
@@ -8106,6 +8132,15 @@ static bool dance_view_input(app *const a, pass_input const *const in)
 		if (!a->view_dlg.active && (bust_input_map_action(in->map, a->plat.keys_down, BUST_ACTION_R1) || (a->pad_held & BUST_PHYS_R2))) {
 			a->dview_pad |= BUST_DVIEW_R2;
 		}
+		if (!a->view_dlg.active && !a->dview_quit) {
+			/* on its menu the slot's menu bindings move it too, beside the battle's (MENU UP / DOWN / LEFT / RIGHT, CONFIRM),
+			 * and a pointer's presses of this pass (a click, the wheel) reach the next game frame */
+			if (a->dview.menu && !a->dview.free_cam) {
+				a->dview_pad |= bust_input_map_pad(in->map, a->plat.keys_down, true) & (BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT | BUST_PAD_CROSS);
+			}
+			a->dview_latch |= a->pad_mask & (BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT | BUST_PAD_CROSS | BUST_PAD_TRIANGLE);
+		}
+		a->dview_latch |= a->dview_pad;
 		a->pad_mask = 0;
 		a->pad_held = a->pad2_held = 0;
 	}

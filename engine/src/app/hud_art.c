@@ -485,8 +485,11 @@ static void stock_and_plates(bust_hud_art const *const a, bust_renderer *const r
 	for (int p = 0; p < 2; p++) {
 		int count = b->ctx.ps[p].energy;
 		/* the Tutorial's attacks held off: two icons all the same, still and in the dimmed row, the human's darker (off) */
-		bool const off = b->tutorial && b->tut_attack_off[p];
-		if (off) {
+		bool off = b->tutorial && b->tut_attack_off[p];
+		if (off && b->tut_attack_kept[p] >= 0) {
+			count = b->tut_attack_kept[p];   /* held with the stock it keeps: its icons as they are */
+			off = false;
+		} else if (off) {
 			count = 2;
 		}
 		if (a->tex_btn && count > 0 && count <= 8 && !b->practice && bust_battle_hud_part(b, BUST_TUT_HUD_STOCK, p)) {   /* nor hud_stock_icons */

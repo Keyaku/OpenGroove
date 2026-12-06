@@ -606,11 +606,47 @@ int bust_android_screen_size(int *const w_tenths_mm, int *const h_tenths_mm)
 	return 1;
 }
 
+/* Whether `dest` already holds exactly these bytes. */
+static bool file_holds(char const *const dest, char const *const data, size_t const size)
+{
+	FILE *const f = fopen(dest, "rb");
+	if (!f) {
+		return false;
+	}
+	bool same = true;
+	char buf[16384];
+	size_t at = 0, n;
+	while (same && (n = fread(buf, 1, sizeof buf, f)) > 0) {
+		same = at + n <= size && memcmp(buf, data + at, n) == 0;
+		at += n;
+	}
+	fclose(f);
+	return same && at == size;
+}
+
+/* An asset of the APK as a file of the app's storage. A file that holds the asset's bytes already is left alone: a start
+ * writes nothing unless the package changed. */
 static bool copy_asset(char const *const asset, char const *const dest)
 {
 	SDL_IOStream *const in = SDL_IOFromFile(asset, "rb");
 	if (!in) {
 		return false;
+	}
+	Sint64 const size = SDL_GetIOSize(in);
+	char *const data = size >= 0 ? malloc((size_t)size + 1) : NULL;
+	size_t got = 0;
+	if (data) {
+		size_t n;
+		while (got < (size_t)size && (n = SDL_ReadIO(in, data + got, (size_t)size - got)) > 0) {
+			got += n;
+		}
+	}
+	SDL_CloseIO(in);
+	if (!data || got != (size_t)size) {
+		free(data); return false;
+	}
+	if (file_holds(dest, data, got)) {
+		free(data); return true;
 	}
 	char dir[1024];
 	snprintf(dir, sizeof dir, "%s", dest);
@@ -619,17 +655,13 @@ static bool copy_asset(char const *const asset, char const *const dest)
 		*slash = 0; bust_make_dirs(dir);
 	}
 	FILE *const out = fopen(dest, "wb");
-	if (!out) {
-		SDL_CloseIO(in); return false;
+	bool ok = out != NULL;
+	if (out) {
+		ok = fwrite(data, 1, got, out) == got;
+		ok = fclose(out) == 0 && ok;
 	}
-	char buf[16384];
-	size_t n;
-	while ((n = SDL_ReadIO(in, buf, sizeof buf)) > 0) {
-		fwrite(buf, 1, n, out);
-	}
-	fclose(out);
-	SDL_CloseIO(in);
-	return true;
+	free(data);
+	return ok;
 }
 
 /* <dir>.list: one path per line, relative to assets/<dir>/ (scripts, fonts). */

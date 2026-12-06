@@ -85,7 +85,7 @@ An app started with no game data runs the content-less engine, says NO GAME DATA
 | Settings and save slots | `/data/data/io.opengroove.engine/files/` (`config/`, `data/`) |
 | The pack | the newest `main.<N>.*.obb` in `Android/obb/<package>/`, else `files/game.pack` |
 | The content scripts | `files/scripts`, unpacked from the pack |
-| The engine's own scripts | packed as APK assets and copied to `files/engine-scripts` on every start |
+| The engine's own scripts | packed as APK assets and copied to `files/engine-scripts`; a start writes only the files whose bytes changed |
 | The log | `/sdcard/Android/data/io.opengroove.engine/files/log.txt` and logcat, tag `bust`; a development build's `log.txt` holds all of stderr (`stdout.txt` beside it) |
 
 The app takes no command line from a shortcut. `android/run.sh --battle --gl` restarts it with arguments, and `env.txt` in the app's files directory (`KEY=VALUE` lines, loaded into the environment before the engine starts) sets `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_AUTO`, `BUST_TOUCH_LOG`, `BUST_STRICT_DATA` and the like. `android/set-env.sh KEY=VALUE ...` writes it owned by the app.

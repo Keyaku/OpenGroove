@@ -253,7 +253,10 @@ void bust_tutorial_tick(bust_tutorial *const t, bust_battle_state *const b)
 	case D_DODGED:
 		if (confirm) {
 			c->script_on[h] = false;
-			/* the human's attacks from now on */
+			/* the opponent's one attack is spent: no other until the first solo, its stock kept as it stands */
+			b->tut_attack_kept[o] = (s8)c->ps[o].energy;
+			b->tut_attack_off[o] = true;
+			/* the human's attack, for its lesson */
 			b->tut_attack_off[h] = false;
 			c->ps[h].energy = 2;
 			t->due_tick = bust_beat_time(&b->clock, (u32)c->beat_counter + 3);
@@ -290,6 +293,9 @@ void bust_tutorial_tick(bust_tutorial *const t, bust_battle_state *const b)
 	case D_HIT:
 		if (confirm) {
 			c->script_on[o] = false;
+			/* the lesson's attack landed: no other, from either side, until the first solo; the stock kept */
+			b->tut_attack_kept[h] = (s8)c->ps[h].energy;
+			b->tut_attack_off[h] = true;
 			b->tut_free_release = true;   /* the chart's turns from its next section on */
 			t->hold = 0;
 			t->step = D_SOLO;
@@ -299,6 +305,12 @@ void bust_tutorial_tick(bust_tutorial *const t, bust_battle_state *const b)
 		if (BUST_BG_TURN(c->gate) == (u32)h + 1) {
 			if (++t->hold >= BUST_TUT_SOLO_HOLD) {
 				lesson(t, b, BUST_TUT_PAGE_SOLO, BUST_TUT_NEED_CONFIRM);
+				/* the first solo: both sides' attacks from here on */
+				for (int p = 0; p < BUST_BATTLE_PLAYERS; p++) {
+					b->tut_attack_off[p] = false;
+					c->ps[p].energy = b->tut_attack_kept[p] >= 0 ? b->tut_attack_kept[p] : 2;
+					b->tut_attack_kept[p] = -1;
+				}
 				t->step = D_END;
 			}
 		}

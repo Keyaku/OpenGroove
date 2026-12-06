@@ -678,6 +678,7 @@ static void tutorial_part(bust_battle_state *const b, int const part)
 	b->tut_banner_off = false;
 	b->tut_level_pin = part == BUST_TUT_SOLO;
 	b->tut_attack_off[0] = b->tut_attack_off[1] = true;
+	b->tut_attack_kept[0] = b->tut_attack_kept[1] = -1;
 	b->tut_hud = part == BUST_TUT_SOLO ? BUST_TUT_HUD_BAR : BUST_TUT_HUD_ALL;
 	b->tut_free_release = false;
 	b->tut_gauge_floor = 0;

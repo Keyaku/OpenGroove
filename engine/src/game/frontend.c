@@ -504,6 +504,12 @@ void bust_fe_open_free_play(bust_frontend *const f)
 	f->free_play = true;
 }
 
+/* Back from the Dance View (its dialog's QUIT): its own select */
+void bust_fe_open_dance_view(bust_frontend *const f)
+{
+	enter_select(f, BUST_KIND_DANCE_VIEW);
+}
+
 int bust_fe_tutorial_slots(int slots[BUST_ROSTER_MAX])
 {
 	int n = 0;

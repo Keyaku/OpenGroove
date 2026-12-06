@@ -140,6 +140,7 @@ typedef struct {
 	bool tut_level_pin;         /* SOLO: the gauge held under level 2's threshold (before the first Freeze) */
 	bool tut_free;              /* DUEL: a free section whatever the stream says (the attack lesson's bars) */
 	bool tut_attack_off[2];     /* the side's attacks are refused (its stock held at 0); the HUD shows two icons, the human's dimmed */
+	s8 tut_attack_kept[2];      /* refused with a stock it keeps: the count the HUD shows and the side has again when they come on; -1 none */
 	u8 tut_hud;                 /* BUST_TUT_HUD_*: the HUD's parts shown */
 	bool tut_free_release;      /* tut_free ends at the stream's next code edge (the section starts as any other) */
 	u8 tut_shade[BUST_TUT_SHADES];   /* the brightness (0..0x80) the HUD's parts are drawn at: their fade into view */

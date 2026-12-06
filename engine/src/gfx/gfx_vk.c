@@ -44,6 +44,7 @@
 	X(vkGetPhysicalDeviceQueueFamilyProperties) \
 	X(vkGetPhysicalDeviceMemoryProperties) \
 	X(vkGetPhysicalDeviceFormatProperties) \
+	X(vkGetPhysicalDeviceImageFormatProperties) \
 	X(vkGetPhysicalDeviceFeatures2) \
 	X(vkGetPhysicalDeviceProperties2) \
 	X(vkEnumerateDeviceExtensionProperties) \
@@ -92,6 +93,7 @@ typedef struct {
 	int w, h;
 	VkFormat format;
 	bool lazy;   /* in lazily allocated memory */
+	VkDeviceSize bytes;   /* the memory the driver asked for it (bust_vk_memory_report) */
 } vk_image;
 
 typedef struct {
@@ -476,19 +478,52 @@ static void layout_to(bust_vk const *v, VkCommandBuffer const c, VkImage img, Vk
 	v->vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
 }
 
+/* BUST_VK_TILING=optimal: every image in the driver's own layout (image_make), to compare. */
+static bool tiling_optimal_only(void)
+{
+	static int only = -1;
+	if (only < 0) {
+		char const *const e = getenv("BUST_VK_TILING");
+		only = e && !strcmp(e, "optimal");
+	}
+	return only != 0;
+}
+
 static bool image_make(bust_vk *v, vk_image *const im, VkFormat f, int const w, int const h, VkImageUsageFlags const usage, VkImageAspectFlags const aspect)
 {
 	memset(im, 0, sizeof *im);
 	if (w < 1 || h < 1 || (v->image_max > 0 && (w > v->image_max || h > v->image_max))) {
 		return false;
 	}
-	VkImageCreateInfo const ii = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, f, { (u32)w, (u32)h, 1 }, 1, 1,
+	VkImageCreateInfo ii = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, f, { (u32)w, (u32)h, 1 }, 1, 1,
 		VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, usage, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED };
 	if (v->vkCreateImage(v->dev, &ii, NULL, &im->image) != VK_SUCCESS) {
 		return false;
 	}
 	VkMemoryRequirements rq;
 	v->vkGetImageMemoryRequirements(v->dev, im->image, &rq);
+	/* An attachment the driver's own layout makes far larger than its pixels (a GPU that pads it to powers of two: 32 MB
+	 * for a 2560 x 1440 target of 14 MB) is made in linear tiling instead, where the format takes the same uses there and
+	 * the image is smaller for it (RESOURCES.md "Memory"; BUST_VK_TILING=optimal keeps the driver's layout). */
+	if ((usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+		&& rq.size > (VkDeviceSize)w * (VkDeviceSize)h * 6 && !tiling_optimal_only()) {
+		VkImageFormatProperties ip;
+		VkImage linear = VK_NULL_HANDLE;
+		ii.tiling = VK_IMAGE_TILING_LINEAR;
+		if (v->vkGetPhysicalDeviceImageFormatProperties(v->phys, f, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, usage, 0, &ip) == VK_SUCCESS
+			&& ip.maxExtent.width >= (u32)w && ip.maxExtent.height >= (u32)h
+			&& v->vkCreateImage(v->dev, &ii, NULL, &linear) == VK_SUCCESS) {
+			VkMemoryRequirements lq;
+			v->vkGetImageMemoryRequirements(v->dev, linear, &lq);
+			if (lq.size * 4 <= rq.size * 3) {
+				v->vkDestroyImage(v->dev, im->image, NULL);
+				im->image = linear;
+				rq = lq;
+			} else {
+				v->vkDestroyImage(v->dev, linear, NULL);
+			}
+		}
+	}
 	/* a transient attachment in lazily allocated memory where the device has it (a tile-based GPU): its contents live in
 	 * the tiles alone, and the memory is not committed */
 	int t = usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT
@@ -514,6 +549,7 @@ static bool image_make(bust_vk *v, vk_image *const im, VkFormat f, int const w, 
 	im->w = w;
 	im->h = h;
 	im->format = f;
+	im->bytes = rq.size;
 	VkCommandBuffer const c = one_begin(v);
 	/* a depth image is only ever an attachment: in its own layout the driver keeps its fast paths (RADV its
 	 * hierarchical depth, which VK_IMAGE_LAYOUT_GENERAL turns off) */
@@ -3290,6 +3326,95 @@ void bust_vk_upload_frame(bust_vk *const v, u32 const *const px, int const w, in
 	flush_uploads(v);
 	bust_free(rgba);
 	v->soft = true;
+}
+
+/* One line of the report: a named block's size, and its picture's size for an image. */
+static VkDeviceSize report_line(char const *const name, VkDeviceSize const bytes, int const w, int const h, char const *const note)
+{
+	if (!bytes) {
+		return 0;
+	}
+	if (w > 0) {
+		bust_infof("vulkan memory: %-22s %8.2f MB  %d x %d%s\n", name, (double)bytes / 1048576.0, w, h, note);
+	} else {
+		bust_infof("vulkan memory: %-22s %8.2f MB%s\n", name, (double)bytes / 1048576.0, note);
+	}
+	return bytes;
+}
+
+static VkDeviceSize report_image(char const *const name, vk_image const *const im)
+{
+	return im->image ? report_line(name, im->bytes, im->w, im->h, im->lazy ? "  (lazily allocated: committed by the GPU as it needs)" : "") : 0;
+}
+
+void bust_vk_memory_report(bust_vk *const v)
+{
+	if (!v) {
+		return;
+	}
+	VkDeviceSize sum = 0;
+	sum += report_image("target colour", &v->color);
+	sum += report_image("target depth+stencil", &v->depth);
+	sum += report_image("last frame's copy", &v->frame);
+	sum += report_image("window-size picture", &v->out);
+	sum += report_image("upright picture", &v->upright);
+	sum += report_image("atlas, index planes", &v->atlas_index);
+	sum += report_image("atlas, palettes", &v->atlas_pal);
+	VkDeviceSize own = 0;
+	int owned = 0;
+	for (u32 i = 0; i < v->gpu.tex_cap; i++) {
+		vk_image const *const im[3] = { &v->tex[i].index, &v->tex[i].pal, &v->tex[i].direct };
+		for (int k = 0; k < 3; k++) {
+			if (im[k]->image) {
+				own += im[k]->bytes; owned++;
+			}
+		}
+	}
+	char note[64];
+	snprintf(note, sizeof note, "  (%d images)", owned);
+	sum += report_line("textures of their own", own, 0, 0, note);
+	/* the swapchain's images are the window system's: their size is the surface's, four bytes a pixel */
+	snprintf(note, sizeof note, "  (%u images of %d x %d, the window system's; estimated)", v->swap_count, v->swap_iw, v->swap_ih);
+	VkDeviceSize const swap = v->swapchain ? (VkDeviceSize)v->swap_count * (VkDeviceSize)v->swap_iw * (VkDeviceSize)v->swap_ih * 4 : 0;
+	report_line("swapchain", swap, 0, 0, note);
+	struct { char const *name; VkDeviceSize bytes; } const buf[] = {
+		{ "scene vertices+indices", v->vbuf.size + v->ibuf.size + v->other.vbuf.size + v->other.ibuf.size },
+		{ "layer vertices+indices", v->svbuf.size + v->sibuf.size + v->fvbuf.size + v->fibuf.size
+			+ v->other.svbuf.size + v->other.sibuf.size + v->other.fvbuf.size + v->other.fibuf.size },
+		{ "mesh face records", v->mbuf.size },
+		{ "mesh order+uniforms", v->obuf.size + v->other.obuf.size + v->mubo[0].size + v->mubo[1].size + v->mubo[2].size
+			+ v->other.mubo[0].size + v->other.mubo[1].size + v->other.mubo[2].size },
+		{ "upload staging", v->stage.size + v->other.stage.size },
+		{ "read-back", v->rbuf.size },
+	};
+	for (size_t i = 0; i < sizeof buf / sizeof buf[0]; i++) {
+		sum += report_line(buf[i].name, buf[i].bytes, 0, 0, "");
+	}
+	report_line("the engine's total", sum, 0, 0, "  (without the swapchain)");
+}
+
+void bust_vk_release_readback(bust_vk *const v)
+{
+	if (!v) {
+		return;
+	}
+	flush_uploads(v);
+	wait_all(v);   /* the frames in flight read their staging buffers */
+	buffer_free(v, &v->rbuf);
+	buffer_free(v, &v->stage);
+	buffer_free(v, &v->other.stage);
+	v->stage_used = 0;
+	/* the frame's lists and their buffers, both frames' sets: a still's text drawn pixel by pixel made them many times a
+	 * frame's size (buffers_fit and layer_draw make them again at the next frame's) */
+	if (!v->bake_pending) {
+		bust_gpu_frame_trim(&v->gpu.f);
+		bust_gpu_stream_free(&v->bake_st);
+		vk_buffer *const bufs[] = { &v->vbuf, &v->ibuf, &v->svbuf, &v->sibuf, &v->fvbuf, &v->fibuf,
+			&v->other.vbuf, &v->other.ibuf, &v->other.svbuf, &v->other.sibuf, &v->other.fvbuf, &v->other.fibuf };
+		for (size_t i = 0; i < sizeof bufs / sizeof bufs[0]; i++) {
+			buffer_free(v, bufs[i]);
+		}
+	}
 }
 
 /* ── the GPU meshes (gfx.h; gfx_gl.c's bust_gl_mesh_* item for item) ───────────────────────────────────────── */

@@ -1563,13 +1563,15 @@ static void star_icon(bust_renderer *const r, f32 cx, f32 const cy, f32 const ro
 
 /* A header icon's button (the port's): the bottom bar's pill (`plate_pill`'s pieces), `w` wide and `h` high centred on y (its
  * 16 texel rows stretched), lighter than the bar's (`[select] icon_pill`: the shade live and not, 128 the texels as they are), dimmer while it cannot be
- * pressed; without the plate's art a dark plate with a light edge. */
-static void icon_button(bust_fe_art const *const art, bust_renderer *const r, int x, int y, int w, int const h, bool const live)
+ * pressed, darker while `pressed` in; without the plate's art a dark plate with a light edge. */
+static void icon_button(bust_fe_art const *const art, bust_renderer *const r, int x, int y, int w, int const h, bool const live, bool const pressed)
 {
 	s16 const *const pp = bust_layv("plate.pill"), *const ip = bust_layv("select.icon_pill");
 	int const ph = h;
 	if (art->opt_plate) {
-		int const pu = pp[0], pv = pp[1], pw = pp[2], th = pp[3], pe = pp[4], row = pp[5], shade = live ? ip[0] : ip[1];
+		int const pu = pp[0], pv = pp[1], pw = pp[2], th = pp[3], pe = pp[4], row = pp[5];
+		/* pressed in: the pill itself darker, in its own shape (a box over it showed past its round ends) */
+		int const shade = (live ? ip[0] : ip[1]) * (pressed ? 5 : 8) / 8;
 		int const y0 = y - h / 2;
 		if (w < 2 * pe) {
 			w = 2 * pe;
@@ -2021,9 +2023,9 @@ static void draw_select_art_inner(bust_frontend const *const f, bust_fe_art cons
 		if (f->kind == BUST_KIND_PRACTICE && art->icons) {
 			/* practice's mode: the effects' chick (kyotu10's palette, row 6), whole in the Tutorial and at half brightness
 			 * while it is off (the practice itself) */
-			icon_button(art, r, ix + im[3], iy + im[7], im[5] - im[3], im[8], f->fp_phase == 0);
-			if (f->tutorial) {
-				/* pressed in: the plate darker, a shadow line under its top edge and down its left side */
+			icon_button(art, r, ix + im[3], iy + im[7], im[5] - im[3], im[8], f->fp_phase == 0, f->tutorial);
+			if (f->tutorial && !art->opt_plate) {
+				/* the plain plate pressed in: darker, a shadow line under its top edge and down its left side */
 				int const bx = ix + im[3], bw = im[5] - im[3], by = iy + im[7] - im[8] / 2, bh = im[8];
 				fill_blend(r, bx + 2, by + 1, bw - 4, bh - 2, 0x505050u, BUST_BLEND_SUBTRACTIVE);
 				fill_blend(r, bx + 3, by + 1, bw - 6, 2, 0x404040u, BUST_BLEND_SUBTRACTIVE);
@@ -2046,7 +2048,7 @@ static void draw_select_art_inner(bust_frontend const *const f, bust_fe_art cons
 			}
 		}
 		if (f->kind == BUST_KIND_LADDER && art->icons) {
-			icon_button(art, r, ix + im[3], iy + im[7], im[5] - im[3], im[8], f->fp_phase == 0);
+			icon_button(art, r, ix + im[3], iy + im[7], im[5] - im[3], im[8], f->fp_phase == 0, false);
 			if (f->free_play) {
 				sprite_uv(r, art->icons, 0xc, ix + im[0], iy + im[1], 0x18, 0xf0, 0x16, 0x10, false);
 			} else {
@@ -2058,7 +2060,7 @@ static void draw_select_art_inner(bust_frontend const *const f, bust_fe_art cons
 		}
 		{   /* the costume: the shirt's colour says which (no letter: A and B are pad buttons' names too) */
 			bool const cb = bust_fe_costume_shown(f);
-			icon_button(art, r, ix + ic[2], iy + ic[6], ic[4] - ic[2], ic[7], true);
+			icon_button(art, r, ix + ic[2], iy + ic[6], ic[4] - ic[2], ic[7], true, false);
 			shirt_icon(r, ix + ic[0], iy + ic[1], cb ? 0xff60c0u : 0x60c0ffu);
 			bust_hit_add(BUST_HIT_COSTUME, 0, ix + ic[2], iy + ic[3], ix + ic[4], iy + ic[5]);
 		}

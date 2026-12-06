@@ -470,6 +470,9 @@ void bust_gfx_draw_rect(bust_renderer *r, int x, int y, int w, int h, u32 color)
 /* The finished frame as 0xAARRGGBB. With a GL back end attached this reads
  * the frame back from the GPU, so it is for screenshots, not for every frame. */
 u32 const *bust_gfx_pixels(bust_renderer *r);
+/* Under a GPU back end: gives back what the read-backs and the uploaded stills took (the picture's written pages, the back
+ * end's read-back and upload buffers); the next read-back takes them again. A pointer bust_gfx_pixels gave is void after. */
+void bust_gfx_release_readback(bust_renderer *r);
 /* A small rectangle (at most 64 pixels wide) of the frame just ended, in framebuffer pixels, 0xAARRGGBB, top row first: a
  * read that does not take the whole frame (the GL back end reads only these rows). False outside the framebuffer. */
 bool bust_gfx_read_rect(bust_renderer *r, int x, int y, int w, int h, u32 *out);

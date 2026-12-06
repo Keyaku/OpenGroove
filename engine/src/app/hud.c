@@ -462,7 +462,8 @@ void bust_hud_draw(bust_renderer *const r, bust_battle_state const *const battle
 	 * `energy` cells of 0x16 x 0xd at y 10 from x = p * 0x19e + 0x19, a filled square each. */
 	s16 const *sk = bust_layv("hud.stock");   /* x, player 1's offset, y, w h, the leftward threshold */
 	for (int p = 0; p < 2 && !prompt_art; p++) {
-		int count = battle->tutorial && battle->tut_attack_off[p] ? 2 : battle->ctx.ps[p].energy;
+		bool const kept = battle->tutorial && battle->tut_attack_off[p] && battle->tut_attack_kept[p] >= 0;   /* held with its stock: shown as it is */
+		int count = kept ? battle->tut_attack_kept[p] : battle->tutorial && battle->tut_attack_off[p] ? 2 : battle->ctx.ps[p].energy;
 		if (count < 0 || count > 8 || !bust_battle_hud_part(battle, BUST_TUT_HUD_STOCK, p)) {
 			continue;
 		}
@@ -472,7 +473,7 @@ void bust_hud_draw(bust_renderer *const r, bust_battle_state const *const battle
 		}
 		bool const turn_on = BUST_BG_TURN(battle->ctx.gate) != 0;
 		for (int i = 0; i < count; i++, x += sk[3]) {   /* a filled square in its cell, a 2-unit margin round it */
-			u32 const col = battle->tutorial && battle->tut_attack_off[p] ? 0x00605000u : turn_on ? yellow : 0x00c0a000u;
+			u32 const col = battle->tutorial && battle->tut_attack_off[p] && !kept ? 0x00605000u : turn_on ? yellow : 0x00c0a000u;
 			int const side = sk[4] - 4;
 			bust_gfx_draw_rect(r, x + (sk[3] - side) / 2, STOCK_Y + 2, side, side, col);
 		}

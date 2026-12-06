@@ -127,6 +127,11 @@ void bust_vk_set_time(bust_vk *v, f32 seconds);
  * freeze's still and the console over it (main.c), as bust_gl_upload_frame. It holds the whole picture, so a present
  * of it leaves the last frame's flat layer out (the layer is in the picture already). */
 void bust_vk_upload_frame(bust_vk *v, u32 const *px, int w, int h);
+/* Frees the read-back's buffer and both frames' staging buffers (grown to a whole picture by bust_vk_upload_frame); each is
+ * made again by its next use. */
+void bust_vk_release_readback(bust_vk *v);
+/* Logs every image and buffer the back end holds, by name, with its size (BUST_MEM_LOG). */
+void bust_vk_memory_report(bust_vk *v);
 
 /* The meshes' pipelines made as part of a round's load: begun when the load begins (on a thread: the loading page goes on
  * drawing), done before the round's first frame (bust_vk_warm_done polled, or bust_vk_warm_wait). */

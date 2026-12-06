@@ -29,7 +29,31 @@ int main(int const argc, char **const argv)
 		}
 	}
 	s.scene = &sc;
+	/* a round left through its pause, or a Tutorial with its camera held: neither reaches the Dance View */
+	sc.dancers_hidden = true;
+	s.cam_owned = true;
 	bust_dview_start(&v, &b, &s);
+	printf("test: the round before\n");
+	CHECK(!sc.dancers_hidden, "the pause's hidden dancers show again");
+	CHECK(!s.cam_owned, "the camera is the director's again");
+	printf("test: the clock\n");
+	{
+		/* a tick of the game's clock is a vblank and a game frame two: the menu steps on the even ticks alone, and a button
+		 * held only on the odd tick between two still reaches the next one */
+		bust_dance_view c = v;
+		bust_battle_state cb = b;
+		u32 const t0 = cb.clock.tick & ~1u;
+		cb.clock.tick = t0;
+		c.row = 3;
+		bust_dview_step(&c, BUST_PAD_DOWN, &cb, &s);
+		CHECK(cb.clock.tick == t0 + 1 && c.row == 4, "a tick moves the clock by one; the even tick reads the pad (tick +%u, row %d)", cb.clock.tick - t0, c.row);
+		bust_dview_step(&c, BUST_PAD_DOWN, &cb, &s);
+		CHECK(cb.clock.tick == t0 + 2 && c.row == 4, "the odd tick steps no menu (row %d)", c.row);
+		bust_dview_step(&c, 0, &cb, &s);
+		bust_dview_step(&c, BUST_PAD_UP, &cb, &s);   /* a tap on the odd tick */
+		bust_dview_step(&c, 0, &cb, &s);
+		CHECK(c.row == 3, "a tap between two game frames reaches the next (row %d)", c.row);
+	}
 	printf("test: the tables\n");
 	CHECK(!strcmp(bust_view_move_name[0], "NEUTRAL") && bust_view_move_id[65] == 161 && bust_view_move_beats[29] == 8, "the move table");
 	CHECK(!strcmp(bust_view_s_route, "ROUTE") && bust_view_x_label == 364, "the labels");

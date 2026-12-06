@@ -2004,6 +2004,18 @@ void bust_gl_upload_frame(bust_gl *const g, u32 const *const px, int const w, in
 	g->soft = true;
 }
 
+void bust_gl_release_readback(bust_gl *const g)
+{
+	if (!g) {
+		return;
+	}
+	bust_gpu_frame_trim(&g->gpu.f);
+	if (g->frame_pbo[0]) {
+		g->glDeleteBuffers(2, g->frame_pbo);
+		g->frame_pbo[0] = g->frame_pbo[1] = 0;
+	}
+}
+
 void bust_gl_set_window_framebuffer(bust_gl *const g, unsigned const fbo, unsigned const rbo)
 {
 	if (g) {

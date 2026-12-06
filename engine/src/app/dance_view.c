@@ -61,6 +61,10 @@ static void fill_preset(bust_dance_view *const v)
 void bust_dview_start(bust_dance_view *const v, bust_battle_state *const b, bust_battle_setup *const s)
 {
 	bust_battle_dview_place(b);
+	/* what the round before left on the scene and the setup is that round's: the pause's hidden dancers, the hold of the
+	 * camera by the Tutorial or the free camera (a battle's pass sets both each pass; this screen has no such pass) */
+	s->scene->dancers_hidden = false;
+	s->cam_owned = false;
 	v->active = true;
 	for (int i = 0; i < BUST_DVIEW_SLOTS; i++) {
 		v->slot[i] = -1;
@@ -83,6 +87,8 @@ void bust_dview_start(bust_dance_view *const v, bust_battle_state *const b, bust
 	v->dist = BUST_DVIEW_DISTANCE_START;
 	memset(v->hold, 0, sizeof v->hold);
 	v->prev = 0;
+	v->seen = 0;
+	v->wheel = 0;
 	/* Debug switches for headless shots: BUST_DVIEW_PRESET=n, BUST_DVIEW_CAM=n, BUST_DVIEW_FREE=1, BUST_DVIEW_MENU=0. */
 	char const *e;
 	if ((e = getenv("BUST_DVIEW_PRESET")) && *e) {
@@ -161,7 +167,32 @@ static void hold_count(u8 *const h, bool const down)
 
 static bool fires(u8 const *const h, bool const edge) { return edge || (s8)*h > 0x14; }
 
-bool bust_dview_tick(bust_dance_view *const v, u32 const held, bust_battle_state *const b, bust_battle_setup *const s)
+/* The chosen row's value a step on (1) or back (-1): a route step's move, the preset, the speed, the camera row. True
+ * when the preset changed (its route is filled by the caller). */
+static bool row_step(bust_dance_view *const v, int const dir)
+{
+	int const camlast = cam_rows(v) + 1;
+	if (v->row < 15) {
+		v->slot[v->row] = (s16)(v->slot[v->row] + dir);
+		if (v->slot[v->row] > 0x41) {
+			v->slot[v->row] = -1;
+		} else if (v->slot[v->row] < -1) {
+			v->slot[v->row] = 0x41;
+		}
+	} else if (v->row == 15) {
+		v->preset = v->preset + dir > 0x40 ? 0 : v->preset + dir < 0 ? 0x40 : v->preset + dir;
+		return true;
+	} else if (v->row == 16) {
+		v->speed = v->speed + dir > 0x3c ? 4 : v->speed + dir < 4 ? 0x3c : v->speed + dir;
+	} else if (v->row == 17) {
+		v->cam = v->cam + dir > camlast ? 0 : v->cam + dir < 0 ? camlast : v->cam + dir;
+		v->cam_last = -1;
+	}
+	return false;
+}
+
+/* A game frame's menu, camera rows and move player, without the clock's step. True when the player leaves. */
+static bool dview_frame(bust_dance_view *const v, u32 const held, bust_battle_state *const b, bust_battle_setup *const s)
 {
 	u32 const edge = held & ~v->prev;
 	v->prev = held;
@@ -185,36 +216,17 @@ bool bust_dview_tick(bust_dance_view *const v, u32 const held, bust_battle_state
 				bust_setup_dview_camera(s, 0, &v->cam_last);
 				v->free_cam = true;
 			} else {
-				int const camlast = cam_rows(v) + 1;
 				if (fires(&v->hold[H_RIGHT], edge & BUST_PAD_RIGHT)) {
-					if (v->row < 15) {
-						if (++v->slot[v->row] > 0x41) {
-							v->slot[v->row] = -1;
-						}
-					} else if (v->row == 15) {
-						v->preset = v->preset + 1 > 0x40 ? 0 : v->preset + 1; preset_changed = true;
-					} else if (v->row == 16) {
-						if (++v->speed > 0x3c) {
-							v->speed = 4;
-						}
-					} else if (v->row == 17) {
-						v->cam = v->cam + 1 > camlast ? 0 : v->cam + 1; v->cam_last = -1;
-					}
+					preset_changed |= row_step(v, 1);
 				}
 				if (fires(&v->hold[H_LEFT], edge & BUST_PAD_LEFT)) {
-					if (v->row < 15) {
-						if (--v->slot[v->row] == -2) {
-							v->slot[v->row] = 0x41;
-						}
-					} else if (v->row == 15) {
-						v->preset = v->preset - 1 < 0 ? 0x40 : v->preset - 1; preset_changed = true;
-					} else if (v->row == 16) {
-						if (--v->speed < 4) {
-							v->speed = 0x3c;
-						}
-					} else if (v->row == 17) {
-						v->cam = v->cam - 1 < 0 ? camlast : v->cam - 1; v->cam_last = -1;
-					}
+					preset_changed |= row_step(v, -1);
+				}
+				for (; v->wheel > 0; v->wheel--) {   /* the pointer's wheel: a step a notch */
+					preset_changed |= row_step(v, 1);
+				}
+				for (; v->wheel < 0; v->wheel++) {
+					preset_changed |= row_step(v, -1);
 				}
 				if (fires(&v->hold[H_DOWN], edge & BUST_PAD_DOWN)) {
 					v->row++;
@@ -315,9 +327,41 @@ bool bust_dview_tick(bust_dance_view *const v, u32 const held, bust_battle_state
 			u32 const length = beats == 0 ? 0 : (u32)(beats * v->speed * 5 / 6);
 			bust_battle_dview_move(b, 0, move, length);
 		}
-		bust_battle_dview_step(b, DT);
 	}
 	return false;
+}
+
+bool bust_dview_tick(bust_dance_view *const v, u32 const held, bust_battle_state *const b, bust_battle_setup *const s)
+{
+	if (dview_frame(v, held, b, s)) {
+		return true;
+	}
+	bust_battle_dview_step(b, DT);
+	return false;
+}
+
+bool bust_dview_step(bust_dance_view *const v, u32 const held, bust_battle_state *const b, bust_battle_setup *const s)
+{
+	v->seen |= held;
+	if ((b->clock.tick & 1u) == 0) {
+		u32 const pad = held | v->seen;
+		v->seen = 0;
+		if (dview_frame(v, pad, b, s)) {
+			return true;
+		}
+	}
+	bust_battle_dview_step(b, 1);
+	return false;
+}
+
+void bust_dview_wheel(bust_dance_view *const v, int const notches)
+{
+	if (v->menu && !v->free_cam) {
+		v->wheel += notches;
+	} else if (v->free_cam) {
+		v->dist -= 0x80 * notches;   /* toward the dancer on a notch up */
+		v->dist = v->dist > 6000 ? 6000 : v->dist < 2000 ? 2000 : v->dist;
+	}
 }
 
 void bust_dview_camera(bust_dance_view const *const v, bust_battle_setup *const s)

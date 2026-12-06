@@ -153,6 +153,13 @@ void bust_gpu_stream_free(bust_gpu_stream *const s)
 	memset(s, 0, sizeof *s);
 }
 
+void bust_gpu_frame_trim(bust_gpu_frame *const f)
+{
+	bust_gpu_stream_free(&f->st);
+	bust_gpu_stream_free(&f->screen_st);
+	bust_gpu_stream_free(&f->flat_st);
+}
+
 bool bust_gpu_shelves_place(bust_gpu_shelves *const p, int const atlas_w, int const atlas_h, int w, int h, int *ox, int *oy)
 {
 	if (w > atlas_w || h > atlas_h) {

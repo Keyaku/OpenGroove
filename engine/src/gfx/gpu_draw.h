@@ -259,6 +259,9 @@ typedef struct {
 
 void bust_gpu_frame_begin(bust_gpu_frame *f, u32 clear_color);
 void bust_gpu_frame_free(bust_gpu_frame *f);
+/* Between two frames: the frame's three lists given back, however large one frame made them (each grows again from nothing
+ * with the next frame's polygons). */
+void bust_gpu_frame_trim(bust_gpu_frame *f);
 /* A rectangle clipped to the target, as the software path clips: under the polygons, or over them once the frame ended. */
 void bust_gpu_frame_rect(bust_gpu_frame *f, int x, int y, int w, int h, u32 color);
 /* The untextured polygons' texel is the first thing placed in an empty atlas: one index texel (0) and one palette row whose
