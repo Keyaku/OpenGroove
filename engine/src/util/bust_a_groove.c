@@ -174,6 +174,15 @@ void bust_fatal(char const *const fmt, ...)
 void *bust_alloc(size_t const n) { return malloc(n ? n : 1); }
 void *bust_calloc(size_t const n, size_t const sz) { return calloc(n ? n : 1, sz ? sz : 1); }
 void bust_free(void *const p) { free(p); }
+
+u32 bust_fnv(u32 h, void const *const p, size_t const n)
+{
+	u8 const *const b = p;
+	for (size_t i = 0; b && i < n; i++) {
+		h = (h ^ b[i]) * 16777619u;
+	}
+	return h;
+}
 #ifdef __GLIBC__
 void bust_heap_setup(void) { mallopt(M_MMAP_THRESHOLD, 128 * 1024); }
 void bust_heap_trim(void) { malloc_trim(0); }

@@ -30,6 +30,8 @@ bool bust_modsetting_set(char const *name, int value);
 void bust_modsettings_save(void);
 /* Forgets them all, and the row scripts that failed (tests; the mods changed): save first. */
 void bust_modsettings_reset(void);
+/* The declared settings and their values folded into `h` (bust_fnv): a settings page's change key. */
+u32 bust_modsettings_fold(u32 h);
 
 typedef struct lua_State lua_State;
 void bust_settings_api_install(lua_State *L);

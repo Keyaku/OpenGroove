@@ -1012,5 +1012,32 @@ int main(void)
 		bust_settings_destroy(c);
 	}
 
+	/* The rows follow a change made outside the page (the platform's: an external display) and are read again only then. */
+	{
+		bust_settings *d = bust_settings_create();
+		bust_settings_set_device(d, BUST_OS_ANDROID, false);
+		bust_settings_set_output(d, BUST_OUTPUT_DEVICE);
+		bust_option_page_set_check(false);
+		bust_option_page pg;
+		memset(&pg, 0, sizeof pg);
+		open_page(&pg, "system", d);
+		int const at = find(&pg, BUST_SETTING_ROW_DISPLAY_OUT);
+		CHECK(at >= 0 && pg.rows[at].lock, "DISPLAY OUT locked without an external display (row %d)", at);
+		int reads = pg.reads;
+		bust_option_page_follow(&pg);
+		CHECK(pg.reads == reads, "nothing changed: the rows kept (%d reads)", pg.reads - reads);
+		bust_display_mode const m = { 1920, 1080, 60 };
+		bust_settings_set_external(d, &m, 1);
+		bust_option_page_follow(&pg);
+		CHECK(pg.reads == reads + 1 && at >= 0 && !pg.rows[at].lock, "an external display: the rows read again (%d), DISPLAY OUT open", pg.reads - reads);
+		reads = pg.reads;
+		bust_option_page_follow(&pg);
+		CHECK(pg.reads == reads, "then kept again (%d reads)", pg.reads - reads);
+		bust_option_page_set_check(true);
+		bust_option_page_follow(&pg);
+		CHECK(pg.reads == reads + 1 && pg.count > 0, "the check reads a kept page anyway (%d)", pg.reads - reads);
+		bust_settings_destroy(d);
+	}
+
 	return failures ? 1 : 0;
 }

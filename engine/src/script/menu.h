@@ -49,5 +49,7 @@ void bust_script_menu_install(void);
 
 /* What the conditions tells_bluetooth and bluetooth answer (platform/sdl.h bust_platform_tells_bluetooth, _bluetooth). */
 void bust_menu_set_bluetooth(bool told, bool now);
+/* As set: bit 0 told, bit 1 now. */
+int bust_menu_bluetooth_state(void);
 
 #endif

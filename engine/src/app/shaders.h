@@ -75,6 +75,8 @@ bool bust_shaders_runs(int i);
  * the chosen one marked); under SCREEN, OFF and each screen shader ("shader_soff" / "shader_<i>"); then each chosen
  * effect's parameters (options "shader_p<k>" the scene shader's, "shader_q<k>" the screen shader's). Returns the count. */
 int bust_shaders_page_rows(bust_page_row *rows, int max, char *title, int title_size);
+/* What the SHADERS page lists folded into `h` (bust_fnv): the effects, the choices, their parameters, the back end's support. */
+u32 bust_shaders_fold(u32 h);
 
 /* A mod's shader effects built for Vulkan before it is packed: tools/vk_effect.py (`tool`, its path) run on each
  * <mod_dir>/shaders/<id>.lua, writing <id>.spv beside it. Returns the effects built, 0 when the mod has none, -1 when the

@@ -114,6 +114,8 @@ void bust_menu_set_bluetooth(bool const told, bool const now)
 	g_bt_now = now;
 }
 
+int bust_menu_bluetooth_state(void) { return g_bt_told | g_bt_now << 1; }
+
 static int depth;   /* has_rows nesting, against a list that names itself */
 
 bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_ctx const *menu, bool all_unlocked, bool *ok)

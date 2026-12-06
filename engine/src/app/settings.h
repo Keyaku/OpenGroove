@@ -539,6 +539,8 @@ void bust_settings_set_display_out(bust_settings *s, int v);
  * (the window size of the PRESENTATION output). */
 void bust_settings_set_external(bust_settings *s, bust_display_mode const *modes, int count);
 int bust_settings_external_count(bust_settings const *s);
+/* Every value of `s` (the platform's facts too) folded into `h` (bust_fnv): a settings page's change key. */
+u32 bust_settings_fold(bust_settings const *s, u32 h);
 /* OUTPUT RESOLUTION: the external display's mode under EXTEND (0 x 0, AUTO: the display's own). Saved. */
 void bust_settings_output_res(bust_settings const *s, int *w, int *h);
 void bust_settings_set_output_res(bust_settings *s, int w, int h);

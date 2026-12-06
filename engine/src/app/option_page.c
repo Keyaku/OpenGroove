@@ -6,7 +6,10 @@
 #include <string.h>
 
 #include "../game/repeat.h"
+#include "../format/lang.h"
+#include "../script/content.h"
 #include "../script/layout.h"
+#include "../script/menu.h"
 #include "../script/mod_settings.h"
 #include "../script/page.h"
 #include "ascifont.h"
@@ -159,8 +162,29 @@ static int read_all(bust_option_page *const pg)
 {
 	bust_page_ctx const ctx = { bust_option_page_all_unlocked(pg->records) };
 	bust_option_ctx const c = page_ctx(pg);
-	int const n = bust_option_page_rows(pg->name, &c, &ctx, all, pg->title, (int)sizeof pg->title);
-	return n > 0 ? n : 0;
+	memset(all, 0, sizeof all);   /* every byte the rows' sum sees */
+	int n = bust_option_page_rows(pg->name, &c, &ctx, all, pg->title, (int)sizeof pg->title);
+	n = n > 0 ? n : 0;
+	pg->rows_sum = bust_fnv(BUST_FNV_SEED, all, (size_t)n * sizeof all[0]);
+	pg->reads++;
+	return n;
+}
+
+/* What the rows are read from (bust_option_page_follow). */
+static u32 page_key(bust_option_page const *const pg)
+{
+	bust_option_ctx const c = page_ctx(pg);
+	u32 h = bust_settings_fold(c.s, BUST_FNV_SEED);
+	h = bust_settings_fold(c.live, h);
+	h = bust_settings_fold(c.opened, h);
+	h = bust_fnv(h, &pg->rebind, sizeof pg->rebind);
+	h = bust_fnv(h, &pg->keys, sizeof pg->keys);
+	h = pg->mods ? bust_fnv(h, pg->mods, sizeof *pg->mods) : h;
+	h = bust_modsettings_fold(h);
+	h = bust_shaders_fold(h);
+	int const more[4] = { bust_option_page_all_unlocked(pg->records), bust_lang_text_letter(), bust_menu_bluetooth_state(),
+		bust_content_get()->ui.opt_available };
+	return bust_fnv(h, more, sizeof more);
 }
 
 static void widest(int w[2], char const *const t)
@@ -267,6 +291,7 @@ static void reload(bust_option_page *const pg)
 	for (int k = 0; k < pg->count && !bust_option_page_selectable(pg, pg->cursor); k++) {
 		pg->cursor = (pg->cursor + 1) % pg->count;
 	}
+	pg->key = page_key(pg);
 }
 
 bool bust_option_page_tab(bust_option_page *const pg, int const tab)
@@ -284,6 +309,37 @@ bool bust_option_page_tab(bust_option_page *const pg, int const tab)
 void bust_option_page_refresh(bust_option_page *const pg)
 {
 	if (pg && pg->open && !pg->asking) {
+		reload(pg);
+	}
+}
+
+static int g_check = -1;   /* -1: as BUST_STRICT_DATA says */
+void bust_option_page_set_check(bool const on) { g_check = on; }
+
+void bust_option_page_follow(bust_option_page *const pg)
+{
+	if (!pg || !pg->open || pg->asking) {
+		return;
+	}
+	if (page_key(pg) != pg->key) {
+		reload(pg);
+		return;
+	}
+	if (g_check < 0) {
+		char const *const v = getenv("BUST_STRICT_DATA");
+		g_check = v && v[0] && v[0] != '0';
+	}
+	if (!g_check) {
+		return;
+	}
+	u32 const kept = pg->rows_sum;
+	read_all(pg);
+	if (pg->rows_sum != kept) {
+		static bool told;
+		if (!told) {
+			told = true;
+			bust_errorf("page: menus.%s: its rows changed with nothing in its key changed (bust_option_page_follow)\n", pg->name);
+		}
 		reload(pg);
 	}
 }
@@ -1095,7 +1151,7 @@ void bust_option_page_draw_art(bust_option_page *const pg, bust_renderer *const 
 	if (!pg->open) {
 		return;
 	}
-	bust_option_page_refresh(pg);   /* what is listed follows the pads, the displays and the settings */
+	bust_option_page_follow(pg);   /* what is listed follows the pads, the displays and the settings */
 	bust_fe_list_row rows[BUST_PAGE_ROWS];
 	char const *title;
 	int cursor;
@@ -1182,7 +1238,7 @@ void bust_option_page_draw(bust_option_page *const pg, bust_renderer *const r)
 		pg->drawn_art = false;
 		return;
 	}
-	bust_option_page_refresh(pg);
+	bust_option_page_follow(pg);
 	int const w = bust_gfx_width(r), top = bust_gfx_view_top(r), h = bust_gfx_view_bottom(r) - top;   /* (a view taller than 256 starts above 0) */
 	bust_gfx_draw_rect(r, 0, top, w, h, 0x00101010u);
 	bust_option_page_layout_t l;

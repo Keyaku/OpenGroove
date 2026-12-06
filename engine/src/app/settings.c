@@ -1390,6 +1390,7 @@ void bust_settings_set_external(bust_settings *const s, bust_display_mode const 
 	}
 }
 int bust_settings_external_count(bust_settings const *const s) { return s ? s->external_count : 0; }
+u32 bust_settings_fold(bust_settings const *const s, u32 const h) { return s ? bust_fnv(h, s, sizeof *s) : h; }
 void bust_settings_output_res(bust_settings const *const s, int *w, int *h)
 {
 	if (w) {

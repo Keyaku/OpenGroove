@@ -156,6 +156,11 @@ void bust_modsettings_save(void)
 	fclose(f);
 }
 
+u32 bust_modsettings_fold(u32 const h)
+{
+	return bust_fnv(bust_fnv(h, &g_count, sizeof g_count), g_set, (size_t)g_count * sizeof g_set[0]);
+}
+
 void bust_modsettings_reset(void)
 {
 	g_count = g_kept_count = 0;

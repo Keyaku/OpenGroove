@@ -620,6 +620,16 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 
 bool bust_shaders_available(void) { return g_available; }
 
+u32 bust_shaders_fold(u32 h)
+{
+	bool const back[2] = { g_available, g_es2 };
+	h = bust_fnv(h, &g_count, sizeof g_count);
+	h = bust_fnv(h, g_def, (size_t)g_count * sizeof g_def[0]);
+	h = bust_fnv(h, g_current, sizeof g_current);
+	h = bust_fnv(h, g_param, sizeof g_param);
+	return bust_fnv(h, back, sizeof back);
+}
+
 int bust_shaders_page_rows(bust_page_row *const rows, int const max, char *const title, int const title_size)
 {
 	if (title) {

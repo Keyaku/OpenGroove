@@ -80,6 +80,9 @@ typedef struct {
 	int cue;              /* the last input's menu cue (BUST_FE_SEL_CUE_*, BUST_FE_CUE_*), 0 none */
 	bool drawn_art;
 	bool covered;         /* the calibration is over the page: no help for its rows */
+	u32 key;              /* what the rows were last read from (bust_option_page_follow) */
+	u32 rows_sum;         /* the rows that read gave */
+	int reads;            /* the times the rows were read */
 } bust_option_page;
 
 /* Opens the page `name` over the slot's settings and record; false (closed) when the page cannot be read. */
@@ -95,6 +98,12 @@ bool bust_option_page_tab(bust_option_page *pg, int tab);
 
 /* The open page's rows read again: a condition they follow changed. */
 void bust_option_page_refresh(bust_option_page *pg);
+/* Each draw: the rows read again only when what they are read from changed (the settings, staged, live and opened, with the
+ * platform's facts in them: displays, outputs; the rebinds and keys, the mods, the mods' settings, the shaders, the record,
+ * the language, the Bluetooth output, the disc's options). Under BUST_STRICT_DATA (or bust_option_page_set_check) a kept page
+ * is read anyway and a difference reported: something the rows follow is missing from the key. */
+void bust_option_page_follow(bust_option_page *pg);
+void bust_option_page_set_check(bool on);
 /* `ms` of real time passed: KEEP's countdown (at most 100 a call: a stalled frame does not eat it), the test effect, the guard. */
 void bust_option_page_tick(bust_option_page *pg, int ms);
 

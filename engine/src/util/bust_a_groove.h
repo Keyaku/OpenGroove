@@ -71,6 +71,10 @@ void bust_fatal(char const *fmt, ...);
 void *bust_alloc(size_t n);
 void *bust_calloc(size_t n, size_t sz);
 void  bust_free(void *p);
+
+/* FNV-1a over `n` bytes, folded into `h` (BUST_FNV_SEED to start): a cheap key of what something was read from. */
+#define BUST_FNV_SEED 2166136261u
+u32 bust_fnv(u32 h, void const *p, size_t n);
 /* Once, at the start: a block of 128 KB or more is mapped on its own and goes back to the system when freed (glibc; the
  * others manage). glibc otherwise raises that size as large blocks are freed, and a load's archives and decoders' work then
  * stay inside the heap after it. */
