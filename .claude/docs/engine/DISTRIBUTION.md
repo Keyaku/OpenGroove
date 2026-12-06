@@ -9,13 +9,15 @@ How the engine is released (archives per platform, Steam considerations), and ho
 | Linux x86-64 | `OpenGroove-<tag>-linux-x86_64.tar.gz` | Built and tested (`make test-nodata`) in CI. Carries SDL3 (`bin/libSDL3.so.0`, the binary's rpath `$ORIGIN`). |
 | Windows x86-64 | `OpenGroove-<tag>-windows-x86_64.zip` (MSYS2 MinGW build, `SDL3.dll` included) | Built in CI, not run on Windows. The program carries its icon and version information (`packaging/windows/opengroove.rc`, linked through the compiler's `windres`). SDL3 is SDL's own MinGW package, not MSYS2's, whose `SDL3.dll` needs `libiconv-2.dll`; `package.sh` fails when the program or `SDL3.dll` names a library that is neither Windows' own nor in `bin/`. |
 | macOS arm64 and x86-64 | `OpenGroove-<tag>-macos-<arch>.zip` holding `OpenGroove.app` | Built in CI; tested on Apple silicon (M1), the x86-64 build not run on a Mac. The bundle (`.github/scripts/macos_app.sh`): the program in `Contents/MacOS`, `scripts/` and `fonts/` in `Contents/Resources`, SDL3's release framework in `Contents/Frameworks` (the binary's rpath `@executable_path/../Frameworks`), `packaging/macos/Info.plist` and the icon; signed ad hoc only (not notarised: Gatekeeper asks on the first start). |
-| Linux Flatpak | `OpenGroove-<tag>-linux-x86_64.flatpak` (a single-file bundle: `flatpak install --user <file>`) | Built with `flatpak-builder` from `packaging/flatpak/io.github.Keyaku.OpenGroove.yml`; the release job (Flathub's builder image) not yet run. Below. |
+| Linux Flatpak | `OpenGroove-<tag>-linux-x86_64.flatpak` (a single-file bundle: `flatpak install --user <file>`) | Built with `flatpak-builder` from `packaging/flatpak/io.github.Keyaku.OpenGroove.yml`; the release job runs it in Flathub's builder image. Below. |
 | Android (arm64-v8a, armeabi-v7a, x86, x86-64) | `OpenGroove-<tag>-android.apk` | Built in CI and signed with the release key when its secrets are set (`ANDROID.md` "Releases"); the game data stays out of it. |
 | iOS (arm64) | `OpenGroove-<tag>-ios.ipa` | Built in CI on Linux, ad-hoc signed: a sideloading tool signs it again on install (`IOS.md`). |
 
 The program finds its files from its own directory (SDL's base path, `paths.h` `bust_exe_dir`, whatever path or launcher started it): `../scripts` and `fonts/` beside it (the archives, the Flatpak's `/app`), or `../Resources/scripts` and `../Resources/fonts` (a macOS bundle). A player's start with no disc named and none remembered opens the disc window ("The first start").
 
 The release notes say which platforms are untested (`.github/scripts/release_notes.sh`).
+
+The Linux job gates `publish`; a failed job of another platform leaves its file out. `publish` runs `gh release create`, which fails when the release exists: a job rerun after the release is out has its file attached with `gh release upload <tag> <file>` (the run's artifact, `gh run download <run> -n <name>`).
 
 ## Cross-compiling from Linux
 
