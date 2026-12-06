@@ -266,3 +266,7 @@ manual.dancer.locked=Diesen Tänzer hast du noch nicht getroffen.
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=ABFRAGE: nach einer Niederlage nochmal oder beenden. COUNTDOWN: der originale WEITER?-Zähler mit Tastennamen.
 hud.count.retry=Nochmal
 hud.count.faster=Schneller
+# the GAME page's ENTERED STEPS row (help)
+ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=ORIGINAL: die Befehlszeilen wie im Original. GEDIMMT: bereits eingegebene Schritte werden abgedunkelt, die übrigen fallen auf.
+# the GAME page's ATTACK BUTTON row (help)
+SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=ANGEZEIGT: die Angriffstaste neben den Angriffssymbolen, abgedunkelt, solange kein Angriff möglich ist.

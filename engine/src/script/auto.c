@@ -216,6 +216,17 @@ static int l_state(lua_State *const L)
 			set_int(L, "clip", b->dancer[p].clip);
 			set_int(L, "fx", b->fx[p].rec[9].fading);   /* the effect on the dancer (0 none, 1 the hit's orbit; game/fx.h) */
 			push_vec(L, "pos", (f32)b->dancer[p].pos[0], (f32)b->dancer[p].pos[1], (f32)b->dancer[p].pos[2]);
+			lua_createtable(L, b->hud_count[p], 0);   /* the prompt rows: each a list of step bytes (game/matcher.h) */
+			for (int row = 0; row < b->hud_count[p]; row++) {
+				bust_steps const *const st = &b->hud[p][row].steps;
+				lua_createtable(L, st->len, 0);
+				for (int i = 0; i < st->len; i++) {
+					lua_pushinteger(L, st->step[i]);
+					lua_rawseti(L, -2, i + 1);
+				}
+				lua_rawseti(L, -2, row + 1);
+			}
+			lua_setfield(L, -2, "rows");
 			lua_rawseti(L, -2, p + 1);
 		}
 		lua_setfield(L, -2, "players");
@@ -228,6 +239,8 @@ static int l_state(lua_State *const L)
 		set_num(L, "roll", v->setup->placement.roll);
 		lua_setfield(L, -2, "camera");
 	}
+	lua_pushboolean(L, v->help);
+	lua_setfield(L, -2, "help");
 	lua_createtable(L, v->touch_count, 1);
 	lua_pushboolean(L, v->touch_shown);
 	lua_setfield(L, -2, "shown");

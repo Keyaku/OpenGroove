@@ -3136,6 +3136,11 @@ static s16 const *sheet_window(int const btn)
 
 int bust_fe_named_button(bust_renderer *const r, int const x, int const y, int const btn, bool const draw)
 {
+	return bust_fe_named_button_shaded(r, x, y, btn, 0x80, draw);
+}
+
+int bust_fe_named_button_shaded(bust_renderer *const r, int const x, int const y, int const btn, int const shade, bool const draw)
+{
 	/* the console's set: the disc's own picture of the button where its Dance View sheet has one */
 	s16 const *const sw = g_button_sheet && bust_padicons_scheme()->kind == BUST_ICONS_ORIGINAL ? sheet_window(btn) : NULL;
 	if (sw && sw[1] > 0) {
@@ -3143,6 +3148,7 @@ int bust_fe_named_button(bust_renderer *const r, int const x, int const y, int c
 			bust_poly p;
 			bust_poly_quad(&p, (f32)x, (f32)(y - 1), (f32)(x + sw[1]), (f32)(y - 1 + sw[2]));
 			bust_poly_window(&p, g_button_sheet, 0, (f32)sw[0], 0.0f, (f32)(sw[0] + sw[1]), (f32)sw[2]);
+			bust_poly_flat(&p, (u8)shade, (u8)shade, (u8)shade, 0);
 			bust_gfx_submit(r, &p);
 		}
 		return sw[1];
@@ -3157,6 +3163,14 @@ int bust_fe_named_button(bust_renderer *const r, int const x, int const y, int c
 		w = keycap(r, x, y, button_name(btn), draw);
 	}
 	fe_depth = depth;
+	if (draw && shade < 0x80) {   /* a look without a shade of its own: darkened as much */
+		u8 const off = (u8)((0x80 - shade) * 2);
+		bust_poly p;
+		bust_poly_quad(&p, (f32)x, (f32)y, (f32)(x + w), (f32)(y + BUST_FE_ICON_H));
+		bust_poly_flat(&p, off, off, off, 0);
+		p.blend = BUST_BLEND_SUBTRACTIVE;
+		bust_gfx_submit(r, &p);
+	}
 	return w;
 }
 

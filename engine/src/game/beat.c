@@ -148,6 +148,15 @@ u32 bust_beat_sub_tick(bust_beat_clock const *const c)
 	return c->tick - bust_beat_time(c, c->phase - 1);
 }
 
+u32 bust_beat_next_confirm(bust_beat_clock const *const c)
+{
+	if (!c || c->threshold == 0) {
+		return 0;
+	}
+	u32 const t = bust_beat_time(c, c->threshold - 1) + BUST_CONFIRM_DELAY_TICKS;
+	return t + (t & 1u);
+}
+
 bool bust_beat_confirm(bust_beat_clock const *const c)
 {
 	if (!c) {

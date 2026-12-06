@@ -76,6 +76,25 @@ int main(int const argc, char **const argv)
 	bust_pad_push(&h, BUST_PSX_UP); idle(&h, 2);
 	CHECK(!bust_match_sequence(&h, &up_circle, 20), "circle ... up is the wrong order");
 
+	/* The progress through a row (ENTERED STEPS): the steps found in order from the first, as the arrows come in. */
+	{
+		bust_steps const row = steps_of(4, 0x10, 0x20, 0x40, 2);
+		bust_pad_history_init(&h);
+		CHECK(bust_match_progress(&h, &row, 20) == 0, "nothing pressed: no step");
+		bust_pad_push(&h, BUST_PSX_UP); idle(&h, 3);
+		CHECK(bust_match_progress(&h, &row, 20) == 1, "up: one step (%d)", bust_match_progress(&h, &row, 20));
+		bust_pad_push(&h, BUST_PSX_DOWN); idle(&h, 3);
+		CHECK(bust_match_progress(&h, &row, 20) == 1, "down out of turn adds nothing");
+		bust_pad_push(&h, BUST_PSX_RIGHT); idle(&h, 3);
+		bust_pad_push(&h, BUST_PSX_DOWN); idle(&h, 3);
+		CHECK(bust_match_progress(&h, &row, 20) == 3 && !bust_match_sequence(&h, &row, 20), "up, right, down: three steps, no match yet");
+		CHECK(bust_match_progress(&h, &row, 5) == 0, "a window of 5 frames holds only the last down, not the row's first step");
+		bust_pad_push(&h, BUST_PSX_CIRCLE);
+		CHECK(bust_match_progress(&h, &row, 20) == 4 && bust_match_sequence(&h, &row, 20), "the confirm: the whole row, a match");
+		bust_steps const none = steps_of(0);
+		CHECK(bust_match_progress(&h, &none, 20) == 0 && !bust_match_sequence(&h, &none, 20), "an empty record matches nothing");
+	}
+
 	/* The quirk: one frame consumes a d-pad step and then a face step. */
 	bust_pad_history_init(&h);
 	bust_pad_push(&h, BUST_PSX_UP | BUST_PSX_CIRCLE);

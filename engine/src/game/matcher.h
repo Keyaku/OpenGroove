@@ -78,6 +78,10 @@ void bust_pad_push(bust_pad_history *h, u16 held);
  * and then a face step). */
 bool bust_match_sequence(bust_pad_history const *h, bust_steps const *steps, int frames);
 
+/* How many of the step record's steps occur, in order from its first, in the newest `frames` entries (the prefix
+ * bust_match_sequence would have found so far; the port's ENTERED STEPS mark). */
+int bust_match_progress(bust_pad_history const *h, bust_steps const *steps, int frames);
+
 /* The code of the first matching move (0x8002a118), or -1. A slot is searched
  * when `face_nibble & slot_mask[slot]` is non-zero; `face_nibble` is
  * (held >> 4) & 0xf of the sample that triggered the match. */

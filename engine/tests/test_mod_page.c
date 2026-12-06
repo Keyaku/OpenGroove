@@ -126,9 +126,8 @@ static void check_rows(bust_mods *const m, bust_records *const rec)
 		"the engine's settings a script may read, and only read");
 }
 
-static int rows_hit(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, int *const bottom)
+static int rows_hit_seen(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, int *const bottom, bool *const seen)
 {
-	bool seen[BUST_PAGE_ROWS] = { false };
 	int n = 0;
 	*bottom = 0;
 	bust_hit_begin();
@@ -152,6 +151,31 @@ static int rows_hit(bust_option_page *const pg, bust_renderer *const r, bust_fe_
 	return n;
 }
 
+static int rows_hit(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, int *const bottom)
+{
+	bool seen[BUST_PAGE_ROWS] = { false };
+	return rows_hit_seen(pg, r, art, bottom, seen);
+}
+
+/* The slots a tab's view shows: the run from its first row in view to its last, headings counted (no target of their own);
+ * -1 when a row inside the run is missing (a hole in the view). */
+static int view_slots(bust_option_page const *const pg, bool const *const seen)
+{
+	int lo = -1, hi = -1;
+	for (int i = 0; i < pg->count && i < BUST_PAGE_ROWS; i++) {
+		if (seen[i]) {
+			lo = lo < 0 ? i : lo;
+			hi = i;
+		}
+	}
+	for (int i = lo; lo >= 0 && i <= hi; i++) {
+		if (!seen[i] && pg->rows[i].kind != BUST_PAGE_HEADER) {
+			return -1;
+		}
+	}
+	return lo < 0 ? 0 : hi - lo + 1;
+}
+
 static void check_styles(bust_assets *const a, bust_mods *const m, bust_records *const rec)
 {
 	static bust_option_page pg;
@@ -166,9 +190,11 @@ static void check_styles(bust_assets *const a, bust_mods *const m, bust_records 
 		for (int i = 0; i < pg.count; i++) {
 			want += pg.rows[i].kind != BUST_PAGE_HEADER;
 		}
-		int const n = rows_hit(&pg, r, &art, &bottom);
-		/* a tab's rows close up to fit; one with more than fit at the closest scrolls with the cursor, its view still full */
-		CHECK((n == want || (want > 4 && n >= 3)) && bottom < H - BUST_FE_BAR_H, "%s: %d of %d rows in view", pg.tabs[tab], n, want);
+		bool seen[BUST_PAGE_ROWS] = { false };
+		int const n = rows_hit_seen(&pg, r, &art, &bottom, seen), slots = view_slots(&pg, seen);
+		/* a tab's rows close up to fit; one with more than fit at the closest scrolls with the cursor, its view still full
+		 * (three slots or more, a heading one of them, no row missing among them) */
+		CHECK((n == want || (want > 4 && slots >= 3)) && bottom < H - BUST_FE_BAR_H, "%s: %d of %d rows in view (%d slots)", pg.tabs[tab], n, want, slots);
 	}
 	if (!strcmp(pg.look.style, "game")) {   /* a setting's name is no target, its value is; a value tapped sounds as a step */
 		bust_option_page_tab(&pg, 0);

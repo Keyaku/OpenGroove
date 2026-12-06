@@ -347,3 +347,7 @@ PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CO
 hud.count.retry=
 # Speed up
 hud.count.faster=
+# the GAME page's ENTERED STEPS row (help)
+ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=
+# the GAME page's ATTACK BUTTON row (help)
+SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=

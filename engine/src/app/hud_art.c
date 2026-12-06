@@ -11,6 +11,7 @@
 #include "hud.h"
 #include "scene.h"
 #include "settings.h"
+
 #include "template.h"
 #include "upload.h"
 
@@ -365,8 +366,20 @@ void bust_hud_art_icon(bust_hud_art const *const a, bust_renderer *const r, int 
 	}
 }
 
+/* A prompt glyph of the sheet; a step already entered (ENTERED STEPS) is the plain glyph dimmed, raised on the beat's flash
+ * (clut 0) to BUST_HUD_DIM_FLASH instead of lit. */
+static void prompt_glyph(bust_hud_art const *const a, int const clut, bust_renderer *const r, int const x, int const y, int const u, int const v, bool const dim)
+{
+	s16 const *const gl = bust_layv("hud_art.glyph");
+	if (dim) {
+		sprite_shade(a->tex_btn, 1, BUST_BLEND_OPAQUE, r, x, y, u, v, gl[0], gl[1], clut == 0 ? BUST_HUD_DIM_FLASH : BUST_HUD_DIM_SHADE);
+	} else {
+		sprite_t(a->tex_btn, clut, r, x, y, u, v, gl[0], gl[1]);
+	}
+}
+
 void bust_hud_art_prompt_row(bust_hud_art const *const a, bust_renderer *const r, int const side, u8 const *const steps, int const len, int x, int const y,
-	int clut_btn, int clut_dir)
+	int clut_btn, int clut_dir, int const done)
 {
 	if (!a->tex_btn) {
 		return;
@@ -378,19 +391,20 @@ void bust_hud_art_prompt_row(bust_hud_art const *const a, bust_renderer *const r
 	x += (6 - len) * pitch;
 	for (int i = 0; i < len; i++) {
 		u8 const b = steps[i];
+		bool const dim = i < done;
 		if (b == 0) {
 			x += pitch;
 		} else if (b < 0x10) {
 			/* the circle, then the cross: the sheet's under ORIGINAL, else the icon set's (bust_hud_face) */
 			if (b & 2) {
-				if (!bust_hud_face(r, side, ox + x, y, gl[0], gl[1], 2, clut_btn == 0)) {
-					sprite_t(a->tex_btn, clut_btn, r, ox + x, y, bt[0], bt[1], gl[0], gl[1]);
+				if (!(dim ? bust_hud_face_dimmed(r, side, ox + x, y, gl[0], gl[1], 2, clut_btn == 0) : bust_hud_face(r, side, ox + x, y, gl[0], gl[1], 2, clut_btn == 0))) {
+					prompt_glyph(a, clut_btn, r, ox + x, y, bt[0], bt[1], dim);
 				}
 				x += pitch;
 			}
 			if (b & 4) {
-				if (!bust_hud_face(r, side, ox + x, y, gl[0], gl[1], 4, clut_btn == 0)) {
-					sprite_t(a->tex_btn, clut_btn, r, ox + x, y, bt[2], bt[3], gl[0], gl[1]);
+				if (!(dim ? bust_hud_face_dimmed(r, side, ox + x, y, gl[0], gl[1], 4, clut_btn == 0) : bust_hud_face(r, side, ox + x, y, gl[0], gl[1], 4, clut_btn == 0))) {
+					prompt_glyph(a, clut_btn, r, ox + x, y, bt[2], bt[3], dim);
 				}
 				x += pitch;
 			}
@@ -405,7 +419,7 @@ void bust_hud_art_prompt_row(bust_hud_art const *const a, bust_renderer *const r
 			} else if (dir == 8) {
 				u = ar[3];
 			}
-			sprite_t(a->tex_btn, clut_dir, r, ox + x, y, u, ar[4], gl[0], gl[1]);
+			prompt_glyph(a, clut_dir, r, ox + x, y, u, ar[4], dim);
 			x += pitch;
 		}
 	}
@@ -477,7 +491,7 @@ static void combo_popups(bust_hud_art const *const a, bust_renderer *const r, bu
 /* The attack-stock icons (hud_stock_icons 0x80023e88) and the level plates (hud_plate_p0/p1). NTSC-U draws the icons at
  * y 22 and the plates 18 lines higher (decomp/c_80022958_hud.c): with the 240-line layout centred (+8), y 30 and 0xcd. */
 #define STOCK_Y bust_lay_i("hud.stock", 2)
-static void stock_and_plates(bust_hud_art const *const a, bust_renderer *const r, bust_battle_state const *const b)
+static void stock_and_plates(bust_hud_art const *const a, bust_renderer *const r, bust_battle_state const *const b, bool const button)
 {
 	int const ox = bust_gfx_origin_x(r);
 	s16 const *sk = bust_layv("hud.stock"), *const sw = bust_layv("hud_art.stock"), *const lv = bust_layv("hud_art.level");
@@ -508,6 +522,11 @@ static void stock_and_plates(bust_hud_art const *const a, bust_renderer *const r
 				sprite_shade(a->tex_btn, row, BUST_BLEND_OPAQUE, r, ox + x, STOCK_Y, frame * sw[0], sw[1], sw[2], frame == 1 ? sw[4] : sw[3], shade);
 			}
 		}
+		/* ATTACK BUTTON: beside where two icons stand (player 1's leftmost, player 2's rightmost do not move with the count) */
+		if (button && bust_battle_attack_button_side(b, p) && bust_battle_hud_part(b, BUST_TUT_HUD_STOCK, p)) {
+			int const x0 = ox + p * sk[1] + sk[0];
+			bust_hud_attack_button(r, b, p, p == 0 ? x0 : x0 + sk[3] + sw[2], STOCK_Y, sw[3]);
+		}
 		if (a->tex_lvl && !b->practice && bust_battle_hud_part(b, BUST_TUT_HUD_GAUGE, p)) {   /* practice (mode22_run) draws no hud_portrait */
 			int level = b->ctx.ps[p].level;
 			if (level < 0) {
@@ -537,7 +556,7 @@ void bust_hud_art_level_plate(bust_hud_art const *const a, bust_renderer *const 
 	}
 }
 
-static void prompts(bust_hud_art const *const a, bust_renderer *const r, bust_battle_state const *const b)
+static void prompts(bust_hud_art const *const a, bust_renderer *const r, bust_battle_state const *const b, bool const mark)
 {
 	/* Both players' rows (hud_frame): y 0x6e and 0x83, x = p * 0x100 + 0x32; the markers sit under each
 	 * row at x p * 0x100 + 0x2f, y - 2. Nothing while the countdown is <= 1, in wind-up or after a
@@ -580,7 +599,7 @@ static void prompts(bust_hud_art const *const a, bust_renderer *const r, bust_ba
 			bust_steps const *const st = &b->hud[p][row].steps;
 			int const y = pr[row];
 			bust_hud_art_markers(a, r, p * pr[8] + pr[4], y + pr[5], hi, hi5, off);
-			bust_hud_art_prompt_row(a, r, p, st->step, st->len, p * pr[8] + pr[2], y, clut_btn, clut_dir);
+			bust_hud_art_prompt_row(a, r, p, st->step, st->len, p * pr[8] + pr[2], y, clut_btn, clut_dir, mark ? bust_battle_steps_entered(b, p, row) : 0);
 		}
 	}
 }
@@ -711,10 +730,10 @@ void bust_hud_art_draw(bust_hud_art const *const a, bust_renderer *const r, bust
 		return;   /* hud_frame's parts: not after the stream's end */
 	}
 	if (a->tex_btn && (!settings || bust_settings_show_prompt(settings)) && (!settings || bust_settings_show_hud(settings))) {
-		prompts(a, r, b);
+		prompts(a, r, b, settings && bust_settings_entered_steps(settings));
 	}
 	if (!settings || bust_settings_show_hud(settings)) {
-		stock_and_plates(a, r, b); combo_popups(a, r, b);
+		stock_and_plates(a, r, b, settings && bust_settings_attack_button(settings)); combo_popups(a, r, b);
 	}
 }
 

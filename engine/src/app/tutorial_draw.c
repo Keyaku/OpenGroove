@@ -321,9 +321,9 @@ void bust_tutorial_draw(bust_renderer *const r, bust_tutorial const *const t, bu
 			static u8 const arrows[4] = { 0x10, 0x20, 0x40, 0x80 }, confirms[1] = { 6 };
 			int const pitch = bust_lay_i("hud.prompt", 3), iy = tops[i] + PAD + n * BUST_UI_FONT_LINE + 1;
 			if (d->icons == ICONS_ARROWS) {
-				bust_hud_art_prompt_row(hud, r, b->human, arrows, 4, d->x + PAD - 2 * pitch, iy, 0, 0);
+				bust_hud_art_prompt_row(hud, r, b->human, arrows, 4, d->x + PAD - 2 * pitch, iy, 0, 0, 0);
 			} else {
-				bust_hud_art_prompt_row(hud, r, b->human, confirms, 1, d->x + PAD - 5 * pitch, iy, 0, 0);
+				bust_hud_art_prompt_row(hud, r, b->human, confirms, 1, d->x + PAD - 5 * pitch, iy, 0, 0, 0);
 			}
 		}
 	}

@@ -65,9 +65,10 @@ bool bust_hud_art_ready(bust_hud_art const *a);
 int bust_hud_art_name_width(bust_hud_art const *a, int m);
 
 /* One prompt row (hud_prompt_row 0x80023744) of battle side `side`: `steps` are the row's step bytes, `x` its left edge
- * before the right-alignment, `y` the row's y; `clut_btn` / `clut_dir` the palette rows (0 lit, 1 not). */
+ * before the right-alignment, `y` the row's y; `clut_btn` / `clut_dir` the palette rows (0 lit, 1 not); the first `done`
+ * steps dimmed (the port's ENTERED STEPS; 0 the original's row). */
 void bust_hud_art_prompt_row(bust_hud_art const *a, bust_renderer *r, int side, u8 const *steps, int len, int x, int y,
-	int clut_btn, int clut_dir);
+	int clut_btn, int clut_dir, int done);
 /* The six beat markers (hud_beat_markers 0x80023c28) at (x, y). */
 /* `off`: the row's disabled look (practice's freeze beat): every marker in the plain row, the confirm's too */
 void bust_hud_art_markers(bust_hud_art const *a, bust_renderer *r, int x, int y, int hi, int hi5, bool off);

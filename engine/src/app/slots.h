@@ -61,6 +61,9 @@ typedef struct {
 	/* The hash of what the files hold for the slot in use (bust_slots_changed), valid once loaded or autosaved. */
 	u64 saved_hash;
 	bool saved_valid;
+	/* The hash of what each slot's files hold (its block, bindings and roster), valid once loaded or written. */
+	u64 file_hash[BUST_SLOT_COUNT];
+	bool file_valid[BUST_SLOT_COUNT];
 	/* Slots whose autosave copy holds progress the slot lacks while the slot holds some the copy lacks (bust_slots_conflict). */
 	bool conflict[BUST_SLOT_COUNT];
 } bust_slots;
@@ -80,7 +83,9 @@ bool bust_slots_load(bust_slots *s, char const *dir);
 /* Changes the content played (script/play_key.h bust_play_key): its own six slots are read in place of the others (the
  * caller autosaves first); the settings stay. False when it is the content already. */
 bool bust_slots_set_content(bust_slots *s, u64 key);
-/* Writes the slots and the shared settings. */
+/* Writes the slots and the shared settings into dir. Into the directory they were loaded from, only what changed: the
+ * settings, the slot in use and the choice of slot as bust_slots_autosave, then any other slot whose files differ from
+ * it; nothing when nothing changed. Into another directory, everything. */
 bool bust_slots_save(bust_slots *s, char const *dir);
 
 /* Writes the slot in use and the shared settings now, replacing the files atomically (a temporary file, then a rename), and

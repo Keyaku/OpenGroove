@@ -266,3 +266,7 @@ manual.dancer.locked=このダンサーにはまだ出会っていません。
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=選択：負けた時にリトライか終了かを選びます。カウントダウン：オリジナルのコンティニュー？のカウント（ボタン表示付き）。
 hud.count.retry=リトライ
 hud.count.faster=早送り
+# the GAME page's ENTERED STEPS row (help)
+ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=オリジナル：コマンドの列をオリジナル通りに表示します。暗く表示：入力済みのステップを暗くし、残りを目立たせます。
+# the GAME page's ATTACK BUTTON row (help)
+SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=表示：アタックアイコンの横にアタックのボタンを表示し、使えない時は暗くします。

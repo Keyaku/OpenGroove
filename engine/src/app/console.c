@@ -264,7 +264,7 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 		return true;
 	}
 	/* the battle's commands refuse elsewhere (they flipped the battle's switches in the menus) */
-	static char const *const battle_only[] = { "state", "dancers", "hud", "light", "shadows", "fog", "auto", "freecam", "tier", "reset", "restart", "end", "sky", "hold", "stage", "fx" };
+	static char const *const battle_only[] = { "state", "dancers", "hud", "light", "shadows", "fog", "auto", "freecam", "tier", "level", "reset", "restart", "end", "sky", "hold", "stage", "fx" };
 	for (size_t i = 0; i < BUST_ARRAY_LEN(battle_only); i++) {
 		if (!strcmp(cmd, battle_only[i]) && !c->in_battle) {
 			say(&o, "%s: only in a battle (help battle)", cmd); return false;
@@ -409,6 +409,18 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 			say(&o, "%s: not available here", cmd); return false;
 		}
 		return toggle(&o, cmd, a1, f, false);
+	}
+	if (!strcmp(cmd, "level")) {
+		/* the human's level: the gauge set to that level's threshold */
+		if (!c->battle || !c->battle->rules || !a1 || a1[0] < '0' || a1[0] > '6' || a1[1]) {
+			say(&o, "level: 0 to 6, in a battle"); return false;
+		}
+		bust_battle_ctx *const x = &c->battle->ctx;
+		int const p = c->battle->human;
+		x->gauge[p] = x->data->level_thresh[a1[0] - '0'];
+		bust_refresh_level(x, p);
+		say(&o, "level %d", x->ps[p].level);
+		return true;
 	}
 	if (!strcmp(cmd, "tier")) {
 		if (!c->tier) {
@@ -948,7 +960,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 	int n = 0;
 #define ADD(s) do { if (n < COMPLETE_MAX) snprintf(out[n++], 48, "%s", (s)); } while (0)
 	static char const *const commands[] = { "help", "battle", "end", "audio", "system", "cheat", "state", "dancers", "hud",
-		"light", "shadows", "fog", "auto", "freecam", "tier", "reset", "restart", "pause", "resume", "step", "speed", "lua", "mod", "errors", "clear", "sky", "hold", "live", "stage", "prof", "fx" };
+		"light", "shadows", "fog", "auto", "freecam", "tier", "level", "reset", "restart", "pause", "resume", "step", "speed", "lua", "mod", "errors", "clear", "sky", "hold", "live", "stage", "prof", "fx" };
 	static char const *const on_off[] = { "on", "off" };
 	if (k == 0) {
 		for (size_t i = 0; i < BUST_ARRAY_LEN(commands); i++) {
@@ -989,7 +1001,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 	if (k == 1) {
 		static struct { char const *cmd, *args; } const one[] = {
 			{ "help", "battle menu" }, { "end", "win lose fever" }, { "audio", "music sfx crowd cue" },
-			{ "dancers", "on off 1 2" }, { "auto", "on off low good best" }, { "tier", "off 0 1 2" },
+			{ "dancers", "on off 1 2" }, { "auto", "on off low good best" }, { "tier", "off 0 1 2" }, { "level", "0 1 2 3 4 5 6" },
 			{ "mod", "list check install pack" }, { "battle", "single p1 p2 announcer" },
 			{ "hud", "on off" }, { "light", "on off" }, { "shadows", "on off" }, { "fog", "on off" }, { "freecam", "on off" },
 			{ "errors", "on off" }, { "sky", "early late auto 0 1 2 3 4 5 6 only all gradient order halves interleave reset help" }, { "hold", "on off" }, { "stage", "on off" }, { "live", "on off" }, { "prof", "on off reset" }, { "speed", "1 2 4 8 16 max" } };

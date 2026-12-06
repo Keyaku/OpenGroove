@@ -83,6 +83,8 @@ static char const *row_label_id[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_DANCER_ROAM] = "page.dancer_roam",
 	[BUST_SETTING_ROW_FEVER_SKIP] = "page.fever_skip",
 	[BUST_SETTING_ROW_LOSS_COUNTDOWN] = "page.loss_countdown",
+	[BUST_SETTING_ROW_ENTERED_STEPS] = "page.entered_steps",
+	[BUST_SETTING_ROW_ATTACK_BUTTON] = "page.attack_button",
 	[BUST_SETTING_ROW_MUSIC_VOLUME] = "page.music_volume",
 	[BUST_SETTING_ROW_SFX_VOLUME] = "page.sfx_volume",
 	[BUST_SETTING_ROW_BT_DELAY] = "page.bt_delay",
@@ -603,6 +605,8 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_DANCER_ROAM] = { .count = BUST_DANCER_ROAM_MAX + 1, .sget = bust_settings_dancer_roam, .sset = bust_settings_set_dancer_roam },
 	[BUST_SETTING_ROW_FEVER_SKIP] = { .count = 2, .sget = bust_settings_fever_skip, .sset = bust_settings_set_fever_skip },
 	[BUST_SETTING_ROW_LOSS_COUNTDOWN] = { .count = 2, .sget = bust_settings_loss_countdown, .sset = bust_settings_set_loss_countdown },
+	[BUST_SETTING_ROW_ENTERED_STEPS] = { .count = 2, .sget = bust_settings_entered_steps, .sset = bust_settings_set_entered_steps },
+	[BUST_SETTING_ROW_ATTACK_BUTTON] = { .count = 2, .sget = bust_settings_attack_button, .sset = bust_settings_set_attack_button },
 	[BUST_SETTING_ROW_MUSIC_VOLUME] = { .number = true, .sget = bust_settings_music_volume, .sset = bust_settings_set_music_volume },   /* percent */
 	[BUST_SETTING_ROW_SFX_VOLUME] = { .number = true, .sget = bust_settings_sfx_volume, .sset = bust_settings_set_sfx_volume },
 	[BUST_SETTING_ROW_BT_DELAY] = { .number = true, .sget = bust_settings_bt_delay, .sset = bust_settings_set_bt_delay },   /* ms */

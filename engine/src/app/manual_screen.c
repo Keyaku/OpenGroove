@@ -379,7 +379,7 @@ static int draw_button(bust_renderer *const r, bust_hud_art const *const hud, in
 			return bust_fe_named_button(r, x, y + 1, arrow_pos[btn], draw);
 		}
 		if (draw) {
-			bust_hud_art_prompt_row(hud, r, 0, &arrow[btn], 1, x - bust_gfx_origin_x(r) - 5 * bust_lay_i("hud.prompt", 3), y, 0, 0);
+			bust_hud_art_prompt_row(hud, r, 0, &arrow[btn], 1, x - bust_gfx_origin_x(r) - 5 * bust_lay_i("hud.prompt", 3), y, 0, 0, 0);
 		}
 		return 22;
 	}
@@ -401,7 +401,7 @@ static int draw_button(bust_renderer *const r, bust_hud_art const *const hud, in
 		if (face < 2 && sheet) {   /* the disc's own circle and cross */
 			u8 const step = (u8)face_nib[face];
 			if (draw) {
-				bust_hud_art_prompt_row(hud, r, 0, &step, 1, x - bust_gfx_origin_x(r) - 5 * bust_lay_i("hud.prompt", 3), y, 0, 0);
+				bust_hud_art_prompt_row(hud, r, 0, &step, 1, x - bust_gfx_origin_x(r) - 5 * bust_lay_i("hud.prompt", 3), y, 0, 0, 0);
 			}
 			return 22;
 		}
@@ -428,12 +428,12 @@ static void draw_figure(bust_renderer *const r, bust_hud_art const *const hud, b
 	case F_PROMPTS: {   /* a move in its bar: three arrows and the button, the markers under them */
 		static u8 const steps[4] = { 0x10, 0x20, 0x40, 2 };
 		bust_hud_art_markers(hud, r, bx - ox, y + 2 + pr[5], 0, 0, false);
-		bust_hud_art_prompt_row(hud, r, 0, steps, 4, bx - ox + pr[2] - pr[4], y + 2, 0, 0);
+		bust_hud_art_prompt_row(hud, r, 0, steps, 4, bx - ox + pr[2] - pr[4], y + 2, 0, 0, 0);
 		break;
 	}
 	case F_CONFIRMS: {
 		static u8 const both[1] = { 6 };
-		bust_hud_art_prompt_row(hud, r, 0, both, 1, x - ox + (w - 2 * pitch) / 2 - 5 * pitch, y + 2, 0, 0);
+		bust_hud_art_prompt_row(hud, r, 0, both, 1, x - ox + (w - 2 * pitch) / 2 - 5 * pitch, y + 2, 0, 0, 0);
 		break;
 	}
 	case F_BEAT_BAR: {   /* practice's bar as it stands a little before beat 4: the backing, the green zone, a press, the marker, the frame */
@@ -466,9 +466,9 @@ static void draw_figure(bust_renderer *const r, bust_hud_art const *const hud, b
 		static u8 const upper[4] = { 0x80, 0x20, 0x40, 2 }, lower[5] = { 0x10, 0x10, 0x20, 0x80, 4 };
 		int const row = pr[1] - pr[0];
 		bust_hud_art_markers(hud, r, bx - ox, y + 2 + pr[5], 0, 0, false);
-		bust_hud_art_prompt_row(hud, r, 0, upper, 4, bx - ox + pr[2] - pr[4], y + 2, 0, 0);
+		bust_hud_art_prompt_row(hud, r, 0, upper, 4, bx - ox + pr[2] - pr[4], y + 2, 0, 0, 0);
 		bust_hud_art_markers(hud, r, bx - ox, y + 2 + row + pr[5], 0, 0, false);
-		bust_hud_art_prompt_row(hud, r, 0, lower, 5, bx - ox + pr[2] - pr[4], y + 2 + row, 0, 0);
+		bust_hud_art_prompt_row(hud, r, 0, lower, 5, bx - ox + pr[2] - pr[4], y + 2 + row, 0, 0, 0);
 		break;
 	}
 	default:

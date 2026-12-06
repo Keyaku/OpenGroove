@@ -4320,7 +4320,7 @@ static int debug_freeze(app *a)
 		dbg_redraw = 30; present_frame(&a->plat, a->r);
 	}
 	if (bust_auto_active()) {
-		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0 };
+		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false };
 		bust_auto_input ai;
 		bust_auto_step(&av, &ai);
 		if (ai.console[0]) {
@@ -6494,7 +6494,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	/* an automation script (--auto, script/auto.h) presses buttons and keys through the same paths */
 	if (bust_auto_active()) {
 		bust_auto_view av = { a->frame, in->scr, a->fe_active ? NULL : &a->battle, &a->setup,
-			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0 };
+			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false };
 		av.r = a->r;
 		av.select = a->fe_active && a->fe.screen == BUST_FE_SELECT;
 		av.select_slot = a->fe.slot;
@@ -6515,6 +6515,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 			av.menu_bottom = bust_fe_menu_bottom(&a->fe);
 			av.menu_last_y = bust_fe_menu_row0(&a->fe) + pitch * (shown - 1);
 		}
+		av.help = bust_settings_menu_help(a->settings) != 0;
 		if (g_touch_settings) {   /* the touch buttons as last drawn (the drawing space's y) */
 			bust_touch_button tb[BUST_TOUCH_BUTTONS_MAX];
 			int nb = g_touch.screen ? bust_touch_overlay_layout_xs(g_touch.ctx, g_touch.can_pause, g_touch.w, g_touch.h, 1.0f, tb)
@@ -7280,7 +7281,9 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 		}
 		p->cue = 0;
 	}
-	a->pad_mask = a->pad2_mask = 0;
+	/* the prompt took the buttons; SELECT stays for the help box's toggle (input_debug) where the prompt shows its button */
+	a->pad_mask = p == help_prompt(a, true) ? a->pad_mask & BUST_PAD_SELECT : 0;
+	a->pad2_mask = 0;
 	a->pad_held = a->pad2_held = 0;
 	if (p == &a->quit_dlg) {
 		return r == BUST_PAUSE_YES ? -1 : 1;
@@ -7651,7 +7654,7 @@ static bool input_overlays(app *a)
 				play_ui_cue(a->sel_sfx, a->slot_screen.cue);
 			}
 			if (a->slot_screen.renamed) {
-				bust_slots_autosave(a->slots);
+				bust_slots_save(a->slots, a->slot_dir);   /* the slot renamed may not be the one in use */
 			}
 		}
 		if (bust_slot_screen_input(&a->slot_screen, a->pad_mask)) {
@@ -7659,7 +7662,7 @@ static bool input_overlays(app *a)
 			a->pad_mask = 0;
 			a->pad_held = a->pad2_held = 0;
 			if (a->slot_screen.renamed) {
-				bust_slots_autosave(a->slots);
+				bust_slots_save(a->slots, a->slot_dir);
 			}
 			if (a->slot_screen.taken) {   /* a new or copied save in use, the screen still up */
 				a->slot_screen.taken = false;
@@ -8420,9 +8423,10 @@ static void close_window(app *const a)
 /* The slots are written on the way out (they stand in for the original's Memory Card), then everything is released. */
 static int app_close(app *a)
 {
-	/* The slots are written on the way out: they stand in for the
-	 * original's Memory Card. The PC settings are shared, so they are
-	 * written once, into the settings file. */
+	/* What changed since the files were read or written goes out: the
+	 * slots stand in for the original's Memory Card, the PC settings
+	 * are shared in one file. An unchanged run writes nothing, so a
+	 * second instance on the same directory keeps its own writes. */
 	bust_option_page_abandon(&a->opage);   /* quitting with the settings open: what was not applied is not saved */
 	if (a->slot) {
 		a->slot->used = true;

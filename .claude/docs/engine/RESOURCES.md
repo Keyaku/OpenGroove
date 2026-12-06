@@ -32,7 +32,7 @@ What the engine costs in CPU, GPU, RAM and IO, and the mechanisms that keep it l
 
 ## What costs nothing
 
-- IO: after a round's load nothing is read from a tree (a pack's song is read a chunk at a time, fetched ahead by the system); about 10 MB of disc files at start plus the song as it plays (a tree's own sectors, about 6 MB over a whole song; a pack's entry of about 6 MB); writes only on exit (`settings.txt`, the slots, `last`, under 1 KB each, through `.tmp`).
+- IO: after a round's load nothing is read from a tree (a pack's song is read a chunk at a time, fetched ahead by the system); about 10 MB of disc files at start plus the song as it plays (a tree's own sectors, about 6 MB over a whole song; a pack's entry of about 6 MB); writes only what changed, after a change, at a round's end or on exit (`settings.txt`, the slots, `last`, under 1 KB each, through `.tmp`); an unchanged run writes nothing.
 - Pacing (`platform/sdl.c` `bust_platform_wait_frame`): `nanosleep` to 0.2 ms before the deadline, then a yield.
 - The menus' TV noise: the original's 128 x 128 texture tiled at random offsets with a palette toggle, about 15 quads; one batch under GL, a full-screen fill under software. Generating it would cost a random number per pixel and not be the original's pattern.
 - GL against software: 99 % to 99.9 % of a battle frame's pixels identical, the rest on polygon edges (edge rasterisation). GL is the cheaper way to the same picture on a weak device.

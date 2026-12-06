@@ -3,7 +3,10 @@
  * lies inside the page. */
 #include <string.h>
 
+#include "../src/app/battle.h"
 #include "../src/app/hud_art.h"
+#include "../src/app/settings.h"
+#include "../src/script/content.h"
 #include "../src/script/page.h"
 #include "testutil.h"
 
@@ -159,6 +162,44 @@ int main(int const argc, char **const argv)
 		if (fx && btn) {
 			CHECK(memcmp(fx->clut + 6 * 256, btn->clut + 6 * 256, 16 * sizeof fx->clut[0]) != 0, "row 6 of the two palettes differs");
 		}
+	}
+	/* ATTACK BUTTON: on a real battle in a free section with stock, the setting adds pixels beside player 1's icons; with the
+	 * stock spent (not ready) it adds them darker. Each frame against the same state drawn with the setting off. */
+	if (bust_content_ensure_default(as)) {
+		static bust_battle_state rb;
+		bust_battle_start(&rb, as, 7, 2, 1, 2);
+		int t = 0;
+		while (t < 6000 && !(bust_battle_hud_on(&rb) && bust_battle_attack_ready(&rb, 0))) {
+			bust_battle_set_pad(&rb, 0); bust_battle_tick(&rb); t++;
+		}
+		CHECK(t < 6000, "a battle comes to a free section with an attack ready");
+		bust_settings *const st = bust_settings_create();
+		static u32 base[512 * 240];
+		int n[2] = { 0, 0 };
+		u64 sum[2] = { 0, 0 };
+		for (int spent = 0; spent < 2; spent++) {
+			rb.ctx.ps[0].energy = spent ? 0 : 1;
+			for (int on = 0; on < 2; on++) {
+				bust_settings_set_attack_button(st, on);
+				bust_gfx_begin(r, 0);
+				bust_hud_art_draw(&a, r, &rb, st);
+				bust_gfx_end(r);
+				u32 const *const px = bust_gfx_pixels(r);
+				for (int i = 0; i < 512 * 240; i++) {
+					if (!on) {
+						base[i] = px[i];
+					} else if (px[i] != base[i]) {
+						n[spent]++;
+						sum[spent] += (px[i] & 0xff) + ((px[i] >> 8) & 0xff) + ((px[i] >> 16) & 0xff);
+					}
+				}
+			}
+		}
+		CHECK(n[0] > 20 && n[1] > 20, "the button draws, ready and not (%d, %d pixels)", n[0], n[1]);
+		CHECK(n[0] > 0 && n[1] > 0 && sum[0] / (u64)n[0] > sum[1] / (u64)n[1], "not ready, it is darker (%llu, %llu)", (unsigned long long)(n[0] ? sum[0] / (u64)n[0] : 0),
+			(unsigned long long)(n[1] ? sum[1] / (u64)n[1] : 0));
+		bust_settings_destroy(st);
+		bust_battle_free(&rb);
 	}
 	bust_hud_art_free(&a, r);
 	bust_gfx_destroy(r);

@@ -61,43 +61,42 @@ void bust_pad_push(bust_pad_history *const h, u16 const held)
 	h->prev = held;
 }
 
-bool bust_match_sequence(bust_pad_history const *const h, bust_steps const *s, int frames)
+int bust_match_progress(bust_pad_history const *const h, bust_steps const *s, int frames)
 {
 	if (frames > BUST_PAD_RING_LEN) {
 		frames = BUST_PAD_RING_LEN;
 	}
 	if (frames <= 0) {
-		return false;
+		return 0;
 	}
 	int idx = (h->cursor + 1) - frames;
 	if (idx < 0) {
 		idx += BUST_PAD_RING_LEN;
 	}
 	int pos = 0;   /* index into the step bytes; pos == len is the 0xff */
-	for (int n = 0; n < frames; n++) {
+	for (int n = 0; n < frames && pos < s->len; n++) {
 		bust_pad_entry const *const e = &h->ring[idx];
 		u32 const dpad_held = (u32)(e->held >> 8) & 0xf0;
 		u32 const face_held = (u32)(e->held >> 4) & 0xf;
-		u32 cur = pos < s->len ? s->step[pos] : 0xff;
+		u32 cur = s->step[pos];
 		if ((((e->fall | e->rise) >> 8) & 0xf0) != 0 && dpad_held == cur) {
 			pos++;
-			if (pos >= s->len) {
-				return true;
-			}
 		}
 		cur = pos < s->len ? s->step[pos] : 0xff;
-		if ((((e->fall | e->rise) >> 4) & 0xf) != 0 && face_held == cur) {
+		if (pos < s->len && (((e->fall | e->rise) >> 4) & 0xf) != 0 && face_held == cur) {
 			pos++;
-			if (pos >= s->len) {
-				return true;
-			}
 		}
 		idx++;
 		if (idx >= BUST_PAD_RING_LEN) {
 			idx = 0;
 		}
 	}
-	return false;
+	return pos;
+}
+
+bool bust_match_sequence(bust_pad_history const *const h, bust_steps const *s, int const frames)
+{
+	return s->len > 0 && bust_match_progress(h, s, frames) >= s->len;
 }
 
 s32 bust_matcher_find(bust_pad_history const *const h, bust_match_set const *const set,

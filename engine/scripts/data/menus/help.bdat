@@ -28,6 +28,8 @@ page:game "CPU CURVE" "Free Play's opponent strength. OFF: as Story's first stag
 page:game "INTRO POSES" "The intro poses' start. AUTO: the disc's edition. LATE: the longest pose ends on the beat. EARLY: they start earlier."
 page:game "ANNOUNCE BATTLERS" "Show the loading page with the announcer before a battle."
 page:game "FEVER TIME" "PLAY: Fever Time plays after a high-level win. SKIP: the win ends with the victory dance alone."
+page:game "ENTERED STEPS" "ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out."
+page:game "ATTACK BUTTON" "SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made."
 page:game "ON LOSS" "PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named."
 page:game "DANCER WANDERING" "How far the dancers stray from their spots. ORIGINAL: as the original. LESS, MINIMAL: they come back sooner."
 page:game "PRESS TIMING" "Moves the window for the beat's button earlier, for players who press ahead of the beat. ORIGINAL: 4 ticks before the beat to 5 after."

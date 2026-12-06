@@ -1,6 +1,6 @@
 # The GAME page (OPTIONS > GAME): the gameplay settings, in the port's list (the original's GAME page drew DIFFICULTY and
 # PROMPTS on plates; `look = original` is its neighbour's look).
-#   difficulty, prompts, intro_poses, press_early, dancer_roam, fever_skip, loss_countdown, announce: the shared settings (prompts 0 = ON; intro_poses AUTO the disc's edition (the default), EARLY (PAL's), LATE (NTSC's): app/settings.h); the rest the save slot's (game/mods.h).
+#   difficulty, prompts, intro_poses, press_early, dancer_roam, fever_skip, loss_countdown, entered_steps, attack_button, announce: the shared settings (prompts 0 = ON; intro_poses AUTO the disc's edition (the default), EARLY (PAL's), LATE (NTSC's): app/settings.h); the rest the save slot's (game/mods.h).
 
 [menu]
 title = GAME
@@ -77,6 +77,19 @@ label = DISPLAY
 label = PROMPTS
 option = prompts
 choices = ON OFF
+
+# entered_steps (app/settings.h): the prompt rows' steps already entered (as the confirm would find them now) drawn dimmed
+[row]
+label = "ENTERED STEPS"
+option = entered_steps
+choices = ORIGINAL DIMMED
+
+# attack_button (app/settings.h): the attack's button beside the stock icons (left of player 1's, right of player 2's), lit
+# while an attack can be made
+[row]
+label = "ATTACK BUTTON"
+option = attack_button
+choices = ORIGINAL SHOWN
 
 # under every tab
 [tab]

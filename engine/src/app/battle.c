@@ -973,6 +973,62 @@ s32 bust_practice_total(bust_battle_state const *const b)
 	return bust_practice_rate(b) + ((b->practice_total / 24000) * 100) / third + (b->practice_finish * 100) / third;
 }
 
+int bust_battle_steps_entered(bust_battle_state const *const b, int const p, int const row)
+{
+	if (!b || p < 0 || p >= BUST_BATTLE_PLAYERS || row < 0 || row >= b->hud_count[p] || row >= 2) {
+		return 0;
+	}
+	/* The confirm matches over the window ending at its own tick: of the presses held now, only those still inside it then
+	 * count. A press before that (the previous move's) is not a step of this one, whatever it matched now. */
+	int const window = (int)b->ctx.pad_match_param + b->ctx.pad_scan_skip;
+	int const frames = window - ((int)bust_beat_next_confirm(&b->clock) - (int)b->clock.tick);
+	if (frames <= 0) {
+		return 0;
+	}
+	bust_steps const *const st = &b->hud[p][row].steps;
+	int const n = bust_match_progress(&b->ctx.pad[p], st, frames < window ? frames : window);
+	return n < st->len - 1 ? n : st->len - 1;   /* the last step is the confirm, pressed at the beat: never marked */
+}
+
+int bust_battle_code_face(bust_battle_state const *const b, int const p, s32 const code)
+{
+	if (!b || p < 0 || p >= BUST_BATTLE_PLAYERS || !b->rules || !b->data.free_lists) {
+		return 0;
+	}
+	int const m = b->ctx.moveset[p];
+	if (m < 0 || m >= BUST_ROSTER_MAX) {
+		return 0;
+	}
+	bust_match_set const *const set = &b->data.free_lists[m];
+	for (int s = 0; s < BUST_MATCH_SLOTS; s++) {
+		if (!set->slot[s].present) {
+			continue;
+		}
+		for (int i = 0; i < set->slot[s].count; i++) {
+			if (set->slot[s].rec[i].code == code) {
+				u8 const mask = b->data.slot_mask[s];
+				return mask & (u8)-mask;   /* its lowest face */
+			}
+		}
+	}
+	return 0;
+}
+
+bool bust_battle_attack_ready(bust_battle_state const *const b, int const p)
+{
+	if (!b || p < 0 || p >= BUST_BATTLE_PLAYERS || b->practice || (b->tutorial && b->tut_attack_off[p])) {
+		return false;
+	}
+	bust_player_state const *const ps = &b->ctx.ps[p];
+	return BUST_BG_TURN(b->ctx.gate) == 0 && ps->energy >= 1 && b->ctx.beat_countdown + 3 >= 8
+		&& !(ps->flags & (BUST_PF_WINDUP | BUST_PF_SPECIAL_DONE));
+}
+
+bool bust_battle_attack_button_side(bust_battle_state const *const b, int const p)
+{
+	return b && !b->practice && (p == b->human || b->versus);
+}
+
 void bust_battle_free(bust_battle_state *const b)
 {
 	if (b && b->rules) {

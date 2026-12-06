@@ -91,6 +91,10 @@ int bust_beat_in_bar(bust_beat_clock const *c);
 /* The ticks since the current beat's onset. */
 u32 bust_beat_sub_tick(bust_beat_clock const *c);
 
+/* The tick the next confirm pulse comes on: the delay past the onset of the beat it is armed for, on the first even tick
+ * (bust_beat_tick). */
+u32 bust_beat_next_confirm(bust_beat_clock const *c);
+
 /* The time of a beat's onset, in ticks: the original's table, beats 0 .. N on the song's span, the BUST_BEAT_TABLE_TAIL
  * after them at the first beat's spacing, 0 past those. */
 enum { BUST_BEAT_TABLE_TAIL = 6 };

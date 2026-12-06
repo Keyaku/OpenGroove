@@ -349,6 +349,20 @@ void bust_battle_set_mods(bust_mods const *m);
 void bust_battle_set_records(bust_records const *r);
 bool bust_battle_alt_song(void);
 void bust_battle_free(bust_battle_state *b);
+/* How many steps of player p's prompt row `row` the next confirm's match will find already entered: the matcher's own scan
+ * (game/matcher.h bust_match_progress) over the part of that confirm's window already held (the presses that will still be
+ * in it at the confirm), the confirm's own step left out. The port's ENTERED STEPS mark. 0 without that row. */
+int bust_battle_steps_entered(bust_battle_state const *b, int p, int row);
+/* The face nibble (1 triangle, 2 circle, 4 cross, 8 square) whose confirm yields `code` in side p's free list: the lowest face of
+ * the slot holding it (the slot mask). 0 when no slot holds it. */
+int bust_battle_code_face(bust_battle_state const *b, int p, s32 code);
+/* Whether side p's attack would be taken at a confirm with the battle as it stands: a free section (the human turn handler
+ * matches the free list only there), stock left and room before the section's end (the scoring's apply_move_code, 0x80022204),
+ * no wind-up or finished special; never in practice or while the Tutorial holds the side's attacks off. The port's ATTACK
+ * BUTTON lights by it. */
+bool bust_battle_attack_ready(bust_battle_state const *b, int p);
+/* Whether side p shows the ATTACK BUTTON: a side played on a pad (the human's; both in versus), not in practice. */
+bool bust_battle_attack_button_side(bust_battle_state const *b, int p);
 
 /* Binds the loaded animations, so the clips' lengths are known. */
 void bust_battle_bind_anims(bust_battle_state *b, bust_anim const *p0, bust_anim const *p1);

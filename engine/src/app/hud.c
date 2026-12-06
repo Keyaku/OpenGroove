@@ -209,7 +209,7 @@ static u8 const icon_classic[3][7] = {
 	{ 0x08,0x08,0x1c,0x1c,0x3e,0x3e,0x7e },   /* the triangle */
 };
 
-static void classic_icon(bust_renderer *const r, int x, int const y, int const button)
+static void classic_icon(bust_renderer *const r, int x, int const y, int const button, u32 const ink)
 {
 	if (button < 0 || button >= 3) {
 		return;
@@ -218,7 +218,7 @@ static void classic_icon(bust_renderer *const r, int x, int const y, int const b
 	for (int row = 0; row < 7; row++) {
 		for (int col = 0; col < 7; col++) {
 			if (g[row] & (1 << (6 - col))) {
-				bust_gfx_draw_rect(r, x + col, y + row, 1, 1, 0x00ffffffu);
+				bust_gfx_draw_rect(r, x + col, y + row, 1, 1, ink);
 			}
 		}
 	}
@@ -251,16 +251,23 @@ void bust_hud_set_faces(int side, bust_icons_scheme const *const sc, int const b
 	}
 }
 
+enum {
+	DIM_CAP = 0x90,       /* a keycap shown as not to press: this much taken off its texels (it has no unlit look) */
+	ATTACK_SIZE = 13,     /* ATTACK BUTTON: the face's box, a prompt glyph's height */
+	ATTACK_GAP = 3        /* its distance from the stock icons */
+};
+
 static int nibble_index(int const nib) { return nib & 1 ? 0 : nib & 2 ? 1 : nib & 4 ? 2 : 3; }
 
-bool bust_hud_face(bust_renderer *const r, int side, int x, int const y, int const w, int const h, int const nib, bool const lit)
+/* bust_hud_face's body; `dim_cap`: a keycap (which has no unlit look) darkened, for a step or button shown as not to press. */
+static bool face(bust_renderer *const r, int side, int const x, int const y, int const w, int const h, int const nib, int const shade, bool const dim_cap)
 {
 	side = side == 1 ? 1 : 0;
 	bust_icons_scheme const *const sc = g_side[side].set ? &g_side[side].sc : bust_padicons_scheme();
 	if (sc->kind == BUST_ICONS_ORIGINAL) {
 		return false;
 	}
-	int k = nibble_index(nib), shade = lit ? 0x80 : 0x50, btn = g_side[side].btn[k];
+	int const k = nibble_index(nib), btn = g_side[side].btn[k];
 	char const *text = sc->kind == BUST_ICONS_KEYBOARD ? g_side[side].key[k] : bust_padicons_short(sc->layout, btn);
 	if (sc->kind == BUST_ICONS_PAD && !sc->text) {
 		int const iw = bust_padicons_draw(r, sc->layout, btn, true, 0, 0, h, 0, shade, false);
@@ -272,9 +279,44 @@ bool bust_hud_face(bust_renderer *const r, int side, int x, int const y, int con
 	if (!text[0]) {
 		text = "?";
 	}
-	int const kw = bust_fe_keycap_width(text);
-	bust_fe_keycap_at(r, x + (w - kw) / 2, y + (h - BUST_FE_ICON_H) / 2, text, 0);
+	int const kw = bust_fe_keycap_width(text), kx = x + (w - kw) / 2, ky = y + (h - BUST_FE_ICON_H) / 2;
+	bust_fe_keycap_at(r, kx, ky, text, 0);
+	if (dim_cap) {
+		bust_poly p;
+		bust_poly_quad(&p, (f32)kx, (f32)ky, (f32)(kx + kw), (f32)(ky + BUST_FE_ICON_H));
+		bust_poly_flat(&p, DIM_CAP, DIM_CAP, DIM_CAP, 0);
+		p.blend = BUST_BLEND_SUBTRACTIVE;
+		bust_gfx_submit(r, &p);
+	}
 	return true;
+}
+
+bool bust_hud_face(bust_renderer *const r, int const side, int const x, int const y, int const w, int const h, int const nib, bool const lit)
+{
+	return face(r, side, x, y, w, h, nib, lit ? 0x80 : 0x50, false);
+}
+
+bool bust_hud_face_dimmed(bust_renderer *const r, int const side, int const x, int const y, int const w, int const h, int const nib, bool const flash)
+{
+	return face(r, side, x, y, w, h, nib, flash ? BUST_HUD_DIM_FLASH : BUST_HUD_DIM_SHADE, true);
+}
+
+void bust_hud_attack_button(bust_renderer *const r, bust_battle_state const *const b, int const p, int const edge, int const y, int const h)
+{
+	int const nib = bust_battle_code_face(b, p, BUST_CODE_ATTACK);
+	if (!nib) {
+		return;
+	}
+	bool const lit = bust_battle_attack_ready(b, p);
+	int const x = p == 0 ? edge - ATTACK_GAP - ATTACK_SIZE : edge + ATTACK_GAP, top = y + (h - ATTACK_SIZE) / 2;
+	if (lit ? bust_hud_face(r, p, x, top, ATTACK_SIZE, ATTACK_SIZE, nib, true) : bust_hud_face_dimmed(r, p, x, top, ATTACK_SIZE, ATTACK_SIZE, nib, false)) {
+		return;
+	}
+	/* the original's icon set: the disc's own picture of the button (the manual's and the Tutorial's), dimmed when the attack
+	 * cannot be made */
+	int const btn = nib == 1 ? BUST_BTN_TOP : nib == 2 ? BUST_BTN_RIGHT : nib == 4 ? BUST_BTN_BOTTOM : BUST_BTN_LEFT;
+	int const w = bust_fe_named_button_shaded(r, 0, 0, btn, 0x80, false);
+	bust_fe_named_button_shaded(r, x + (ATTACK_SIZE - w) / 2, top + 1, btn, lit ? 0x80 : BUST_HUD_DIM_SHADE, true);
 }
 
 void bust_hud_fps(bust_renderer *const r, int const frames_per_second)
@@ -408,7 +450,7 @@ void bust_hud_draw(bust_renderer *const r, bust_battle_state const *const battle
 {
 	u32 const white = 0x00ffffffu;
 	u32 const yellow = 0x00ffff00u;
-	u32 const dim = 0x00808080u;
+	u32 const dim = 0x00808080u, entered = (u32)BUST_HUD_DIM_SHADE * 2 * 0x010101u;   /* ENTERED STEPS' ink: the shade of white */
 	if (battle) {
 		text_banners(r, battle);
 	}
@@ -476,6 +518,10 @@ void bust_hud_draw(bust_renderer *const r, bust_battle_state const *const battle
 			u32 const col = battle->tutorial && battle->tut_attack_off[p] && !kept ? 0x00605000u : turn_on ? yellow : 0x00c0a000u;
 			int const side = sk[4] - 4;
 			bust_gfx_draw_rect(r, x + (sk[3] - side) / 2, STOCK_Y + 2, side, side, col);
+		}
+		if (settings && bust_settings_attack_button(settings) && bust_battle_attack_button_side(battle, p)) {   /* ATTACK BUTTON */
+			int const x0 = bust_gfx_origin_x(r) + p * sk[1] + sk[0];
+			bust_hud_attack_button(r, battle, p, p == 0 ? x0 : x0 + 2 * sk[3], STOCK_Y, sk[4]);
 		}
 	}
 
@@ -551,18 +597,20 @@ void bust_hud_draw(bust_renderer *const r, bust_battle_state const *const battle
 				bust_gfx_draw_rect(r, mx, my, 1, pr[7], col);
 				bust_gfx_draw_rect(r, mx + pr[6] - 1, my, 1, pr[7], col);
 			}
+			int const done = settings && bust_settings_entered_steps(settings) ? bust_battle_steps_entered(battle, p, row) : 0;
 			for (int i = 0; i < st->len; i++) {
 				u8 const b = st->step[i];
 				int const x = x0 + i * pr[3] + pr[9];
+				u32 const ink = i < done ? entered : white;   /* ENTERED STEPS: a step already entered dimmed */
 				if (b & 0xf0) {
 					int const dir = (b & 0x10) ? 0 : (b & 0x20) ? 3 : (b & 0x40) ? 1 : 2;
-					put_arrow(r, x, y + pr[10], dir, white);
-				} else if (bust_hud_face(r, p, x - pr[9], y + pr[10] - 3, pr[3], 13, b & 0x0f, true)) {
+					put_arrow(r, x, y + pr[10], dir, ink);
+				} else if (i < done ? bust_hud_face_dimmed(r, p, x - pr[9], y + pr[10] - 3, pr[3], 13, b & 0x0f, false) : bust_hud_face(r, p, x - pr[9], y + pr[10] - 3, pr[3], 13, b & 0x0f, true)) {
 					/* the face is drawn */
 				} else if (b & 4) {
-					bust_hud_text(r, x, y + pr[10], "X", white);
+					bust_hud_text(r, x, y + pr[10], "X", ink);
 				} else {
-					classic_icon(r, x, y + pr[10], (b & 8) ? 0 : (b & 2) ? 1 : 2);
+					classic_icon(r, x, y + pr[10], (b & 8) ? 0 : (b & 2) ? 1 : 2, ink);
 				}
 			}
 		}

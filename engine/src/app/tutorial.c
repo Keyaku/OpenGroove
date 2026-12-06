@@ -27,26 +27,7 @@ enum {
 	D_END
 };
 
-int bust_tutorial_face(bust_battle_state const *const b, s32 const code)
-{
-	int const m = b->ctx.moveset[b->human];
-	if (!b->rules || !b->data.free_lists || m < 0 || m >= BUST_ROSTER_MAX) {
-		return 0;
-	}
-	bust_match_set const *const set = &b->data.free_lists[m];
-	for (int s = 0; s < BUST_MATCH_SLOTS; s++) {
-		if (!set->slot[s].present) {
-			continue;
-		}
-		for (int i = 0; i < set->slot[s].count; i++) {
-			if (set->slot[s].rec[i].code == code) {
-				u8 const mask = b->data.slot_mask[s];
-				return mask & (u8)-mask;   /* its lowest face */
-			}
-		}
-	}
-	return 0;
-}
+int bust_tutorial_face(bust_battle_state const *const b, s32 const code) { return bust_battle_code_face(b, b->human, code); }
 
 u32 bust_tutorial_face_pad(int const nibble)
 {

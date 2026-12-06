@@ -172,7 +172,7 @@ void bust_modsettings_reset(void)
 
 /* The engine's settings a script may read. */
 static char const *const readable[] = { "language", "graphics_type", "render_aspect", "lighting", "depth_fog", "show_hud", "show_score", "show_fps", "difficulty",
-	"prompts", "intro_poses", "press_early", "dancer_roam", "fever_skip", "loss_countdown", "announce", "mono", "alt_song", "music_volume", "sfx_volume" };
+	"prompts", "intro_poses", "press_early", "dancer_roam", "fever_skip", "loss_countdown", "entered_steps", "attack_button", "announce", "mono", "alt_song", "music_volume", "sfx_volume" };
 
 static int f_settings_get(lua_State *const L)
 {

@@ -346,6 +346,8 @@ typedef struct {
 	int intro_poses;        /* the battle intro's timing: BUST_INTRO_POSES_PAL / _NTSC, or -1 the disc's edition (GAME page) */
 	int press_early;        /* PRESS TIMING (the port's, GAME page): the press window moved this many ticks earlier, 0..BUST_PRESS_EARLY_MAX */
 	int fever_skip;         /* FEVER TIME (the port's, GAME page): 1 the finale is never due (the win ends as any other), 0 plays it (the original's) */
+	int attack_button;      /* ATTACK BUTTON (the port's, GAME page): 1 the attack's button beside the stock icons, lit while it can be used */
+	int entered_steps;      /* ENTERED STEPS (the port's, GAME page): 1 the prompt rows' steps already entered are drawn dimmed, 0 the original's rows */
 	int loss_countdown;     /* ON LOSS (the port's, GAME page): 1 the original's CONTINUE? countdown, 0 the port's RETRY / QUIT prompt */
 	int dancer_roam;        /* DANCER WANDERING (the port's, GAME page): the steering's radius halved this many times, 0 (the original's) .. BUST_DANCER_ROAM_MAX */
 	int debug_tools;        /* DEBUG TOOLS (EXTRA > DEBUG): -1 the build's default (on, off in a release build), 0 off, 1 on */
@@ -585,6 +587,14 @@ int bust_settings_fever_skip(bust_settings const *s);
  * CONTINUE? countdown. */
 int bust_settings_loss_countdown(bust_settings const *s);
 void bust_settings_set_loss_countdown(bust_settings *s, int v);
+/* ENTERED STEPS (the port's, GAME page): 0 ORIGINAL, 1 DIMMED: a prompt row's steps already entered, as the confirm would
+ * find them now (game/matcher.h bust_match_progress), are drawn dimmed. */
+int bust_settings_entered_steps(bust_settings const *s);
+/* ATTACK BUTTON (the port's, GAME page): 0 ORIGINAL, 1 SHOWN: the attack's button beside the stock icons, lit while an attack
+ * can be made (app/battle.h bust_battle_attack_ready). */
+int bust_settings_attack_button(bust_settings const *s);
+void bust_settings_set_attack_button(bust_settings *s, int v);
+void bust_settings_set_entered_steps(bust_settings *s, int v);
 void bust_settings_set_fever_skip(bust_settings *s, int v);
 void bust_settings_set_dancer_roam(bust_settings *s, int v);
 /* The debug tools and the error line (.claude/docs/engine/TESTING.md "Debug tools"): -1 unset, 0 off, 1 on. */

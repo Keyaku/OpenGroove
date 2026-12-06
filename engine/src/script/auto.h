@@ -59,6 +59,7 @@ typedef struct {
 	 * part, hud) */
 	struct bust_tutorial_view { int page, need, fade, part, hud; bool frozen; } const *tutorial;
 	int menu_last_y;      /* the last shown row's y (state().menu.last_y) */
+	bool help;            /* the menus' help box is on (the shared setting menu_help; state().help) */
 } bust_auto_view;
 
 /* What the script asks for this loop. */

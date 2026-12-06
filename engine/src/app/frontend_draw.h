@@ -217,6 +217,8 @@ int bust_fe_keycap_at(bust_renderer *r, int x, int y, char const *text, u16 dept
  * button's name on a cap. Each returns its width; `draw` false measures. A button that came out as its name's cap because
  * the icon set has no picture for it is logged once as a warning. */
 int bust_fe_named_button(bust_renderer *r, int x, int y, int btn, bool draw);
+/* The same, the disc's picture at `shade` (0x80 full; the other looks as they are). */
+int bust_fe_named_button_shaded(bust_renderer *r, int x, int y, int btn, int shade, bool draw);
 /* The disc's own button pictures (the Dance View's sheet, DAN_VIEW.DFS entry 1: the d-pad, the four faces, R1, R2; 0 none):
  * under the console's icon set bust_fe_named_button draws a button from it where it has one. The texture is the caller's. */
 void bust_fe_set_button_sheet(u32 tex);

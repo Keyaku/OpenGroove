@@ -587,6 +587,22 @@ bool bust_slots_load(bust_slots *const s, char const *const dir)
 	return true;
 }
 
+/* A hash of what slot_write and roster_write write for slot i. */
+static u64 slot_files_fingerprint(bust_slot const *const slot, int const i)
+{
+	bust_sink o;
+	bust_sink_init(&o, NULL);
+	bust_save b;
+	slot_pack(slot, &b);
+	bust_sink_write(&o, b.payload, BUST_SAVE_PAYLOAD_SIZE);
+	keys_emit(slot, &o);
+	char const *const kept = g_roster_kept[i].kept;
+	if (roster_any(kept)) {
+		roster_emit(slot, kept, &o);
+	}
+	return o.hash;
+}
+
 /* The slots of the content played: a missing slot is unused; a damaged one is reported and left unused. */
 static void load_slot_files(bust_slots *const s)
 {
@@ -604,6 +620,7 @@ static void load_slot_files(bust_slots *const s)
 		slot->used = false;
 		slot->name[0] = 0;   /* not another content's */
 		bool ok = slot_read(slot, p);
+		bool const from_file = ok;
 		if (!ok) {
 			/* No file, or a damaged one: an interrupted autosave may have
 			 * left the complete new block beside it. */
@@ -626,6 +643,9 @@ static void load_slot_files(bust_slots *const s)
 			bust_rebind_default(&slot->rebind);
 		}
 		slot->used = ok;
+		/* check_copy rewrote a slot it restored; one taken from an interrupted autosave's leftovers is not in its file yet */
+		s->file_valid[i] = ok && from_file;
+		s->file_hash[i] = s->file_valid[i] ? slot_files_fingerprint(slot, i) : 0;
 	}
 	/* The slot in use: the one used last (the marker), else the first written one. */
 	s->current = -1;
@@ -680,16 +700,47 @@ bool bust_slots_set_content(bust_slots *const s, u64 const key)
 	return true;
 }
 
+/* Writes slot i's block, its copy and its roster into the slot directory sd, recording what its files hold. */
+static bool slot_files_write(bust_slots *const s, int const i, char const *const sd)
+{
+	char p[1200];
+	slot_path(p, sizeof(p), sd, i);
+	char cp[1300];
+	copy_path(cp, sizeof cp, p);
+	bust_slot const *const slot = &s->slots[i];
+	return slot_write(slot, p) && slot_write(slot, cp) && roster_write(slot, p, g_roster_kept[i].kept);
+}
+
 bool bust_slots_save(bust_slots *const s, char const *const dir)
 {
 	if (!s || !dir) {
 		return false;
 	}
+	bust_slot *const cur = bust_slots_current(s);
+	if (cur && s->dir[0] && !strcmp(dir, s->dir)) {
+		/* the directory loaded: only what differs from its files */
+		bool ok = bust_slots_autosave(s);
+		char sd[BUST_SLOT_DIR_MAX];
+		slot_dir(s, sd, sizeof sd);
+		for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+			if (i == s->current || !s->slots[i].used) {
+				continue;
+			}
+			u64 const fp = slot_files_fingerprint(&s->slots[i], i);
+			if (s->file_valid[i] && fp == s->file_hash[i]) {
+				continue;
+			}
+			bool const w = bust_make_dirs(sd) && slot_files_write(s, i, sd);
+			s->file_valid[i] = w;
+			s->file_hash[i] = fp;
+			ok = ok && w;
+		}
+		return ok;
+	}
 	if (!bust_make_dirs(dir)) {
 		return false;   /* the first save makes the configuration directory */
 	}
 	/* The slot in use takes the difficulty the settings screen set. */
-	bust_slot *const cur = bust_slots_current(s);
 	if (cur) {
 		cur->progress.difficulty = bust_settings_difficulty(s->settings);
 	}
@@ -709,14 +760,7 @@ bool bust_slots_save(bust_slots *const s, char const *const dir)
 		return false;
 	}
 	for (int i = 0; i < BUST_SLOT_COUNT; i++) {
-		if (!s->slots[i].used) {
-			continue;
-		}
-		char p[1200];
-		slot_path(p, sizeof(p), sd, i);
-		char cp[1300];
-		copy_path(cp, sizeof cp, p);
-		if (!slot_write(&s->slots[i], p) || !slot_write(&s->slots[i], cp) || !roster_write(&s->slots[i], p, g_roster_kept[i].kept)) {
+		if (s->slots[i].used && !slot_files_write(s, i, sd)) {
 			ok = false;
 		}
 	}
@@ -811,6 +855,8 @@ bool bust_slots_autosave(bust_slots *const s)
 	write_last(s);
 	s->saved_valid = ok;
 	s->saved_hash = fp;
+	s->file_valid[s->current] = ok;
+	s->file_hash[s->current] = slot_files_fingerprint(cur, s->current);
 	return ok;
 }
 
@@ -880,6 +926,7 @@ bool bust_slots_delete(bust_slots *const s, int const slot)
 	bust_rebind_default(&sl->rebind);
 	sl->used = false;
 	sl->name[0] = 0;
+	s->file_valid[slot] = false;
 	if (s->current == slot) {
 		s->saved_valid = false;   /* its files are gone */
 		s->current = -1;

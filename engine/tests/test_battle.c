@@ -8,9 +8,11 @@
  */
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../src/app/battle.h"
 #include "../src/game/animmap.h"
+#include "../src/game/matcher.h"
 #include "../src/script/content.h"
 #include "testutil.h"
 
@@ -501,6 +503,80 @@ static void test_fx_ahead(bust_assets *const a)
 	bust_battle_free(&b);
 }
 
+/* A step's press on side 0's pad history: the step held one entry, then released. */
+static void press_step(bust_battle_state *const b, u8 const step)
+{
+	bust_pad_push(&b->ctx.pad[0], step & 0xf0 ? (u16)(step << 8) : (u16)(step << 4));
+	bust_pad_push(&b->ctx.pad[0], 0);
+}
+
+/* ENTERED STEPS (battle.h bust_battle_steps_entered): a press counts only if the next confirm's window will still hold it,
+ * and the confirm's own step is never marked. */
+static void test_steps_entered(bust_assets *const a)
+{
+	bust_battle_state b;
+	bust_battle_start(&b, a, 7, 2, 1, 2);
+	b.human = 0;
+	int t = 0;
+	while (t < 6000 && !(b.ctx.gate & BUST_BG_CONFIRM)) {
+		bust_battle_set_pad(&b, 0); bust_battle_tick(&b); t++;
+	}
+	CHECK(t < 6000, "a confirm comes");
+	static u8 const row[4] = { 0x10, 0x20, 0x40, 2 };   /* up, right, down, then the confirm's circle */
+	b.hud_count[0] = 1;
+	b.hud[0][0].steps.len = 4;
+	memcpy(b.hud[0][0].steps.step, row, sizeof row);
+	bust_steps const *const st = &b.hud[0][0].steps;
+	int const window = (int)b.ctx.pad_match_param + b.ctx.pad_scan_skip;
+	int const ahead = (int)bust_beat_next_confirm(&b.clock) - (int)b.clock.tick;
+	CHECK(ahead > window, "just past a confirm, the next one (%d ticks) is further than the match window (%d)", ahead, window);
+
+	bust_battle_state c = b;
+	press_step(&c, row[0]);   /* the previous move's last arrow, the new row's first */
+	CHECK(bust_match_progress(&c.ctx.pad[0], st, window) == 1, "a match at this tick would take the press");
+	CHECK(bust_battle_steps_entered(&c, 0, 0) == 0, "the next confirm's will not: not marked (%d)", bust_battle_steps_entered(&c, 0, 0));
+
+	c = b;
+	c.clock.tick = bust_beat_next_confirm(&c.clock) - 8;
+	press_step(&c, row[0]);
+	CHECK(bust_battle_steps_entered(&c, 0, 0) == 1, "a press the confirm will see is marked (%d)", bust_battle_steps_entered(&c, 0, 0));
+	for (int i = 1; i < 4; i++) {
+		press_step(&c, row[i]);
+	}
+	CHECK(bust_match_progress(&c.ctx.pad[0], st, window) == 4, "the whole row pressed");
+	CHECK(bust_battle_steps_entered(&c, 0, 0) == 3, "the confirm's step is never marked (%d)", bust_battle_steps_entered(&c, 0, 0));
+	bust_battle_free(&b);
+}
+
+/* ATTACK BUTTON's rule (battle.h bust_battle_attack_ready): the attack's face is Triangle (the free list's slot 7, code 110); it
+ * is ready in a free section with stock and room before the section's end, and each of those taken away turns it off. */
+static void test_attack_ready(bust_assets *const a)
+{
+	bust_battle_state b;
+	bust_battle_start(&b, a, 7, 2, 1, 2);
+	CHECK(bust_battle_code_face(&b, 0, BUST_CODE_ATTACK) == 1 && bust_battle_code_face(&b, 1, BUST_CODE_ATTACK) == 1, "the attack is Triangle's");
+	CHECK(bust_battle_code_face(&b, 0, 0x7fff) == 0 && bust_battle_code_face(&b, 2, BUST_CODE_ATTACK) == 0, "no face for no code, nor for no side");
+	CHECK(bust_battle_attack_button_side(&b, b.human) && !bust_battle_attack_button_side(&b, 1 - b.human), "the human's side shows it, the CPU's not");
+	int t = 0;
+	while (t < 6000 && !(BUST_BG_TURN(b.ctx.gate) == 0 && b.ctx.beat_countdown >= 5 && b.ctx.ps[0].energy > 0 && !(b.ctx.ps[0].flags & (BUST_PF_WINDUP | BUST_PF_SPECIAL_DONE)))) {
+		bust_battle_set_pad(&b, 0); bust_battle_tick(&b); t++;
+	}
+	CHECK(t < 6000, "a free section with room comes");
+	CHECK(bust_battle_attack_ready(&b, 0), "ready in a free section with stock and room");
+	bust_battle_state c = b;
+	c.ctx.ps[0].energy = 0;
+	CHECK(!bust_battle_attack_ready(&c, 0), "no stock: not ready");
+	c = b; c.ctx.beat_countdown = 4;
+	CHECK(!bust_battle_attack_ready(&c, 0), "too late in the section: not ready");
+	c = b; c.ctx.gate = (c.ctx.gate & ~(u32)BUST_BG_TURN_MASK) | (2u << 2);
+	CHECK(!bust_battle_attack_ready(&c, 0), "the opponent's solo: not ready");
+	c = b; c.ctx.ps[0].flags |= BUST_PF_WINDUP;
+	CHECK(!bust_battle_attack_ready(&c, 0), "in wind-up: not ready");
+	c = b; c.tutorial = true; c.tut_attack_off[0] = true;
+	CHECK(!bust_battle_attack_ready(&c, 0), "the Tutorial's attacks off: not ready");
+	bust_battle_free(&b);
+}
+
 int main(int const argc, char **const argv)
 {
 	if (argc < 2 || !argv[1][0]) {
@@ -528,10 +604,11 @@ int main(int const argc, char **const argv)
 	test_versus_tie(a);
 	test_demo(a);
 	test_alt_song(a);
+	test_attack_ready(a);
+	test_steps_entered(a);
 
 	/* The human plays dancer 2 on the FRIE stage (stage 2): a mirror match. */
 	bust_battle_state b;
-	bust_battle_free(&b);
 	bust_battle_start(&b, a, 7, 2, 1, 2);
 	CHECK(b.rules && b.stage == 2 && b.ladder.alt_costume[1] == 1, "started: stage %d mirror %d", b.stage, b.ladder.alt_costume[1]);
 	CHECK(b.ctx.ai_counter == 0x14, "difficulty 1 seeds the counter with 0x14");

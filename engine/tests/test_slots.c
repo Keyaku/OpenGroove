@@ -53,6 +53,49 @@ static int loaded(int *const flag, int *const conflict)
 	return songs;
 }
 
+/* A save into the directory loaded writes only what changed (slots.h bust_slots_save): an unchanged run leaves the files of
+ * a second instance on the same directory alone. */
+static void test_unchanged(void)
+{
+	sh("rm -rf %s && mkdir -p %s", CDIR);
+	bust_slots *t = bust_slots_create();
+	bust_slots_load(t, CDIR);
+	for (int i = 1; i >= 0; i--) {   /* slots 1 and 2 written, slot 1 in use */
+		bust_slots_select(t, i);
+		bust_slots_current(t)->used = true;
+		bust_slots_current(t)->progress.songs_played = 4 + i;
+		bust_slots_autosave(t);
+	}
+	bust_slots_destroy(t);
+
+	t = bust_slots_create();
+	bust_slots_load(t, CDIR);
+	sh("rm %s/settings.txt %s/slot0.bin %s/slot1.bin %s/last", CDIR);
+	CHECK(bust_slots_save(t, CDIR), "an unchanged save succeeds");
+	CHECK(sh("test ! -e %s/settings.txt && test ! -e %s/slot0.bin && test ! -e %s/slot1.bin && test ! -e %s/last", CDIR) == 0,
+		"and writes nothing");
+
+	bust_slots_set_name(t, 1, "TWO");   /* a slot other than the one in use */
+	CHECK(bust_slots_save(t, CDIR), "a save after a rename");
+	CHECK(sh("test -e %s/slot1.bin && test ! -e %s/slot0.bin && test ! -e %s/settings.txt", CDIR) == 0,
+		"writes the renamed slot alone");
+
+	bust_settings_set_music_volume(t->settings, 12);
+	CHECK(bust_slots_save(t, CDIR), "a save after a settings change");
+	CHECK(sh("test -e %s/settings.txt && test -e %s/slot0.bin && test -e %s/last", CDIR) == 0,
+		"writes the settings with the slot in use");
+	bust_slots_destroy(t);
+
+	t = bust_slots_create();
+	bust_slots_load(t, CDIR);
+	char name[32];
+	bust_slots_slot_name(t, 1, name, sizeof name);
+	CHECK(t->slots[1].used && !strcmp(name, "TWO") && bust_settings_music_volume(t->settings) == 12
+		&& t->slots[0].progress.songs_played == 4, "and every change reads back (%s)", name);
+	bust_slots_destroy(t);
+	sh("rm -rf %s", CDIR);
+}
+
 /* The autosave copy (slots.h): written with every autosave, checked against the slot at load. */
 static void test_copy(void)
 {
@@ -448,6 +491,7 @@ int main(void)
 	}
 
 	test_copy();
+	test_unchanged();
 
 	printf("%s\n", failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;

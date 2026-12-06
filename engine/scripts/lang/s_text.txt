@@ -266,3 +266,7 @@ manual.dancer.locked=Todavía no has conocido a este bailarín.
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=PREGUNTA: reintentar o salir tras una derrota. CUENTA ATRÁS: el ¿CONTINUAR? original, con sus botones.
 hud.count.retry=Reintentar
 hud.count.faster=Acelerar
+# the GAME page's ENTERED STEPS row (help)
+ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=ORIGINAL: las filas de órdenes como en el original. ATENUADOS: los pasos ya introducidos se atenúan y destacan los que faltan.
+# the GAME page's ATTACK BUTTON row (help)
+SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=VISIBLE: el botón de ataque junto a los iconos de ataque, atenuado cuando no se puede atacar.

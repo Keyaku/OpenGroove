@@ -1606,6 +1606,8 @@ int bust_settings_press_early(bust_settings const *const s) { return s ? s->disp
 int bust_settings_dancer_roam(bust_settings const *const s) { return s ? s->display.dancer_roam : 0; }
 int bust_settings_fever_skip(bust_settings const *const s) { return s ? s->display.fever_skip : 0; }
 int bust_settings_loss_countdown(bust_settings const *const s) { return s ? s->display.loss_countdown : 0; }
+int bust_settings_entered_steps(bust_settings const *const s) { return s ? s->display.entered_steps : 0; }
+int bust_settings_attack_button(bust_settings const *const s) { return s ? s->display.attack_button : 0; }
 
 static int g_debug_arg = -1, g_error_line_arg = -1;
 void bust_debug_override(int const tools, int const error_line) { g_debug_arg = tools; g_error_line_arg = error_line; }
@@ -1705,6 +1707,24 @@ void bust_settings_set_loss_countdown(bust_settings *const s, int const v)
 		return;
 	}
 	s->display.loss_countdown = v;
+	changed(s, BUST_SETTING_NONE);
+}
+
+void bust_settings_set_attack_button(bust_settings *const s, int const v)
+{
+	if (!s || v < 0 || v > 1 || v == s->display.attack_button) {
+		return;
+	}
+	s->display.attack_button = v;
+	changed(s, BUST_SETTING_NONE);
+}
+
+void bust_settings_set_entered_steps(bust_settings *const s, int const v)
+{
+	if (!s || v < 0 || v > 1 || v == s->display.entered_steps) {
+		return;
+	}
+	s->display.entered_steps = v;
 	changed(s, BUST_SETTING_NONE);
 }
 
@@ -2485,6 +2505,8 @@ static struct {
 	FIELD("dancer_roam", display.dancer_roam, 0, BUST_DANCER_ROAM_MAX, FIELD_IGNORE, FIELD_NOT_ZERO),
 	FIELD("fever_skip", display.fever_skip, 0, 1, FIELD_IGNORE, FIELD_NOT_ZERO),
 	FIELD("loss_countdown", display.loss_countdown, 0, 1, FIELD_IGNORE, FIELD_NOT_ZERO),
+	FIELD("entered_steps", display.entered_steps, 0, 1, FIELD_IGNORE, FIELD_NOT_ZERO),
+	FIELD("attack_button", display.attack_button, 0, 1, FIELD_IGNORE, FIELD_NOT_ZERO),
 	FIELD("debug_tools", display.debug_tools, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
 	FIELD("error_line", display.error_line, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
 	FIELD("versus_unlock", display.versus_unlock, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
