@@ -336,8 +336,9 @@ typedef struct {
 	 * camera frames the midpoint with the partner partner_x outside; a prop dropped on it lands pair_shift outside; the combo
 	 * effects take the couple's side shift (fx_start) */
 	struct { bool on; s32 marker_x, dance_view_x, partner_x, pair_shift; } couple;
-	/* the special dancer (flag5, the CPU's): stands at the origin on a marker stage, starts raise up, its anim ready_anim
-	 * plays clip ready_clip from the ground; it casts the special-shadow stage's shadow and the stage's robots follow it */
+	/* the special dancer, when it is the giant (app/battle.h bust_battle_giant_rule: the CPU's in the original): stands at
+	 * the origin on a marker stage, starts raise up, its anim ready_anim plays clip ready_clip from the ground; the giant
+	 * casts the special-shadow stage's shadow and the stage's robots follow it */
 	struct { bool on; int ready_anim, ready_clip; s32 raise; } special;
 	/* the result shot (camera_select 0x80017a1c): on clip `clip` the cut picks between `swap` = 1 the far pair, 2 the far and
 	 * both, 0 the second pair without swapping; clip -1: none */

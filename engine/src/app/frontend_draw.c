@@ -2294,7 +2294,7 @@ static void draw_versus_art_inner(bust_frontend const *const f, bust_fe_art cons
 		/* 0x800a0bd8: the stage's picture and its frame (blue, or the picker's colour) */
 		int si = bust_fe_vs_stage_art(f->v_stage);
 		if (si > 10) {
-			si = 10;
+			si = -1;   /* past the disc's eleven pictures (ROBO's stage, which its picker never offers): the name's plate */
 		}
 		int const sx = box[stage].x, sy = box[stage].y;
 		s16 const *const st = bust_layv("versus.stage_text");
@@ -2309,9 +2309,10 @@ static void draw_versus_art_inner(bust_frontend const *const f, bust_fe_art cons
 			bust_poly_window(&q, own_pic, 0, 0.0f, 0.0f, (f32)g_custom_pic_w[bust_fe_vs_stage_id(f->v_stage)], (f32)g_custom_pic_h[bust_fe_vs_stage_id(f->v_stage)]);
 			bust_poly_flat(&q, 0x80, 0x80, 0x80, fe_depth);
 			bust_gfx_submit(r, &q);
-		} else if (si < 0 || !art->vs_stage[si]) {   /* no picture (a custom slot, a stage the list does not name): its name on black in the menus' font */
+		} else if (si < 0 || !art->vs_stage[si]) {   /* no picture (a custom slot, a stage the list does not name or the disc does not picture): its name, else its dancer's, on black in the menus' font */
 			bust_stage_def const *const cd = bust_content_stage(bust_fe_vs_stage_id(f->v_stage));
-			char const *const name = cd && cd->name[0] ? cd->name : cd ? cd->code : "";
+			int const owner = bust_stage_dancer(bust_fe_vs_stage_id(f->v_stage));
+			char const *const name = cd && cd->name[0] ? cd->name : owner >= 0 ? dancer_select_name(owner) : cd ? cd->code : "";
 			fill(r, sx, sy, sp[0], sp[1], 0x000000u);
 			bust_ascifont_draw(&art->font, r, 0, 0, sx + st[0] - bust_ascifont_width(name, 2) / 2, sy + st[1], name, 2, 0);
 		} else {
@@ -3005,7 +3006,8 @@ static int keycap(bust_renderer *r, int x, int y, char const *const text, bool c
 	}
 	fill(r, x, y, w, BUST_FE_ICON_H, 0xa0a0a0u);
 	fill(r, x + 1, y + 1, w - 2, BUST_FE_ICON_H - 2, 0x202020u);
-	bust_ui_text(r, x + 4, y + 2, text, 0xffffffu);
+	u32 const k = 0xffu * (u32)fe_shade / 0x80;   /* fading with its screen (the versus select's leave) */
+	bust_ui_text(r, x + 4, y + 2, text, k << 16 | k << 8 | k);
 	return w;
 }
 
@@ -3059,7 +3061,7 @@ int bust_fe_button_icon(bust_renderer *const r, int const x, int const y, int co
 	}
 	/* with the pixels for it (bust_fe_set_icon_pictures: the flat layer on a large output) the button's whole picture */
 	if (!sc->text && g_icon_pictures && btn >= 0) {
-		int const w = bust_padicons_draw(r, sc->layout, btn, false, x, y, BUST_FE_ICON_H, fe_depth, 0x80, draw && r);
+		int const w = bust_padicons_draw(r, sc->layout, btn, false, x, y, BUST_FE_ICON_H, fe_depth, fe_shade, draw && r);
 		if (w > 0) {
 			return w;
 		}
@@ -3069,7 +3071,7 @@ int bust_fe_button_icon(bust_renderer *const r, int const x, int const y, int co
 	 * SHARE as a block, the other brands are unreadable). A face button is its bare symbol, as the battle's prompts; any other
 	 * button its short name on a cap. */
 	if (!sc->text && btn >= 0 && btn < 4) {
-		int const w = bust_padicons_draw(r, sc->layout, btn, true, x, y, BUST_FE_ICON_H, fe_depth, 0x80, draw && r);
+		int const w = bust_padicons_draw(r, sc->layout, btn, true, x, y, BUST_FE_ICON_H, fe_depth, fe_shade, draw && r);
 		if (w > 0) {
 			return w;
 		}
@@ -3255,7 +3257,10 @@ static void bar_button(bust_fe_art const *const art, bust_renderer *const r, bus
 		char const *const t = bust_tr(label);
 		int const pal = g_button_off ? 4 : 0;
 		if (!record || bust_ui_add(BUST_UI_TEXT, role, -1, o->x, o->y, o->x + o->w, o->y + o->h, 1, pal, t)) {
+			u8 const was = bust_ascifont_shade;
+			bust_ascifont_shade = (u8)(was * fe_shade / 0x80);   /* the label fades with its screen, as the plate does */
 			bust_ascifont_draw(&art->font, r, 0, 0, o->x, o->y, t, 1, pal);
+			bust_ascifont_shade = was;
 		}
 	}
 	if (!g_button_off) {

@@ -192,7 +192,7 @@ void bust_camdir_dancer_traits(bust_camdir_dancer *d)
 
 /* ── dancer helpers ─────────────────────────────────────────────────────────── */
 
-static bool special_dancer(bust_camdir_dancer const *d) { return d->special && d->flag5; }
+static bool special_dancer(bust_camdir_dancer const *d) { return d->special && d->giant_slot; }
 
 /* camera_focus_point (0x80016ba0). */
 static void focus_point(bust_camdir_dancer const *d, s32 out[4])
@@ -231,7 +231,28 @@ void bust_camdir_follow_update(bust_camdir *const c, bust_camdir_env const *cons
 	bust_camdir_dancer const *const p0 = &env->dancer[0], *const p1 = &env->dancer[1];
 	if (c->follow_state == 1) {
 		s32 d = env->score[1] - env->score[0];
-		if (env->special_stage && (special_dancer(p0) || special_dancer(p1))) {
+		if (env->rest_on) {
+			/* the port's: both small dancers from above (the generic shot below is level with the ground, among the buildings) */
+			/* it swings round the dancers' middle toward the leader's side, by the score's lead up to 0x3000 (an eighth of a
+			 * turn there): both stay in view, the leader the nearer */
+			if (d < -0x3000) {
+				d = -0x3000;
+			} else if (d > 0x3000) {
+				d = 0x3000;
+			}
+			u32 const turn = (u32)((d < 0 ? -d : d) * 0x200 / 0x3000);
+			s32 const back = env->rest_eye[2] - env->rest_target[2], sx = (back * sin_at(c, turn)) >> 12;
+			s32 eye[3], tgt[3];
+			memcpy(tgt, env->rest_target, sizeof tgt);
+			eye[0] = tgt[0] + (d < 0 ? -sx : sx);
+			eye[1] = env->rest_eye[1];
+			eye[2] = tgt[2] + ((back * cos_at(c, turn)) >> 12);
+			c->roll = 0;
+			for (int i = 0; i < 3; i++) {
+				c->eye[i] += (eye[i] - c->eye[i]) >> 3;
+				c->target[i] += (tgt[i] - c->target[i]) >> 3;
+			}
+		} else if (env->special_stage && (special_dancer(p0) || special_dancer(p1))) {
 			u8 const *const sec = env->stage_path ? env->stage_path(env->user, 1) : NULL;
 			if (sec) {
 				if (d < -0x1000) {
@@ -453,6 +474,12 @@ static void director_intro(bust_camdir *const c, bust_camdir_env const *const en
 {
 	c->intro = 1;
 	s32 eye[3], tgt[3];
+	if (env->rest_on) {
+		memcpy(eye, env->rest_eye, sizeof eye);
+		memcpy(tgt, env->rest_target, sizeof tgt);
+		bust_camdir_blend_start(c, 0x1e, eye, tgt);
+		return;
+	}
 	if (env->special_stage) {
 		if (special_dancer(&env->dancer[0]) || special_dancer(&env->dancer[1])) {
 			s32 keep_eye[3], keep_tgt[3];
@@ -529,7 +556,7 @@ void bust_camdir_frame(bust_camdir *const c, bust_camdir_env const *const env)
 				focus_point(ch, fp);
 				memcpy(off.v, fp, sizeof(off.v));
 				/* stage 11: only the flagged dancer's offset takes the aim height (0x80018c6c; the real game's cut offsets) */
-				if ((!special_stage || ch->flag5) && c->mode == BUST_CAM_FOLLOW) {
+				if ((!special_stage || ch->giant_slot) && c->mode == BUST_CAM_FOLLOW) {
 					off.v[1] = ch->aim_y;
 				}
 				u8 const *path;
@@ -562,7 +589,8 @@ void bust_camdir_frame(bust_camdir *const c, bust_camdir_env const *const env)
 					bool swap_far = false, swap_both = false;
 					focus_point(ch, fp);
 					memcpy(off.v, fp, sizeof(off.v));
-					if (!special_stage) {
+					/* the port's: a giant that wins (the original's is the CPU's, never framed) is framed as a dancer of its size */
+					if (!special_stage || special_dancer(ch)) {
 						off.v[1] = ch->aim_y;
 					}
 					off.flags = 2;
@@ -596,7 +624,7 @@ void bust_camdir_frame(bust_camdir *const c, bust_camdir_env const *const env)
 				} else {
 					focus_point(other, fp);
 					memcpy(off.v, fp, sizeof(off.v));
-					if (!special_stage) {
+					if (!special_stage || special_dancer(other)) {
 						off.v[1] = other->aim_y;
 					}
 					off.flags = 1;

@@ -816,7 +816,30 @@ int main(int const argc, char **const argv)
 			CHECK(bust_hit_find(ox + 89, 143 + 13, &hk, &hi) && hk == BUST_HIT_STAGE && hi == 1, "the second name is the second stage (%d %d)", hk, hi);
 			bool const sixth = bust_hit_find(ox + 89, 143 + 65, &hk, &hi) && hk == BUST_HIT_STAGE;
 			CHECK(clear ? sixth && hi == 10 && ink > 100 : !sixth && ink == 0, "KAPO's row, %s: %d lit, stage %d", clear ? "after a clear" : "before it", ink, hi);
-			CHECK(!(bust_hit_find(ox + 422, 143 + 65, &hk, &hi) && hk == BUST_HIT_STAGE), "no row for ROBO's stage");
+			CHECK(!(bust_hit_find(ox + 422, 143 + 65, &hk, &hi) && hk == BUST_HIT_STAGE), "no row for ROBO's stage while its dancer is locked");
+			if (clear) {
+				/* ROBO open: its stage is the right panel's sixth row */
+				bust_records all = { 0 };
+				all.clear_a = all.clear_b = all.unlock5 = all.unlock3 = 1;
+				bust_frontend o = p;
+				o.records = &all;
+				o.v_phase[0] = 1; o.v_phase[1] = 0; o.v_picker = 0;
+				o.v_stage = 11;
+				bust_hit_begin();
+				bust_gfx_begin(r, 0);
+				bust_fe_draw(&o, &art, r);
+				bust_gfx_end(r);
+				bust_hit_begin();
+				q = bust_gfx_pixels(r);
+				int ink11 = 0;
+				for (int y = 139 + 65; y < 139 + 74; y++) {
+					for (int x = 350; x < 500; x++) {
+						ink11 += (q[y * pw + ox + x] & 0xffffff) != 0;
+					}
+				}
+				bool const row11 = bust_hit_find(ox + 422, 143 + 65, &hk, &hi) && hk == BUST_HIT_STAGE;
+				CHECK(row11 && hi == 11 && ink11 > 100, "ROBO's row on the right panel, its dancer open (%d lit, kind %d stage %d)", ink11, (int)hk, hi);
+			}
 		}
 		CHECK(red > 10, "the red P2 after the bar's EXIT (%d red)", red);
 		bust_fe_tick2(&v, 0, BUST_PAD_BACK);   /* the tag down again, for the exit below */

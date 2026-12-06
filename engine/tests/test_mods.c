@@ -19,7 +19,7 @@ static void check_rules(bust_data const *const d)
 {
 	static bust_battle_ctx c;
 	bust_ctx_init(&c, d, NULL);
-	bust_mods const m = { { BUST_MOD_ATTACKS_INFINITE, BUST_MOD_ATTACKS_NONE }, { 1, 0 }, { 0, 1 }, 0, 0, 0, BUST_FP_CURVE_STORY, 0 };
+	bust_mods const m = { { BUST_MOD_ATTACKS_INFINITE, BUST_MOD_ATTACKS_NONE }, { 1, 0 }, { 0, 1 }, 0, 0, 0, BUST_FP_CURVE_STORY, 0, 0 };
 	bust_mods_round_start(&c, &m, 0);
 	CHECK(c.ps[0].energy == 2 && c.ps[1].energy == 0, "the stock at the start: %d %d", c.ps[0].energy, c.ps[1].energy);
 	CHECK(c.ps[0].level == 6 && c.gauge[0] == d->level_thresh[6], "the player starts at the top level (%d)", c.ps[0].level);
@@ -46,7 +46,7 @@ static void check_rules(bust_data const *const d)
 		c.ps[0].energy, c.ps[1].level);
 
 	/* the limit caps both */
-	bust_mods const lim = { { 0, 0 }, { 1, 1 }, { 0, 0 }, 3, 0, 0, BUST_FP_CURVE_STORY, 0 };
+	bust_mods const lim = { { 0, 0 }, { 1, 1 }, { 0, 0 }, 3, 0, 0, BUST_FP_CURVE_STORY, 0, 0 };
 	bust_ctx_init(&c, d, NULL);
 	bust_mods_round_start(&c, &lim, 0);
 	CHECK(c.ps[0].level == 3 && c.ps[1].level == 3, "the limit holds the top start at level 3: %d %d", c.ps[0].level, c.ps[1].level);
@@ -177,7 +177,7 @@ static void check_game_page(void)
 /* A real battle: the mods apply at the first play tick against the CPU, and not between two humans. */
 static void check_battle(bust_assets *const as)
 {
-	bust_mods const m = { { BUST_MOD_ATTACKS_NONE, BUST_MOD_ATTACKS_INFINITE }, { 0, 1 }, { 0, 0 }, 0, 0, 0, BUST_FP_CURVE_STORY, 0 };
+	bust_mods const m = { { BUST_MOD_ATTACKS_NONE, BUST_MOD_ATTACKS_INFINITE }, { 0, 1 }, { 0, 0 }, 0, 0, 0, BUST_FP_CURVE_STORY, 0, 0 };
 	bust_battle_set_mods(&m);
 	static bust_battle_state b;
 	bust_battle_start(&b, as, 7, 2, 1, 2);
@@ -310,7 +310,22 @@ int main(int const argc, char **const argv)
 		bust_mods back;
 		bust_mods_unpack(&back, b8);
 		bust_mods_unpack_goofs(&back, b2);
-		CHECK(back.broken == 1 && back.self_attack == 1, "the goofs round-trip the save");
+		CHECK(back.broken == 1 && back.self_attack == 1 && back.giant == 0, "the goofs round-trip the save");
+		{   /* GIANT shares SELF ATTACK's byte (bit 1), each kept apart; a setting, not a cheat */
+			bust_mods gi;
+			bust_mods_default(&gi);
+			CHECK(bust_mods_count("giant") == 2 && bust_mods_set(&gi, "giant", 1) && bust_mods_get(&gi, "giant") == 1 && !bust_mods_any(&gi), "GIANT is a setting and not a cheat");
+			u8 gb[4];
+			bust_mods_pack_goofs(&gi, gb);
+			bust_mods gback;
+			bust_mods_default(&gback);
+			bust_mods_unpack_goofs(&gback, gb);
+			CHECK(gback.giant == 1 && gback.self_attack == 0 && gback.broken == 0, "GIANT round-trips the save alone");
+			gi.self_attack = 1;
+			bust_mods_pack_goofs(&gi, gb);
+			bust_mods_unpack_goofs(&gback, gb);
+			CHECK(gback.giant == 1 && gback.self_attack == 1, "and beside SELF ATTACK");
+		}
 		CHECK(back.free_play_curve == BUST_FP_CURVE_OFF, "Free Play's curve round-trips (OFF, the memset's)");
 		{ bust_mods c; bust_mods_default(&c); CHECK(bust_mods_set(&c, "free_play_curve", BUST_FP_CURVE_PAST) && !bust_mods_any(&c), "the curve is a setting, not a cheat"); }
 		bust_mods_set(&g, "free_play_curve", BUST_FP_CURVE_PAST);

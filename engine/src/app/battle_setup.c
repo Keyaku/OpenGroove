@@ -109,7 +109,12 @@ static void actor_round_state(bust_battle_setup *const s, int side)
 		s->comp_home[side][0] = side ? hx : -hx;
 		s->comp_home[side][1] = cc->companion.home[1];
 		s->comp_home[side][2] = 0;
-		if (s->battle && s->battle->markers_on) {   /* side + 2 on a marker stage: the marker -/+ 0x50, scale / the world divisor */
+		if (s->battle && s->battle->markers_on && s->battle->dancer[side & 1].giant) {
+			/* the giant's: as far from it as from its dancer's own home */
+			s32 const gx = hx ? hx - cc->stand.x : 0;
+			s->comp_home[side][0] = side ? gx : -gx;
+			c->scale = bust_char_scale(c->code);
+		} else if (s->battle && s->battle->markers_on) {   /* side + 2 on a marker stage: the marker -/+ 0x50, scale / the world divisor */
 			for (int k = 0; k < 3; k++) {
 				s->comp_home[side][k] = s->battle->markers[side & 1][k];
 			}
@@ -150,11 +155,14 @@ static void actor_round_state(bust_battle_setup *const s, int side)
 	}
 }
 
-/* The dancer of side p when it is the special dancer (data/dancers `special`, the CPU's), or NULL. */
-bust_char_def const *bust_setup_special_dancer(bust_battle_setup const *const s, bust_battle_state const *const b, int p)
+/* The world's divisor for side p's dancer and its shift: 1 and 0 for the giant. */
+static int dancer_shift(bust_battle_state const *const b, int const p)
 {
-	bust_char_def const *const cd = bust_content_character_id(s->dancer_id[p & 1]);
-	return cd && cd->special.on && b->dancer[p & 1].flag5 ? cd : NULL;
+	int n = 0;
+	for (int d = bust_battle_dancer_div(b, p); d > 1; d >>= 1) {
+		n++;
+	}
+	return n;
 }
 
 static void unload_stage(bust_battle_setup *const s)
@@ -830,11 +838,31 @@ static void cd_clip_root(void *u, int const player, int const last, s32 out[3])
 	for (int i = 0; i < 3; i++) {
 		out[i] >>= 1;
 	}
-	if (!s->battle->dancer[player & 1].flag5) {
+	if (!s->battle->dancer[player & 1].giant_slot) {
 		for (int i = 0; i < 3; i++) {
 			out[i] >>= world_shift(s->battle);
 		}
 	}
+}
+
+/* The port's resting shot for a marker stage's round without a giant (bust_camdir_env.rest_on): from REST_UP above and
+ * REST_BACK in front of the two homes' middle, aimed just over it. Not practice's or the Dance View's (one dancer: the
+ * original's own poses). Checked on ROBO's stage: both dancers in the 4:3 frame, no building in the way. */
+enum { REST_UP = 1250, REST_BACK = 3400, REST_AIM = 50 };
+static void camdir_rest_fill(bust_battle_setup *const s)
+{
+	bust_battle_state const *const b = s->battle;
+	bust_camdir_env *const e = &s->cenv;
+	e->rest_on = e->special_stage && b->markers_on && !b->dancer[0].giant && !b->dancer[1].giant && !s->dview && !b->practice;
+	if (!e->rest_on) {
+		return;
+	}
+	for (int k = 0; k < 3; k++) {
+		e->rest_target[k] = e->rest_eye[k] = (b->dancer[0].home[k] + b->dancer[1].home[k]) / 2;
+	}
+	e->rest_target[1] += REST_AIM;
+	e->rest_eye[1] += REST_UP;
+	e->rest_eye[2] += REST_BACK;
 }
 
 /* What the director reads, from the battle's state (the original's globals): the turn level in gate bits 2-3, the result
@@ -846,6 +874,7 @@ static void camdir_env_fill(bust_battle_setup *const s)
 {
 	bust_battle_state const *const b = s->battle;
 	bust_camdir_env *const e = &s->cenv;
+	camdir_rest_fill(s);
 	e->dt = 2;
 	e->beat_gate = BUST_BG_TURN(b->ctx.gate) << 2;
 	if (b->phase == BUST_PHASE_RESULT) {
@@ -861,6 +890,7 @@ static void camdir_env_fill(bust_battle_setup *const s)
 		bust_camdir_dancer *const d = &e->dancer[p];
 		d->kind = s->dancer_id[p];
 		d->flag5 = s->battle->dancer[p].flag5;   /* scene_start: the CPU opponent's slot (side 1 in every real-game capture) */
+		d->giant_slot = s->battle->dancer[p].giant_slot;
 		d->side = p;
 		/* A_POS on the tick, with a stage script's platform (bust.dancer.offset): not the drawn place, which the smooth
 		 * presets ease between ticks at the draw's moment (the director's shot would follow the machine's draw times) */
@@ -875,6 +905,9 @@ static void camdir_env_fill(bust_battle_setup *const s)
 		 * their midpoint. */
 		bust_char_def const *const cd = bust_content_character_id(d->kind);
 		bust_camdir_dancer_traits(d);
+		if (s->battle->dancer[p].giant) {
+			d->special = true;   /* the director's special dancer is the giant, whoever it is */
+		}
 		if (d->couple) {
 			d->partner_root[0] = d->root[0] + (p ? cd->couple.partner_x : -cd->couple.partner_x);
 		}
@@ -977,6 +1010,7 @@ static bool camdir_begin(bust_battle_setup *const s)
 	e->stage_id = s->battle->stage;
 	e->special_stage = bust_stage_camera_special(s->battle->stage);
 	e->scene_kind = s->dview ? 4 : s->battle->practice ? 3 : 0;
+	camdir_rest_fill(s);
 	s->cam_late.have = false;
 	camdir_env_fill(s);
 	bust_camdir_start(&s->camdir, e);
@@ -1279,14 +1313,14 @@ static void round_tail(bust_battle_setup *const s, bust_battle_state *const b)
 		int const rule = c->loaded && b->stage >= 0 && b->stage < c->stage_count ? (int)c->stage[b->stage].shadows : BUST_SHADOWS_NONE;
 		sc->shadow_on = rule == BUST_SHADOWS_ALL || rule == BUST_SHADOWS_SPECIAL;
 		for (int i = 0; i < BUST_MAX_PLAYERS; i++) {
-			sc->actors[i].no_shadow = rule == BUST_SHADOWS_SPECIAL && !(i < BUST_BATTLE_PLAYERS && bust_setup_special_dancer(s, b, i));
+			sc->actors[i].no_shadow = rule == BUST_SHADOWS_SPECIAL && !(i < BUST_BATTLE_PLAYERS && b->dancer[i].giant);
 			sc->companion[i].no_shadow = rule == BUST_SHADOWS_SPECIAL;
 		}
 	}
 	shadow_dir_for(b->stage, sc->shadow_dir);
 	/* a stage's second set ([lights_alt], ROBO's) when dancer slot 0 is the CPU (CharStruct + 5): the setup's test
 	 * (0x801e58e8..0x801e5980; in practice and Dance View it reads active_player, which scene_start's flag follows there) */
-	bool const alt = b->dancer[0].flag5;
+	bool const alt = b->dancer[0].giant_slot;
 	sc->light_on = !getenv("BUST_UNLIT") && bust_light_for_stage_alt(bust_stage_code(b->stage), alt, 0, &sc->light[0]) &&
 		bust_light_for_stage_alt(bust_stage_code(b->stage), alt, 1, &sc->light[1]);
 	bust_light_anim_init_alt(&s->lights, bust_stage_code(b->stage), alt);
@@ -1712,7 +1746,7 @@ static bool attack_companion_of(bust_battle_setup const *const s, bust_battle_st
 		}
 	} else {
 		s32 xoff = side ? dd->companion.offset : -dd->companion.offset;
-		xoff >>= world_shift(b);
+		xoff >>= dancer_shift(b, side);
 		for (int k = 0; k < 3; k++) {
 			out->pos[k] = d->pos[k]; out->home[k] = d->home[k];
 		}
@@ -2068,7 +2102,7 @@ static void pose_companion(bust_battle_setup *const s, bust_battle_state const *
 		c->rot_valid = a->rot_valid;   /* its lights: the light matrices are built from the node rotations (KAPO's partner) */
 		memcpy(c->hand_alt, a->hand_alt, sizeof c->hand_alt);
 		s32 xoff = side ? cd->companion.offset : -cd->companion.offset;
-		xoff >>= world_shift(b);
+		xoff >>= dancer_shift(b, side);
 		sc->companion_pos[side] = v3(sc->player_pos[side].x + (f32)xoff, sc->player_pos[side].y, sc->player_pos[side].z);
 		f32 const turn = clip == cd->companion.pair_clip ? (f32)(side ? -cd->companion.pair_turn : cd->companion.pair_turn) * 360.0f / 4096.0f : 0.0f;
 		sc->companion_yaw[side] = sc->player_yaw[side] + turn;
@@ -2123,14 +2157,14 @@ static void pose_companion(bust_battle_setup *const s, bust_battle_state const *
 	s->comp_placed[side] = true;
 	s->comp_root_start[side] = d->start_tick;
 	s->comp_root_kf[side] = kf;
-	s32 const radius = 0x1e0 / world_div(b);
+	s32 const radius = 0x1e0 / bust_battle_dancer_div(b, side);
 	s32 const dx = s->comp_home[side][0] - s->comp_pos[side][0], dz = s->comp_home[side][2] - s->comp_pos[side][2];
 	if (!s->comp_pinned[side] && (f64)dx * dx + (f64)dz * dz > (f64)radius * radius) {
 		s->comp_xform[side][0] -= (s->comp_pos[side][0] - s->comp_home[side][0]) >> 5;
 		s->comp_xform[side][2] -= (s->comp_pos[side][2] - s->comp_home[side][2]) >> 5;
 	}
 	if (s->comp_sliding[side] && !(b->clock.tick & 1)) {   /* the drop, once a game frame (dt 2): SYOW 0x801dd020 */
-		s32 k = world_div(b), dt = 2;
+		s32 k = bust_battle_dancer_div(b, side), dt = 2;
 		if (s->comp_home[side][1] < s->comp_xform[side][1]) {
 			s->comp_xform[side][1] -= (s->comp_slide_count[side] - cd->companion.slide_lift) * dt / k;
 			if (s->comp_xform[side][1] < s->comp_home[side][1]) {

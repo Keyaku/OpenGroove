@@ -14,7 +14,7 @@ static u8 *field(bust_mods *const m, char const *name, int *const count)
 		{ "player_start", offsetof(bust_mods, start_max), 2 }, { "cpu_start", offsetof(bust_mods, start_max) + 1, 2 },
 		{ "player_growth", offsetof(bust_mods, frozen), 2 }, { "cpu_growth", offsetof(bust_mods, frozen) + 1, 2 },
 		{ "limit", offsetof(bust_mods, limit), 7 }, { "broken", offsetof(bust_mods, broken), 2 },
-		{ "self_attack", offsetof(bust_mods, self_attack), 2 },
+		{ "self_attack", offsetof(bust_mods, self_attack), 2 }, { "giant", offsetof(bust_mods, giant), 2 },
 		{ "free_play_curve", offsetof(bust_mods, free_play_curve), BUST_FP_CURVE_COUNT },
 		{ "stage_order", offsetof(bust_mods, stage_order), BUST_STAGE_ORDER_COUNT },
 	};
@@ -60,6 +60,7 @@ bool bust_mods_any(bust_mods const *const m)
 {
 	bust_mods g = *m;
 	g.broken = 0;
+	g.giant = 0;
 	g.free_play_curve = 0;
 	g.stage_order = 0;
 	static bust_mods const none;
@@ -81,7 +82,7 @@ void bust_mods_unpack(bust_mods *const m, u8 const in[8])
 	if (in[0] != MODS_MARKER) {
 		return;
 	}
-	bust_mods v = { { in[1], in[2] }, { in[3], in[4] }, { in[5], in[6] }, in[7], 0, 0, BUST_FP_CURVE_STORY, 0 };
+	bust_mods v = { { in[1], in[2] }, { in[3], in[4] }, { in[5], in[6] }, in[7], 0, 0, BUST_FP_CURVE_STORY, 0, 0 };
 	for (int s = 0; s < 2; s++) {
 		if (v.attacks[s] >= BUST_MOD_ATTACKS_COUNT) {
 			v.attacks[s] = 0;
@@ -101,14 +102,15 @@ void bust_mods_pack_goofs(bust_mods const *const m, u8 out[4])
 {
 	out[0] = GOOFS_MARKER;
 	out[1] = m->broken;
-	out[2] = m->self_attack;
+	out[2] = (u8)((m->self_attack ? 1 : 0) | (m->giant ? 2 : 0));
 	out[3] = (u8)(m->free_play_curve + 1);
 }
 
 void bust_mods_unpack_goofs(bust_mods *const m, u8 const in[4])
 {
 	m->broken = in[0] == GOOFS_MARKER && in[1] != 0;
-	m->self_attack = in[0] == GOOFS_MARKER && in[2] != 0;
+	m->self_attack = in[0] == GOOFS_MARKER && (in[2] & 1) != 0;
+	m->giant = in[0] == GOOFS_MARKER && (in[2] & 2) != 0;
 	m->free_play_curve = in[3] >= 1 && in[3] <= BUST_FP_CURVE_COUNT ? (u8)(in[3] - 1) : BUST_FP_CURVE_STORY;
 }
 

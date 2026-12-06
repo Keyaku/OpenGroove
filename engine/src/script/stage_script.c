@@ -419,12 +419,12 @@ static int f_table(lua_State *L)
 	return 1;
 }
 
-/* special(): x, z and placement height (A_XFORM_T.y) of the special dancer (the later player's when both are), or nil */
+/* special(): x, z and placement height (A_XFORM_T.y) of the giant (the special dancer), or nil */
 static int f_special(lua_State *const L)
 {
 	int found = -1;
 	for (int p = 0; C.s && C.b && p < BUST_BATTLE_PLAYERS; p++) {
-		if (bust_setup_special_dancer(C.s, C.b, p)) {
+		if (C.b->dancer[p].giant) {
 			found = p;
 		}
 	}
@@ -436,11 +436,11 @@ static int f_special(lua_State *const L)
 	return 3;
 }
 
-/* flag5(player): the dancer's flag 5 (a special pose's slot) */
+/* flag5(player): the dancer's flag 5 (the CPU's slot), or the giant's side where the port picks the giant */
 static int f_flag5(lua_State *const L)
 {
 	int const p = (int)arg_i(L, 1) - 1;
-	lua_pushboolean(L, C.b && p >= 0 && p < BUST_BATTLE_PLAYERS && C.b->dancer[p].flag5);
+	lua_pushboolean(L, C.b && p >= 0 && p < BUST_BATTLE_PLAYERS && C.b->dancer[p].giant_slot);
 	return 1;
 }
 

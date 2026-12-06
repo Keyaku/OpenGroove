@@ -533,6 +533,20 @@ int main(int const argc, char **const argv)
 		CHECK(bust_fe_vs_cell_dancer(0) == 10 && bust_fe_vs_cell_dancer(6) == 11 && bust_fe_vs_cell_dancer(7) == 12 && bust_fe_vs_cell_dancer(13) == 13, "grid cells");
 		CHECK(!bust_fe_vs_cell_open(&g, 0) && bust_fe_vs_cell_open(&g, 1) && !bust_fe_vs_cell_open(&g, 6) && !bust_fe_vs_cell_open(&g, 13), "secret cells are locked without records");
 		{
+			/* the port's: the stage the original's picker never offers (ROBO's, the list's last) opens with its dancer */
+			bust_frontend o = g;
+			bust_records all;
+			memset(&all, 0, sizeof all);
+			all.clear_a = all.clear_b = all.unlock5 = all.unlock3 = 1;
+			int const last = bust_fe_vs_stage_count() - 1;
+			CHECK(bust_fe_vs_stage_id(last) == 11 && !bust_fe_vs_stage_open(&o, last) && bust_fe_vs_stage_open(&o, 0), "ROBO's stage is not offered while its dancer is locked");
+			all.clear_b = 0;
+			o.records = &all;
+			CHECK(!bust_fe_vs_stage_open(&o, last) && bust_fe_vs_stage_open(&o, last - 1), "the first clear opens KAPO's stage, not ROBO's");
+			all.clear_b = 1;
+			CHECK(bust_fe_vs_stage_open(&o, last), "offered once its dancer is open");
+		}
+		{
 			/* EXIT held by the pointer leaves after 2 s, whatever is chosen; let go before that it does not */
 			bust_frontend h = g;
 			h.v_exit_held = true;
@@ -547,6 +561,24 @@ int main(int const argc, char **const argv)
 			h.v_phase[0] = 2;
 			bust_fe_tick2(&h, 0, 0);
 			CHECK(h.vs_intro.leaving && h.v_exit_hold == 0, "held whole: it leaves, player 1 locked too");
+		}
+		{
+			/* player 1's own BACK held does the same, without the pointer; player 2's does not */
+			bust_frontend h = g;
+			bust_fe_set_held(&h, BUST_PAD_BACK);
+			bust_fe_tick2(&h, BUST_PAD_BACK, 0);   /* the press: its tag up */
+			for (int t = 1; t < BUST_VS_EXIT_HOLD - 1; t++) {
+				bust_fe_tick2(&h, 0, 0);
+			}
+			CHECK(!h.vs_intro.leaving && h.v_leave[0] && h.v_exit_hold == BUST_VS_EXIT_HOLD - 1, "P1's BACK held a tick short: still there (%d)", h.v_exit_hold);
+			bust_fe_tick2(&h, 0, 0);
+			CHECK(h.vs_intro.leaving, "P1's BACK held whole: it leaves");
+			bust_frontend h2 = g;
+			bust_fe_set_held2(&h2, BUST_PAD_BACK);
+			for (int t = 0; t < BUST_VS_EXIT_HOLD + 5; t++) {
+				bust_fe_tick2(&h2, 0, 0);
+			}
+			CHECK(!h2.vs_intro.leaving && h2.v_exit_hold == 0, "P2's BACK held: nothing");
 		}
 		{
 			/* leaving (the port's tags): BACK puts a player's tag up (their cursor then reads BACK
@@ -657,6 +689,7 @@ int main(int const argc, char **const argv)
 		}
 		CHECK(exit_ticks == 102, "the battle 102 ticks after the confirm, as on the real game (%d)", exit_ticks);
 		CHECK(start_ev == BUST_FE_START_VERSUS && g.v_dancer[0] == 0 && g.v_dancer[1] == 8 && g.v_stage_id == 2, "start: dancers %d %d, stage %d", g.v_dancer[0], g.v_dancer[1], g.v_stage_id);
+		CHECK(g.cue == 0, "the battle's start makes no menu sound (%d)", g.cue);
 	}
 
 	/* The title idles out. */

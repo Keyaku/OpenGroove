@@ -75,7 +75,7 @@ enum {
 };
 /* The port's cheats / handicaps / challenges (game/mods.h bust_mods_pack): 8 bytes, a marker then the values. */
 enum { BUST_SAVE_MODS_OFFSET = 0x38 };
-/* The port's goofs (game/mods.h bust_mods_pack_goofs): 4 bytes, a marker, BROKEN MODE, SELF ATTACK, Free Play's curve + 1. */
+/* The port's goofs (game/mods.h bust_mods_pack_goofs): 4 bytes, a marker, BROKEN MODE, SELF ATTACK and GIANT, Free Play's curve + 1. */
 enum { BUST_SAVE_GOOFS_OFFSET = 0x40 };
 /* The Story rounds won and their score sum (s32 each; Free Play's PAST SCORES curve). */
 enum { BUST_SAVE_STORY_OFFSET = 0x44 };

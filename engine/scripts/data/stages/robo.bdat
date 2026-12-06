@@ -4,7 +4,7 @@
 # two vertices x 0x600 / 4096 (dancer_ctrl_setup 0x800308a4); only the special dancer casts a planar shadow
 # (render_driver 0x80031570)
 [stage]
-versus = 0                    # the versus picker never offers it: its mask 0x800a34f0 is 0x3ff | flag << 10 (0x8009d218..0x8009d28c), no bit 11
+versus = 0                    # the original's versus picker never offers it (the port's does once its dancer is open): its mask 0x800a34f0 is 0x3ff | flag << 10 (0x8009d218..0x8009d28c), no bit 11
 world_div = 8
 stage_depth = 0x24             # stage_draw (0x80037d04..0x80037d2c, 0x80037dd0..0x80037df8): the OT head 0x90 bytes up around the stage's nodes on stage type 11, its faces 0x24 buckets farther than the dancers'
 # the camera director's special-stage rules (the EXE's stage-11 tests, .claude/docs/mechanics/Camera.md); the Dance View's camera rows

@@ -171,8 +171,6 @@ void bust_setup_init(bust_battle_setup *s, bust_assets *assets, bust_renderer *r
  * a dancer's files are missing (the scene is then left without that part). */
 /* HIRO: the floor map's rows into the floor and the tile colours into the dancers' lights (after a frame step). */
 /* GAS: writes each dancer's first light-colour column from the pools (0x1800 inside, 0x800 outside). */
-/* The special dancer of player p (its character's special trait, the dancer's flag 5 set), or NULL. */
-bust_char_def const *bust_setup_special_dancer(bust_battle_setup const *s, bust_battle_state const *b, int p);
 /* The shared effects sheet (kyotu00 with the kyotu12 palette), uploaded on the first ask; 0 when it is missing. */
 u32 bust_setup_common_texture(bust_battle_setup *s);
 /* Entry `index` of the archive `path` with its own palette, uploaded on the first ask and kept to the setup's end; 0 when

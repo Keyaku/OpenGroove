@@ -35,6 +35,7 @@ FROZEN keeps the computer's enthusiasm gauge where it starts.=固定：コンピ
 The highest enthusiasm level either dancer can reach.=どちらのダンサーも届く熱狂度の最高レベル。
 A goof: the dancers stiff in their rest pose, unlit. No effect on the game.=おふざけ：ダンサーが休みのポーズで固まり、光も当たりません。ゲームには影響しません。
 A goof: an attack hits its own dancer.=おふざけ：アタックが自分のダンサーに当たります。
+A goof: on the giant's stage, the first to pick a dancer is the giant, whoever it is. Against the computer: you.=おふざけ：巨人のステージでは、先にダンサーを選んだ方が誰でも巨人になります。CPU戦ではあなたです。
 Return to the extras.=エクストラに戻ります。
 VOCAL or INSTRUMENTAL versions of the songs.=曲の歌入りかインストか。
 STEREO or MONAURAL sound.=ステレオかモノラルの音。

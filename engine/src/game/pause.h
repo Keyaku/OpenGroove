@@ -76,6 +76,8 @@ void bust_pause_init_end(bust_pause *p, bust_exe const *exe, bool fever);
 
 /* The port's Tutorial end prompt: the Free Play prompt's window with two rows, RESTART TUTORIAL (BUST_PAUSE_RETRY) and QUIT. */
 void bust_pause_init_tutorial(bust_pause *p, bust_exe const *exe);
+/* The port's versus end prompt: the same two rows, REMATCH (BUST_PAUSE_RETRY) and EXIT (BUST_PAUSE_QUIT). */
+void bust_pause_init_versus(bust_pause *p, bust_exe const *exe);
 /* The port's loss prompt (ON LOSS PROMPT): the same two rows with the pause's own words, RETRY / QUIT. */
 void bust_pause_init_loss(bust_pause *p, bust_exe const *exe);
 /* Opens the menu (pause_check). */

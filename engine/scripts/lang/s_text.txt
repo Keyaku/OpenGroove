@@ -35,6 +35,7 @@ FROZEN keeps the computer's enthusiasm gauge where it starts.=CONGELADO deja el 
 The highest enthusiasm level either dancer can reach.=El nivel de entusiasmo más alto que puede alcanzar cada bailarín.
 A goof: the dancers stiff in their rest pose, unlit. No effect on the game.=Una broma: los bailarines rígidos en su pose de reposo, sin luz. No cambia el juego.
 A goof: an attack hits its own dancer.=Una broma: un ataque golpea a su propio bailarín.
+A goof: on the giant's stage, the first to pick a dancer is the giant, whoever it is. Against the computer: you.=Una broma: en la escena del gigante, el primero en elegir bailarín es el gigante, sea quien sea. Contra el ordenador: tú.
 Return to the extras.=Volver a los extras.
 VOCAL or INSTRUMENTAL versions of the songs.=Las canciones cantadas o en versión instrumental.
 STEREO or MONAURAL sound.=Sonido estéreo o mono.

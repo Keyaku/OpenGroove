@@ -2322,7 +2322,7 @@ typedef struct app {
 	bool prac_costume;
 	bust_credits credits;
 	bool credits_active;
-	int versus_state;   /* versus (mode 0x12): 0 off, 1 playing */
+	int versus_state;   /* versus (mode 0x12): 0 off, 1 playing, 2 the port's end prompt */
 	int free_state;   /* the port's Free Play: 0 off, 1 playing, 2 the end prompt */
 	int free_opp;
 	bool free_costume;
@@ -2349,9 +2349,16 @@ typedef struct app {
 	bool loss_to_menu;
 	bust_tutorial tut;
 	bust_pause tut_prompt;
+	bust_pause vs_prompt;    /* a versus round's end: REMATCH / EXIT, the winner's (pause_owner; player 1's on a draw) */
 	u32 tut_pressed;
 	bool tut_confirm;
 	bool tut_begin;   /* the round being loaded is a Tutorial's: its first part starts with its song */
+	/* the Tutorial's camera easing into its place (tutorial_camera): on, the place it left and its screen distance, the
+	 * start (0: no ease), the place it goes to (the pair's or the solo's), the screen distance as drawn */
+	bool tut_cam_on, tut_cam_pair;
+	bust_camera_placement tut_cam_from;
+	f32 tut_cam_from_h, tut_cam_h;
+	u64 tut_cam_start;
 	bool tut_wait;    /* a first-part lesson is over and the round waits for its place in the music (tutorial_hold) */
 	double tut_wait_at, tut_wait_shift;   /* the heard position it goes on at, and the bars (in seconds) the song has gone on by then */
 	bust_pause quit_dlg;
@@ -2362,6 +2369,7 @@ typedef struct app {
 	 * from (the pause, the round end's prompt, Free Play's) and the choice */
 	bust_pause const *choice_from;
 	bust_pause_result choice;
+	int pause_owner;   /* a versus round's pause: the player who opened it (0 / 1), whose buttons alone it reads */
 	bool battle_drawn;   /* battle_frame drew the last pass: the PS1 look may hold that picture on a game frame's second tick */
 	bool held;           /* this pass drew nothing (the PS1 look's held picture): the window keeps its picture, no present */
 	bool quit_in_fe;   /* REALLY QUIT? opened over the front end: it closes when the front end gives way to a round */
@@ -3482,6 +3490,7 @@ static void init_words(app *a)
 	bust_pause_init_view(&a->view_dlg, have ? &exe : NULL);
 	bust_pause_init_prompt(&a->free_prompt, have ? &exe : NULL);
 	bust_pause_init_tutorial(&a->tut_prompt, have ? &exe : NULL);
+	bust_pause_init_versus(&a->vs_prompt, have ? &exe : NULL);
 	bust_pause_init_loss(&a->loss_prompt, have ? &exe : NULL);
 	bust_pause_init_ask(&a->quit_dlg, have ? &exe : NULL);
 	bust_pause_init_end(&a->end_retry, have ? &exe : NULL, false);
@@ -3583,6 +3592,7 @@ static int boot_direct_modes(app *a)
 		int const vstage = bust_battle_vs_stage(a->human_id);
 		bust_battle_free(&a->battle);
 		bust_battle_start(&a->battle, a->assets, a->run_seed, a->human_id, a->difficulty, vstage);
+		bust_battle_set_dview(&a->battle);
 		a->setup.dview = true;
 		bust_setup_load_round(&a->setup, &a->battle);
 		a->scene.actor_count = 1;
@@ -5222,22 +5232,53 @@ static bool tutorial_live(app const *const a)
 	return a->tut.on && a->battle.tutorial != BUST_TUT_NONE && a->free_state != 0 && !a->fe_active;
 }
 
-/* The camera is the Tutorial's (not the director's). */
-static bool tutorial_cam(app const *const a) { return tutorial_live(a) && a->tut.cam_fixed && !a->battle.markers_on; }
+/* The camera is the Tutorial's (not the director's). On a marker stage only in front of the human's giant, which stands
+ * at the origin at its full size as a dancer at its home does; the director frames the giant with the small opponent on its
+ * building once that one has come in, and the two small dancers of a round without a giant. */
+static bool tutorial_cam(app const *const a)
+{
+	if (!tutorial_live(a) || !a->tut.cam_fixed) {
+		return false;
+	}
+	return !a->battle.markers_on || (a->battle.dancer[a->battle.human].giant && !a->tut.cam_pair);
+}
 
+/* The Tutorial's camera eases into its place over TUT_CAM_EASE_US from wherever the camera was (the director's intro, the
+ * solo shot when the opponent comes in), on the wall clock: a lesson stands the round's own. A headless run takes the
+ * place at once. */
+#define TUT_CAM_EASE_US 900000.0
 static void tutorial_camera(app *const a)
 {
 	if (!tutorial_cam(a) || a->dbg_freecam) {
+		a->tut_cam_on = false;
 		return;
 	}
 	bust_battle_dancer const *const d = &a->battle.dancer[a->battle.human];
 	f32 const x = a->tut.cam_pair ? 0.0f : (f32)d->home[0], y = (f32)(d->home[1] + TUT_EYE_Y);
-	a->setup.placement.eye = v3(x, y, a->tut.cam_pair ? (f32)TUT_PAIR_Z : (f32)TUT_SOLO_Z);
-	a->setup.placement.target = v3(x, y, 0.0f);
-	a->setup.placement.roll = 0.0f;
+	bust_camera_placement goal;
+	goal.eye = v3(x, y, a->tut.cam_pair ? (f32)TUT_PAIR_Z : (f32)TUT_SOLO_Z);
+	goal.target = v3(x, y, 0.0f);
+	goal.roll = 0.0f;
+	u64 const now = bust_platform_micros();
+	if (!a->tut_cam_on || a->tut_cam_pair != a->tut.cam_pair) {
+		/* taken from the director, or its place changed: from the camera as drawn */
+		a->tut_cam_from = a->setup.placement;
+		a->tut_cam_from_h = a->tut_cam_on ? a->tut_cam_h : (f32)a->scene.projection.h;
+		a->tut_cam_start = a->headless ? 0 : now;
+		a->tut_cam_on = true;
+		a->tut_cam_pair = a->tut.cam_pair;
+	}
+	f32 k = a->tut_cam_start ? (f32)((double)(now - a->tut_cam_start) / TUT_CAM_EASE_US) : 1.0f;
+	k = k >= 1.0f ? 1.0f : k * k * (3.0f - 2.0f * k);
+	bust_camera_placement const *const f = &a->tut_cam_from;
+	a->setup.placement.eye = v3(f->eye.x + (goal.eye.x - f->eye.x) * k, f->eye.y + (goal.eye.y - f->eye.y) * k, f->eye.z + (goal.eye.z - f->eye.z) * k);
+	a->setup.placement.target = v3(f->target.x + (goal.target.x - f->target.x) * k, f->target.y + (goal.target.y - f->target.y) * k,
+		f->target.z + (goal.target.z - f->target.z) * k);
+	a->setup.placement.roll = f->roll * (1.0f - k);
 	bust_camera_build(&a->scene.cam, &a->scene.camera, &a->setup.placement);
-	a->scene.projection.h = TUT_GTE_H;
-	a->scene.overlay_projection.h = TUT_GTE_H;
+	a->tut_cam_h = a->tut_cam_from_h + ((f32)TUT_GTE_H - a->tut_cam_from_h) * k;
+	a->scene.projection.h = (int)(a->tut_cam_h + 0.5f);
+	a->scene.overlay_projection.h = a->scene.projection.h;
 }
 
 /* The music under a lesson. First part: it plays on, a little lower, and the round does not chase it afterwards: at the
@@ -5477,16 +5518,16 @@ static void battle_round_ends(app *a)
 {
 	/* A versus round ended (its WINS / DRAW banner was the result phase): mode18_teardown leaves through mode 31 with
 	 * overlay 3 and the next mode 0xf, the two-player select; there is no result screen. */
+	/* The port's: the prompt over the stage first (REMATCH / EXIT), the winner's to answer, player 1's on a draw; EXIT is
+	 * that leave. */
 	if (a->versus_state == 1 && a->battle.phase == BUST_PHASE_DONE) {
-		bust_music_stop(a->music);
-		bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
-		bust_fe_open_versus(&a->fe);
-		a->fe_active = true;
-		a->versus_state = 0;
-		a->scene.actor_count = 2;
+		a->versus_state = 2;
+		a->pause_owner = !(a->battle.ctx.ps[0].flags & 0x200) && (a->battle.ctx.ps[1].flags & 0x200) ? 1 : 0;
+		bust_pause_open(&a->vs_prompt);
+		a->vs_prompt.frames = BUST_PAUSE_LOCK_FRAMES;   /* no lock: the round is over */
 	}
 	/* A Free Play round ended: the prompt over the stage (RETRY / EXIT STAGE / QUIT). */
-	a->battle.result_hidden = a->free_state == 2;   /* the prompt replaces the winner's banner */
+	a->battle.result_hidden = a->free_state == 2 || a->versus_state == 2;   /* the prompt replaces the winner's banner */
 	if (a->free_state == 1 && a->battle.phase == BUST_PHASE_DONE) {
 		a->free_state = 2;
 		bust_pause_open(round_end_prompt(a));
@@ -6206,6 +6247,9 @@ static bust_pause *prompt_up(app *a)
 	if (a->free_state == 2) {
 		return round_end_prompt(a);
 	}
+	if (a->versus_state == 2) {
+		return &a->vs_prompt;
+	}
 	if (a->loss_prompt.active && !a->fe_active) {
 		return &a->loss_prompt;
 	}
@@ -6233,6 +6277,14 @@ static void prompts_draw(bust_renderer *r)
 	bust_pause_draw(p, r, menus_font ? g_quit_font : &a->dview.font);
 	if (p == &a->pause && a->pause.active && a->pause.no_pad) {
 		bust_hud_art_draw_no_pad(&a->hud_art, r);
+	}
+	if ((p == &a->pause && a->versus_state == 1 && a->battle.versus) || p == &a->vs_prompt) {
+		/* whose pause or end prompt it is, over the window's corner in the player's colour (the versus select's: yellow, red) */
+		char const *const who = a->pause_owner ? "P2" : "P1";
+		int const w = bust_ui_text_width(who) + 8, x = bust_gfx_origin_x(r) + (p == &a->vs_prompt ? (512 - w) / 2 : a->pause.x1 - bust_lay_i("pause.window", 1));
+		int const y = bust_gfx_origin_y(r) + bust_lay_i("pause.window", 0) - BUST_UI_FONT_LINE - 4;
+		bust_gfx_tile(r, x, y, w, BUST_UI_FONT_LINE + 2, 0xa0a0a0u, 0, BUST_BLEND_SUBTRACTIVE);
+		bust_ui_text(r, x + 4, y + 1, who, a->pause_owner ? 0xff0000u : 0xffff00u);
 	}
 }
 
@@ -6433,7 +6485,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	}
 	a->pad2_mask = map_pad2(a->plat.keys_pressed, bust_platform_controller_buttons_of(&a->plat, slot2));
 	a->pad2_held = map_pad2(a->plat.keys_down, bust_platform_controller_held_of(&a->plat, slot2));
-	in->scr = a->quit_dlg.active ? "quit" : a->end_dlg.active ? "end_prompt" : a->free_state == 2 ? "free_prompt" : a->loss_prompt.active && !a->fe_active ? "loss_prompt" : a->credits_active ? "credits" : a->dview.active ? "dance_view" : a->slot_screen.open ? "saves" : a->manual.open ? "manual" : a->opage.open ? (a->opage.lists ? "options" : "page")
+	in->scr = a->quit_dlg.active ? "quit" : a->end_dlg.active ? "end_prompt" : a->free_state == 2 ? "free_prompt" : a->versus_state == 2 ? "versus_prompt" : a->loss_prompt.active && !a->fe_active ? "loss_prompt" : a->credits_active ? "credits" : a->dview.active ? "dance_view" : a->slot_screen.open ? "saves" : a->manual.open ? "manual" : a->opage.open ? (a->opage.lists ? "options" : "page")
 		: a->fe_active ? (a->fe.screen == BUST_FE_TITLE ? "title" : a->fe.screen == BUST_FE_MENU ? "menu"
 			: a->fe.screen == BUST_FE_SELECT ? "select" : "versus")
 		: loading_page.active ? "loading" : a->pause.active ? "pause" : a->prac_state == 3 ? "practice_result" : "battle";
@@ -6534,6 +6586,13 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		a->pad_held = in->menu_ctx ? bust_settings_menu_buttons(a->settings, a->pad_held) : a->pad_held;
 		if (!typing_name) {
 			a->pad_mask |= map_pad(in->map, NULL, akeys, 0, in->menu_ctx, a->settings);
+		}
+		/* in versus the script's keys are player 2's too (WASD, F G H T Y), pressed for the frame */
+		if ((a->fe_active && a->fe.screen == BUST_FE_VERSUS) || (!a->fe_active && a->battle.versus)) {
+			a->pad2_mask = map_pad2(akeys, 0);
+			if (in->menu_ctx) {
+				a->pad2_mask = bust_settings_menu_buttons(a->settings, a->pad2_mask);
+			}
 		}
 		{   /* the script's typed text, read below as the system's (a slot's name) */
 			size_t n = strlen(a->plat.text), k = strlen(ai.text);
@@ -7077,7 +7136,11 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				confirm = false;
 				break;
 			case BUST_HIT_STAGE:
-				if (click && a->fe_active) {
+				/* a stage's name: the mouse over it shows the stage, as it picks a row; a click on the stage shown confirms
+				 * it (a finger's tap only shows it: the touch CONFIRM confirms) */
+				if (a->fe_active && click && !a->plat.mouse_touch && a->fe.v_stage == hi) {
+					a->pad_mask |= BUST_PAD_CROSS;
+				} else if (a->fe_active && (click || !a->plat.mouse_touch)) {
 					a->fe.v_stage_tap = hi;
 				}
 				confirm = false;
@@ -7200,14 +7263,18 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 	}
 	/* the pause and Free Play's prompt are a round's: not under the front end, the credits, the Dance View, practice's
 	 * result or a settings screen (those take the input) */
-	bool const round_prompt = p == &a->pause || p == &a->free_prompt || p == &a->tut_prompt || p == &a->loss_prompt;
+	bool const round_prompt = p == &a->pause || p == &a->free_prompt || p == &a->tut_prompt || p == &a->vs_prompt || p == &a->loss_prompt;
 	if (round_prompt && (a->fe_active || a->credits_active || a->dview.active || a->prac_state == 3 || a->slot_screen.open)) {
 		return 0;
 	}
 	bool const esc_backs = p == &a->quit_dlg || p == &a->end_dlg;
 	bust_pause_result r = BUST_PAUSE_NONE;
 	if (!g_con.hide_hud) {
-		r = bust_pause_tick(p, esc_backs && (kb_esc || kb_back) ? BUST_PAD_BACK : a->pad_mask);
+		/* a versus round's pause and its end prompt read their owner's buttons alone: the other player neither moves nor
+		 * answers them */
+		bool const owned = (p == &a->pause && a->versus_state == 1 && a->battle.versus) || p == &a->vs_prompt;
+		u32 const mine = owned && a->pause_owner == 1 ? a->pad2_mask : a->pad_mask;
+		r = bust_pause_tick(p, esc_backs && (kb_esc || kb_back) ? BUST_PAD_BACK : mine);
 		if (p->cue) {
 			bust_cue const c = { BUST_CUE_ANY_SLOT, p->cue, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 }; bust_cue_play(&c);
 		}
@@ -7311,7 +7378,7 @@ static bool input_escape(app *const a, pass_input const *const in)
 		if (taken) {
 			/* a prompt took the keys, Esc among them */
 		} else if (kb_esc || (kb_back && in->menu_ctx && fe_root)) {
-			bool const round_menu = a->free_state == 2 || a->prac_state == 3;   /* a round's own menus after it: REALLY QUIT? */
+			bool const round_menu = a->free_state == 2 || a->versus_state == 2 || a->prac_state == 3;   /* a round's own menus after it: REALLY QUIT? */
 			/* a lost round's own screens: the countdown takes Esc as Cross (it speeds the count up; a phone back from the
 			 * background does nothing there), its GAME OVER and the loss's prompt take nothing */
 			int const cd = !a->fe_active && a->battle.running && a->battle.phase == BUST_PHASE_RESULT ? a->battle.cd_state : 0;
@@ -7751,6 +7818,7 @@ static void start_dance_view(app *const a)
 	bust_battle_free(&a->battle);
 	bust_battle_start(&a->battle, a->assets, a->run_seed, a->human_id, a->difficulty, vstage);
 	a->battle.ladder.alt_costume[a->battle.human] = a->fe.costume_b ? 1 : 0;
+	bust_battle_set_dview(&a->battle);
 	a->setup.dview = true;
 	round_load_begin(&a->setup, &a->battle, a->assets, a->r, &a->plat, a->music, a->music_song, -1, false);
 	round_actors = 1;
@@ -7924,6 +7992,7 @@ static void start_versus(app *const a)
 {
 	bust_battle_free(&a->battle);
 	bust_battle_start_versus(&a->battle, a->assets, a->run_seed, a->fe.v_dancer[0], a->fe.v_dancer[1], a->fe.v_costume[0], a->fe.v_costume[1], a->fe.v_stage_id);
+	bust_battle_set_lead(&a->battle, a->fe.v_picker == 1);   /* the first to lock its dancer (the stage's picker): the giant's rule */
 	round_load_begin(&a->setup, &a->battle, a->assets, a->r, &a->plat, a->music, a->music_song, -1, bust_settings_announce(a->settings));
 	a->round_reported = false;
 	a->versus_state = 1;
@@ -8178,7 +8247,7 @@ static void round_choice(app *const a, bust_pause const *const from, bust_pause_
 		a->loss_to_menu = pr != BUST_PAUSE_RETRY;
 		return;
 	}
-	bool const free_end = from == &a->free_prompt || from == &a->tut_prompt;
+	bool const free_end = from == &a->free_prompt || from == &a->tut_prompt || from == &a->vs_prompt;
 	if (!free_end) {
 		bust_music_fade_reset(&music_fade); bust_platform_set_music_volume(&a->plat, song_base);
 	}
@@ -8193,7 +8262,9 @@ static void round_choice(app *const a, bust_pause const *const from, bust_pause_
 		/* The round restarts: the song, the camera, the chart and the stage. */
 		restart_round(&a->battle, &a->setup, &a->plat, a->music, a->music_song, &a->music_playing, &a->sfx_ctx);
 		a->round_reported = false;
-		if (free_end) {
+		if (from == &a->vs_prompt) {
+			a->versus_state = 1;   /* the rematch */
+		} else if (free_end) {
 			a->free_state = 1;
 		}
 		if (a->battle.tutorial) {   /* the Tutorial from its first part */
@@ -8223,6 +8294,9 @@ static void round_choice(app *const a, bust_pause const *const from, bust_pause_
 	}
 }
 
+/* A versus round is on: its pause is the player's who opened it (app.pause_owner). */
+static bool versus_round(app const *const a) { return a->versus_state == 1 && a->battle.versus; }
+
 /* The pause menu and the round end's prompt. */
 static bool input_pause(app *const a)
 {
@@ -8240,12 +8314,15 @@ static bool input_pause(app *const a)
 			a->choice = BUST_PAUSE_NONE;
 		} else if (prompt_up(a)) {
 			/* a prompt is up: it took the input (prompts_input) */
-		} else if (!a->dview.active && ((a->pad_mask & BUST_PAD_START) || (pad_lost && !pad_lost_was)) && a->battle.phase == BUST_PHASE_PLAY
+		} else if (!a->dview.active && (((a->pad_mask | (versus_round(a) ? a->pad2_mask : 0)) & BUST_PAD_START) || (pad_lost && !pad_lost_was)) && a->battle.phase == BUST_PHASE_PLAY
 			&& !(tutorial_live(a) && a->tut.frozen)   /* not over a lesson */
 			&& !round_pending && !loading_page.active && (!a->music || a->music_playing >= 0) &&   /* not before the round's song starts (it would play under the pause) */
 			(a->prac_state == 1 || a->prac_state == 2 || a->versus_state == 1 || a->free_state == 1 || a->run.result.state == BUST_RUN_ACTIVE)) {
 			/* only while the stream plays: from its end Start is the countdown's continue or the finale's skip */
 			/* pause_check 0x800259b4: the music fades over 0x3c (0x8003cc0c), every voice stops (0x80034f84), then cue 0x23 */
+			/* the port's: in versus either player's Start opens it, and the pause is then that player's (player 1's when
+			 * both press on one frame, or its pad is gone) */
+			a->pause_owner = versus_round(a) && !(a->pad_mask & BUST_PAD_START) && !(pad_lost && !pad_lost_was) ? 1 : 0;
 			bust_pause_open(&a->pause);
 			bust_music_fade_start(&music_fade, 0x3c);
 			bust_platform_stop_voices(&a->plat);

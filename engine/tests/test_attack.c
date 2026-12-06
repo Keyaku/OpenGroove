@@ -1272,6 +1272,98 @@ int main(int const argc, char **const argv)
 		bust_setup_free(&s11);
 	}
 
+	printf("test: the giant's rule on ROBO's stage: versus, the Tutorial, the GIANT goof\n");
+	{
+		static bust_battle_state g;
+		s32 const mk[2][3] = { { -1462, 1000, -1506 }, { 1462, 1000, -1506 } };
+		/* versus without the special dancer: the original's, both on the buildings */
+		bust_battle_start_versus(&g, as, 7, 0, 0, 0, 0, 11);
+		bust_battle_set_markers(&g, mk);
+		CHECK(!g.dancer[0].giant && !g.dancer[1].giant && !g.dancer[0].giant_slot && !g.dancer[1].giant_slot && g.dancer[0].scale == 16 && g.dancer[1].scale == 16,
+			"versus without ROBO: nobody is the giant");
+		/* the lead is not ROBO: the other's */
+		bust_battle_start_versus(&g, as, 7, 0, 11, 0, 0, 11);
+		bust_battle_set_markers(&g, mk);
+		CHECK(!g.dancer[0].giant && g.dancer[1].giant && g.dancer[1].giant_slot && !g.dancer[1].flag5 && g.dancer[1].home[0] == 0 && g.dancer[1].scale == 128 &&
+			g.dancer[1].xform_t[1] == 0x1000 && g.dancer[0].home[0] == -1462 && g.dancer[0].scale == 16, "versus: the other's ROBO is the giant");
+		CHECK(bust_battle_dancer_div(&g, 0) == 8 && bust_battle_dancer_div(&g, 1) == 1, "the world's divisor is the small dancer's alone");
+		/* both ROBO: the first to pick */
+		bust_battle_start_versus(&g, as, 7, 11, 11, 0, 0, 11);
+		bust_battle_set_markers(&g, mk);
+		CHECK(g.dancer[0].giant && !g.dancer[1].giant && g.dancer[0].giant_slot && g.dancer[1].home[0] == 1462 && g.dancer[1].xform_t[1] == 1000, "versus, two ROBOs: side 0 leads without a pick");
+		bust_battle_set_lead(&g, 1);
+		CHECK(!g.dancer[0].giant && g.dancer[1].giant && g.dancer[0].home[0] == -1462 && g.dancer[0].scale == 16 && g.dancer[1].home[0] == 0, "versus, two ROBOs: the first to pick is the giant");
+		/* another stage: versus has no special dancer, as the original */
+		bust_battle_start_versus(&g, as, 7, 11, 0, 0, 0, 0);
+		CHECK(!g.dancer[0].giant && g.dancer[0].xform_t[1] == g.dancer[0].home[1], "versus on another stage: ROBO is not raised");
+		/* the GIANT goof: the lead's dancer whoever it is, on the ground */
+		bust_mods goof;
+		bust_mods_default(&goof);
+		goof.giant = 1;
+		bust_battle_set_mods(&goof);
+		bust_battle_start_versus(&g, as, 7, 0, 11, 0, 0, 11);
+		bust_battle_set_markers(&g, mk);
+		CHECK(g.dancer[0].giant && !g.dancer[1].giant && g.dancer[0].home[0] == 0 && g.dancer[0].scale == 128 && g.dancer[0].xform_t[1] == 0 &&
+			g.dancer[1].scale == 16 && g.dancer[1].xform_t[1] == 1000, "the goof: the lead's dancer is the giant, ROBO small on its building");
+		bust_battle_start_free(&g, as, 7, 0, 11, 1);
+		bust_battle_set_markers(&g, mk);
+		CHECK(g.dancer[0].giant && g.dancer[0].giant_slot && !g.dancer[1].giant && g.dancer[1].flag5 && !g.dancer[1].giant_slot, "the goof against the CPU: the human's dancer is the giant");
+		bust_battle_start_free(&g, as, 7, 11, 0, 1);
+		CHECK(!g.dancer[0].giant, "the goof is a marker stage's alone");
+		/* a Story round on ROBO's stage */
+		bust_battle_start(&g, as, 7, 0, 1, 11);
+		bust_battle_set_markers(&g, mk);
+		CHECK(g.ctx.moveset[1] == 11 && g.dancer[0].giant && g.dancer[0].home[0] == 0 && g.dancer[0].scale == 128 && !g.dancer[1].giant &&
+			g.dancer[1].home[0] == 1462 && g.dancer[1].scale == 16 && g.dancer[1].xform_t[1] == 1000,
+			"the goof in Story: the human is the giant, ROBO small on the second building");
+		bust_battle_set_mods(NULL);
+		bust_battle_start_free(&g, as, 7, 11, 11, 1);
+		bust_battle_set_markers(&g, mk);
+		CHECK(!g.dancer[0].giant && g.dancer[1].giant && g.dancer[1].giant_slot, "against the CPU the giant is the CPU's ROBO, as the original");
+		/* the Dance View: ROBO itself is the giant, on the ground at the origin */
+		bust_battle_start(&g, as, 7, 11, 1, 11);
+		bust_battle_set_dview(&g);
+		bust_battle_set_markers(&g, mk);
+		bust_battle_dview_place(&g);
+		CHECK(g.dancer[0].giant && g.dancer[0].giant_slot && g.dancer[0].home[0] == 0 && g.dancer[0].home[1] == 0 && g.dancer[0].scale == 128 &&
+			g.dancer[0].xform_t[1] == 0 && g.dancer[0].pos[1] == 0, "the Dance View: ROBO is the giant, standing on the ground (%d %d %d)",
+			(int)g.dancer[0].home[0], (int)g.dancer[0].home[1], g.dancer[0].scale);
+		/* the Tutorial: the human's ROBO, through both parts; the shadow, the director's special dancer and the lights' set follow */
+		bust_battle_start_tutorial(&g, as, 7, 11, 0);
+		static bust_battle_setup sg;
+		static bust_scene scg;
+		bust_scene_init(&scg);
+		bust_setup_init(&sg, as, r, &scg);
+		CHECK(bust_setup_load_round(&sg, &g) && g.markers_on, "the Tutorial's round on ROBO's stage loads");
+		CHECK(g.dancer[0].giant && g.dancer[0].giant_slot && !g.dancer[0].flag5 && g.dancer[0].home[0] == 0 && g.dancer[0].scale == 128 && g.dancer[0].xform_t[1] == 0x1000 &&
+			!g.dancer[1].giant && !g.dancer[1].giant_slot && g.dancer[1].home[0] == 1462 && g.dancer[1].scale == 16, "the Tutorial: the human's ROBO is the giant, the opponent on its building");
+		CHECK(g.dancer[0].pos[1] == 0x1000, "the raised giant's place is up with it from the round's first picture (%d)", (int)g.dancer[0].pos[1]);
+		CHECK(!scg.actors[0].no_shadow && scg.actors[1].no_shadow, "the giant casts the stage's shadow");
+		for (int t = 0; t < 8; t++) {
+			bust_battle_tick(&g); bust_setup_pose_dancers(&sg, &g); bust_setup_step_camera(&sg, 1);
+		}
+		CHECK(sg.cenv.dancer[0].giant_slot && sg.cenv.dancer[0].special && !sg.cenv.dancer[0].flag5 && !sg.cenv.dancer[1].giant_slot && sg.cenv.dancer[1].flag5,
+			"the director's special dancer is side 0's, the CPU's flag side 1's");
+		bust_battle_tutorial_duel(&g);
+		CHECK(g.dancer[0].giant && !g.dancer[1].giant && g.dancer[0].pos[1] == 0x1000, "the Tutorial's second part keeps the giant, raised again");
+		bust_setup_free(&sg);
+		/* the goof with a companion: it stands by its giant at its full size, and the round runs */
+		bust_battle_set_mods(&goof);
+		bust_battle_start_free(&g, as, 7, 5, 11, 1);
+		bust_scene_init(&scg);
+		bust_setup_init(&sg, as, r, &scg);
+		CHECK(bust_setup_load_round(&sg, &g) && g.markers_on && g.dancer[0].giant && !g.dancer[1].giant, "the goof's round with SYOW as the giant loads");
+		CHECK(scg.companion[0].scale == bust_char_scale(scg.companion[0].code) && sg.comp_home[0][1] < 500 && sg.comp_home[0][0] < 0 && sg.comp_home[0][0] > -0x310,
+			"the giant's companion stands by it at its full size (%d, %d %d)", scg.companion[0].scale, (int)sg.comp_home[0][0], (int)sg.comp_home[0][1]);
+		for (int t = 0; t < 1200; t++) {
+			bust_battle_tick(&g); bust_setup_pose_dancers(&sg, &g); bust_setup_step_camera(&sg, 1);
+		}
+		CHECK(g.dancer[0].scale == bust_char_scale("SYOW") && g.dancer[1].scale == 16 && g.dancer[1].xform_t[1] == 1000 && scg.actors[1].no_shadow && !scg.actors[0].no_shadow,
+			"the small ROBO stays on its building, unraised, without the shadow");
+		bust_battle_set_mods(NULL);
+		bust_setup_free(&sg);
+	}
+
 	printf("test: HAM's hand billboards\n");
 	{
 		static bust_battle_state bh;

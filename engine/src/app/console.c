@@ -26,7 +26,7 @@
 #include "settings_console.h"
 
 static char const *const mod_names[] = { "player_attacks", "cpu_attacks", "player_start", "cpu_start", "player_growth",
-	"cpu_growth", "limit" };
+	"cpu_growth", "limit", "broken", "self_attack", "giant" };
 
 void bust_console_init(bust_console *c)
 {

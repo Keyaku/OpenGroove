@@ -69,6 +69,15 @@ void bust_pause_init_tutorial(bust_pause *const p, bust_exe const *const exe)
 	snprintf(p->retry, sizeof p->retry, "%s", bust_text("pause.restart_tutorial"));
 }
 
+void bust_pause_init_versus(bust_pause *const p, bust_exe const *const exe)
+{
+	bust_pause_init(p, exe);
+	p->prompt = true;
+	p->two = true;
+	snprintf(p->retry, sizeof p->retry, "%s", bust_text("pause.rematch"));
+	snprintf(p->quit, sizeof p->quit, "%s", bust_text("pause.exit"));
+}
+
 void bust_pause_init_loss(bust_pause *const p, bust_exe const *const exe)
 {
 	bust_pause_init(p, exe);

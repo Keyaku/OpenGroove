@@ -79,6 +79,11 @@ typedef struct {
 	bool placed;
 	u32 links;           /* the ids 0xa0 / 0xa1 played (dancer_cmd: SYOW's companion is put beside her) */
 	bool flag5;          /* CharStruct + 5: the CPU opponent's slot (scene_start 0x8003a8ac; none in versus) */
+	/* The giant (bust_battle_giant_rule): the dancer standing at a marker stage's origin at its full size. giant_slot is
+	 * what the stage's flag-5 readers take (the camera director, the lights' second set, the stage scripts, the clip
+	 * roots): flag5, or `giant` where the port's rule picks the giant. */
+	bool giant;
+	bool giant_slot;
 } bust_battle_dancer;
 
 typedef enum {
@@ -152,6 +157,8 @@ typedef struct {
 	/* stage 11 (ROBO's): the stage's marker vertices (its node 12, x 0x600 / 4096) the dancers home at, once the setup has
 	 * loaded the stage */
 	bool markers_on;
+	bool dview;                 /* the round is the Dance View's (bust_battle_set_dview): its special dancer is the giant, on the ground */
+	int lead;                   /* versus: the side that picked its dancer first (bust_battle_set_lead; 0 without) */
 	s32 markers[2][3];
 	bool demo;                  /* the attract battle (mode 7): both sides use the CPU turn handler */
 	u32 pad_held2;              /* player 2's buttons in a versus round */
@@ -234,6 +241,17 @@ void bust_battle_start(bust_battle_state *b, bust_assets *assets, u32 seed,
  * first dancer is player 0. `stage` is the stage id (the song). */
 /* Stage 11's markers (the stage's node 12 vertices x 0x600 / 4096) for players 0 / 1: the dancers are placed again. */
 void bust_battle_set_markers(bust_battle_state *b, s32 const markers[2][3]);
+/* Who stands as the giant. The original's rule: the CPU's dancer when it is the special one (data/dancers `special`), so
+ * nobody in versus. The port's, on a marker stage: in versus and the Tutorial the lead's special dancer (versus: the first
+ * to pick; else the human), else the other's; in the Dance View the dancer itself when it is the special one; under the
+ * GIANT goof (game/mods.h) the lead's dancer whoever it is. */
+bool bust_battle_giant_rule(bust_battle_state const *b, int p);
+/* The round is the Dance View's, before its load; the dancers are placed again. */
+void bust_battle_set_dview(bust_battle_state *b);
+/* Versus: the side that picked its dancer first; the dancers are placed again. */
+void bust_battle_set_lead(bust_battle_state *b, int side);
+/* The world's divisor for the dancer (data/stages world_div): 1 for the giant and off a marker stage. */
+int bust_battle_dancer_div(bust_battle_state const *b, int p);
 
 /* The stage a dancer's practice and Dance View use (mode22_init; data/dancers vs_stage, else its own id). */
 int bust_battle_vs_stage(int dancer);

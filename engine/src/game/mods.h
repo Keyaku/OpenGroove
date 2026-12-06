@@ -27,10 +27,11 @@ typedef struct {
 	u8 self_attack;    /* goof: an attack hits its own dancer (both sides) */
 	u8 free_play_curve;   /* Free Play's CPU difficulty: BUST_FP_CURVE_* (not a cheat: not in bust_mods_any) */
 	u8 stage_order;       /* Story's stage order: BUST_STAGE_ORDER_* (not a cheat) */
+	u8 giant;             /* goof: on a marker stage the lead's dancer is the giant whoever it is (app/battle.h bust_battle_giant_rule; no game effect; not in bust_mods_any) */
 } bust_mods;
 
 /* The named settings the page scripts change (bust_mods_get / set): "player_attacks", "cpu_attacks", "player_start",
- * "cpu_start", "player_growth", "cpu_growth", "limit", "broken", "self_attack", "free_play_curve", "stage_order"; -1 / false for an unknown name or value. */
+ * "cpu_start", "player_growth", "cpu_growth", "limit", "broken", "self_attack", "giant", "free_play_curve", "stage_order"; -1 / false for an unknown name or value. */
 int bust_mods_get(bust_mods const *m, char const *name);
 bool bust_mods_set(bust_mods *m, char const *name, int value);
 /* How many values the setting has (attacks 3, start and growth 2, limit 7); 0 for an unknown name. */
@@ -42,7 +43,7 @@ bool bust_mods_any(bust_mods const *m);
 /* The save's 8 bytes (slot block +0x38: a marker, then the values) and back; unpack leaves the defaults without the marker. */
 void bust_mods_pack(bust_mods const *m, u8 out[8]);
 void bust_mods_unpack(bust_mods *m, u8 const in[8]);
-/* The goofs' 4 bytes (slot block +0x40: a marker, BROKEN MODE, SELF ATTACK, then FREE PLAY's curve + 1); unpack leaves the
+/* The goofs' 4 bytes (slot block +0x40: a marker, BROKEN MODE, SELF ATTACK in bit 0 with GIANT in bit 1, then FREE PLAY's curve + 1); unpack leaves the
  * goofs off without the marker and the curve at STORY CURVE when its byte is 0 (a block written before it). */
 void bust_mods_pack_goofs(bust_mods const *m, u8 out[4]);
 void bust_mods_unpack_goofs(bust_mods *m, u8 const in[4]);

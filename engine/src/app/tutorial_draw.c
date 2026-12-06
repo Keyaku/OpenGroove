@@ -247,7 +247,7 @@ static void press_line(bust_renderer *const r, bust_tutorial const *const t, bus
 		nib = bust_tutorial_face(b, BUST_CODE_ATTACK);
 	}
 	/* a face button of the round: the prompts' own picture of it (the icon set, the key bound); the confirm: the menus' */
-	int const iw = nib ? 22 : bust_fe_icon_width(BUST_FE_ICON_CONFIRM);
+	int const iw = nib ? 22 : touch ? 0 : bust_fe_named_action(r, 0, 0, BUST_FE_ICON_CONFIRM, false);
 	char const *const full = press_text(t->need == BUST_TUT_NEED_CONFIRM && (touch || !iw) ? 3 : (int)t->need);
 	char left[BUST_UI_LINE_MAX] = "", right[BUST_UI_LINE_MAX] = "";
 	char const *const mark = strstr(full, "%b");
@@ -270,7 +270,7 @@ static void press_line(bust_renderer *const r, bust_tutorial const *const t, bus
 			bust_fe_named_button(r, x + 3, y + 2, btn[nib], true);
 		}
 	} else if (mark) {
-		bust_fe_draw_icon(r, x, y + 2, BUST_FE_ICON_CONFIRM);
+		bust_fe_named_action(r, x, y + 2, BUST_FE_ICON_CONFIRM, true);   /* in the 2D layer, over the round's picture */
 	}
 	x += mid;
 	bust_ui_text(r, x, y + 4, right, 0xffffffu);

@@ -35,6 +35,7 @@ FROZEN keeps the computer's enthusiasm gauge where it starts.=EINGEFROREN hält 
 The highest enthusiasm level either dancer can reach.=Die höchste Begeisterungsstufe, die ein Tänzer erreichen kann.
 A goof: the dancers stiff in their rest pose, unlit. No effect on the game.=Ein Spaß: die Tänzer steif in ihrer Ruhepose, unbeleuchtet. Ohne Einfluss aufs Spiel.
 A goof: an attack hits its own dancer.=Ein Spaß: ein Angriff trifft den eigenen Tänzer.
+A goof: on the giant's stage, the first to pick a dancer is the giant, whoever it is. Against the computer: you.=Ein Spaß: auf der Bühne des Riesen ist der Riese, wer zuerst seinen Tänzer wählt, egal welchen. Gegen den Computer: du.
 Return to the extras.=Zurück zu den Extras.
 VOCAL or INSTRUMENTAL versions of the songs.=Die Lieder mit Gesang oder instrumental.
 STEREO or MONAURAL sound.=Ton in Stereo oder Mono.

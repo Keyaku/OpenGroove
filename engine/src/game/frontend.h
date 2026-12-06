@@ -240,8 +240,9 @@ typedef struct {
 	 * leaves. v_leave_order[0] is the first tag's port, [1] the second's, -1 none (the order they are drawn in). */
 	bool v_leave[2];
 	int v_leave_order[2];
-	/* The pointer's way out, player 1 being the master: EXIT held for BUST_VS_EXIT_HOLD ticks leaves whatever the players have
-	 * chosen. v_exit_held is the caller's each pass, v_exit_hold the ticks so far. */
+	/* The way out held, player 1 being the master: the bar's EXIT under the pointer or player 1's BACK held for
+	 * BUST_VS_EXIT_HOLD ticks leaves whatever the players have chosen. v_exit_held is the caller's each pass (the pointer's),
+	 * v_exit_hold the ticks so far. */
 	bool v_exit_held;
 	int v_exit_hold;
 	int v_stage_tap;         /* the pointer's: the stage whose name was tapped (an index into the stage list), taken at the next tick while player 1 picks the stage; -1 none */

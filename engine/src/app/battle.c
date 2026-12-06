@@ -31,11 +31,43 @@ static u32 direct_ticks(u32 const kf) { return (u32)((((u64)kf << 28) + DIRECT_R
  * the scale / 8 (not modelled: the general start is used). */
 enum { FOLLOW_RADIUS = 0x1e0 };
 
-/* The special dancer (data/dancers `special`, the CPU's), or NULL. */
+static bust_mods g_mods;
+
+/* Whether the port's giant rule is in force: a marker stage (data/stages markers) in versus, the Tutorial or under the goof. */
+static bool giant_chosen(bust_battle_state const *const b)
+{
+	bust_stage_def const *const sd = bust_content_stage(b->stage);
+	return sd && sd->markers.on && (b->versus || b->tutorial || b->dview || g_mods.giant);
+}
+
+bool bust_battle_giant_rule(bust_battle_state const *const b, int const p)
+{
+	bust_char_def const *const mine = bust_content_character_id(b->ctx.moveset[p]);
+	bool const special = mine && mine->special.on;
+	if (!giant_chosen(b)) {
+		return special && !b->versus && p != b->human;
+	}
+	int const lead = b->versus ? b->lead & 1 : b->human;
+	if (g_mods.giant) {
+		return p == lead;
+	}
+	if (b->dview) {
+		return special && p == lead;   /* the Dance View's dancer, alone on the stage */
+	}
+	bust_char_def const *const leads = bust_content_character_id(b->ctx.moveset[lead]);
+	return leads && leads->special.on ? p == lead : special;
+}
+
+/* The giant when it is the special dancer (data/dancers `special`: its raise and its ready clip), or NULL. */
 static bust_char_def const *special_of(bust_battle_state const *const b, int p)
 {
 	bust_char_def const *const cd = bust_content_character_id(b->ctx.moveset[p]);
-	return cd && cd->special.on && b->dancer[p].flag5 ? cd : NULL;
+	return cd && cd->special.on && b->dancer[p].giant ? cd : NULL;
+}
+
+int bust_battle_dancer_div(bust_battle_state const *const b, int const p)
+{
+	return b->markers_on && !b->dancer[p & 1].giant ? bust_stage_world_div(b->stage) : 1;
 }
 
 static void place_dancer(bust_battle_state *const b, int p)
@@ -45,10 +77,12 @@ static void place_dancer(bust_battle_state *const b, int p)
 	bust_char_def const *const cd = bust_content_character_id(id);
 	int divisor = 1;
 	d->flag5 = !b->versus && p != b->human;
+	d->giant = bust_battle_giant_rule(b, p);
+	d->giant_slot = giant_chosen(b) ? d->giant : d->flag5;
 	if (b->markers_on) {
-		/* dancer_ctrl_setup 0x800308a4: the special dancer at the origin, the others at the stage's markers (a couple
-		 * + marker_x in x) with the scale and the steering radius / the stage's world divisor */
-		if (special_of(b, p)) {
+		/* dancer_ctrl_setup 0x800308a4: the giant at the origin, the others at the stage's markers (a couple + marker_x
+		 * in x) with the scale and the steering radius / the stage's world divisor */
+		if (d->giant) {
 			d->home[0] = d->home[1] = d->home[2] = 0;
 		} else {
 			for (int k = 0; k < 3; k++) {
@@ -71,10 +105,27 @@ static void place_dancer(bust_battle_state *const b, int p)
 	d->follow_radius = d->follow_radius2 = FOLLOW_RADIUS / divisor;
 	d->scale = (id >= 0 && id < BUST_ROSTER_MAX ? bust_char_scale(bust_roster_codes[id]) : 128) / divisor;
 	d->scale_z = 0;
-	if (special_of(b, p)) {
-		d->xform_t[1] = special_of(b, p)->special.raise;   /* raised until its ready move lowers it */
+	if (special_of(b, p) && !b->dview) {   /* the Dance View plays no ready move: it stands on the ground */
+		/* raised until its ready move lowers it; A_POS with it, so the round's first picture has it up there too */
+		d->xform_t[1] = d->pos[1] = special_of(b, p)->special.raise;
 	}
 	d->placed = false;
+}
+
+void bust_battle_set_dview(bust_battle_state *const b)
+{
+	b->dview = true;
+	for (int p = 0; p < BUST_BATTLE_PLAYERS; p++) {
+		place_dancer(b, p);
+	}
+}
+
+void bust_battle_set_lead(bust_battle_state *const b, int const side)
+{
+	b->lead = side & 1;
+	for (int p = 0; p < BUST_BATTLE_PLAYERS; p++) {
+		place_dancer(b, p);
+	}
 }
 
 void bust_battle_set_markers(bust_battle_state *const b, s32 const markers[2][3])
@@ -129,7 +180,7 @@ static void root_world(bust_battle_state const *const b, int p, s32 out[3], bool
 		 * Each start or wrap so moves a dancer whose scale is not 128 by root x (scale - 128) / 256 (HIRO, 144: an eighth of
 		 * the root; the real one's XFORM_T after a start is A_POS - root / 2) */
 		int shift = 1;
-		for (int dv = b->markers_on && !special_of(b, p) ? bust_stage_world_div(b->stage) : 1; dv > 1; dv >>= 1) {
+		for (int dv = bust_battle_dancer_div(b, p); dv > 1; dv >>= 1) {
 			shift++;
 		}
 		for (int k = 0; k < 3; k++) {
@@ -450,7 +501,6 @@ static bool g_alt_song;
 void bust_battle_set_alt_song(bool const alt) { g_alt_song = alt; }
 bool bust_battle_alt_song(void) { return g_alt_song; }
 
-static bust_mods g_mods;
 void bust_battle_set_mods(bust_mods const *const m)
 {
 	if (m) {
@@ -692,6 +742,7 @@ static void tutorial_part(bust_battle_state *const b, int const part)
 void bust_battle_start_tutorial(bust_battle_state *const b, bust_assets *const assets, u32 const seed, int const dancer0, int const dancer1)
 {
 	bust_battle_start(b, assets, seed, dancer0, 0, bust_battle_vs_stage(dancer0));
+	b->tutorial = BUST_TUT_SOLO;   /* the Tutorial's giant rule, before the dancers are placed */
 	free_pair(b, dancer0, dancer1);
 	tutorial_part(b, BUST_TUT_SOLO);
 }
@@ -950,7 +1001,12 @@ void bust_battle_dview_place(bust_battle_state *const b)
 		place_dancer(b, p);
 		bust_char_def const *const cd = bust_content_character_id(b->ctx.moveset[p]);
 		s32 x = cd && cd->couple.on ? cd->couple.dance_view_x : 0;
-		d->home[0] = p == 0 ? x : -x;
+		if (b->markers_on && !d->giant) {
+			x = d->home[0];   /* a marker stage's small dancer keeps its building (the port's: at x 0 it would hang between two) */
+		} else {
+			x = p == 0 ? x : -x;
+		}
+		d->home[0] = x;
 		for (int k = 0; k < 3; k++) {
 			d->xform_t[k] = d->pos[k] = d->home[k];
 		}
@@ -1332,7 +1388,7 @@ void bust_battle_fx_start(bust_battle_state *const b, int p, int const kind)
 	bust_battle_ctx *const c = &b->ctx;
 	bust_char_def const *const cd = bust_content_character_id(c->moveset[p]);
 	bust_fx_start(&b->fx[p], kind, b->dancer[p].pos, b->dancer[p].scale > 0 ? b->dancer[p].scale : BUST_FX_INTENSITY,
-		cd && cd->couple.on ? p + 1 : 0, bust_stage_world_div(b->stage) > 1, &c->rng);
+		cd && cd->couple.on ? p + 1 : 0, bust_battle_dancer_div(b, p) > 1, &c->rng);
 }
 
 static void drain_events(bust_battle_state *const b)

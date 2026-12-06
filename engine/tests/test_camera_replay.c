@@ -138,7 +138,7 @@ static void load_env(u8 const *const m, u8 const *const pre, int const stage, bu
 		bust_camdir_dancer *const x = &e->dancer[p];
 		x->kind = d[2];
 		x->side = d[3];
-		x->flag5 = d[5] != 0;
+		x->flag5 = x->giant_slot = d[5] != 0;
 		bust_camdir_dancer_traits(x);
 		for (int k = 0; k < 4; k++) {
 			x->root[k] = (s32)rd32(d + 8 + 4 + 4 * k);

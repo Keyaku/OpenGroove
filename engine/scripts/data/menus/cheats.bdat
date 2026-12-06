@@ -4,7 +4,8 @@
 #   handicaps: both attacks NONE, LIMIT 1..6
 #   challenges: CPU attacks INFINITE, player attacks NONE, CPU start MAX, player growth FROZEN
 #   goofs: BROKEN MODE (the dancers unlit, rigid in their rest pose, moving and turning with the dance's root; no game
-#   effect), SELF ATTACK (an attack hits its own dancer)
+#   effect), SELF ATTACK (an attack hits its own dancer), GIANT (on a marker stage the first to pick a dancer, the
+#   human against the computer, has the giant whoever the dancer is: app/battle.h bust_battle_giant_rule)
 # The attacks' NORMAL / INFINITE / NONE: held at 2 / held at 0.
 
 [menu]
@@ -68,4 +69,9 @@ choices = OFF ON
 [row]
 label = "SELF ATTACK"
 option = self_attack
+choices = OFF ON
+
+[row]
+label = GIANT
+option = giant
 choices = OFF ON

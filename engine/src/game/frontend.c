@@ -181,8 +181,8 @@ bool bust_fe_vs_cell_open(bust_frontend const *const f, int const cell)
 	return bust_records_dancer_open(f->records, bust_fe_vs_cell_dancer(cell));
 }
 
-/* A stage is open when the picker offers it (data/stages versus: ROBO's is never, SELECT2P's mask 0x800a34f0 being
- * 0x3ff | record flag << 10) and its needs_clear is met (KAPO's needs the first clear); the custom slots after the disc's
+/* A stage is open when the picker offers it (data/stages versus: the original never offers ROBO's, SELECT2P's mask
+ * 0x800a34f0 being 0x3ff | record flag << 10; the port offers it once its dancer is open) and its needs_clear is met (KAPO's needs the first clear); the custom slots after the disc's
  * are open. */
 bool bust_fe_vs_stage_open(bust_frontend const *const f, int const index)
 {
@@ -191,7 +191,8 @@ bool bust_fe_vs_stage_open(bust_frontend const *const f, int const index)
 	}
 	bust_stage_def const *const sd = bust_content_stage(bust_fe_vs_stage_id(index));
 	if (sd && !sd->versus) {
-		return false;
+		/* the port's: a stage the original's picker never offers is open with its own dancer */
+		return bust_records_dancer_open(f->records, bust_stage_dancer(bust_fe_vs_stage_id(index)));
 	}
 	return bust_records_clear_met(f->records, sd ? sd->needs_clear : -1);
 }
@@ -990,7 +991,8 @@ static bust_fe_event vs_step(bust_frontend *const f, u32 const p1, u32 const p2)
 		}
 		return BUST_FE_NONE;
 	}
-	f->v_exit_hold = f->v_exit_held ? f->v_exit_hold + 1 : 0;
+	/* the way out held: the pointer on the bar's EXIT, or player 1's own BACK */
+	f->v_exit_hold = f->v_exit_held || (f->held & BUST_PAD_BACK) ? f->v_exit_hold + 1 : 0;
 	if (f->v_exit_hold >= BUST_VS_EXIT_HOLD) {
 		return vs_go(f);
 	}
@@ -1322,8 +1324,8 @@ bust_fe_event bust_fe_tick(bust_frontend *const f, u32 const pressed)
 		f->cue = 0;   /* sounded when the leave began */
 	} else if (screen == BUST_FE_VERSUS && f->screen != BUST_FE_VERSUS && f->vs_intro.leaving) {
 		f->cue = 0;
-	} else if (screen == BUST_FE_SELECT && ev != BUST_FE_NONE) {
-		f->cue = 0;   /* the select's confirm sounded when it began */
+	} else if ((screen == BUST_FE_SELECT || screen == BUST_FE_VERSUS) && ev != BUST_FE_NONE) {
+		f->cue = 0;   /* the select's confirm sounded when it began (versus: at the second lock, before its exit) */
 	} else if (on_select && cursor != after) {
 		f->cue = BUST_FE_SEL_CUE_MOVE; f->cue_bank = BUST_FE_BANK_SELECT;
 	} else if (on_select && f->point_moved) {

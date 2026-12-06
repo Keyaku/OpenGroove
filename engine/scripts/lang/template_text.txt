@@ -35,6 +35,7 @@ FROZEN keeps the computer's enthusiasm gauge where it starts.=
 The highest enthusiasm level either dancer can reach.=
 A goof: the dancers stiff in their rest pose, unlit. No effect on the game.=
 A goof: an attack hits its own dancer.=
+A goof: on the giant's stage, the first to pick a dancer is the giant, whoever it is. Against the computer: you.=
 Return to the extras.=
 VOCAL or INSTRUMENTAL versions of the songs.=
 STEREO or MONAURAL sound.=

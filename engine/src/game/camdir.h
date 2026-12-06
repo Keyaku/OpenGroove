@@ -35,9 +35,10 @@ typedef struct {
 /* One dancer as the director reads it (the original's CharStruct). */
 typedef struct {
 	int kind;             /* CH_KIND: the roster index */
-	bool flag5;
+	bool flag5;           /* CharStruct + 5: the CPU's dancer (the result shot frames the human when it wins) */
+	bool giant_slot;      /* flag 5 as the special stage's tests read it: flag5, or the giant where the port picks it */
 	bool couple;          /* a couple (data/dancers `couple`): the focus is the midpoint with the partner */
-	bool special;         /* the special dancer (`special`, with flag5) */
+	bool special;         /* the special dancer (`special`, with giant_slot) */
 	int result_clip;      /* the result shot's clip (`result_shot`), -1 none */
 	int result_swap;      /* 0: the second pair, no swap; 1: swap far; 2: swap far and both */
 	int side;             /* 0 / 1 */
@@ -63,6 +64,10 @@ typedef struct {
 	int scene_kind;       /* 3 / 4: a presentation (practice, dance view): no beat-driven cuts */
 	int stage_id;
 	bool special_stage;   /* the stage's camera = special (data/stages): the EXE's stage-11 rules */
+	/* The port's: the resting shot of a special stage's round with no special dancer (two small dancers on their markers,
+	 * which the original never plays: its versus has no such stage), from above and in front of them. */
+	bool rest_on;
+	s32 rest_eye[3], rest_target[3];
 	int active_player;
 	s32 beat_t0, beat_t16;   /* beat_times[0], [16] */
 	bust_camdir_dancer dancer[2];
