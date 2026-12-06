@@ -155,7 +155,7 @@ On a device with a touch screen, or on the desktop under `--touch-sim`, the menu
 | | Desktop | Android | iOS |
 |---|---|---|---|
 | Renderers | software, OpenGL 3.3, Vulkan 1.3 (built in unless `make VULKAN=0`) | OpenGL ES 3.0 and Vulkan; starts on Vulkan, falls back to OpenGL; never software | OpenGL ES 3.0; Vulkan through MoltenVK is a choice; never software |
-| Default renderer | the graphics type chooses; ENHANCED measures OpenGL against Vulkan | Vulkan | OpenGL |
+| Default renderer | Vulkan on a fresh start, OpenGL where Vulkan does not start; a graphics type then chooses its own (ENHANCED measures OpenGL against Vulkan) | Vulkan | OpenGL |
 | Window | every window row listed | fullscreen; display modes read from the device | fullscreen, native pixel density |
 | Vsync | a setting | always on | always on |
 | Command line | full | an intent extra (`android/run.sh`), `env.txt` | none; `env.txt` |

@@ -528,7 +528,13 @@ bust_settings *bust_settings_create(void)
 	s->display.versus_unlock = -1;
 	s->display.vsync = 1;
 	s->display.filter = BUST_FILTER_NEAREST;
-	s->display.renderer = BUST_RENDERER_GL;   /* OpenGL by default, the software rasteriser where it does not start */
+#ifdef BUST_VULKAN
+	/* Vulkan by default where the build has it; a run where it does not start draws with OpenGL and the setting becomes
+	 * OPENGL (main.c open_window), so the next start does not try it again */
+	s->display.renderer = BUST_RENDERER_VULKAN;
+#else
+	s->display.renderer = BUST_RENDERER_GL;   /* OpenGL, the software rasteriser where it does not start */
+#endif
 	s->display.render_rate = BUST_RENDER_RATE_DEFAULT;   /* 60 whatever the disc (the settings exist before the disc is read) */
 	s->display.lock_rate = 0;
 	s->display.show_prompt = 1;
