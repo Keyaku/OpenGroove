@@ -112,6 +112,8 @@ int bust_fe_menu_layout(bust_frontend const *f, int *first, int *shown);
 /* The main menu's first row's y as laid out (64, less where the help box takes the room above the rows; with the bar, the
  * rows' block centred between the band and the bar). */
 int bust_fe_menu_row0(bust_frontend const *f);
+/* Where the main menu's last shown row ends as laid out: its cursor frame's foot, or a text row's letters'. */
+int bust_fe_menu_bottom(bust_frontend const *f);
 
 /* The list screens in the menus' look (the PC settings, the saves): the noise, the header band with the title in font 2, the
  * labels in font 2 (palette 0 on the cursor, 1 otherwise, 4 when not available; no frame: the brighter palette is the cursor), a

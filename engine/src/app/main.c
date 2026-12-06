@@ -4286,7 +4286,7 @@ static int debug_freeze(app *a)
 		dbg_redraw = 30; present_frame(&a->plat, a->r);
 	}
 	if (bust_auto_active()) {
-		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL };
+		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0 };
 		bust_auto_input ai;
 		bust_auto_step(&av, &ai);
 		if (ai.console[0]) {
@@ -6411,7 +6411,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	/* an automation script (--auto, script/auto.h) presses buttons and keys through the same paths */
 	if (bust_auto_active()) {
 		bust_auto_view av = { a->frame, in->scr, a->fe_active ? NULL : &a->battle, &a->setup,
-			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL };
+			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0 };
 		av.r = a->r;
 		av.select = a->fe_active && a->fe.screen == BUST_FE_SELECT;
 		av.select_slot = a->fe.slot;
@@ -6426,10 +6426,11 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		av.versus_stage = a->fe.v_stage;
 		av.versus_hold = a->fe.v_exit_hold;
 		av.versus_tag = a->fe.v_leave[0];
-		if (av.menu) {   /* the rows as frontend_draw lays them: the last one's frame ends 22 below its y */
+		if (av.menu) {   /* the rows as frontend_draw lays them */
 			int first, shown;
 			int const pitch = bust_fe_menu_layout(&a->fe, &first, &shown);
-			av.menu_bottom = bust_fe_menu_row0(&a->fe) + pitch * (shown - 1) + 22;
+			av.menu_bottom = bust_fe_menu_bottom(&a->fe);
+			av.menu_last_y = bust_fe_menu_row0(&a->fe) + pitch * (shown - 1);
 		}
 		if (g_touch_settings) {   /* the touch buttons as last drawn (the drawing space's y) */
 			bust_touch_button tb[BUST_TOUCH_BUTTONS_MAX];

@@ -156,6 +156,7 @@ static int l_state(lua_State *const L)
 		lua_setfield(L, -2, "name");
 		set_int(L, "cursor", v->menu_cursor + 1);
 		set_int(L, "bottom", v->menu_bottom);
+		set_int(L, "last_y", v->menu_last_y);
 		lua_setfield(L, -2, "menu");
 	}
 	if (v->select) {

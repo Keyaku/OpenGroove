@@ -35,7 +35,7 @@ end
 -- a tap on a row that is not offered (DANCE VIEW on a new profile, the row above EXTRA) chooses nothing, the cursor's row neither
 if m and state().menu.cursor == 1 then
 	wait(300)   -- the menu's intro takes no confirm
-	tap({ x = confirm_mid, y = m.bottom - 22 - 26, w = 2, h = 18 })
+	tap({ x = confirm_mid, y = m.last_y - 26, w = 2, h = 18 })
 	expect(not wait_until(function(s) return s.screen ~= "menu" end, 900), "a tap on a locked row does not choose the cursor's")
 end
 -- a controller's press leaves the bar where it is (touch is the device's main input), on the main menu and on the selects

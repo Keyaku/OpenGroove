@@ -1208,6 +1208,14 @@ static bool g_bar_room;      /* the touch buttons' bar is under the top menu (bu
 void bust_fe_set_bar_room(bool const on) { g_bar_room = on; }
 
 /* The main menu's rows: which are shown, their pitch and the first one's y. */
+/* How far a main menu row reaches below its y: a row with the original's label to its cursor frame's foot, a text row to its
+ * letters' (layout menu.frame: the frame from y - 5 to y + 23). */
+static int row_reach(bust_frontend const *const f, int const i)
+{
+	s16 const *const mf = bust_layv("menu.frame");
+	return f->menu_row[i].art >= 0 ? mf[2] - mf[1] : 2 + bust_ascifont_cell(2);
+}
+
 static int menu_layout(bust_frontend const *const f, int *const first, int *shown, int *const row0)
 {
 	int n = f->menu_count, max_shown = bust_lay_i("menu.rows_max", 0);
@@ -1240,9 +1248,8 @@ static int menu_layout(bust_frontend const *const f, int *const first, int *show
 		int over, room, pitch;
 		for (;;) {
 			/* a row with the original's label has the gold frame under the cursor, a text row its letters alone */
-			bool const top_art = f->menu_row[*first].art >= 0, last_art = f->menu_row[*first + *shown - 1].art >= 0;
-			over = top_art ? mf[1] : -2;
-			int const under = last_art ? mf[2] - mf[1] : 2 + bust_ascifont_cell(2);
+			over = f->menu_row[*first].art >= 0 ? mf[1] : -2;
+			int const under = row_reach(f, *first + *shown - 1);
 			room = end - band_end - over - under;
 			pitch = (room + 2 * mf[2]) / (*shown + 1);
 			if (pitch > BUST_MENU_ROW_PITCH) {
@@ -1297,6 +1304,13 @@ int bust_fe_menu_row0(bust_frontend const *const f)
 	int first, shown, row0;
 	menu_layout(f, &first, &shown, &row0);
 	return row0;
+}
+
+int bust_fe_menu_bottom(bust_frontend const *const f)
+{
+	int first, shown, row0;
+	int const pitch = menu_layout(f, &first, &shown, &row0);
+	return shown > 0 ? row0 + pitch * (shown - 1) + row_reach(f, first + shown - 1) : row0;
 }
 
 /* The dancer select (SELECT.DBI; every position below is the overlay's own packet, from its draw functions run on a RAM dump of

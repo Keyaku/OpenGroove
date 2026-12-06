@@ -40,7 +40,7 @@ typedef struct {
 	bust_battle_setup const *setup;
 	char const *menu;     /* the menu list shown (the main menu and its lists), NULL elsewhere */
 	int menu_cursor;
-	int menu_bottom;      /* the last shown row's frame bottom, in the drawing space (state().menu.bottom) */
+	int menu_bottom;      /* where the last shown row ends (its frame's foot, or a text row's letters'), in the drawing space (state().menu.bottom) */
 	bool select;          /* the 1P select is up (state().select): its cursor's slots (the opponent's -1 but at its pick) and the list's first row */
 	int select_slot, select_opponent, select_top;
 	/* the touch buttons drawn this frame, in the drawing space (state().touch: shown, and { name, x, y, w, h } each) */
@@ -58,6 +58,7 @@ typedef struct {
 	/* the Tutorial's director on a Tutorial round, NULL elsewhere (state().tutorial: page (-1 none), frozen, need, fade,
 	 * part, hud) */
 	struct bust_tutorial_view { int page, need, fade, part, hud; bool frozen; } const *tutorial;
+	int menu_last_y;      /* the last shown row's y (state().menu.last_y) */
 } bust_auto_view;
 
 /* What the script asks for this loop. */
