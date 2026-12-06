@@ -1,0 +1,7 @@
+# SOUND with the disc's data: the original page's look (an extension of data/menus/sound.bdat: .claude/docs/engine/MENUS.md
+# "Extending a page")
+
+[menu]
+look = original
+style = original
+visible = disc_options

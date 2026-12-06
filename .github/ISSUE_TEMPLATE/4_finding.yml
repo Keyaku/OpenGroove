@@ -1,0 +1,32 @@
+name: Reverse-engineering finding
+description: An address, a structure or a behaviour of the original that the docs lack or get wrong.
+labels: [research]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Addresses, byte layouts and the values read back are welcome; quoting or attaching game data is not.
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding
+      description: Addresses (EXE or overlay), the layout, and what it does.
+    validations:
+      required: true
+  - type: dropdown
+    id: confidence
+    attributes:
+      label: How sure it is
+      options:
+        - Read from the binary or traced in the running game
+        - Inferred from other established facts
+        - A lead, not yet checked
+    validations:
+      required: true
+  - type: textarea
+    id: basis
+    attributes:
+      label: Basis
+      description: How it was established (disassembly, a pcsx-redux trace, a RAM read at a vsync) and which doc it touches.
+    validations:
+      required: true

@@ -1,0 +1,3238 @@
+/* gfx.c — PS1 software renderer (512x240).
+ *
+ * Framebuffer format: 0xAARRGGBB (alpha in the top byte, colour as
+ * 0x00RRGGBB). Rasterised pixels are written with alpha = 0xFF;
+ * `bust_gfx_begin` stores the clear colour verbatim.
+ *
+ * Depth: the ordering table sorts polygons by their average vertex Z and
+ * draws them FAR TO NEAR. The sort key here is the average of the vertices'
+ * 1/z: the smallest average (the furthest polygon) is drawn first, the
+ * largest (the nearest) last, so the nearest polygon is painted last and
+ * wins.
+ *
+ * Texturing is affine; Gouraud colours interpolate linearly in screen space.
+ *
+ * Winding: screen space has +Y down, so a polygon that appears
+ * counter-clockwise to the viewer has a negative shoelace area. The disc data
+ * emits CCW-front, so with `double_sided == false` the polygons kept are the
+ * negative-area ones.
+ */
+
+#include "gfx.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../format/formats.h"
+#include "../util/pool.h"
+#include "gfx_gl.h"
+#ifdef BUST_VULKAN
+#include "gfx_vk.h"
+#define VK_CALL(stmt) do { if (r->vk) { stmt; } } while (0)
+#else
+#define VK_CALL(stmt) do { } while (0)
+#endif
+
+enum {
+	GFX_SUB_BITS = 4,
+	GFX_SUB = 1 << GFX_SUB_BITS,
+	GFX_SUB_HALF = GFX_SUB / 2,
+};
+
+typedef struct {
+	bust_poly p;
+	u32 seq;   /* submission order, used as a stable tie-break */
+	bool flat;                 /* submitted to the flat layer (bust_gfx_flat_begin) */
+	bool twod;                 /* a 2D part's, in a frame without a layer (bust_poly.no_depth under the depth buffer) */
+	/* set by bust_gfx_end's pass before the bands (software): */
+	bool draw;                 /* not culled, its texture found */
+	bust_texture const *tex;
+	u32 const *lut;            /* tex_lut's, built before the threads read it */
+	int y0, y1;                /* the rows it can cover (a bound): a band outside skips it */
+	bool scene;                /* submitted under bust_gfx_set_scene: the 3D scene's */
+} gfx_entry;
+
+struct bust_renderer {
+	u32 *fb;            /* the colour buffer, 0xAARRGGBB */
+	int width, height;
+	/* The depth buffer, when the Z-buffer mode is on. It holds the same
+	 * 16-bit depth the projection produces, so the two agree on what
+	 * "nearer" means. */
+	s32 *zbuf;
+	u8 *mask;            /* the GPU mask bit per pixel, cleared each frame */
+	size_t mask_size;
+	bust_depth_mode depth_mode;
+	bust_texture *tex;
+	bust_texture *orig;  /* per texture: its uploaded pixels and palette, kept at its first change (bust_gfx_texture_revert) */
+	u32 **lut;           /* per indexed texture: its palette expanded (tex_lut), built at its first draw, dropped on a change */
+	u32 tex_count, tex_cap;
+	/* Under a GPU back end a texture's plane (its index bytes, or a direct one's pixels) is the GPU's alone once it has
+	 * gone two frames unread: `tex_out` marks a plane given up (bit 0), fetched back by tex_need for whoever reads or
+	 * writes it, `tex_used` the frame of its last use. The fetch waits for the GPU, so a plane fetched back twice (the
+	 * count is tex_out's other bits) stays from then on: a texture a stage writes into every few frames would otherwise
+	 * cost the frame its overlap with the GPU each time. The palettes stay. BUST_TEX_KEEP=1 keeps every plane
+	 * (tex_keep). */
+	u8 *tex_out;
+	u32 *tex_used;
+	u32 frame_no;
+	bool tex_keep;
+	size_t tex_freed;    /* the planes' bytes given up since the heap's last trim */
+	gfx_entry *ents;
+	u32 ent_count, ent_cap;
+	bool screen;              /* bust_gfx_screen_begin: the polygons go to the GL back end's screen layer */
+	/* The GL back end's block copies waiting for the frame's end: a texture's rectangles merged into one upload (each
+	 * glTexSubImage2D into the atlas costs about 25 us on radeonsi; HAM's counter copies up to eight a frame). */
+	struct { u32 id; int x0, y0, x1, y1; } gl_rects[16];
+	int gl_rect_n;
+	int group;                /* bust_gfx_set_group */
+	bust_gfx_measure meas[BUST_GROUP_COUNT], meas_last[BUST_GROUP_COUNT];
+	gfx_entry *ents_sorted;   /* the gather's target, swapped with ents (gather_entries: the software path's alone) */
+	u32 sorted_cap;           /* ents_sorted's entries (0 until a gather; grown to ent_cap there) */
+	u32 *sort_keys;           /* sort_entries' work: two key/index arrays of ent_cap pairs each */
+	/* The frame's items in submission order: a polygon (its entry) or a mesh face (MESH_REF | its number in the pool).
+	 * Each has its sort key as an ordered integer, apart from the entries: the sort reads the keys alone. */
+	u32 *key_bits, *item_ref;
+	u32 item_count, item_cap;
+	struct mesh_pool *mp;     /* the GPU meshes (bust_gfx_mesh_create), made at the first one */
+	u32 mesh_epoch;
+	u32 frame_serial;         /* bust_gfx_frame */
+	int mesh_drawn;           /* bust_gfx_mesh_drawn */
+	bool measure_only;        /* bust_gfx_set_measure_only */
+	bust_gl *gl;        /* the GL back end, or NULL for software */
+	bust_gpu *gpu;      /* the GPU back end's frame and textures, whichever is attached (gpu_set), or NULL */
+#ifdef BUST_VULKAN
+	bust_vk *vk;        /* the Vulkan back end, or NULL */
+#endif
+	bust_pool *pool;    /* the software draw's threads, made at its first frame */
+	bool ps1_colour;    /* 15-bit colour and the dither */
+	bool no_dither;     /* the dither switched off (a zeroed renderer dithers) */
+	int view_w, view_h; /* the drawing space; 0 = the framebuffer's own */
+	/* the drawing space's scale onto the frame, kept from the sizes (view_scale_update): `viewed` when a view or an origin
+	 * is set, then the pixels a unit takes across and down (1 without a view of that axis) */
+	bool viewed;
+	f32 vsx, vsy;
+	int view_y0;        /* the drawing space's y at the framebuffer's top (bust_gfx_set_view_y0) */
+	/* the flat layer (gfx.h bust_gfx_flat_begin) */
+	int flat_w, flat_h;       /* its size in pixels, the picture's on the output (0: no layer) */
+	bool flat_on;             /* between flat_begin and flat_end: what is submitted goes to the layer */
+	f32 clip_y0, clip_y1;     /* bust_gfx_set_clip_y: the band drawn in; equal: none */
+	f32 clip_x0, clip_x1;     /* bust_gfx_set_clip_x: the columns drawn in; equal: none */
+	bool twod_on;             /* between them without a layer: the 2D parts' polygons, in the frame */
+	bool flat_frame;          /* this frame has a layer */
+	bool flat_baked;          /* and it is in the frame as well (a read-back, flat_bake) */
+	bool ended;               /* bust_gfx_end ran: a rectangle now goes over the layer's polygons */
+	bust_poly *flat_polys;    /* the layer's polygons in draw order, in the drawing space, kept until the next begin */
+	u32 flat_count, flat_cap;
+	struct flat_rect { int x, y, w, h; u32 color; } *flat_rects;   /* its rectangles: flat_pre of them under the polygons */
+	u32 flat_rect_count, flat_rect_cap, flat_pre;
+	u32 *flat_fb;             /* software: the layer's pixels, the frame stretched under them */
+	u8 *flat_mask;
+	size_t flat_fb_size;
+	bust_texture frame;  /* BUST_GFX_FRAME_TEXTURE: the last frame, at the framebuffer's size (software) */
+	bool frame_used;     /* a poly of this frame sampled it: keep a copy at the next begin */
+	/* the framebuffer's pixels this frame's polys sample from it (x0, y0, x1, y1; empty: x1 <= x0), and the frame
+	 * before's: the next begin bakes the layer there alone */
+	int frame_box[4], frame_box_last[4];
+	bool scene_on;       /* bust_gfx_set_scene */
+};
+
+#define MESH_REF 0x80000000u
+
+/* The GPU meshes: every mesh's faces in one array of records, mirrored by the back end for its vertex shader, and the
+ * frame's nodes and meshes as the back ends' uniform blocks take them. */
+typedef bust_mesh_pface pool_face;
+
+typedef struct { int face0, faces, node0, nodes; } pool_mesh;
+
+typedef struct mesh_pool {
+	bust_mesh_rec *v;
+	pool_face *f;
+	int faces, face_cap;
+	pool_mesh m[BUST_MESH_MAX];
+	int meshes, nodes;
+	int dirty0, dirty1;   /* the faces [dirty0, dirty1) are not in the back end's buffer yet */
+	u32 layout;           /* the back end's texture layout the corners' places were made under */
+	u32 texels_seen;      /* the back end's count of texel-kind changes + 1 the faces' kinds were worked out under (0: not) */
+	bool used;            /* this frame draws mesh faces */
+	bool floats;          /* and some by the float transform (a distance a corner, cut at the near plane by the GPU) */
+	/* the frame's uniform blocks (gfx_gl.c mesh_vs): a node's matrix rows; its light rows (w: IR0, the hidden flag, its
+	 * mesh); a mesh's colour matrix rows (w: the back colour) and kind, h, lit, light model; its view scale, its near plane
+	 * and its own colour (r | g << 8 | b << 16) */
+	s32 node_m[BUST_MESH_NODES_MAX][3][4];
+	s32 node_l[BUST_MESH_NODES_MAX][3][4];
+	s32 mesh_i[BUST_MESH_MAX][4][4];
+	f32 mesh_f[BUST_MESH_MAX][2][4];
+} mesh_pool;
+
+/* A GPU back end draws the frame (GL or Vulkan): no software rasterisation, the entries sorted without the gather. */
+static bool gpu(bust_renderer const *const r) { return r->gpu != NULL; }
+
+/* ── small helpers ─────────────────────────────────────────────────────────── */
+
+static s32 floor_div(s32 a, s32 b)
+{
+	s32 q = a / b, r = a % b;
+	if (r != 0 && ((r < 0) != (b < 0))) {
+		q--;
+	}
+	return q;
+}
+
+static s32 ceil_div(s32 a, s32 b)
+{
+	s32 q = a / b, r = a % b;
+	if (r != 0 && ((r < 0) == (b < 0))) {
+		q++;
+	}
+	return q;
+}
+
+/* floorf for a texel coordinate (|f| < 2^31), inline: floorf is a libm call per pixel on a baseline x86-64 build (no
+ * SSE4.1 rounding), and two of them were the rasterizer's hottest line after the wrap's divisions. */
+static inline s32 floor_s32(f32 f)
+{
+	s32 i = (s32)f;
+	return f < (f32)i ? i - 1 : i;
+}
+
+/* The GPU's dither: added to the 8-bit channel before it is cut to 5 bits,
+ * by the pixel's position modulo 4. */
+static s8 const dither_matrix[4][4] = {
+	{ -4,  0, -3,  1 },
+	{  2, -2,  3, -1 },
+	{ -3,  1, -4,  0 },
+	{  3, -1,  2, -2 }
+};
+
+static u32 ps1_channel(u32 v, int d)
+{
+	s32 x = (s32)v + d;
+	if (x < 0) {
+		x = 0;
+	}
+	if (x > 255) {
+		x = 255;
+	}
+	return bust_expand5((u32)x >> 3);
+}
+
+/* ps1_channel as a table for the row walk: [d + 4][v], v up to 511 (a modulated channel before its clamp to 255, which
+ * the table folds in): the quantiser's clamp, cut and bit replication were a quarter of a 2D screen's raster time. */
+static u8 ps1_tab[9][512];
+
+static void ps1_tab_init(void)
+{
+	static bool done;
+	if (done) {
+		return;
+	}
+	for (int d = -4; d <= 4; d++) {
+		for (u32 v = 0; v < 512; v++) {
+			ps1_tab[d + 4][v] = (u8)ps1_channel(v > 255 ? 255 : v, d);
+		}
+	}
+	done = true;
+}
+
+/* ── textures ──────────────────────────────────────────────────────────────── */
+
+static u32 tex_alloc_slot(bust_renderer *const r)
+{
+	if (r->tex_count == r->tex_cap) {
+		u32 const cap = r->tex_cap ? r->tex_cap * 2 : 8;
+		bust_texture *const n = bust_realloc(r->tex, cap * sizeof(bust_texture));
+		if (!n) {
+			return 0;
+		}
+		r->tex = n;
+		bust_texture *const o = bust_realloc(r->orig, cap * sizeof(bust_texture));
+		if (!o) {
+			return 0;
+		}
+		r->orig = o;
+		u32 **const l = bust_realloc(r->lut, cap * sizeof(u32 *));
+		if (!l) {
+			return 0;
+		}
+		r->lut = l;
+		u8 *const to = bust_realloc(r->tex_out, cap);
+		if (!to) {
+			return 0;
+		}
+		r->tex_out = to;
+		u32 *const tu = bust_realloc(r->tex_used, cap * sizeof(u32));
+		if (!tu) {
+			return 0;
+		}
+		r->tex_used = tu;
+		r->tex_cap = cap;
+	}
+	memset(&r->tex[r->tex_count], 0, sizeof(bust_texture));
+	memset(&r->orig[r->tex_count], 0, sizeof(bust_texture));
+	r->lut[r->tex_count] = NULL;
+	r->tex_out[r->tex_count] = 0;
+	r->tex_used[r->tex_count] = r->frame_no;
+	r->tex_count++;
+	return r->tex_count;   /* texture id == slot index + 1 */
+}
+
+/* The texture's plane is in memory: fetched back from the GPU where it was given up (`count`: as one of the fetches that
+ * make it stay). False when it cannot be had. */
+static bool tex_fetch(bust_renderer *r, u32 id, bool count)
+{
+	bust_texture *t = &r->tex[id - 1];
+	r->tex_used[id - 1] = r->frame_no;
+	if (!(r->tex_out[id - 1] & 1)) {
+		return true;
+	}
+	size_t const n = (size_t)t->w * t->h * (t->direct ? 4 : 1);
+	u8 *p = bust_alloc(n);
+	bool ok = false;
+	if (p && r->gl) {
+		ok = bust_gl_texture_read(r->gl, id, p);
+	}
+#ifdef BUST_VULKAN
+	else if (p && r->vk) {
+		ok = bust_vk_texture_read(r->vk, id, p);
+	}
+#endif
+	if (!ok) {
+		bust_free(p); bust_errorf("gfx: texture %u's pixels could not be read back\n", (unsigned)id); return false;
+	}
+	if (t->direct) {
+		t->rgba = p;
+	} else {
+		t->index = p;
+	}
+	r->tex_out[id - 1] = (u8)((r->tex_out[id - 1] & ~1) + (count && r->tex_out[id - 1] < 4 ? 2 : 0));
+	return true;
+}
+
+static bool tex_need(bust_renderer *const r, u32 const id) { return tex_fetch(r, id, true); }
+
+/* Every plane in memory: before the back end that holds them goes, or packs its atlas again from them. */
+static void tex_need_all(bust_renderer *const r)
+{
+	for (u32 i = 0; i < r->tex_count; i++) {
+		if (r->tex_out[i] & 1) {
+			tex_fetch(r, i + 1, false);
+		}
+	}
+}
+
+/* The planes a GPU back end has held two frames unread are given up (it can hand them back: not OpenGL ES 2.0). */
+static void tex_give_up(bust_renderer *const r)
+{
+	if (r->tex_keep) {
+		return;
+	}
+#ifdef BUST_VULKAN
+	if (!r->vk && !(r->gl && bust_gl_reads_textures(r->gl))) {
+		return;
+	}
+#else
+	if (!(r->gl && bust_gl_reads_textures(r->gl))) {
+		return;
+	}
+#endif
+	size_t freed = 0;
+	for (u32 i = 0; i < r->tex_count; i++) {
+		bust_texture *const t = &r->tex[i];
+		if ((r->tex_out[i] & 1) || r->tex_out[i] >= 4 || !t->w || r->frame_no - r->tex_used[i] < 2 || !(t->direct ? t->rgba : t->index)) {
+			continue;
+		}
+		freed += (size_t)t->w * t->h * (t->direct ? 4 : 1);
+		bust_free(t->index);
+		bust_free(t->rgba);
+		t->index = NULL;
+		t->rgba = NULL;
+		r->tex_out[i] |= 1;
+	}
+	/* a load's worth of planes at once (the frames after a round's or a screen's load): their pages back to the system */
+	r->tex_freed += freed;
+	if (r->tex_freed >= (1u << 20)) {
+		bust_heap_trim(); r->tex_freed = 0;
+	}
+}
+
+u32 bust_gfx_upload_texture(bust_renderer *const r, bust_texture *const t)
+{
+	if (!r || !t || t->w == 0 || t->h == 0) {
+		return 0;
+	}
+	u32 const slot = tex_alloc_slot(r);
+	if (!slot) {
+		bust_texture_free(t);
+		return 0;
+	}
+	r->tex[slot - 1] = *t;
+	r->tex[slot - 1].id = slot;
+	memset(t, 0, sizeof(*t));   /* the renderer owns the buffers now */
+	if (r->gl) {
+		bust_gl_texture(r->gl, slot, &r->tex[slot - 1]);
+	}
+	VK_CALL(bust_vk_texture(r->vk, slot, &r->tex[slot - 1]));
+	return slot;
+}
+
+u32 bust_gfx_upload_tim(bust_renderer *const r, void const *const tim, size_t const tim_size)
+{
+	bust_texture t;
+	if (!r || !bust_tim_decode(tim, tim_size, &t)) {
+		return 0;
+	}
+	return bust_gfx_upload_texture(r, &t);
+}
+
+/* The palette expanded for the rasterizer: per entry LUT_DRAWN | (STP << 24) | the 8-bit RGB (expand5 each channel), 0 for
+ * the transparent texel (black without STP): one load a texel instead of the entry and three expansions. */
+#define LUT_DRAWN 0x80000000u
+static void lut_drop(bust_renderer *const r, u32 const id) { bust_free(r->lut[id - 1]); r->lut[id - 1] = NULL; }
+
+static void orig_free(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const o = &r->orig[id - 1];
+	bust_free(o->index);
+	bust_free(o->clut);
+	memset(o, 0, sizeof(*o));
+}
+
+/* Before a texture's first change since its upload (or its last revert): its index plane and palette kept. */
+static void orig_keep(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1], *const o = &r->orig[id - 1];
+	size_t const n = (size_t)t->w * t->h, c = (size_t)t->clut_count * 256 * sizeof(u16);
+	if (o->w) {
+		/* kept at a palette change while the plane was the GPU's (unchanged since: a change brings it back first): the
+		 * plane joins it now */
+		if (!o->index && t->index) {
+			o->index = bust_alloc(n);
+			if (o->index) {
+				memcpy(o->index, t->index, n);
+			}
+		}
+		return;
+	}
+	o->index = t->index ? bust_alloc(n) : NULL;
+	o->clut = t->clut ? bust_alloc(c ? c : 1) : NULL;
+	if ((t->index && !o->index) || (t->clut && !o->clut)) {
+		orig_free(r, id); return;
+	}
+	if (o->index) {
+		memcpy(o->index, t->index, n);
+	}
+	if (o->clut) {
+		memcpy(o->clut, t->clut, c);
+	}
+	o->w = t->w;
+	o->h = t->h;
+}
+
+/* A texture whose palette alone changed, to the back end: the rows where it holds the texture as it is, else the whole
+ * of it (its plane fetched back). */
+static void tex_send_palette(bust_renderer *const r, u32 const id)
+{
+	bust_texture const *const t = &r->tex[id - 1];
+	bool done = !gpu(r);
+	if (r->gl) {
+		done = bust_gl_texture_palette(r->gl, id, t);
+	}
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		done = bust_vk_texture_palette(r->vk, id, t);
+	}
+#endif
+	if (done || !tex_need(r, id)) {
+		return;
+	}
+	if (r->gl) {
+		bust_gl_texture(r->gl, id, t);
+	}
+	VK_CALL(bust_vk_texture(r->vk, id, t));
+}
+
+bool bust_gfx_texture_revert(bust_renderer *const r, u32 const id)
+{
+	if (!r || id == 0 || id > r->tex_count) {
+		return false;
+	}
+	bust_texture *const t = &r->tex[id - 1], *const o = &r->orig[id - 1];
+	if (!o->w) {
+		return false;
+	}
+	bool const plane = o->index != NULL;   /* else the palette alone changed: the plane, wherever it is, is the upload's */
+	if (plane && !tex_need(r, id)) {
+		return false;
+	}
+	if (o->index && t->index) {
+		memcpy(t->index, o->index, (size_t)t->w * t->h);
+	}
+	if (o->clut && t->clut) {
+		memcpy(t->clut, o->clut, (size_t)t->clut_count * 256 * sizeof(u16));
+	}
+	orig_free(r, id);
+	lut_drop(r, id);
+	if (!plane) {
+		tex_send_palette(r, id); return true;
+	}
+	if (r->gl) {
+		bust_gl_texture(r->gl, id, t);
+	}
+	VK_CALL(bust_vk_texture(r->vk, id, t));
+	return true;
+}
+
+/* the GL back end's waiting rectangles: one texture's dropped (it goes up whole, or goes), all of them uploaded */
+static void gl_rect_drop(bust_renderer *const r, u32 const id)
+{
+	for (int i = 0; i < r->gl_rect_n; i++) {
+		if (r->gl_rects[i].id == id) {
+			r->gl_rects[i] = r->gl_rects[--r->gl_rect_n]; return;
+		}
+	}
+}
+
+static void gl_rects_flush(bust_renderer *const r)
+{
+	for (int i = 0; i < r->gl_rect_n; i++) {
+		u32 const id = r->gl_rects[i].id;
+		if (r->gl && id >= 1 && id <= r->tex_count) {
+			bust_gl_texture_rect_upload(r->gl, id, &r->tex[id - 1], r->gl_rects[i].x0, r->gl_rects[i].y0, r->gl_rects[i].x1 - r->gl_rects[i].x0,
+				r->gl_rects[i].y1 - r->gl_rects[i].y0);
+		}
+	}
+	r->gl_rect_n = 0;
+}
+
+/* a block of texture `id` changed under the GL back end: its texel kinds now, its upload merged into the frame's */
+static void gl_rect_mark(bust_renderer *const r, u32 const id, int x, int y, int const w, int const h)
+{
+	if (!bust_gl_texture_rect_texels(r->gl, id, &r->tex[id - 1], x, y, w, h)) {
+		gl_rect_drop(r, id); return;
+	}
+	for (int i = 0; i < r->gl_rect_n; i++) {
+		if (r->gl_rects[i].id == id) {
+			if (x < r->gl_rects[i].x0) {
+				r->gl_rects[i].x0 = x;
+			}
+			if (y < r->gl_rects[i].y0) {
+				r->gl_rects[i].y0 = y;
+			}
+			if (x + w > r->gl_rects[i].x1) {
+				r->gl_rects[i].x1 = x + w;
+			}
+			if (y + h > r->gl_rects[i].y1) {
+				r->gl_rects[i].y1 = y + h;
+			}
+			return;
+		}
+	}
+	if (r->gl_rect_n == (int)(sizeof r->gl_rects / sizeof r->gl_rects[0])) {
+		gl_rects_flush(r);
+	}
+	r->gl_rects[r->gl_rect_n].id = id;
+	r->gl_rects[r->gl_rect_n].x0 = x; r->gl_rects[r->gl_rect_n].y0 = y;
+	r->gl_rects[r->gl_rect_n].x1 = x + w; r->gl_rects[r->gl_rect_n].y1 = y + h;
+	r->gl_rect_n++;
+}
+
+void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
+{
+	if (!r || id == 0 || id > r->tex_count) {
+		return;
+	}
+	bust_texture *const t = &r->tex[id - 1];
+	orig_free(r, id);
+	lut_drop(r, id);
+	if (r->gl) {
+		bust_gl_texture(r->gl, id, NULL);
+	}
+	VK_CALL(bust_vk_texture(r->vk, id, NULL));
+	bust_free(t->index);
+	bust_free(t->rgba);
+	bust_free(t->clut);
+	memset(t, 0, sizeof(*t));
+	r->tex_out[id - 1] = 0;
+	t->id = id;   /* the id stays reserved so live handles never shift */
+}
+
+bust_texture const *bust_gfx_texture(bust_renderer *const r, u32 const id)
+{
+	if (!r || id == 0 || id > r->tex_count) {
+		return NULL;
+	}
+	bust_texture const *const t = &r->tex[id - 1];
+	if (t->w == 0 || t->h == 0) {
+		return NULL;
+	}
+	if (!tex_need(r, id)) {
+		return NULL;   /* the caller reads its pixels */
+	}
+	return t;
+}
+
+bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const sx, int const sy, int const dx, int const dy, int const w, int const h)
+{
+	if (!r || id == 0 || id > r->tex_count) {
+		return false;
+	}
+	bust_texture *const t = &r->tex[id - 1];
+	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || !tex_need(r, id) || !t->index) {
+		return false;
+	}
+	if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + w > (int)t->w || dx + w > (int)t->w
+		|| sy + h > (int)t->h || dy + h > (int)t->h) {
+		return false;
+	}
+	orig_keep(r, id);
+	/* the rects may overlap: copy through a row buffer, top to bottom or bottom to top as memmove would */
+	if (dy <= sy) {
+		for (int y = 0; y < h; y++) {
+			memmove(t->index + (size_t)(dy + y) * t->w + dx, t->index + (size_t)(sy + y) * t->w + sx, (size_t)w);
+		}
+	} else {
+		for (int y = h - 1; y >= 0; y--) {
+			memmove(t->index + (size_t)(dy + y) * t->w + dx, t->index + (size_t)(sy + y) * t->w + sx, (size_t)w);
+		}
+	}
+	if (r->gl) {
+		gl_rect_mark(r, id, dx, dy, w, h);
+	}
+	VK_CALL(bust_vk_texture_rect(r->vk, id, t, dx, dy, w, h));
+	return true;
+}
+
+bool bust_gfx_texture_write_block(bust_renderer *const r, u32 const id, int const dx, int const dy, u8 const *const src, int const stride, int const w, int const h)
+{
+	if (!r || id == 0 || id > r->tex_count || !src) {
+		return false;
+	}
+	bust_texture *const t = &r->tex[id - 1];
+	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || !tex_need(r, id) || !t->index) {
+		return false;
+	}
+	if (dx < 0 || dy < 0 || dx + w > (int)t->w || dy + h > (int)t->h) {
+		return false;
+	}
+	orig_keep(r, id);
+	for (int y = 0; y < h; y++) {
+		memcpy(t->index + (size_t)(dy + y) * t->w + dx, src + (size_t)y * stride, (size_t)w);
+	}
+	if (r->gl) {
+		gl_rect_mark(r, id, dx, dy, w, h);
+	}
+	VK_CALL(bust_vk_texture_rect(r->vk, id, t, dx, dy, w, h));
+	return true;
+}
+
+bool bust_gfx_texture_clut_row(bust_renderer const *const r, u32 const id, u32 const row, u16 *const rgb555, u32 count)
+{
+	if (!r || id == 0 || id > r->tex_count || !rgb555) {
+		return false;
+	}
+	bust_texture const *const t = &r->tex[id - 1];
+	u16 const *const clut = t->clut;
+	if (t->w == 0 || t->direct || !clut || row >= t->clut_count) {
+		return false;
+	}
+	if (count > 256) {
+		count = 256;
+	}
+	for (u32 i = 0; i < count; i++) {
+		rgb555[i] = clut[(size_t)row * 256 + i];
+	}
+	return true;
+}
+
+bool bust_gfx_texture_set_clut_row(bust_renderer *const r, u32 const id, u32 row, u16 const *const rgb555, u32 count)
+{
+	if (!r || id == 0 || id > r->tex_count || !rgb555) {
+		return false;
+	}
+	bust_texture *const t = &r->tex[id - 1];
+	if (t->w == 0 || !t->clut || t->direct || row >= t->clut_count) {
+		return false;
+	}
+	if (count > 256) {
+		count = 256;
+	}
+	orig_keep(r, id);
+	lut_drop(r, id);
+	for (u32 i = 0; i < count; i++) {
+		t->clut[(size_t)row * 256 + i] = rgb555[i];
+	}
+	tex_send_palette(r, id);
+	return true;
+}
+
+/* ── renderer lifecycle ────────────────────────────────────────────────────── */
+
+static void view_scale_update(bust_renderer *const r)
+{
+	r->viewed = r->view_w || r->view_h || r->view_y0;
+	r->vsx = r->viewed && r->view_w ? (f32)r->width / (f32)r->view_w : 1.0f;
+	r->vsy = r->viewed && r->view_h ? (f32)r->height / (f32)r->view_h : 1.0f;
+}
+
+bust_renderer *bust_gfx_create(int width, int height)
+{
+	bust_renderer *const r = bust_calloc(1, sizeof(bust_renderer));
+	if (!r) {
+		return NULL;
+	}
+	r->depth_mode = BUST_DEPTH_SORT;
+	{ char const *const e = getenv("BUST_TEX_KEEP"); r->tex_keep = e && *e && *e != '0'; }
+	ps1_tab_init();
+	if (width < 1) {
+		width = 1;
+	}
+	if (height < 1) {
+		height = 1;
+	}
+	r->width = width;
+	r->height = height;
+	/* zeroed by the allocator: a GPU back end writes it only for a read-back, and pages never written take no memory */
+	r->fb = bust_calloc((size_t)width * height, sizeof(u32));
+	if (!r->fb) {
+		bust_free(r);
+		return NULL;
+	}
+	view_scale_update(r);
+	return r;
+}
+
+void bust_gfx_resize(bust_renderer *const r, int width, int height)
+{
+	if (!r) {
+		return;
+	}
+	if (width < 1) {
+		width = 1;
+	}
+	if (height < 1) {
+		height = 1;
+	}
+	if (width == r->width && height == r->height) {
+		return;
+	}
+	r->width = width;
+	r->height = height;
+	r->view_w = r->view_h = 0;
+	view_scale_update(r);
+	u32 *const fb = bust_calloc((size_t)width * height, sizeof(u32));   /* zeroed, its pages untouched (bust_gfx_create) */
+	if (!fb) {
+		return;   /* keep the old buffer rather than losing the frame */
+	}
+	bust_free(r->fb);
+	r->fb = fb;
+	bust_free(r->zbuf);
+	r->zbuf = NULL;
+	if (r->gl) {
+		bust_gl_resize(r->gl, width, height);
+	}
+	VK_CALL(bust_vk_resize(r->vk, width, height));
+}
+
+/* A depth mode as the GPU back ends number it (bust_gpu_frame depth_buffer). */
+static int back_depth(bust_depth_mode mode)
+{
+	return mode == BUST_DEPTH_BUFFER ? 1 : mode == BUST_DEPTH_DANCERS ? 2 : mode == BUST_DEPTH_SCENE ? 3 : 0;
+}
+
+void bust_gfx_set_depth_mode(bust_renderer *const r, bust_depth_mode mode)
+{
+	if (!r) {
+		return;
+	}
+	if (mode == BUST_DEPTH_SCENE && !gpu(r)) {
+		mode = BUST_DEPTH_DANCERS;   /* the rasteriser's depth is a unit a 12 of distance */
+	}
+	if (r->depth_mode == mode) {
+		return;
+	}
+	r->depth_mode = mode;
+	bust_free(r->zbuf);
+	r->zbuf = NULL;
+	if (gpu(r)) {
+		r->gpu->f.depth_buffer = back_depth(mode);
+	}
+}
+
+bust_depth_mode bust_gfx_depth_mode(bust_renderer const *const r)
+{
+	return r ? r->depth_mode : BUST_DEPTH_SORT;
+}
+
+void bust_gfx_set_ps1_colour(bust_renderer *const r, bool const on)
+{
+	if (!r) {
+		return;
+	}
+	r->ps1_colour = on;
+	if (r->gl) {
+		bust_gl_set_ps1_colour(r->gl, on);
+	}
+	VK_CALL(bust_vk_set_ps1_colour(r->vk, on));
+}
+
+void bust_gfx_set_dither(bust_renderer *const r, bool const on)
+{
+	if (!r) {
+		return;
+	}
+	r->no_dither = !on;
+	if (r->gl) {
+		bust_gl_set_dither(r->gl, on);
+	}
+	VK_CALL(bust_vk_set_dither(r->vk, on));
+}
+
+bool bust_gfx_ps1_colour(bust_renderer const *const r) { return r && r->ps1_colour; }
+
+void bust_gfx_destroy(bust_renderer *r)
+{
+	if (!r) {
+		return;
+	}
+	for (u32 i = 0; i < r->tex_count; i++) {
+		bust_free(r->tex[i].index);
+		bust_free(r->tex[i].rgba);
+		bust_free(r->tex[i].clut);
+		bust_free(r->orig[i].index);
+		bust_free(r->orig[i].clut);
+		bust_free(r->lut[i]);
+	}
+	bust_free(r->tex);
+	bust_free(r->orig);
+	bust_free(r->lut);
+	bust_free(r->tex_out);
+	bust_free(r->tex_used);
+	bust_free(r->ents);
+	bust_free(r->ents_sorted);
+	bust_free(r->sort_keys);
+	bust_free(r->key_bits);
+	bust_free(r->item_ref);
+	VK_CALL(bust_vk_mesh_records(r->vk, NULL, 0, 0, 0));
+	if (r->mp) {
+		bust_free(r->mp->v); bust_free(r->mp->f); bust_free(r->mp);
+	}
+	bust_free(r->zbuf);
+	bust_free(r->mask);
+	bust_free(r->fb);
+	bust_free(r->frame.rgba);
+	bust_free(r->flat_polys);
+	bust_free(r->flat_rects);
+	bust_free(r->flat_fb);
+	bust_free(r->flat_mask);
+	bust_pool_destroy(r->pool);
+	bust_free(r);
+}
+
+static void flat_bake(bust_renderer *r);
+static void flat_bake_box(bust_renderer *r);
+static void flat_flush(bust_renderer *r);
+static void flat_rect_draw(bust_renderer *r, struct flat_rect const *fr);
+static void flat_keep(bust_renderer *r, bust_poly const *p);
+
+void bust_gfx_begin(bust_renderer *r, u32 const clear_color)
+{
+	if (!r) {
+		return;
+	}
+	memset(r->meas, 0, sizeof r->meas);
+	r->clip_y0 = r->clip_y1 = 0;
+	r->clip_x0 = r->clip_x1 = 0;
+	r->group = BUST_GROUP_NONE;
+	r->ent_count = 0;   /* a frame that was never ended is discarded */
+	r->item_count = 0;
+	r->measure_only = false;
+	r->frame_serial++;
+	if (r->mp) {
+		r->mp->used = r->mp->floats = false;
+	}
+	r->scene_on = false;
+	/* the frame that just ended is shown by this one's polygons (BUST_GFX_FRAME_TEXTURE): with its layer, where the polygons
+	 * of the last two frames sampled it (a tile-based GPU loads and stores only that part of the frame) */
+	if (r->frame_used) {
+		flat_bake_box(r);
+	}
+	memcpy(r->frame_box_last, r->frame_box, sizeof r->frame_box);
+	r->frame_box[0] = r->frame_box[1] = r->frame_box[2] = r->frame_box[3] = 0;
+	r->flat_on = r->twod_on = r->flat_frame = r->flat_baked = r->ended = false;
+	r->flat_count = r->flat_rect_count = r->flat_pre = 0;
+	if (r->gl) {
+		r->frame_used = false;
+		bust_gl_begin(r->gl, clear_color);
+		return;
+	}
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		r->frame_used = false;
+		bust_vk_begin(r->vk, clear_color);
+		return;
+	}
+#endif
+	size_t const n = (size_t)r->width * r->height;
+	if (r->frame_used) {
+		/* the frame that just ended, for the polys that show it */
+		r->frame_used = false;
+		if (r->frame.w != (u32)r->width || r->frame.h != (u32)r->height) {
+			bust_free(r->frame.rgba);
+			r->frame.rgba = bust_alloc(n * 4);
+			r->frame.w = r->frame.rgba ? (u32)r->width : 0;
+			r->frame.h = r->frame.rgba ? (u32)r->height : 0;
+			r->frame.direct = true;
+		}
+		if (r->frame.rgba) {
+			for (size_t i = 0; i < n; i++) {
+				u32 const c = r->fb[i];
+				u8 *const o = r->frame.rgba + i * 4;
+				o[0] = (u8)(c >> 16); o[1] = (u8)(c >> 8); o[2] = (u8)c; o[3] = 254;   /* STP set: the frame blends as the primitive says */
+			}
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		r->fb[i] = clear_color;
+	}
+	if (r->mask_size != n) {
+		bust_free(r->mask);
+		r->mask = bust_alloc(n);
+		r->mask_size = r->mask ? n : 0;
+	}
+	if (r->mask) {
+		memset(r->mask, 0, n);
+	}
+	if (r->depth_mode == BUST_DEPTH_BUFFER || r->depth_mode == BUST_DEPTH_DANCERS) {
+		if (!r->zbuf) {
+			r->zbuf = bust_alloc(n * sizeof(s32));
+			if (r->zbuf) {
+				memset(r->zbuf, 0, n * sizeof(s32));
+			}
+		}
+		if (r->zbuf) {
+			/* The far plane: the largest depth, so nothing is
+			 * rejected before it is drawn. */
+			for (size_t i = 0; i < n; i++) {
+				r->zbuf[i] = 0xffff;
+			}
+		}
+	}
+	r->ent_count = 0;   /* a frame that was never ended is discarded */
+}
+
+u32 const *bust_gfx_pixels(bust_renderer *r)
+{
+	if (!r) {
+		return NULL;
+	}
+	flat_bake(r);
+	if (r->gl) {
+		bust_gl_read(r->gl, r->fb);
+	}
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		/* the read fills the frame at the target's size: a target out of step with the frame (seen once, a render
+		 * resolution changed from the console in the debug freeze) would write past it; the target follows the frame */
+		int vw = 0, vh = 0;
+		bust_vk_frame_size(r->vk, &vw, &vh);
+		if (vw != r->width || vh != r->height) {
+			bust_warnf("vulkan: the target is %d x %d, the frame %d x %d: made again at the frame's size\n", vw, vh, r->width, r->height);
+			bust_vk_resize(r->vk, r->width, r->height);
+			return r->fb;
+		}
+		bust_vk_read(r->vk, r->fb);
+	}
+#endif
+	return r->fb;
+}
+
+u32 const *bust_gfx_present_pixels(bust_renderer *const r, int *const w, int *const h)
+{
+	if (!r) {
+		return NULL;
+	}
+	if (!gpu(r) && r->flat_frame && r->ended && r->flat_fb) {
+		*w = r->flat_w; *h = r->flat_h; return r->flat_fb;
+	}
+	*w = r->width; *h = r->height;
+	return bust_gfx_pixels(r);
+}
+
+bool bust_gfx_read_rect(bust_renderer *const r, int x, int y, int w, int h, u32 *const out)
+{
+	if (!r || !out || w <= 0 || h <= 0 || w > 64 || x < 0 || y < 0 || x + w > r->width || y + h > r->height) {
+		return false;
+	}
+	flat_bake(r);
+	if (r->gl) {
+		bust_gl_read_rect(r->gl, x, y, w, h, out); return true;
+	}
+	VK_CALL(bust_vk_read_rect(r->vk, x, y, w, h, out); return true);
+	if (!r->fb) {
+		return false;
+	}
+	for (int row = 0; row < h; row++) {
+		memcpy(out + (size_t)row * w, r->fb + (size_t)(y + row) * r->width + x, (size_t)w * sizeof *out);
+	}
+	return true;
+}
+
+void bust_gfx_load_pixels(bust_renderer *const r, u32 const *px)
+{
+	if (!r || gpu(r) || !px || !r->fb) {
+		return;
+	}
+	memcpy(r->fb, px, (size_t)bust_gfx_pixel_width(r) * (size_t)bust_gfx_pixel_height(r) * sizeof *px);
+}
+
+/* The attached back end's frame and textures. */
+static void gpu_set(bust_renderer *const r)
+{
+	r->gpu = r->gl ? bust_gl_base(r->gl) : NULL;
+	VK_CALL(r->gpu = bust_vk_base(r->vk));
+}
+
+void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)
+{
+	if (!r) {
+		return;
+	}
+	tex_need_all(r);          /* the planes the back end in place holds alone: the next one is sent them from memory */
+	bust_gfx_mesh_reset(r);   /* the meshes were the other back end's */
+	r->gl = gl;
+	gpu_set(r);
+	if (!gl) {
+		return;
+	}
+	bust_gl_set_ps1_colour(gl, r->ps1_colour);
+	bust_gl_set_dither(gl, !r->no_dither);
+	bust_gl_resize(gl, r->width, r->height);
+	r->gpu->f.depth_buffer = back_depth(r->depth_mode);
+	for (u32 i = 0; i < r->tex_count; i++) {
+		if (r->tex[i].w) {
+			bust_gl_texture(gl, i + 1, &r->tex[i]);
+		}
+	}
+}
+
+bust_gl *bust_gfx_gl(bust_renderer *const r) { return r ? r->gl : NULL; }
+
+void bust_gfx_load_begin(bust_renderer *const r)
+{
+	if (r) {
+		VK_CALL(bust_vk_warm_begin(r->vk));
+	}
+}
+void bust_gfx_load_wait(bust_renderer *const r)
+{
+	if (r) {
+		VK_CALL(bust_vk_warm_wait(r->vk));
+	}
+}
+bool bust_gfx_load_done(bust_renderer *const r)
+{
+#ifdef BUST_VULKAN
+	if (r && r->vk) {
+		return bust_vk_warm_done(r->vk);
+	}
+#endif
+	(void)r;
+	return true;
+}
+
+#ifdef BUST_VULKAN
+void bust_gfx_attach_vk(bust_renderer *const r, bust_vk *const vk)
+{
+	if (!r) {
+		return;
+	}
+	tex_need_all(r);
+	bust_gfx_mesh_reset(r);
+	r->vk = vk;
+	gpu_set(r);
+	if (!vk) {
+		return;
+	}
+	bust_vk_set_ps1_colour(vk, r->ps1_colour);
+	bust_vk_set_dither(vk, !r->no_dither);
+	bust_vk_resize(vk, r->width, r->height);
+	r->gpu->f.depth_buffer = back_depth(r->depth_mode);
+	for (u32 i = 0; i < r->tex_count; i++) {
+		if (r->tex[i].w) {
+			bust_vk_texture(vk, i + 1, &r->tex[i]);
+		}
+	}
+}
+
+bust_vk *bust_gfx_vk(bust_renderer *const r) { return r ? r->vk : NULL; }
+#else
+struct bust_vk *bust_gfx_vk(bust_renderer *const r) { (void)r; return NULL; }
+#endif
+int bust_gfx_width(bust_renderer const *const r) { return r ? (r->view_w ? r->view_w : r->width) : 0; }
+int bust_gfx_height(bust_renderer const *const r) { return r ? (r->view_h ? r->view_h : r->height) : 0; }
+int bust_gfx_origin_x(bust_renderer const *const r) { return (bust_gfx_width(r) - 512) / 2; }
+int bust_gfx_origin_y(bust_renderer const *const r) { return (bust_gfx_height(r) - BUST_GFX_HEIGHT) / 2 + (r ? r->view_y0 : 0); }
+int bust_gfx_view_top(bust_renderer const *const r) { return r ? r->view_y0 : 0; }
+int bust_gfx_view_bottom(bust_renderer const *const r) { return bust_gfx_height(r) + (r ? r->view_y0 : 0); }
+int bust_gfx_pixel_width(bust_renderer const *const r) { return r ? r->width : 0; }
+int bust_gfx_pixel_height(bust_renderer const *const r) { return r ? r->height : 0; }
+
+void bust_gfx_set_view(bust_renderer *const r, int const view_w, int const view_h)
+{
+	if (!r) {
+		return;
+	}
+	r->view_y0 = 0;
+	if (view_w <= 0 || view_h <= 0) {
+		r->view_w = r->view_h = 0; view_scale_update(r); return;
+	}
+	r->view_w = view_w;
+	r->view_h = view_h;
+	view_scale_update(r);
+}
+
+void bust_gfx_set_view_y0(bust_renderer *const r, int const y0)
+{
+	if (!r) {
+		return;
+	}
+	r->view_y0 = y0;
+	view_scale_update(r);
+}
+
+/* A drawing-space coordinate in framebuffer pixels. The scale is the same for
+ * every vertex, so a shape keeps its form; the rounding is to the nearest
+ * pixel, which is what the original's integer vertices amount to. */
+static s16 view_x(bust_renderer const *const r, int v)
+{
+	if (!r->view_w) {
+		return (s16)v;
+	}
+	return (s16)floorf((f32)v * (f32)r->width / (f32)r->view_w + 0.5f);
+}
+
+static s16 view_y(bust_renderer const *r, int v)
+{
+	if (!r->view_h) {
+		return (s16)(v - r->view_y0);
+	}
+	return (s16)floorf((f32)(v - r->view_y0) * (f32)r->height / (f32)r->view_h + 0.5f);
+}
+
+void bust_gfx_draw_rect(bust_renderer *r, int x, int y, int w, int h, u32 color)
+{
+	if (!r || w <= 0 || h <= 0) {
+		return;
+	}
+	if (r->flat_on || (r->ended && r->flat_frame)) {
+		/* the layer's: under its polygons before the frame's end, over them after it (as the frame's own are) */
+		if (r->flat_rect_count == r->flat_rect_cap) {
+			u32 cap = r->flat_rect_cap ? r->flat_rect_cap * 2 : 64;
+			struct flat_rect *const n = bust_realloc(r->flat_rects, cap * sizeof *n);
+			if (!n) {
+				return;
+			}
+			r->flat_rects = n;
+			r->flat_rect_cap = cap;
+		}
+		struct flat_rect const fr = { x, y - r->view_y0, w, h, color };
+		r->flat_rects[r->flat_rect_count++] = fr;
+		if (r->ended) {
+			flat_rect_draw(r, &fr);
+		} else {
+			r->flat_pre = r->flat_rect_count;
+		}
+		if (!r->flat_baked) {
+			return;   /* the layer is in the frame too (a read-back): so is this */
+		}
+	}
+	if (r->view_w || r->view_h || r->view_y0) {
+		/* The rectangle's edges are mapped, not its size, so neighbouring
+		 * rectangles still meet with no gap. */
+		int x1 = view_x(r, x + w), y1 = view_y(r, y + h);
+		x = view_x(r, x);
+		y = view_y(r, y);
+		w = x1 - x > 0 ? x1 - x : 1;
+		h = y1 - y > 0 ? y1 - y : 1;
+	}
+	if (gpu(r)) {
+		bust_gpu_frame_rect(&r->gpu->f, x, y, w, h, color);
+		return;
+	}
+	if (r->ps1_colour) {
+		/* A flat fill: the console's colour, with no dither. */
+		color = (ps1_channel((color >> 16) & 0xff, 0) << 16)
+			| (ps1_channel((color >> 8) & 0xff, 0) << 8)
+			| ps1_channel(color & 0xff, 0);
+	}
+	int x0 = x < 0 ? 0 : x;
+	int const y0 = y < 0 ? 0 : y;
+	int x1 = x + w, y1 = y + h;
+	if (x1 > r->width) {
+		x1 = r->width;
+	}
+	if (y1 > r->height) {
+		y1 = r->height;
+	}
+	for (int py = y0; py < y1; py++) {
+		u32 *const row = &r->fb[(size_t)py * r->width];
+		for (int px = x0; px < x1; px++) {
+			row[px] = (color & 0x00ffffffu) | 0xff000000u;
+		}
+	}
+}
+
+/* ── rasterisation ─────────────────────────────────────────────────────────── */
+
+typedef struct {
+	f32 x, y;    /* pixel space */
+	f32 u, v;
+	f32 r, g, b;
+	f32 z;       /* the depth, interpolated per pixel */
+	f32 iw;      /* 1 / view distance, for the perspective-correct mapping */
+} gfx_vtx;
+
+/* Orient2d on fixed-point coordinates. */
+static s64 edge_fn(s64 const ax, s64 const ay, s64 const bx, s64 const by, s64 px, s64 py)
+{
+	return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+/* Top-left rule for a clockwise-on-screen triangle (positive area): a
+ * horizontal edge is a top edge when it runs to the right, and a left edge
+ * is one that runs upwards. Pixels exactly on the line belong to the
+ * triangle that owns the edge, so the shared diagonal of a quad is shaded
+ * once, not twice. */
+/* Narrows [*k0, *k1] to the steps k where e + st k >= th (an edge function along a row). False when none is left. */
+static bool span_limit(s64 const e, s64 const st, s64 const th, s64 *k0, s64 *k1)
+{
+	if (st == 0) {
+		return e >= th && *k0 <= *k1;
+	}
+	if (st > 0) {
+		s64 const n = th - e;   /* k >= ceil(n / st) */
+		s64 k = n <= 0 ? -((-n) / st) : (n + st - 1) / st;
+		if (k > *k0) {
+			*k0 = k;
+		}
+	} else {
+		s64 n = e - th, d = -st;   /* k <= floor(n / d) */
+		s64 k = n >= 0 ? n / d : -((-n + d - 1) / d);
+		if (k < *k1) {
+			*k1 = k;
+		}
+	}
+	return *k0 <= *k1;
+}
+
+static int edge_owns_line(s64 const ax, s64 const ay, s64 const bx, s64 const by)
+{
+	s64 const dx = bx - ax, dy = by - ay;
+	if (dy == 0) {
+		return dx > 0;
+	}
+	return dy < 0;
+}
+
+static u32 blend_pixel(bust_blend const mode, u32 const dst, u32 const src)
+{
+	switch (mode) {
+	case BUST_BLEND_ADDITIVE: {
+		u32 r = ((dst >> 16) & 0xff) + ((src >> 16) & 0xff);
+		u32 g = ((dst >> 8) & 0xff) + ((src >> 8) & 0xff);
+		u32 b = (dst & 0xff) + (src & 0xff);
+		r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
+		return 0xff000000u | (r << 16) | (g << 8) | b;
+	}
+	case BUST_BLEND_SUBTRACTIVE: {
+		s32 r = (s32)((dst >> 16) & 0xff) - (s32)((src >> 16) & 0xff);
+		s32 g = (s32)((dst >> 8) & 0xff) - (s32)((src >> 8) & 0xff);
+		s32 b = (s32)(dst & 0xff) - (s32)(src & 0xff);
+		r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
+		return 0xff000000u | ((u32)r << 16) | ((u32)g << 8) | (u32)b;
+	}
+	case BUST_BLEND_AVG: {
+		u32 r = (((dst >> 16) & 0xff) + ((src >> 16) & 0xff)) / 2;
+		u32 g = (((dst >> 8) & 0xff) + ((src >> 8) & 0xff)) / 2;
+		u32 b = ((dst & 0xff) + (src & 0xff)) / 2;
+		return 0xff000000u | (r << 16) | (g << 8) | b;
+	}
+	case BUST_BLEND_QUARTER: {   /* B + F / 4 */
+		u32 r = ((dst >> 16) & 0xff) + ((src >> 16) & 0xff) / 4;
+		u32 g = ((dst >> 8) & 0xff) + ((src >> 8) & 0xff) / 4;
+		u32 b = (dst & 0xff) + (src & 0xff) / 4;
+		r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
+		return 0xff000000u | (r << 16) | (g << 8) | b;
+	}
+	case BUST_BLEND_OPAQUE:
+	default:
+		return 0xff000000u | (src & 0x00ffffffu);
+	}
+}
+
+/* Nearest-neighbour texel fetch. Returns false when the texel is fully
+ * transparent (alpha 0) and must not be written. *out_stp is the texel's STP
+ * bit: a direct plane keeps it as alpha 254 (set) / 255 (clear). */
+static int sample_texel(bust_texture const *tex, u32 const row, f32 const fu, f32 const fv,
+	u32 *const out_r, u32 *const out_g, u32 *const out_b, bool *const out_stp)
+{
+	if (!tex || tex->w == 0 || tex->h == 0) {
+		return 0;
+	}
+	s32 u = floor_s32(fu);
+	s32 v = floor_s32(fv);
+	/* the wrap only when outside: two integer divisions a pixel are the rasterizer's largest cost */
+	if ((u32)u >= tex->w) {
+		u %= (s32)tex->w;
+		if (u < 0) {
+			u += (s32)tex->w;
+		}
+	}
+	if ((u32)v >= tex->h) {
+		v %= (s32)tex->h;
+		if (v < 0) {
+			v += (s32)tex->h;
+		}
+	}
+	size_t const o = (size_t)v * tex->w + (size_t)u;
+
+	if (tex->direct) {
+		u8 const *px = tex->rgba + o * 4;
+		if (px[3] == 0) {
+			return 0;
+		}
+		*out_r = px[0]; *out_g = px[1]; *out_b = px[2];
+		*out_stp = px[3] == 254;
+		return 1;
+	}
+	u32 const idx = tex->index[o];
+	if (row >= tex->clut_count) {
+		return 0;
+	}
+	u16 const c = tex->clut[(size_t)row * 256 + idx];
+	u32 stp = (c >> 15) & 1;
+	u32 const rgb = c & 0x7fff;
+	if (!rgb && !stp) {
+		return 0;   /* the canonical fully transparent texel */
+	}
+	*out_r = bust_expand5(c & 0x1f);
+	*out_g = bust_expand5((c >> 5) & 0x1f);
+	*out_b = bust_expand5((c >> 10) & 0x1f);
+	*out_stp = stp != 0;
+	return 1;
+}
+
+static u32 const *tex_lut(bust_renderer *const r, bust_texture const *const t)
+{
+	if (!t || t->direct || !t->clut || !t->clut_count || t->id == 0 || t->id > r->tex_count || &r->tex[t->id - 1] != t) {
+		return NULL;
+	}
+	u32 **const slot = &r->lut[t->id - 1];
+	if (*slot) {
+		return *slot;
+	}
+	u32 const n = t->clut_count * 256;
+	u32 *l = bust_alloc((size_t)n * sizeof(u32));
+	if (!l) {
+		return NULL;
+	}
+	for (u32 i = 0; i < n; i++) {
+		u16 const c = t->clut[i];
+		u32 stp = (c >> 15) & 1;
+		l[i] = !(c & 0x7fff) && !stp ? 0 : LUT_DRAWN | stp << 24 | (u32)bust_expand5(c & 0x1f) << 16 | (u32)bust_expand5((c >> 5) & 0x1f) << 8
+			| bust_expand5((c >> 10) & 0x1f);
+	}
+	return *slot = l;
+}
+
+/* A triangle's set-up for its row walk. */
+typedef struct {
+	bust_poly const *p;
+	bust_texture const *tex;
+	u32 const *lut;
+	u32 lut_base;
+	gfx_vtx v[3];
+	s64 X[3], Y[3], area;
+	int px0, px1, py0, py1;
+	s64 st0, st1, st2, th0, th1, th2;
+	f64 ia, da[6], at0[6], at1[6], at2[6];
+	bool shaded;
+} raster_setup;
+
+#if defined(__GNUC__)
+#define RASTER_INLINE inline __attribute__((always_inline))
+#else
+#define RASTER_INLINE inline
+#endif
+
+/* The row walk. persp, lut, zbuf and ps1 are constants at each call (raster_rows' variants), so the per-pixel tests of
+ * the triangle's modes are compiled out of each variant; the arithmetic is the same in all of them. */
+static RASTER_INLINE void raster_rows_body(bust_renderer *const r, raster_setup const *S, bool const persp, u32 const *const lut,
+	bool const zbuf, bool const ps1)
+{
+	/* the set-up and the fields read per pixel in locals: a store to the framebuffer could alias them, so the compiler would
+	 * load them again every pixel */
+	bust_poly const *p = S->p;
+	bust_texture const *tex = S->tex;
+	u32 const lut_base = S->lut_base;
+	gfx_vtx v[3];
+	s64 X[3], Y[3];
+	f64 da[6], at0[6], at1[6], at2[6];
+	memcpy(v, S->v, sizeof(v)); memcpy(X, S->X, sizeof(X)); memcpy(Y, S->Y, sizeof(Y));
+	memcpy(da, S->da, sizeof(da)); memcpy(at0, S->at0, sizeof(at0)); memcpy(at1, S->at1, sizeof(at1)); memcpy(at2, S->at2, sizeof(at2));
+	s64 const area = S->area;
+	int const px0 = S->px0, px1 = S->px1, py0 = S->py0, py1 = S->py1;
+	s64 const st0 = S->st0, st1 = S->st1, st2 = S->st2, th0 = S->th0, th1 = S->th1, th2 = S->th2;
+	f64 const ia = S->ia;
+	bool const shaded = S->shaded;
+	u32 *const fb = r->fb;
+	s32 *const zb = r->zbuf;
+	u8 *const mask = p->mask ? r->mask : NULL;
+	/* BUST_DEPTH_DANCERS: only a dancer's face tests the buffer; any other polygon puts its pixels back to the far plane */
+	bool const z_reset = zbuf && r->depth_mode == BUST_DEPTH_DANCERS && !p->zgroup;
+	/* the whole buffer: a semi-transparent primitive (painted after the opaque ones, far to near) tests without writing */
+	bool const z_keep = zbuf && r->depth_mode == BUST_DEPTH_BUFFER && p->blend != BUST_BLEND_OPAQUE;
+	size_t const width = (size_t)r->width;
+	bool const no_dither = r->no_dither;
+	bust_blend const blend = p->blend;
+	u32 const tw = tex ? tex->w : 0, th = tex ? tex->h : 0;
+	u8 const *const tidx = tex ? tex->index : NULL;
+	for (int py = py0; py <= py1; py++) {
+		s64 const sy = (s64)py * GFX_SUB + GFX_SUB_HALF;
+		s64 const sx0 = (s64)px0 * GFX_SUB + GFX_SUB_HALF;
+		s64 r0 = edge_fn(X[1], Y[1], X[2], Y[2], sx0, sy);
+		s64 r1 = edge_fn(X[2], Y[2], X[0], Y[0], sx0, sy);
+		s64 r2 = edge_fn(X[0], Y[0], X[1], Y[1], sx0, sy);
+		s64 k0 = 0, k1 = (s64)(px1 - px0);
+		if (!span_limit(r0, st0, th0, &k0, &k1) || !span_limit(r1, st1, th1, &k0, &k1) || !span_limit(r2, st2, th2, &k0, &k1)) {
+			continue;
+		}
+		s64 e0 = r0 + st0 * k0, e1 = r1 + st1 * k0, e2 = r2 + st2 * k0;
+		f64 a[6] = { 0, 0, 0, 0, 0, 0 };
+		if (!persp) {
+			for (int k = 0; k < 6; k++) {
+				a[k] = ((f64)e0 * at0[k] + (f64)e1 * at1[k] + (f64)e2 * at2[k]) * ia;
+			}
+		}
+		for (int px = px0 + (int)k0; px <= px0 + (int)k1; px++, e0 += st0, e1 += st1, e2 += st2,
+				a[0] += da[0], a[1] += da[1], a[2] += da[2], a[3] += da[3], a[4] += da[4], a[5] += da[5]) {
+
+			f32 u, vv;
+			f32 cr, cg, cb, z;
+			if (persp) {
+				f32 const l0 = (f32)e0 / (f32)area;
+				f32 const l1 = (f32)e1 / (f32)area;
+				f32 const l2 = (f32)e2 / (f32)area;
+				/* Perspective-correct: what is linear on the screen is the
+				 * attribute over the distance, and 1 over the distance. */
+				f32 const a0 = l0 * v[0].iw, a1 = l1 * v[1].iw, a2 = l2 * v[2].iw;
+				f32 const inv = 1.0f / (a0 + a1 + a2);
+				u = (a0 * v[0].u + a1 * v[1].u + a2 * v[2].u) * inv;
+				vv = (a0 * v[0].v + a1 * v[1].v + a2 * v[2].v) * inv;
+				cr = (a0 * v[0].r + a1 * v[1].r + a2 * v[2].r) * inv;
+				cg = (a0 * v[0].g + a1 * v[1].g + a2 * v[2].g) * inv;
+				cb = (a0 * v[0].b + a1 * v[1].b + a2 * v[2].b) * inv;
+				/* The depth interpolates linearly, so the Z buffer can resolve it per pixel. */
+				z = l0 * v[0].z + l1 * v[1].z + l2 * v[2].z;
+			} else {
+				u = (f32)a[0]; vv = (f32)a[1]; cr = (f32)a[2]; cg = (f32)a[3]; cb = (f32)a[4]; z = (f32)a[5];
+			}
+
+			u32 sr, sg, sb;
+			bool stp = true;   /* an untextured primitive blends everywhere */
+			/* The PS1 interpolates the Gouraud colour to 8 bits first. */
+			u32 sh_r = (u32)(cr + 0.5f), sh_g = (u32)(cg + 0.5f), sh_b = (u32)(cb + 0.5f);
+			if (sh_r > 255) {
+				sh_r = 255;
+			}
+			if (sh_g > 255) {
+				sh_g = 255;
+			}
+			if (sh_b > 255) {
+				sh_b = 255;
+			}
+			if (lut) {
+				s32 iu = floor_s32(u), iv = floor_s32(vv);
+				if ((u32)iu >= tw) {
+					iu %= (s32)tw;
+					if (iu < 0) {
+						iu += (s32)tw;
+					}
+				}
+				if ((u32)iv >= th) {
+					iv %= (s32)th;
+					if (iv < 0) {
+						iv += (s32)th;
+					}
+				}
+				u32 const c = lut[lut_base + tidx[(size_t)iv * tw + (size_t)iu]];
+				if (!c) {
+					continue;
+				}
+				sr = (c >> 16) & 0xff; sg = (c >> 8) & 0xff; sb = c & 0xff;
+				stp = (c >> 24) & 1;
+				sr = (sr * sh_r) / 128;
+				sg = (sg * sh_g) / 128;
+				sb = (sb * sh_b) / 128;
+			} else if (tex) {
+				if (!sample_texel(tex, p->clut_row, u, vv, &sr, &sg, &sb, &stp)) {
+					continue;
+				}
+				/* Gouraud modulation: texel * vertex_colour / 128. */
+				sr = (sr * sh_r) / 128;
+				sg = (sg * sh_g) / 128;
+				sb = (sb * sh_b) / 128;
+			} else {
+				sr = sh_r;
+				sg = sh_g;
+				sb = sh_b;
+			}
+			if (ps1) {
+				/* the channels are at most 255 * 255 / 128 here: the table clamps them */
+				u8 const *q = ps1_tab[(shaded && !no_dither ? dither_matrix[py & 3][px & 3] : 0) + 4];
+				sr = q[sr];
+				sg = q[sg];
+				sb = q[sb];
+			} else {
+				if (sr > 255) {
+					sr = 255;
+				}
+				if (sg > 255) {
+					sg = 255;
+				}
+				if (sb > 255) {
+					sb = 255;
+				}
+			}
+
+			u32 const src_col = (sr << 16) | (sg << 8) | sb;
+			size_t const off = (size_t)py * width + (size_t)px;
+
+			/* The Z-buffer mode: the nearest fragment wins, and the
+			 * primitive order does not matter. The depth grows with
+			 * distance, so a smaller value is nearer. A tie goes to the
+			 * later one, as the sorted order paints it: a face drawn
+			 * twice (KERY's cylinder, a plain face and its textured
+			 * semi-transparent copy) shows its second draw. */
+			if (z_reset) {
+				zb[off] = 0xffff;
+			} else if (zbuf) {
+				s32 zi = (s32)z;
+				if (zi < 0) {
+					zi = 0;
+				}
+				if (zi > 0xffff) {
+					zi = 0xffff;
+				}
+				if (zi > zb[off]) {
+					continue;
+				}
+				if (!z_keep) {
+					zb[off] = zi;
+				}
+			}
+
+			if (mask) {
+				if (mask[off]) {
+					continue;
+				}
+				mask[off] = 1;
+			}
+			/* A textured semi-transparent primitive blends only the texels whose
+			 * STP bit is set; the others are written opaque. */
+			if (!stp || blend == BUST_BLEND_OPAQUE) {
+				fb[off] = 0xff000000u | src_col;
+			} else {
+				fb[off] = blend_pixel(blend, fb[off], src_col);
+			}
+		}
+	}
+}
+
+static void raster_rows(bust_renderer *const r, raster_setup const *S, bool const persp)
+{
+	bool const zbuf = r->zbuf != NULL && !S->p->no_depth, ps1 = r->ps1_colour;
+#define ROWS(PE, ZB, P1) do { if (S->lut) { raster_rows_body(r, S, PE, S->lut, ZB, P1); } else { raster_rows_body(r, S, PE, NULL, ZB, P1); } } while (0)
+	switch ((persp ? 4 : 0) | (zbuf ? 2 : 0) | (ps1 ? 1 : 0)) {
+	case 0: ROWS(false, false, false); break;
+	case 1: ROWS(false, false, true); break;
+	case 2: ROWS(false, true, false); break;
+	case 3: ROWS(false, true, true); break;
+	case 4: ROWS(true, false, false); break;
+	case 5: ROWS(true, false, true); break;
+	case 6: ROWS(true, true, false); break;
+	default: ROWS(true, true, true); break;
+	}
+#undef ROWS
+}
+
+/* The fast path of a flat-coloured, non-perspective textured triangle whose u steps exactly one texel a pixel along a row and
+ * whose v is constant along it (the menus' and the HUD's sprites; RESOURCES.md): the texels are walked by integer index.
+ * Bit-identical to raster_rows_body: each row's start is the same plane evaluation, and a row is only taken when its u's
+ * fraction is far enough from a texel edge that the per-pixel sum and its float cut floor to the same index; otherwise false
+ * before anything is drawn and the general path runs. */
+static bool raster_rows_fast(bust_renderer *const r, raster_setup const *S)
+{
+	bust_poly const *const p = S->p;
+	bust_texture const *tex = S->tex;
+	u32 const *const lut = S->lut;
+	if (!lut || r->zbuf || p->mask || S->da[0] != 1.0 || S->da[1] != 0.0 || S->da[2] != 0.0 || S->da[3] != 0.0 || S->da[4] != 0.0) {
+		return false;
+	}
+	u32 const tw = tex->w, th = tex->h;
+	if (!tw || !th || tw > 4096) {
+		return false;
+	}
+	/* first pass: every row's span and start, checked */
+	for (int pass = 0; pass < 2; pass++) {
+		for (int py = S->py0; py <= S->py1; py++) {
+			s64 const sy = (s64)py * GFX_SUB + GFX_SUB_HALF;
+			s64 const sx0 = (s64)S->px0 * GFX_SUB + GFX_SUB_HALF;
+			s64 r0 = edge_fn(S->X[1], S->Y[1], S->X[2], S->Y[2], sx0, sy);
+			s64 r1 = edge_fn(S->X[2], S->Y[2], S->X[0], S->Y[0], sx0, sy);
+			s64 r2 = edge_fn(S->X[0], S->Y[0], S->X[1], S->Y[1], sx0, sy);
+			s64 k0 = 0, k1 = (s64)(S->px1 - S->px0);
+			if (!span_limit(r0, S->st0, S->th0, &k0, &k1) || !span_limit(r1, S->st1, S->th1, &k0, &k1) || !span_limit(r2, S->st2, S->th2, &k0, &k1)) {
+				continue;
+			}
+			s64 const e0 = r0 + S->st0 * k0, e1 = r1 + S->st1 * k0, e2 = r2 + S->st2 * k0;
+			f64 a[5];
+			for (int k = 0; k < 5; k++) {
+				a[k] = ((f64)e0 * S->at0[k] + (f64)e1 * S->at1[k] + (f64)e2 * S->at2[k]) * S->ia;
+			}
+			if (pass == 0) {
+				f64 const fr = a[0] - floor(a[0]);
+				if (fr < 1e-3 || fr > 1.0 - 1e-3 || fabs(a[0]) + (f64)(k1 - k0) > 4096.0) {
+					return false;
+				}
+				continue;
+			}
+			int const x0 = S->px0 + (int)k0, x1 = S->px0 + (int)k1;
+			s32 iu = floor_s32((f32)a[0]), iv = floor_s32((f32)a[1]);
+			if ((u32)iv >= th) {
+				iv %= (s32)th;
+				if (iv < 0) {
+					iv += (s32)th;
+				}
+			}
+			if ((u32)iu >= tw) {
+				iu %= (s32)tw;
+				if (iu < 0) {
+					iu += (s32)tw;
+				}
+			}
+			u32 sh_r = (u32)((f32)a[2] + 0.5f), sh_g = (u32)((f32)a[3] + 0.5f), sh_b = (u32)((f32)a[4] + 0.5f);
+			if (sh_r > 255) {
+				sh_r = 255;
+			}
+			if (sh_g > 255) {
+				sh_g = 255;
+			}
+			if (sh_b > 255) {
+				sh_b = 255;
+			}
+			u8 const *const row = tex->index + (size_t)iv * tw;
+			u32 const *const lb = lut + S->lut_base;
+			u32 *const fb = r->fb + (size_t)py * (size_t)r->width;
+			bool const ps1 = r->ps1_colour, dith = !r->no_dither;
+			bust_blend const blend = p->blend;
+			for (int px = x0; px <= x1; px++) {
+				u32 const c = lb[row[iu]];
+				if (++iu == (s32)tw) {
+					iu = 0;
+				}
+				if (!c) {
+					continue;
+				}
+				u32 sr = ((c >> 16) & 0xff) * sh_r / 128, sg = ((c >> 8) & 0xff) * sh_g / 128, sb = (c & 0xff) * sh_b / 128;
+				if (ps1) {
+					u8 const *q = ps1_tab[(dith ? dither_matrix[py & 3][px & 3] : 0) + 4];
+					sr = q[sr]; sg = q[sg]; sb = q[sb];
+				} else {
+					if (sr > 255) {
+						sr = 255;
+					}
+					if (sg > 255) {
+						sg = 255;
+					}
+					if (sb > 255) {
+						sb = 255;
+					}
+				}
+				u32 const src_col = (sr << 16) | (sg << 8) | sb;
+				if (!((c >> 24) & 1) || blend == BUST_BLEND_OPAQUE) {
+					fb[px] = 0xff000000u | src_col;
+				} else {
+					fb[px] = blend_pixel(blend, fb[px], src_col);
+				}
+			}
+		}
+	}
+	return true;
+}
+
+/* rows y0..y1 only: a band of the framebuffer (bust_gfx_end's) */
+static void raster_tri(bust_renderer *const r, bust_poly const *const p, bust_texture const *tex, u32 const *const lut,
+	int const i0, int const i1, int const i2, int y0, int y1)
+{
+	u32 const lut_base = lut ? p->clut_row * 256u : 0;
+	gfx_vtx v[3];
+	int const src[3] = { i0, i1, i2 };
+	bool const persp = bust_poly_perspective(p);
+	for (int k = 0; k < 3; k++) {
+		int const s = src[k];
+		/* The GTE's screen coordinates are already 0-based (0..511, 0..239). */
+		v[k].x = p->x[s];
+		v[k].y = p->y[s];
+		v[k].u = p->u[s];
+		v[k].v = p->v[s];
+		v[k].r = (f32)p->r[s];
+		v[k].g = (f32)p->g[s];
+		v[k].b = (f32)p->b[s];
+		v[k].z = (f32)p->depth[s];
+		v[k].iw = persp ? 1.0f / p->vz[s] : 1.0f;
+	}
+
+	s64 X[3], Y[3];
+	for (int k = 0; k < 3; k++) {
+		X[k] = (s64)floorf(v[k].x * (f32)GFX_SUB + 0.5f);
+		Y[k] = (s64)floorf(v[k].y * (f32)GFX_SUB + 0.5f);
+	}
+
+	bool const shaded = bust_poly_shaded(p);
+	s64 area = edge_fn(X[0], Y[0], X[1], Y[1], X[2], Y[2]);
+	if (area == 0) {
+		return;
+	}
+	if (area < 0) {
+		/* Normalise the winding to positive area; the shape is unchanged. */
+		gfx_vtx const tv = v[1]; v[1] = v[2]; v[2] = tv;
+		s64 const tx = X[1]; X[1] = X[2]; X[2] = tx;
+		s64 const ty = Y[1]; Y[1] = Y[2]; Y[2] = ty;
+		area = -area;
+	}
+
+	s64 const minX = X[0] < X[1] ? (X[0] < X[2] ? X[0] : X[2]) : (X[1] < X[2] ? X[1] : X[2]);
+	s64 const maxX = X[0] > X[1] ? (X[0] > X[2] ? X[0] : X[2]) : (X[1] > X[2] ? X[1] : X[2]);
+	s64 const minY = Y[0] < Y[1] ? (Y[0] < Y[2] ? Y[0] : Y[2]) : (Y[1] < Y[2] ? Y[1] : Y[2]);
+	s64 const maxY = Y[0] > Y[1] ? (Y[0] > Y[2] ? Y[0] : Y[2]) : (Y[1] > Y[2] ? Y[1] : Y[2]);
+
+	int px0 = ceil_div((s32)(minX - GFX_SUB_HALF), GFX_SUB);
+	int px1 = floor_div((s32)(maxX - GFX_SUB_HALF), GFX_SUB);
+	int py0 = ceil_div((s32)(minY - GFX_SUB_HALF), GFX_SUB);
+	int py1 = floor_div((s32)(maxY - GFX_SUB_HALF), GFX_SUB);
+	if (px0 < 0) {
+		px0 = 0;
+	}
+	if (py0 < y0) {
+		py0 = y0;
+	}
+	if (px1 > r->width - 1) {
+		px1 = r->width - 1;
+	}
+	if (py1 > y1) {
+		py1 = y1;
+	}
+	if (px0 > px1 || py0 > py1) {
+		return;
+	}
+
+	int const own0 = edge_owns_line(X[1], Y[1], X[2], Y[2]);
+	int const own1 = edge_owns_line(X[2], Y[2], X[0], Y[0]);
+	int const own2 = edge_owns_line(X[0], Y[0], X[1], Y[1]);
+
+	/* Each edge function steps by a constant per pixel; a row's covered pixels are the span where all three pass (>= 0
+	 * on an owned edge, > 0 otherwise), found exactly from the row's first values, so the pixels outside are not visited
+	 * (a sprite's two triangles each walked the whole bounding box) and the functions are added to, not multiplied out. */
+	s64 const st0 = -(Y[2] - Y[1]) * GFX_SUB, st1 = -(Y[0] - Y[2]) * GFX_SUB, st2 = -(Y[1] - Y[0]) * GFX_SUB;
+	s64 const th0 = own0 ? 0 : 1, th1 = own1 ? 0 : 1, th2 = own2 ? 0 : 1;
+	/* Without perspective each attribute is a plane: its step per pixel once per triangle, the row's start from the edge
+	 * functions, then an add per pixel (three divisions and fifteen products a pixel before). Doubles, so a 1024-pixel
+	 * row ends where the per-pixel sum lands. */
+	f64 const ia = 1.0 / (f64)area;
+	f64 da[6], at0[6], at1[6], at2[6];
+	{
+		f32 const *const src0[6] = { &v[0].u, &v[0].v, &v[0].r, &v[0].g, &v[0].b, &v[0].z };
+		for (int k = 0; k < 6; k++) {
+			size_t const off = (size_t)((char const *)src0[k] - (char const *)&v[0]);
+			at0[k] = *(f32 const *)((char const *)&v[0] + off);
+			at1[k] = *(f32 const *)((char const *)&v[1] + off);
+			at2[k] = *(f32 const *)((char const *)&v[2] + off);
+			da[k] = ((f64)st0 * at0[k] + (f64)st1 * at1[k] + (f64)st2 * at2[k]) * ia;
+		}
+	}
+	raster_setup S = { .p = p, .tex = tex, .lut = lut, .lut_base = lut_base, .area = area, .px0 = px0, .px1 = px1, .py0 = py0,
+		.py1 = py1, .st0 = st0, .st1 = st1, .st2 = st2, .th0 = th0, .th1 = th1, .th2 = th2, .ia = ia, .shaded = shaded };
+	memcpy(S.v, v, sizeof(v)); memcpy(S.X, X, sizeof(X)); memcpy(S.Y, Y, sizeof(Y));
+	memcpy(S.da, da, sizeof(da)); memcpy(S.at0, at0, sizeof(at0)); memcpy(S.at1, at1, sizeof(at1)); memcpy(S.at2, at2, sizeof(at2));
+	static int fast = -1;   /* BUST_NO_FAST_SPRITES=1: the general path only (the identity check) */
+	if (fast < 0) {
+		fast = getenv("BUST_NO_FAST_SPRITES") ? 0 : 1;
+	}
+	if (!persp && tex && fast && raster_rows_fast(r, &S)) {
+		return;
+	}
+	raster_rows(r, &S, persp);
+}
+
+/* ── submission and the ordering table ─────────────────────────────────────── */
+
+void *bust_gfx_poly_dump;
+int bust_gfx_dump_tag = -1;
+int bust_gfx_dump_face[3] = { -1, -1, -1 };
+int bust_gfx_dump_col[4] = { -1, -1, -1, -1 };
+
+char const *const bust_gfx_group_names[BUST_GROUP_COUNT] = {
+	"stage", "floor", "shadow1", "shadow2", "dancer1", "dancer2", "companion1", "companion2", "effects", "hud",
+};
+
+void bust_gfx_set_group(bust_renderer *const r, int group)
+{
+	if (!r) {
+		return;
+	}
+	if (group < BUST_GROUP_NONE || group >= BUST_GROUP_COUNT) {
+		group = BUST_GROUP_NONE;
+	}
+	if (group != r->group && bust_gfx_poly_dump) {
+		fprintf((FILE *)bust_gfx_poly_dump, "G %s\n", group >= 0 ? bust_gfx_group_names[group] : "none");
+	}
+	r->group = group;
+}
+
+void bust_gfx_set_measure_only(bust_renderer *const r, bool const on)
+{
+	if (r) {
+		r->measure_only = on;
+	}
+}
+
+bool bust_gfx_measured(bust_renderer const *const r, int const group, bust_gfx_measure *const out)
+{
+	if (!r || group < 0 || group >= BUST_GROUP_COUNT || !r->meas_last[group].count) {
+		return false;
+	}
+	if (out) {
+		*out = r->meas_last[group];
+	}
+	return true;
+}
+
+bool bust_gfx_screen_begin(bust_renderer *const r, int const w, int const h)
+{
+	if (!r || !gpu(r) || w <= 0 || h <= 0) {
+		return false;
+	}
+	r->gpu->f.su_w = w;
+	r->gpu->f.su_h = h;
+	r->screen = true;
+	return true;
+}
+
+void bust_gfx_screen_end(bust_renderer *const r)
+{
+	if (r) {
+		r->screen = false;
+	}
+}
+
+bool bust_gfx_screen_layer(bust_renderer const *const r) { return r && gpu(r); }
+
+/* A polygon's screen bounds over its vertices. */
+static void poly_bounds(bust_poly const *const p, f32 *const minx, f32 *const maxx, f32 *const miny, f32 *const maxy)
+{
+	*minx = *maxx = p->x[0];
+	*miny = *maxy = p->y[0];
+	for (int i = 1; i < p->nverts; i++) {
+		*minx = p->x[i] < *minx ? p->x[i] : *minx;
+		*maxx = p->x[i] > *maxx ? p->x[i] : *maxx;
+		*miny = p->y[i] < *miny ? p->y[i] : *miny;
+		*maxy = p->y[i] > *maxy ? p->y[i] : *maxy;
+	}
+}
+
+bool bust_gfx_offscreen(bust_renderer const *const r, bust_poly const *const p)
+{
+	if (!r || !p || p->nverts < 3 || p->nverts > 4 || p->texture == BUST_GFX_FRAME_TEXTURE) {
+		return false;
+	}
+	f32 minx, maxx, miny, maxy;
+	poly_bounds(p, &minx, &maxx, &miny, &maxy);
+	f32 const top = (f32)r->view_y0;
+	return maxx < 0.0f || maxy < top || minx > (f32)bust_gfx_width(r) || miny > top + (f32)bust_gfx_height(r);
+}
+
+bool bust_gfx_culled(bust_renderer const *const r, bust_poly const *const p)
+{
+	/* the shoelace on the corners scaled as the entry's are in bust_gfx_submit (the same float operations); row 0 is the
+	 * top of the screen, so a front face (CCW as seen) has a negative one */
+	if (!r || !p || p->double_sided || p->nverts < 3 || p->nverts > 4) {
+		return false;
+	}
+	f32 cx[4], cy[4];
+	int const n = p->nverts;
+	if (r->viewed) {
+		f32 const sx = r->vsx, sy = r->vsy, y0 = (f32)r->view_y0;
+		for (int i = 0; i < n; i++) {
+			cx[i] = p->x[i] * sx; cy[i] = (p->y[i] - y0) * sy;
+		}
+	} else {
+		for (int i = 0; i < n; i++) {
+			cx[i] = p->x[i]; cy[i] = p->y[i];
+		}
+	}
+	f64 area = 0;
+	area += (f64)cx[0] * cy[1] - (f64)cx[1] * cy[0];
+	area += (f64)cx[1] * cy[2] - (f64)cx[2] * cy[1];
+	if (n == 3) {
+		area += (f64)cx[2] * cy[0] - (f64)cx[0] * cy[2];
+	} else {
+		area += (f64)cx[2] * cy[3] - (f64)cx[3] * cy[2];
+		area += (f64)cx[3] * cy[0] - (f64)cx[0] * cy[3];
+	}
+	return p->cull_cw ? area <= 0 : area >= 0;
+}
+
+static void submit(bust_renderer *r, bust_poly const *p, bool tested);
+
+/* Room for `n` more items; false when it cannot be made. */
+static bool items_reserve(bust_renderer *const r, u32 n)
+{
+	if (r->item_count + n <= r->item_cap) {
+		return true;
+	}
+	u32 cap = r->item_cap ? r->item_cap * 2 : 512;
+	while (cap < r->item_count + n) {
+		cap *= 2;
+	}
+	u32 *kb = bust_realloc(r->key_bits, (size_t)cap * sizeof(u32));
+	if (kb) {
+		r->key_bits = kb;
+	}
+	u32 *const ir = bust_realloc(r->item_ref, (size_t)cap * sizeof(u32));
+	if (ir) {
+		r->item_ref = ir;
+	}
+	u32 *const nk = bust_realloc(r->sort_keys, (size_t)cap * 4 * sizeof(u32));
+	if (nk) {
+		r->sort_keys = nk;
+	}
+	if (!kb || !ir || !nk) {
+		return false;
+	}
+	r->item_cap = cap;
+	return true;
+}
+
+/* A sort depth's key (a larger key is nearer), as an integer in the float's order. */
+static inline u32 key_bits_of(f64 const depth)
+{
+	f32 const key = (f32)(0x10000 - depth);
+	u32 bits;
+	memcpy(&bits, &key, sizeof bits);
+	return bits & 0x80000000u ? ~bits : bits | 0x80000000u;
+}
+
+void bust_gfx_set_clip_y(bust_renderer *const r, int const y0, int const y1)
+{
+	if (r) {
+		r->clip_y0 = (f32)y0;
+		r->clip_y1 = (f32)(y1 > y0 ? y1 : y0);
+	}
+}
+
+void bust_gfx_set_clip_x(bust_renderer *const r, int const x0, int const x1)
+{
+	if (r) {
+		r->clip_x0 = (f32)x0;
+		r->clip_x1 = (f32)(x1 > x0 ? x1 : x0);
+	}
+}
+
+/* Corner `k` of `p` moved along its edge to the corner `o` by `t` (0 stays, 1 is o's). */
+static void corner_lerp(bust_poly *const p, bust_poly const *const s, int const k, int const o, f32 const t)
+{
+	f32 const a = 1.0f - t;
+	p->x[k] = s->x[k] * a + s->x[o] * t;
+	p->y[k] = s->y[k] * a + s->y[o] * t;
+	p->u[k] = s->u[k] * a + s->u[o] * t;
+	p->v[k] = s->v[k] * a + s->v[o] * t;
+	p->vz[k] = s->vz[k] * a + s->vz[o] * t;
+	p->zdist[k] = s->zdist[k] * a + s->zdist[o] * t;
+	p->r[k] = (u8)((f32)s->r[k] * a + (f32)s->r[o] * t + 0.5f);
+	p->g[k] = (u8)((f32)s->g[k] * a + (f32)s->g[o] * t + 0.5f);
+	p->b[k] = (u8)((f32)s->b[k] * a + (f32)s->b[o] * t + 0.5f);
+	p->depth[k] = (s32)((f32)s->depth[k] * a + (f32)s->depth[o] * t);
+}
+
+/* `p` cut to the clip band into `out`: false when nothing of it is in the band. A quad of a level top and bottom (bust_poly_quad's
+ * corners: 0 1 on one line, 3 2 on the other) is cut exactly; any other shape is kept whole when it touches the band. */
+static bool clip_y(bust_renderer const *const r, bust_poly const *const p, bust_poly *const out)
+{
+	f32 lo = p->y[0], hi = p->y[0];
+	for (int i = 1; i < p->nverts; i++) {
+		lo = p->y[i] < lo ? p->y[i] : lo;
+		hi = p->y[i] > hi ? p->y[i] : hi;
+	}
+	if (hi <= r->clip_y0 || lo >= r->clip_y1) {
+		return false;
+	}
+	*out = *p;
+	if ((lo >= r->clip_y0 && hi <= r->clip_y1) || p->nverts != 4 || p->y[0] != p->y[1] || p->y[2] != p->y[3] || p->y[0] == p->y[3]) {
+		return true;
+	}
+	f32 const ya = p->y[0], yb = p->y[3];
+	f32 const ca = ya < r->clip_y0 ? r->clip_y0 : ya > r->clip_y1 ? r->clip_y1 : ya, cb = yb < r->clip_y0 ? r->clip_y0 : yb > r->clip_y1 ? r->clip_y1 : yb;
+	f32 const ta = (ca - ya) / (yb - ya), tb = (yb - cb) / (yb - ya);
+	static int const edge[2][2] = { { 0, 3 }, { 1, 2 } };
+	for (int e = 0; e < 2; e++) {
+		corner_lerp(out, p, edge[e][0], edge[e][1], ta);
+		corner_lerp(out, p, edge[e][1], edge[e][0], tb);
+	}
+	return true;
+}
+
+/* `p` cut to the clip's columns into `out`: false when nothing of it is in them. A quad of upright sides (bust_poly_quad's
+ * corners: 0 3 on one side, 1 2 on the other) is cut exactly; any other shape is kept whole when it touches them. */
+static bool clip_x(bust_renderer const *const r, bust_poly const *const p, bust_poly *const out)
+{
+	f32 lo = p->x[0], hi = p->x[0];
+	for (int i = 1; i < p->nverts; i++) {
+		lo = p->x[i] < lo ? p->x[i] : lo;
+		hi = p->x[i] > hi ? p->x[i] : hi;
+	}
+	if (hi <= r->clip_x0 || lo >= r->clip_x1) {
+		return false;
+	}
+	*out = *p;
+	if ((lo >= r->clip_x0 && hi <= r->clip_x1) || p->nverts != 4 || p->x[0] != p->x[3] || p->x[1] != p->x[2] || p->x[0] == p->x[1]) {
+		return true;
+	}
+	f32 const xa = p->x[0], xb = p->x[1];
+	f32 const ca = xa < r->clip_x0 ? r->clip_x0 : xa > r->clip_x1 ? r->clip_x1 : xa, cb = xb < r->clip_x0 ? r->clip_x0 : xb > r->clip_x1 ? r->clip_x1 : xb;
+	f32 const ta = (ca - xa) / (xb - xa), tb = (xb - cb) / (xb - xa);
+	static int const edge[2][2] = { { 0, 1 }, { 3, 2 } };
+	for (int e = 0; e < 2; e++) {
+		corner_lerp(out, p, edge[e][0], edge[e][1], ta);
+		corner_lerp(out, p, edge[e][1], edge[e][0], tb);
+	}
+	return true;
+}
+
+void bust_gfx_submit(bust_renderer *const r, bust_poly const *const p) { submit(r, p, false); }
+void bust_gfx_submit_front(bust_renderer *const r, bust_poly const *const p) { submit(r, p, true); }
+
+static void submit(bust_renderer *const r, bust_poly const *p, bool const tested)
+{
+	if (!r || !p) {
+		return;
+	}
+	if (p->nverts < 3 || p->nverts > 4) {
+		return;
+	}
+	bust_poly cut, cut_x;
+	if (r->clip_y1 > r->clip_y0) {
+		if (!clip_y(r, p, &cut)) {
+			return;
+		}
+		p = &cut;
+	}
+	if (r->clip_x1 > r->clip_x0) {
+		if (!clip_x(r, p, &cut_x)) {
+			return;
+		}
+		p = &cut_x;
+	}
+	if (r->screen) {
+		if (gpu(r)) {
+			bust_gpu_layer_poly(r->gpu, &r->gpu->f.screen_st, p);
+		}
+		return;
+	}
+	if (r->flat_on && p->texture == BUST_GFX_FRAME_TEXTURE) {
+		return;   /* the layer has no last frame of its own */
+	}
+	if (bust_gfx_poly_dump) {
+		FILE *f = (FILE *)bust_gfx_poly_dump;
+		f64 area = 0;
+		for (int i = 0; i < p->nverts; i++) {
+			int j = (i + 1) % p->nverts; area += (f64)p->x[i] * p->y[j] - (f64)p->x[j] * p->y[i];
+		}
+		int const culled = !p->double_sided && (p->cull_cw ? area <= 0 : area >= 0);   /* bust_gfx_end's back-face test */
+		fprintf(f, "P %u %u %d %d", p->texture, p->clut_row, (int)p->blend, p->nverts);
+		for (int i = 0; i < p->nverts; i++) {
+			fprintf(f, " %.2f %.2f %.1f %.1f %02x%02x%02x", p->x[i], p->y[i], p->u[i], p->v[i], p->r[i], p->g[i], p->b[i]);
+		}
+		fprintf(f, " %d %d %d %d %d %d %d %d %d %d %d\n", (int)p->depth[0], culled, bust_gfx_dump_tag, bust_gfx_dump_face[0], bust_gfx_dump_face[1],
+			bust_gfx_dump_face[2], bust_gfx_dump_col[0], bust_gfx_dump_col[1], bust_gfx_dump_col[2], bust_gfx_dump_col[3],
+			p->sort_set ? (int)lroundf(p->sort_depth * 3.0f) : -1);   /* the sort key x 3 (the OT bucket for a mesh face) */   /* the sort key (scene.c: the two bucket corners' mean), -1 the corners' mean */
+	}
+	/* The PS1 GPU does not draw a polygon whose vertices are more than 1023
+	 * apart horizontally or 511 vertically. The original has no near-plane
+	 * clip (the GTE saturates a vertex behind the camera), so this rule is
+	 * what removes the polygons that straddle the camera. */
+	f32 minx, maxx, miny, maxy;
+	poly_bounds(p, &minx, &maxx, &miny, &maxy);
+	/* The limit is the GPU's, applied to the polygon as submitted: in the
+	 * drawing space, which is the console's own units. */
+	if (maxx - minx > 1023 || maxy - miny > 511) {
+		return;
+	}
+	/* A back face goes no further (bust_gfx_culled): before the polygon is copied, keyed and sorted for nothing (a third
+	 * of a battle frame's). */
+	if (!tested && bust_gfx_culled(r, p)) {
+		return;
+	}
+	/* the draw group's box (gfx.h bust_gfx_measured): the polygons the frame draws */
+	if (r->group >= 0) {
+		bust_gfx_measure *const m = &r->meas[r->group];
+		for (int i = 0; i < p->nverts; i++) {
+			if (!m->count && !i) {
+				m->x0 = m->x1 = p->x[0]; m->y0 = m->y1 = p->y[0];
+			}
+			if (p->x[i] < m->x0) {
+				m->x0 = p->x[i];
+			}
+			if (p->x[i] > m->x1) {
+				m->x1 = p->x[i];
+			}
+			if (p->y[i] < m->y0) {
+				m->y0 = p->y[i];
+			}
+			if (p->y[i] > m->y1) {
+				m->y1 = p->y[i];
+			}
+			m->sx += p->x[i];
+			m->sy += p->y[i];
+		}
+		m->count += p->nverts;
+	}
+	if (r->measure_only) {
+		return;
+	}
+	/* A polygon wholly past one edge of the drawing space covers no pixel: it goes no further (a fifth to a third of a
+	 * battle's, the stage's parts behind the picture's edges; the dump and the groups' boxes above still have it). One that
+	 * shows the last frame stays: it is what has the frame kept for the next (HIRO's screen, out of the picture for a
+	 * while, would come back showing an old frame). */
+	if (p->texture != BUST_GFX_FRAME_TEXTURE) {
+		f32 const top = (f32)r->view_y0;
+		if (maxx < 0.0f || maxy < top || minx > (f32)bust_gfx_width(r) || miny > top + (f32)bust_gfx_height(r)) {
+			return;
+		}
+	}
+	if (r->ent_count == r->ent_cap) {
+		u32 cap = r->ent_cap ? r->ent_cap * 2 : 256;
+		gfx_entry *n = bust_realloc(r->ents, cap * sizeof(gfx_entry));
+		if (!n) {
+			return;
+		}
+		r->ents = n;
+		r->ent_cap = cap;
+	}
+	if (!items_reserve(r, 1)) {
+		return;
+	}
+	gfx_entry *const e = &r->ents[r->ent_count];
+	e->p = *p;
+	e->scene = r->scene_on;
+	e->flat = r->flat_on;
+	e->twod = r->twod_on;
+	e->p.no_depth = false;
+	if (e->flat) {   /* kept in the drawing space: the layer's size is not the frame's */
+		for (int i = 0; i < p->nverts; i++) {
+			e->p.y[i] = p->y[i] - (f32)r->view_y0;
+		}
+	} else if (r->viewed) {
+		/* Not rounded: a vertex that is not on a console pixel keeps the
+		 * part of a pixel it has. The original's integers, scaled, are as
+		 * exact as they were. */
+		f32 const sx = r->vsx, sy = r->vsy;
+		for (int i = 0; i < p->nverts; i++) {
+			e->p.x[i] = p->x[i] * sx;
+			e->p.y[i] = (p->y[i] - (f32)r->view_y0) * sy;
+		}
+	}
+	e->seq = r->ent_count;
+	/* The sort key: the average of the vertices' depths, inverted, so that
+	 * a larger key is nearer.
+	 *
+	 * The original's ordering table buckets on a sum of two vertices'
+	 * depths, shifted right by 3, and the hardware walks the buckets from
+	 * the far end to the near one. The same numbers inverted give the
+	 * same order. */
+	f64 avg;
+	if (p->sort_set) {
+		avg = (f64)p->sort_depth;
+	} else {
+		s64 sum = 0;
+		for (int i = 0; i < p->nverts; i++) {
+			sum += p->depth[i];
+		}
+		avg = (f64)(sum / p->nverts);
+	}
+	r->key_bits[r->item_count] = key_bits_of(avg);
+	r->item_ref[r->item_count++] = r->ent_count++;
+}
+
+/* The polygons' entries moved into the item order `order` (item_count of them), as the software bands walk them. The
+ * second buffer is made at the first gather: a GPU back end reads the entries through the order and never gathers. */
+static bool gather_entries(bust_renderer *const r, u32 const *order)
+{
+	if (r->sorted_cap < r->ent_cap) {
+		gfx_entry *const ns = bust_realloc(r->ents_sorted, r->ent_cap * sizeof(gfx_entry));
+		if (!ns) {
+			return false;
+		}
+		r->ents_sorted = ns;
+		r->sorted_cap = r->ent_cap;
+	}
+	for (u32 i = 0; i < r->item_count; i++) {
+		r->ents_sorted[i] = r->ents[r->item_ref[order[i]]];
+	}
+	gfx_entry *const t = r->ents; r->ents = r->ents_sorted; r->ents_sorted = t;
+	return true;
+}
+
+/* The items in key order, ties in submission order (a stable sort from the submission order: the qsort's comparison of
+ * key then seq). An LSD radix sort on the key's bits (as an ordered integer): one pass counts all four digits, a digit
+ * every key shares is skipped. The first pass that moves anything reads the keys where they are and writes (key, index)
+ * pairs, the last one writes the indices alone. Returns the order as item indices (NULL: keep the submission order).
+ * `gather` moves the polygons' entries into that order (the software bands walk them in turn; no mesh face is among
+ * them there); the GPU path reads them through the indices, which saves copying the 200-byte entries (on a weak phone
+ * CPU the copy was a third of the sort). */
+static u32 const *sort_entries(bust_renderer *const r, bool const gather)
+{
+	u32 const n = r->item_count;
+	if (n < 2) {
+		return NULL;
+	}
+	if (!r->sort_keys || !r->key_bits) {
+		return NULL;
+	}
+	u32 *ka = r->sort_keys, *kb = ka + 2 * (size_t)r->item_cap;   /* (key, index) pairs, or the indices */
+	u32 const *const key = r->key_bits;
+	u32 count[4][257];
+	memset(count, 0, sizeof count);
+	for (u32 i = 0; i < n; i++) {
+		u32 const bits = key[i];
+		count[0][(bits & 0xff) + 1]++;
+		count[1][((bits >> 8) & 0xff) + 1]++;
+		count[2][((bits >> 16) & 0xff) + 1]++;
+		count[3][(bits >> 24) + 1]++;
+	}
+	int pass[4], passes = 0;
+	for (int p = 0; p < 4; p++) {
+		if (count[p][((key[0] >> (p * 8)) & 0xff) + 1] != n) {
+			pass[passes++] = p;   /* else every key has this digit */
+		}
+	}
+	if (!passes) {
+		for (u32 i = 0; i < n; i++) {
+			kb[i] = i;
+		}
+	}
+	for (int k = 0; k < passes; k++) {
+		int const shift = pass[k] * 8;
+		bool const first = k == 0, last = k == passes - 1;
+		u32 *const c = count[pass[k]];
+		for (int d = 0; d < 256; d++) {
+			c[d + 1] += c[d];
+		}
+		if (first && last) {
+			for (u32 i = 0; i < n; i++) {
+				kb[c[(key[i] >> shift) & 0xff]++] = i;
+			}
+		} else if (first) {
+			for (u32 i = 0; i < n; i++) {
+				u32 const o = c[(key[i] >> shift) & 0xff]++;
+				kb[2 * o] = key[i];
+				kb[2 * o + 1] = i;
+			}
+		} else if (last) {
+			for (u32 i = 0; i < n; i++) {
+				kb[c[(ka[2 * i] >> shift) & 0xff]++] = ka[2 * i + 1];
+			}
+		} else {
+			for (u32 i = 0; i < n; i++) {
+				u32 const o = c[(ka[2 * i] >> shift) & 0xff]++;
+				kb[2 * o] = ka[2 * i];
+				kb[2 * o + 1] = ka[2 * i + 1];
+			}
+		}
+		u32 *const t = ka; ka = kb; kb = t;
+	}
+	if (!passes) {
+		ka = kb;
+	}
+	if (!gather) {
+		return ka;
+	}
+	return gather_entries(r, ka) ? NULL : ka;
+}
+
+/* An item of an unsorted frame painted after the opaque ones: a semi-transparent polygon or mesh face (not a 2D part's). */
+static bool item_blended(bust_renderer const *const r, u32 const ref)
+{
+	if (ref & MESH_REF) {
+		return r->mp && r->mp->f[ref & ~MESH_REF].blend != BUST_BLEND_OPAQUE;
+	}
+	gfx_entry const *const e = &r->ents[ref];
+	return !e->twod && !e->flat && e->p.blend != BUST_BLEND_OPAQUE;
+}
+
+/* An unsorted frame's order (the whole depth buffer): the opaque 3D items as they were submitted, then the
+ * semi-transparent ones far to near (the back ends test them without writing the depth, so each blends over what lies
+ * behind it, another such polygon included: HIRO's beams), then the 2D parts' polygons (gfx_entry.twod) in the sort's
+ * order, marked to be painted untested (bust_poly.no_depth). NULL when the frame has neither: the submission order as it
+ * is. `gather` moves the entries into that order (the software bands), and the order is then theirs. */
+static u32 const *twod_last(bust_renderer *const r, bool const gather)
+{
+	u32 const n = r->item_count;
+	u32 later = 0;
+	for (u32 i = 0; i < n; i++) {
+		u32 const ref = r->item_ref[i];
+		if (item_blended(r, ref) || (!(ref & MESH_REF) && r->ents[ref].twod && !r->ents[ref].flat)) {
+			later++;
+		}
+	}
+	if (!later || !r->sort_keys) {
+		return NULL;
+	}
+	u32 const *const so = sort_entries(r, false);
+	/* the result beside the sort's indices, in the pair array's other half (2n words each: n are the indices) */
+	u32 *const out = so ? (u32 *)so + n : r->sort_keys, k = 0;
+	for (u32 i = 0; i < n; i++) {
+		u32 const ref = r->item_ref[i];
+		if (!item_blended(r, ref) && ((ref & MESH_REF) || !r->ents[ref].twod || r->ents[ref].flat)) {
+			out[k++] = i;
+		}
+	}
+	for (u32 i = 0; i < n; i++) {
+		u32 const it = so ? so[i] : i;
+		if (item_blended(r, r->item_ref[it])) {
+			out[k++] = it;
+		}
+	}
+	for (u32 i = 0; i < n; i++) {
+		u32 const it = so ? so[i] : i, ref = r->item_ref[it];
+		if ((ref & MESH_REF) || !r->ents[ref].twod || r->ents[ref].flat) {
+			continue;
+		}
+		r->ents[ref].p.no_depth = true;
+		out[k++] = it;
+	}
+	if (!gather) {
+		return out;
+	}
+	return gather_entries(r, out) ? NULL : out;
+}
+
+/* ── the GPU meshes ────────────────────────────────────────────────────────── */
+
+int bust_gfx_max_frame(bust_renderer const *const r)
+{
+	if (!r) {
+		return 0;
+	}
+	if (r->gl) {
+		return bust_gl_max_frame(r->gl);
+	}
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		return bust_vk_max_frame(r->vk);
+	}
+#endif
+	return 0;
+}
+
+bool bust_gfx_mesh_capable(bust_renderer const *const r)
+{
+	if (!r) {
+		return false;
+	}
+	if (r->gl) {
+		return bust_gl_mesh_capable(r->gl);
+	}
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		return bust_vk_mesh_capable(r->vk);
+	}
+#endif
+	return false;
+}
+
+u32 bust_gfx_mesh_epoch(bust_renderer const *const r) { return r ? r->mesh_epoch : 0; }
+u32 bust_gfx_frame(bust_renderer const *const r) { return r ? r->frame_serial : 0; }
+int bust_gfx_mesh_drawn(bust_renderer const *const r) { return r ? r->mesh_drawn : 0; }
+
+void bust_gfx_mesh_reset(bust_renderer *r)
+{
+	if (!r) {
+		return;
+	}
+	r->mesh_epoch++;
+	VK_CALL(bust_vk_mesh_records(r->vk, NULL, 0, 0, 0));   /* it holds pointers into the pool until its frame's end */
+	if (!r->mp) {
+		return;
+	}
+	r->mp->faces = r->mp->meshes = r->mp->nodes = 0;
+	r->mp->dirty0 = r->mp->dirty1 = 0;
+	r->mp->used = false;
+	/* the frame's faces of the meshes that are gone */
+	u32 n = 0;
+	for (u32 i = 0; i < r->item_count; i++) {
+		if (!(r->item_ref[i] & MESH_REF)) {
+			r->item_ref[n] = r->item_ref[i]; r->key_bits[n++] = r->key_bits[i];
+		}
+	}
+	r->item_count = n;
+}
+
+static u32 mesh_layout(bust_renderer const *r) { return gpu(r) ? r->gpu->atlas.layout : 0; }
+
+/* The faces [f0, f1): each one's texture as the back end addresses it now, written into its record. A face whose
+ * record changed is marked for the upload. */
+static void mesh_place(bust_renderer *r, int const f0, int const f1)
+{
+	mesh_pool *const mp = r->mp;
+	for (int i = f0; i < f1; i++) {
+		pool_face *pf = &mp->f[i];
+		u16 tex[4] = { 0, 0, 0, 0 }, pal[4] = { 0, 0, 0, 0 };
+		pf->dead = !gpu(r) || !bust_gpu_frame_mesh_place(&r->gpu->f, bust_gpu_tex_of(r->gpu, pf->texture), pf, tex, pal);
+		pal[3] = 1;   /* the 3D scene's (a shader effect's shade stage applies) */
+		bust_mesh_rec *const v = &mp->v[i];
+		if (!memcmp(v->tex, tex, sizeof tex) && !memcmp(v->pal, pal, sizeof pal)) {
+			continue;
+		}
+		memcpy(v->tex, tex, sizeof tex);
+		memcpy(v->pal, pal, sizeof pal);
+		if (mp->dirty1 <= mp->dirty0) {
+			mp->dirty0 = i; mp->dirty1 = i + 1;
+		} else {
+			if (i < mp->dirty0) {
+				mp->dirty0 = i;
+			}
+			if (i + 1 > mp->dirty1) {
+				mp->dirty1 = i + 1;
+			}
+		}
+	}
+}
+
+int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, bust_mesh_gface const *const faces, int const nfaces, int const nodes)
+{
+	if (!r || !v || !faces || nfaces <= 0 || nodes <= 0 || !bust_gfx_mesh_capable(r)) {
+		return 0;
+	}
+	if (!r->mp) {
+		r->mp = bust_calloc(1, sizeof(mesh_pool));
+		if (!r->mp) {
+			return 0;
+		}
+		r->mp->layout = mesh_layout(r);
+	}
+	mesh_pool *const mp = r->mp;
+	if (!mp->faces) {
+		mp->layout = mesh_layout(r);
+	}
+	if (mp->meshes == BUST_MESH_MAX || mp->nodes + nodes > BUST_MESH_NODES_MAX) {
+		return 0;
+	}
+	if (mp->faces + nfaces > mp->face_cap) {
+		int cap = mp->face_cap ? mp->face_cap * 2 : 4096;
+		while (cap < mp->faces + nfaces) {
+			cap *= 2;
+		}
+		bust_mesh_rec *const nv = bust_realloc(mp->v, (size_t)cap * sizeof *nv);
+		if (nv) {
+			mp->v = nv;
+		}
+		pool_face *const nf = bust_realloc(mp->f, (size_t)cap * sizeof *nf);
+		if (nf) {
+			mp->f = nf;
+		}
+		if (!nv || !nf) {
+			return 0;
+		}
+		mp->face_cap = cap;
+	}
+	pool_mesh *const m = &mp->m[mp->meshes];
+	m->face0 = mp->faces;
+	m->faces = nfaces;
+	m->node0 = mp->nodes;
+	m->nodes = nodes;
+	bust_mesh_rec *const o = &mp->v[m->face0];
+	memcpy(o, v, (size_t)nfaces * sizeof *o);
+	for (int i = 0; i < nfaces; i++) {
+		pool_face *const pf = &mp->f[m->face0 + i];
+		memset(pf, 0, sizeof *pf);
+		pf->texture = faces[i].texture;
+		pf->texels_ver = 0;
+		pf->blend = faces[i].blend;
+		pf->nverts = faces[i].nverts == 3 ? 3 : 4;
+		pf->zgroup = faces[i].zgroup;
+		bust_mesh_rec *const c = &o[i];
+		for (int q = 0; q < 4; q++) {
+			c->pos[q][3] = (s16)(c->pos[q][3] + m->node0);   /* the nodes as the frame's blocks number them */
+		}
+		for (int q = 0; q < 4; q++) {
+			c->nrm[q][3] = (s16)(c->nrm[q][3] + m->node0);
+		}
+		c->node = (s16)(c->node + m->node0);
+		c->nverts = pf->nverts;
+		memset(c->pad, 0, sizeof c->pad);
+		memset(c->tex, 0xff, sizeof c->tex);   /* no place yet: mesh_place writes and marks it */
+	}
+	mp->faces += nfaces;
+	mp->nodes += nodes;
+	mp->texels_seen = 0;
+	mesh_place(r, m->face0, m->face0 + nfaces);
+	return ++mp->meshes;
+}
+
+void bust_gfx_mesh_frame(bust_renderer *const r, int const mesh, bust_mesh_frame const *const f, bust_mesh_node const *const node)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !f || !node) {
+		return;
+	}
+	mesh_pool *const mp = r->mp;
+	pool_mesh const *const m = &mp->m[mesh - 1];
+	for (int n = 0; n < m->nodes; n++) {
+		bust_mesh_node const *const in = &node[n];
+		memcpy(mp->node_m[m->node0 + n], in->m, sizeof in->m);
+		s32 (*l)[4] = mp->node_l[m->node0 + n];
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) {
+				l[i][j] = in->llm[i][j];
+			}
+		}
+		l[0][3] = in->ir0;
+		l[1][3] = in->hide ? 1 : 0;
+		l[2][3] = mesh - 1;
+	}
+	s32 (*mi)[4] = mp->mesh_i[mesh - 1];
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 3; j++) {
+			mi[i][j] = f->lcm[i][j];
+		}
+		mi[i][3] = f->bk[i];
+	}
+	mi[3][0] = f->kind;
+	if (f->kind != 1) {
+		mp->floats = true;
+	}
+	mi[3][1] = f->h;
+	mi[3][2] = f->lit ? 1 : 0;
+	mi[3][3] = f->light_model;
+	f32 (*mf)[4] = mp->mesh_f[mesh - 1];
+	mf[0][0] = r->vsx;
+	mf[0][1] = r->vsy;
+	mf[0][2] = (f32)r->view_y0;
+	mf[0][3] = (f32)f->x_shift;
+	mf[1][0] = f->near;
+	mf[1][1] = (f32)(f->colour[0] | f->colour[1] << 8 | f->colour[2] << 16);
+	mf[1][2] = mf[1][3] = 0.0f;
+}
+
+void bust_gfx_mesh_rows(bust_renderer *const r, int const mesh, s16 const *const row)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !row) {
+		return;
+	}
+	mesh_pool *const mp = r->mp;
+	pool_mesh const *const m = &mp->m[mesh - 1];
+	for (int i = 0; i < m->faces; i++) {
+		int const fi = m->face0 + i;
+		if (mp->v[fi].row == row[i]) {
+			continue;
+		}
+		mp->v[fi].row = row[i];
+		mp->f[fi].texels_ver = 0;   /* the row's texels are others */
+		mp->texels_seen = 0;
+		if (mp->dirty1 <= mp->dirty0) {
+			mp->dirty0 = fi; mp->dirty1 = fi + 1;
+		} else {
+			if (fi < mp->dirty0) {
+				mp->dirty0 = fi;
+			}
+			if (fi + 1 > mp->dirty1) {
+				mp->dirty1 = fi + 1;
+			}
+		}
+	}
+}
+
+void bust_gfx_mesh_faces(bust_renderer *r, int const mesh, u32 const *const face, f32 const *const depth, u8 const *const zgroup, int const n)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !face || !depth || n <= 0 || r->screen || r->flat_on) {
+		return;
+	}
+	mesh_pool *const mp = r->mp;
+	pool_mesh const *const m = &mp->m[mesh - 1];
+	if (!items_reserve(r, (u32)n)) {
+		return;
+	}
+	u32 *kb = &r->key_bits[r->item_count], *ir = &r->item_ref[r->item_count];
+	u32 k = 0;
+	for (int i = 0; i < n; i++) {
+		if (face[i] >= (u32)m->faces) {
+			continue;
+		}
+		if (zgroup) {
+			mp->f[(u32)m->face0 + face[i]].zgroup = zgroup[i] != 0;
+		}
+		kb[k] = key_bits_of((f64)depth[i]);
+		ir[k++] = MESH_REF | ((u32)m->face0 + face[i]);
+	}
+	r->item_count += k;
+	if (k) {
+		mp->used = true;
+	}
+}
+
+/* The kinds of texel each face's corners span, worked out again for the faces whose texture's may have changed. Every
+ * face of the pool, drawn this frame or not, and only when some texture's kinds changed since the last time: the
+ * frame's walk then reads them as they stand. */
+static void mesh_texels(bust_renderer *const r)
+{
+	mesh_pool *const mp = r->mp;
+	u32 const seen = r->gpu->atlas.texels_count + 1;
+	if (!seen || mp->texels_seen == seen) {
+		return;
+	}
+	mp->texels_seen = seen;
+	for (int fi = 0; fi < mp->faces; fi++) {
+		pool_face *const pf = &mp->f[fi];
+		if (pf->dead) {
+			continue;
+		}
+		u32 const ver = bust_gpu_texels_version(r->gpu, pf->texture) + 1;
+		if (pf->texels_ver == ver) {
+			continue;
+		}
+		bust_mesh_rec const *const c = &mp->v[fi];
+		int u0 = c->uv[0][0], u1 = u0, v0 = c->uv[0][1], v1 = v0;
+		for (int k = 1; k < pf->nverts; k++) {
+			if (c->uv[k][0] < u0) {
+				u0 = c->uv[k][0];
+			}
+			if (c->uv[k][0] > u1) {
+				u1 = c->uv[k][0];
+			}
+			if (c->uv[k][1] < v0) {
+				v0 = c->uv[k][1];
+			}
+			if (c->uv[k][1] > v1) {
+				v1 = c->uv[k][1];
+			}
+		}
+		pf->texels = (u8)bust_gpu_texels(r->gpu, pf->texture, c->row, u0, v0, u1, v1);
+		pf->texels_ver = ver;
+	}
+}
+
+/* Before a frame's draw: the faces the back end does not hold yet (new meshes, textures placed anew), and the frame's
+ * nodes and meshes. */
+static void mesh_frame_upload(bust_renderer *const r)
+{
+	mesh_pool *const mp = r->mp;
+	if (!mp || !mp->used || !gpu(r)) {
+		return;
+	}
+	u32 const layout = mesh_layout(r);
+	if (layout != mp->layout) {   /* a texture moved (an upload, a repack): every face's place again */
+		mp->layout = layout;
+		mp->texels_seen = 0;
+		mesh_place(r, 0, mp->faces);
+	}
+	mesh_texels(r);
+	if (mp->dirty1 > mp->dirty0) {
+		if (r->gl) {
+			bust_gl_mesh_records(r->gl, mp->v, mp->dirty0, mp->dirty1 - mp->dirty0, mp->faces);
+		}
+		VK_CALL(bust_vk_mesh_records(r->vk, mp->v, mp->dirty0, mp->dirty1 - mp->dirty0, mp->faces));
+		mp->dirty0 = mp->dirty1 = 0;
+	}
+	if (r->gl) {
+		bust_gl_mesh_frame(r->gl, mp->node_m, mp->node_l, mp->mesh_i, mp->mesh_f, !mp->floats);
+	}
+	VK_CALL(bust_vk_mesh_frame(r->vk, mp->node_m, mp->node_l, mp->mesh_i, mp->mesh_f, !mp->floats));
+}
+
+enum { BUST_RASTER_PIXELS_PER_THREAD = 512 * 256 };
+/* The software draw in bands of rows on the pool's threads: each band draws the whole list in order, clipped to its
+ * rows, so every pixel sees the same polygons in the same order as on one thread (the output is identical). */
+typedef struct { bust_renderer *r; int rows; } band_job;
+
+
+static void draw_band(void *const ctx, int const band)
+{
+	band_job const *j = (band_job const *)ctx;
+	bust_renderer *r = j->r;
+	int const y0 = band * j->rows;
+	int y1 = y0 + j->rows - 1;
+	if (y1 > r->height - 1) {
+		y1 = r->height - 1;
+	}
+	for (u32 i = 0; i < r->ent_count; i++) {
+		gfx_entry const *const e = &r->ents[i];
+		if (!e->draw || e->y1 < y0 || e->y0 > y1) {
+			continue;
+		}
+		raster_tri(r, &e->p, e->tex, e->lut, 0, 1, 2, y0, y1);
+		if (e->p.nverts == 4) {
+			raster_tri(r, &e->p, e->tex, e->lut, 0, 2, 3, y0, y1);
+		}
+	}
+}
+
+static void draw_software(bust_renderer *r)
+{
+	/* BUST_RASTER_THREADS=N: the threads, the caller included (1 = none). Otherwise one per BUST_RASTER_PIXELS_PER_THREAD
+	 * of the frame, at most the machine's processors: at 512 x 256 the threads' wake-ups and each band's walk of the whole
+	 * list cost more than they saved (16 threads: +60 % of the CPU for the same frames, .claude/docs/engine/RESOURCES.md). */
+	char const *const e = getenv("BUST_RASTER_THREADS");
+	int want = e && *e ? atoi(e) : 0;
+	if (want <= 0) {
+		/* the larger of the frame and the flat layer: the two are drawn in turn, and a pool is not remade between them */
+		long px = (long)r->width * r->height;
+		if (r->flat_fb && (long)r->flat_w * r->flat_h > px) {
+			px = (long)r->flat_w * r->flat_h;
+		}
+		want = (int)((px + BUST_RASTER_PIXELS_PER_THREAD - 1) / BUST_RASTER_PIXELS_PER_THREAD);
+		int const cpus = bust_pool_processors();
+		if (want > cpus) {
+			want = cpus;
+		}
+		if (want < 1) {
+			want = 1;
+		}
+	}
+	if (want > BUST_POOL_MAX) {
+		want = BUST_POOL_MAX;
+	}
+	if (r->pool && bust_pool_threads(r->pool) != want) {
+		bust_pool_destroy(r->pool); r->pool = NULL;
+	}
+	if (!r->pool) {
+		r->pool = bust_pool_create(want);
+	}
+	int const threads = bust_pool_threads(r->pool);
+	/* several bands a thread, taken as each finishes, so one with more of the scene's pixels does not hold the others
+	 * up; 8 rows at least */
+	int bands = threads > 1 ? threads * 8 : 1;
+	if (bands > r->height / 8) {
+		bands = r->height / 8 > 0 ? r->height / 8 : 1;
+	}
+	band_job j = { r, (r->height + bands - 1) / bands };
+	bust_pool_run(r->pool, draw_band, &j, (r->height + j.rows - 1) / j.rows);
+}
+
+/* ── the flat layer ────────────────────────────────────────────────────────── */
+
+void bust_gfx_set_flat_layer(bust_renderer *const r, int const w, int const h)
+{
+	if (!r) {
+		return;
+	}
+	r->flat_w = w > 0 && h > 0 ? w : 0;
+	r->flat_h = w > 0 && h > 0 ? h : 0;
+}
+
+bool bust_gfx_flat_layer(bust_renderer const *const r) { return r && r->flat_w > 0; }
+
+void bust_gfx_unit_pixels(bust_renderer const *const r, f32 *const px_x, f32 *const px_y)
+{
+	*px_x = *px_y = 1.0f;
+	if (!r) {
+		return;
+	}
+	int const uw = bust_gfx_width(r), uh = bust_gfx_height(r);
+	bool const flat = r->flat_on && r->flat_w > 0;
+	if (uw > 0) {
+		*px_x = (f32)(flat ? r->flat_w : r->width) / (f32)uw;
+	}
+	if (uh > 0) {
+		*px_y = (f32)(flat ? r->flat_h : r->height) / (f32)uh;
+	}
+}
+
+bool bust_gfx_flat_begin(bust_renderer *const r)
+{
+	if (!r || r->ended) {
+		return false;
+	}
+	if (r->flat_w <= 0) {
+		r->twod_on = true; return false;
+	}
+	r->flat_on = r->flat_frame = true;
+	return true;
+}
+
+void bust_gfx_flat_end(bust_renderer *const r)
+{
+	if (r) {
+		r->flat_on = r->twod_on = false;
+	}
+}
+
+/* A polygon of the layer kept, in the order given, until the next frame begins. */
+static void flat_keep(bust_renderer *const r, bust_poly const *const p)
+{
+	if (r->flat_count == r->flat_cap) {
+		u32 const cap = r->flat_cap ? r->flat_cap * 2 : 256;
+		bust_poly *n = bust_realloc(r->flat_polys, cap * sizeof *n);
+		if (!n) {
+			return;
+		}
+		r->flat_polys = n;
+		r->flat_cap = cap;
+	}
+	r->flat_polys[r->flat_count++] = *p;
+}
+
+/* A flat fill of pixels (x0..x1, y0..y1) of a w x h buffer, clipped. */
+static void fill_rect(u32 *const fb, int const w, int const h, int x0, int y0, int x1, int y1, u32 const color)
+{
+	if (x0 < 0) {
+		x0 = 0;
+	}
+	if (y0 < 0) {
+		y0 = 0;
+	}
+	if (x1 > w) {
+		x1 = w;
+	}
+	if (y1 > h) {
+		y1 = h;
+	}
+	for (int py = y0; py < y1; py++) {
+		u32 *const row = &fb[(size_t)py * w];
+		for (int px = x0; px < x1; px++) {
+			row[px] = (color & 0x00ffffffu) | 0xff000000u;
+		}
+	}
+}
+
+/* A layer rectangle (drawing space) into a w x h buffer: its edges are mapped, so neighbours meet. */
+static void flat_rect_fill(bust_renderer const *const r, struct flat_rect const *const fr, u32 *const fb, int const w, int const h)
+{
+	f32 const sx = (f32)w / (f32)bust_gfx_width(r), sy = (f32)h / (f32)bust_gfx_height(r);
+	int const x0 = (int)floorf((f32)fr->x * sx + 0.5f), y0 = (int)floorf((f32)fr->y * sy + 0.5f);
+	int x1 = (int)floorf((f32)(fr->x + fr->w) * sx + 0.5f), y1 = (int)floorf((f32)(fr->y + fr->h) * sy + 0.5f);
+	if (x1 <= x0) {
+		x1 = x0 + 1;
+	}
+	if (y1 <= y0) {
+		y1 = y0 + 1;
+	}
+	fill_rect(fb, w, h, x0, y0, x1, y1, fr->color);
+}
+
+/* A rectangle that came after the frame's end: over the layer's polygons, now. */
+static void flat_rect_draw(bust_renderer *const r, struct flat_rect const *const fr)
+{
+	if (gpu(r)) {
+		bust_gpu_frame_flat_rect(&r->gpu->f, fr->x, fr->y, fr->w, fr->h, fr->color);
+	} else if (r->flat_fb) {
+		flat_rect_fill(r, fr, r->flat_fb, r->flat_w, r->flat_h);
+	}
+}
+
+static void draw_software(bust_renderer *r);
+
+/* The layer's polygons rasterised into a w x h buffer (the layer's own, or the frame's for a read-back), in their order. */
+static void flat_raster(bust_renderer *const r, u32 *const fb, int const w, int const h, u8 *const mask)
+{
+	if (!r->flat_count || r->flat_count > r->ent_cap) {
+		return;
+	}
+	f32 const sx = (f32)w / (f32)bust_gfx_width(r), sy = (f32)h / (f32)bust_gfx_height(r);
+	u32 n = 0;
+	for (u32 i = 0; i < r->flat_count; i++) {
+		gfx_entry *const e = &r->ents[n];
+		e->p = r->flat_polys[i];
+		e->seq = n;
+		e->flat = true;
+		for (int k = 0; k < e->p.nverts; k++) {
+			e->p.x[k] *= sx; e->p.y[k] *= sy;
+		}
+		e->tex = e->p.texture ? bust_gfx_texture(r, e->p.texture) : NULL;
+		if (e->p.texture && !e->tex) {
+			continue;
+		}
+		e->lut = tex_lut(r, e->tex);
+		e->draw = !(e->lut && e->p.clut_row >= e->tex->clut_count);
+		f32 miny = e->p.y[0], maxy = e->p.y[0];
+		for (int k = 1; k < e->p.nverts; k++) {
+			if (e->p.y[k] < miny) {
+				miny = e->p.y[k];
+			}
+			if (e->p.y[k] > maxy) {
+				maxy = e->p.y[k];
+			}
+		}
+		e->y0 = floor_s32(miny) - 1;
+		e->y1 = floor_s32(maxy) + 1;
+		n++;
+	}
+	/* the rasteriser draws the renderer's entries into its frame: both are the layer's for this pass (no depth buffer:
+	 * the layer is painted in order) */
+	u32 *const keep_fb = r->fb;
+	s32 *const keep_z = r->zbuf;
+	u8 *const keep_mask = r->mask;
+	int const keep_w = r->width, keep_h = r->height;
+	r->fb = fb; r->width = w; r->height = h; r->zbuf = NULL; r->mask = mask;
+	r->ent_count = n;
+	draw_software(r);
+	r->ent_count = 0;
+	r->fb = keep_fb; r->width = keep_w; r->height = keep_h; r->zbuf = keep_z; r->mask = keep_mask;
+}
+
+/* The frame's end with a layer: the GPU back end is given the layer's rectangles and polygons (it draws them after the
+ * picture is presented, at the window's pixels); the software one stretches the frame into the layer's buffer by whole
+ * pixels and rasterises them over it there. */
+static void flat_flush(bust_renderer *const r)
+{
+	if (!r->flat_frame) {
+		return;
+	}
+	r->flat_on = false;
+	if (gpu(r)) {
+		bust_gpu_frame *const f = &r->gpu->f;
+		f->fu_w = bust_gfx_width(r);
+		f->fu_h = bust_gfx_height(r);
+		f->poly_scene = false;   /* a shade stage (gfx_gl.h bust_gl_effect) is the scene's, not the layer's */
+		for (u32 i = 0; i < r->flat_pre; i++) {
+			flat_rect_draw(r, &r->flat_rects[i]);
+		}
+		for (u32 i = 0; i < r->flat_count; i++) {
+			bust_gpu_layer_poly(r->gpu, &f->flat_st, &r->flat_polys[i]);
+		}
+		return;
+	}
+	int const W = r->flat_w, H = r->flat_h;
+	size_t const n = (size_t)W * (size_t)H;
+	if (r->flat_fb_size != n) {
+		bust_free(r->flat_fb);
+		bust_free(r->flat_mask);
+		r->flat_fb = bust_alloc(n * sizeof(u32));
+		r->flat_mask = bust_alloc(n);
+		r->flat_fb_size = r->flat_fb && r->flat_mask ? n : 0;
+		if (!r->flat_fb_size) {
+			bust_free(r->flat_fb); bust_free(r->flat_mask); r->flat_fb = NULL; r->flat_mask = NULL; return;
+		}
+	}
+	memset(r->flat_mask, 0, n);
+	/* a column of the layer reads the frame's column under it */
+	static int *xmap;
+	static int xmap_n;
+	if (xmap_n < W) {
+		int *const m = bust_realloc(xmap, (size_t)W * sizeof *m);
+		if (!m) {
+			return;
+		}
+		xmap = m;
+		xmap_n = W;
+	}
+	for (int x = 0; x < W; x++) {
+		xmap[x] = (int)(((s64)x * 2 + 1) * r->width / ((s64)W * 2));
+	}
+	for (int y = 0; y < H; y++) {
+		u32 const *const src = r->fb + (size_t)(((s64)y * 2 + 1) * r->height / ((s64)H * 2)) * r->width;
+		u32 *const dst = r->flat_fb + (size_t)y * W;
+		if (W == r->width) {
+			memcpy(dst, src, (size_t)W * sizeof *dst);
+		} else {
+			for (int x = 0; x < W; x++) {
+				dst[x] = src[xmap[x]];
+			}
+		}
+	}
+	for (u32 i = 0; i < r->flat_pre; i++) {
+		flat_rect_fill(r, &r->flat_rects[i], r->flat_fb, W, H);
+	}
+	flat_raster(r, r->flat_fb, W, H, r->flat_mask);
+}
+
+/* The layer drawn into the frame as well, at the frame's resolution: what reads the frame back (a shot, the debug freeze,
+ * the polygons that show the last frame) gets the whole picture. Once a frame. */
+static void flat_bake_in(bust_renderer *const r, bool const later, int const x, int const y, int const w, int const h)
+{
+	if (!r || !r->flat_frame || !r->ended || r->flat_baked) {
+		return;
+	}
+	r->flat_baked = true;
+	if (r->gl) {
+		bust_gl_flat_bake(r->gl); return;
+	}
+	VK_CALL(if (later) bust_vk_flat_bake_later(r->vk, x, y, w, h); else bust_vk_flat_bake(r->vk, x, y, w, h); return);
+	(void)later; (void)x; (void)y; (void)w; (void)h;
+	for (u32 i = 0; i < r->flat_pre; i++) {
+		flat_rect_fill(r, &r->flat_rects[i], r->fb, r->width, r->height);
+	}
+	flat_raster(r, r->fb, r->width, r->height, r->mask);
+	for (u32 i = r->flat_pre; i < r->flat_rect_count; i++) {
+		flat_rect_fill(r, &r->flat_rects[i], r->fb, r->width, r->height);
+	}
+}
+
+static void flat_bake(bust_renderer *const r) { flat_bake_in(r, false, 0, 0, 0, 0); }
+
+/* At a frame's begin, for its polygons that show the frame that just ended: the layer baked where the polygons of that
+ * frame and the one before sampled the frame (the box of their texture coordinates, 2 pixels around it for a filter's
+ * neighbours), the whole frame when they sampled past its edges (a wrap). Under Vulkan it is drawn with the frame that
+ * begins (bust_vk_flat_bake_later). */
+static void flat_bake_box(bust_renderer *const r)
+{
+	int b[4] = { r->frame_box[0], r->frame_box[1], r->frame_box[2], r->frame_box[3] };
+	int const *l = r->frame_box_last;
+	if (l[2] > l[0] && l[3] > l[1]) {
+		if (b[2] <= b[0] || b[3] <= b[1]) {
+			memcpy(b, l, sizeof b);
+		} else {
+			if (l[0] < b[0]) {
+				b[0] = l[0];
+			}
+			if (l[1] < b[1]) {
+				b[1] = l[1];
+			}
+			if (l[2] > b[2]) {
+				b[2] = l[2];
+			}
+			if (l[3] > b[3]) {
+				b[3] = l[3];
+			}
+		}
+	}
+	if (b[2] <= b[0] || b[3] <= b[1] || b[0] < 0 || b[1] < 0 || b[2] > r->width || b[3] > r->height) {
+		flat_bake_in(r, true, 0, 0, 0, 0); return;
+	}
+	b[0] -= 2; b[1] -= 2; b[2] += 2; b[3] += 2;
+	if (b[0] < 0) {
+		b[0] = 0;
+	}
+	if (b[1] < 0) {
+		b[1] = 0;
+	}
+	if (b[2] > r->width) {
+		b[2] = r->width;
+	}
+	if (b[3] > r->height) {
+		b[3] = r->height;
+	}
+	flat_bake_in(r, true, b[0], b[1], b[2] - b[0], b[3] - b[1]);
+}
+
+void bust_gfx_end(bust_renderer *const r)
+{
+	if (!r) {
+		return;
+	}
+	memcpy(r->meas_last, r->meas, sizeof r->meas_last);
+	gl_rects_flush(r);   /* the frame's block copies, before any read back, give-up or draw */
+#ifdef BUST_VULKAN
+	if (r->vk && bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
+		tex_need_all(r);
+		bust_vk_atlas_clear(r->vk);
+		for (u32 i = 0; i < r->tex_count; i++) {
+			if (r->tex[i].w) {
+				bust_vk_texture(r->vk, i + 1, &r->tex[i]);
+			}
+		}
+		r->gpu->atlas.repacking = false;
+	}
+#endif
+	if (r->gl && bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
+		/* the GL atlas packed again from the live textures (it had no room while freed ones held some) */
+		tex_need_all(r);
+		bust_gl_atlas_clear(r->gl);
+		for (u32 i = 0; i < r->tex_count; i++) {
+			if (r->tex[i].w) {
+				bust_gl_texture(r->gl, i + 1, &r->tex[i]);
+			}
+		}
+		r->gpu->atlas.repacking = false;
+	}
+	r->frame_no++;
+	tex_give_up(r);
+	mesh_frame_upload(r);
+	r->mesh_drawn = 0;
+	if (r->item_count == 0) {
+		flat_flush(r);
+		r->ended = true;
+		if (r->gl) {
+			bust_gl_end(r->gl);
+		}
+		VK_CALL(bust_vk_end(r->vk));
+		return;
+	}
+
+	/* The PS1 ordering table is walked from the far end to the near end:
+	 * the furthest polygon is drawn first, so the nearest is painted last
+	 * and wins. With a Z buffer the order does not matter, so the sort is
+	 * skipped. */
+	u32 const *order = NULL;
+	bool const sorted = gpu(r) ? r->depth_mode != BUST_DEPTH_BUFFER : (!r->zbuf || r->depth_mode == BUST_DEPTH_DANCERS);
+	if (sorted) {
+		order = sort_entries(r, !gpu(r));
+	} else {
+		order = twod_last(r, !gpu(r));
+	}
+
+	/* A run of mesh faces goes to the back end in one call (it draws them from the meshes' own vertices): the numbers of
+	 * the ones that follow each other in the order, handed over when a polygon comes between or the run is full. */
+	mesh_pool const *const mp = r->mp;
+	u32 run[256];
+	int run_n = 0;
+#define RUN_FLUSH() do { \
+		if (gpu(r)) { \
+			bust_gpu_frame_mesh_faces(&r->gpu->f, mp->f, mp->faces, run, run_n); \
+		} \
+		r->mesh_drawn += run_n; \
+		run_n = 0; \
+	} while (0)
+	for (u32 i = 0; i < r->item_count; i++) {
+		u32 const ref = r->item_ref[order ? order[i] : i];
+		if (ref & MESH_REF) {
+			u32 const fi = ref & ~MESH_REF;
+			if (mp->f[fi].dead) {
+				continue;
+			}
+			run[run_n++] = fi;
+			if (run_n == (int)(sizeof run / sizeof run[0])) {
+				RUN_FLUSH();
+			}
+			continue;
+		}
+		if (run_n) {
+			RUN_FLUSH();
+		}
+#if defined(__GNUC__)
+		/* the sorted walk jumps through the entries: the one a few ahead is fetched while this one is drawn */
+		if (order && i + 4 < r->item_count && !(r->item_ref[order[i + 4]] & MESH_REF)) {
+			__builtin_prefetch(&r->ents[r->item_ref[order[i + 4]]]);
+		}
+#endif
+		gfx_entry *const e = &r->ents[ref];
+		bust_poly *const p = &e->p;
+		e->draw = false;   /* the back faces never got here (bust_gfx_submit) */
+		if (e->flat) {   /* the layer's, in this order, after the frame */
+			if (sorted) {
+				flat_keep(r, p);
+			}
+			continue;
+		}
+		bust_texture const *tex = NULL;
+		if (p->texture == BUST_GFX_FRAME_TEXTURE) {
+			/* the drawing space's texels to the framebuffer's */
+			r->frame_used = true;
+			if (r->gl) {
+				bust_gl_frame_used(r->gl);
+			}
+			VK_CALL(bust_vk_frame_used(r->vk));
+			f32 const sx = (f32)r->width / (f32)bust_gfx_width(r), sy = (f32)r->height / (f32)bust_gfx_height(r);
+			int *const fb = r->frame_box;
+			for (int k = 0; k < p->nverts; k++) {
+				p->u[k] *= sx; p->v[k] *= sy;
+				int const u0 = (int)floorf(p->u[k]), v0 = (int)floorf(p->v[k]), u1 = (int)ceilf(p->u[k]), v1 = (int)ceilf(p->v[k]);
+				if (fb[2] <= fb[0]) {
+					fb[0] = u0; fb[1] = v0; fb[2] = u1 > u0 ? u1 : u0 + 1; fb[3] = v1 > v0 ? v1 : v0 + 1; continue;
+				}
+				if (u0 < fb[0]) {
+					fb[0] = u0;
+				}
+				if (v0 < fb[1]) {
+					fb[1] = v0;
+				}
+				if (u1 > fb[2]) {
+					fb[2] = u1;
+				}
+				if (v1 > fb[3]) {
+					fb[3] = v1;
+				}
+			}
+			if (!gpu(r)) {
+				if (!r->frame.w) {
+					continue;
+				}
+				tex = &r->frame;
+			}
+		} else if (p->texture) {
+			tex = bust_gfx_texture(r, p->texture);
+			if (!tex) {
+				continue;
+			}
+		}
+		if (gpu(r)) {
+			r->gpu->f.poly_scene = e->scene;
+			bust_gpu_poly(r->gpu, p);
+			continue;
+		}
+		e->draw = true;
+		e->tex = tex;
+		e->lut = tex_lut(r, tex);
+		if (e->lut && p->clut_row >= tex->clut_count) {
+			e->draw = false;   /* sample_texel's: no texel of that row is drawn */
+		}
+		f32 miny = p->y[0], maxy = p->y[0];
+		for (int k = 1; k < p->nverts; k++) {
+			if (p->y[k] < miny) {
+				miny = p->y[k];
+			}
+			if (p->y[k] > maxy) {
+				maxy = p->y[k];
+			}
+		}
+		e->y0 = floor_s32(miny) - 1;
+		e->y1 = floor_s32(maxy) + 1;
+	}
+	if (run_n) {
+		RUN_FLUSH();
+	}
+#undef RUN_FLUSH
+	if (!sorted && r->flat_frame) {
+		/* a depth buffer leaves the frame unsorted; the layer has none and is painted in the sort's order */
+		u32 const *const fo = sort_entries(r, false);
+		for (u32 i = 0; i < r->item_count; i++) {
+			u32 const ref = r->item_ref[fo ? fo[i] : i];
+			if (ref & MESH_REF) {
+				continue;
+			}
+			gfx_entry const *const e = &r->ents[ref];
+			if (e->flat) {
+				flat_keep(r, &e->p);
+			}
+		}
+	}
+	if (!gpu(r)) {
+		draw_software(r);
+	}
+	r->ent_count = 0;
+	r->item_count = 0;
+	flat_flush(r);
+	r->ended = true;
+	if (r->gl) {
+		bust_gl_end(r->gl);
+	}
+	VK_CALL(bust_vk_end(r->vk));
+}
+
+
+void bust_gfx_set_scene(bust_renderer *const r, bool const on)
+{
+	if (r) {
+		r->scene_on = on;
+	}
+}
+
+void bust_gfx_tile(bust_renderer *const r, int const x, int const y, int const w, int const h, u32 const rgb, s32 const depth, bust_blend const blend)
+{
+	bust_poly p;
+	bust_poly_quad(&p, (f32)x, (f32)y, (f32)(x + w), (f32)(y + h));
+	bust_poly_flat(&p, (u8)(rgb >> 16), (u8)(rgb >> 8), (u8)rgb, depth);
+	p.blend = blend;
+	bust_gfx_submit(r, &p);
+}

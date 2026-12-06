@@ -1,0 +1,63 @@
+# GAS's behaviours
+
+# the beam props (nodes 12..15) and the four pools of node 16; the dancers' first colour column 0x1800 in a pool
+[behaviour]
+script = stages.spinning_spots
+nodes = @seq(@imm(0x801e24b4),1,-,@imm(0x801e2600))
+root_slot = 0
+pool_node = @node(0x801e224c)
+slow = @imm(0x801e2448)
+fast = @imm(0x801e247c)
+lit = @imm(0x801e2618)
+unlit = @imm(0x801e261c)
+
+# the containers' show at tier 2 (f_801e29e4): root slots 3..11, the pulse amplitudes and the first wait (f_801e4660)
+[behaviour]
+script = stages.stack_show
+first = 3
+count = 9
+amp = 0xc0 -0x60 0xc0
+limit = 0x80
+
+# the panel (0x801e2340, f_801e1880): TIM 2's pictures (halfwords) onto TIM 0's image and TIM 2's CLUT row over TIM 0's
+# row 3, by the beats passed modulo 16 (the descriptors 0x80058c2c and + 0x60: TIMs 0 and 2, literals)
+[behaviour]
+script = stages.beat_panel
+src_tim = 2
+dst_tim = 0
+pictures = @u8(0x801e54b4,10,2)
+rows = @u8(0x801e54c0,5)
+size = @imm(0x801e18fc) @imm(0x801e1908)
+at = @imm(0x801e18e8) @imm(0x801e18ec)
+dst_row = @imm(0x801e1950)
+
+# TIM 1's rows 4 and 5 (0x801e2340, f_801e1f90 / f_801e2034): rows[(game_ticks >> 6) % 5] and rows[(game_ticks >> 6) & 1]
+# (the % 5 a reciprocal multiplication, the & 1 a mask: literal counts)
+[behaviour]
+script = stages.clock_step
+tim = 1
+rows = @u8(0x801e5554,5)
+dst_row = @imm(0x801e2008)
+shift = @shamt(0x801e2704)
+count = 5
+
+[behaviour]
+script = stages.clock_step
+tim = 1
+rows = @u8(0x801e555c,2)
+dst_row = @imm(0x801e20ac)
+shift = @shamt(0x801e2704)
+count = 2
+
+# the steam (0x801e2340): a jet from the data node's points 16..19 in turn and two vents from points 20..33 (f_801e4884 /
+# f_801e4abc, f_801e4e28 / f_801e5054), the shared effects sheet's cells 0x801e54d4 with palette row 11 (CLUT + 0x2c0); the
+# jet's vector 0x801e1870 and the setup's three vent vectors 0x801e1840
+[behaviour]
+script = stages.steam_puffs
+node = @node(0x801e48f4)
+cells = @u8(0x801e54d4,0x80)
+sheet = common
+row = @imm(0x801e4d2c,shr=6)
+jet_dir = @s32(0x801e1870,3)
+bases = @s32(0x801e1840,12,4,3)
+jet_points = @imm(0x801e45f0) 4

@@ -1,0 +1,90 @@
+# addr	name	kind	note   (range 0x80029fb0-0x8002f50c; see .claude/docs/decomp/d_80029fb0.md)
+0x80029fb0	pad_sample	f	reads both pad ports' raw bytes, inverts to pressed mask, edge-detects into the live template
+0x8002a060	pad_history_push	f	appends the live template to both ports' 150-entry history rings
+0x8002a118	pad_matcher	f	finds the move whose step list occurs in the history ring
+0x8002a20c	pad_match_sequence	f	subsequence match of one step record against the last N ring entries
+0x8002a314	gte_lerp_s16x3	f	out[k]=(a[k]*w0+b[k]*w1)>>12 via GPF/GPL (12-bit weights)
+0x8002a388	light_anim_update	f	advances the 3 lights' colour/matrix/euler blends and publishes them (replaces the old 3-root binder reading)
+0x8002ad70	scene_lights_set	f	installs colours/matrices/eulers for the 3 lights, clears blend intervals, runs light_anim_update
+0x8002aea4	card_wait_sw	f	busy-polls the 4 software card events, returns first fired index (IOE ERROR TIMEOUT NEWCARD)
+0x8002af3c	card_clear_sw	f	TestEvent on the 4 sw card events to clear them
+0x8002af94	card_wait_hw	f	as card_wait_sw for the hardware card events
+0x8002b02c	card_clear_hw	f	clear the 4 hw card events
+0x8002b084	card_probe	f	_card_info then _card_load; 0 ok 1 new/unformatted 2 no card -1 error
+0x8002b130	card_set_port	f	patches the port digit of the card path; 0/-1
+0x8002b15c	card_format	f	BIOS format of bu00: then card reload; 0/-1 (NOT 'open file')
+0x8002b1e8	card_file_exists	f	open save file read-only and close; 0 if present (NOT a directory listing)
+0x8002b23c	card_save_block	f	WRITES the 0x200-byte block (creates file, verifies by read back); 0 ok 1 cannot create -1 error
+0x8002b5a8	card_check_copy	f	XOR of 31 words must equal the 32nd
+0x8002b5f0	card_load_block	f	READS the two payload copies and restores 0x2a bytes to the payload
+0x8002b76c	card_probe_retry	f	up to 4 tries while card_probe returns -1
+0x8002b7c4	card_format_retry	f	up to 4 tries of card_format
+0x8002b818	card_save_retry	f	up to 4 tries of card_save_block
+0x8002b86c	card_load_retry	f	up to 4 tries of card_load_block
+0x8002b8c0	card_module_init	f	opens/enables the 8 card events, InitCARD/StartCARD/_bu_init
+0x8002ba80	card_load_ui	f	per-frame state machine of the load-from-card dialog
+0x8002c1f8	card_save_ui	f	per-frame state machine of the save-to-card dialog
+0x8002cbb4	ui_select_default	f	sets the two-way prompt cursor to option 1
+0x8002cbc4	ui_yes_no	f	draws the two option labels, LEFT/RIGHT toggles, CROSS confirms; returns 0/1/-1
+0x8002cd5c	ui_draw_frame	f	dialog box: corner/edge sprites + three black semi-transparent F4 bands
+0x8002d66c	draw_frame	f	draws one geometry block: project, light, seam gather, packers
+0x8002dc08	render_walk	f	draw-only node-tree walk using stored matrices
+0x8002dce8	render_walk_entry	f	stack DrawCtx (0x15060 frame) + render_walk
+0x8002dd20	pose_draw_walk	f	per node: local/world/light/view matrices then draw_frame
+0x8002dfa0	pose_draw_walk_entry	f	stack DrawCtx (0x15060 frame) + pose_draw_walk
+0x8002dfd8	shadow_node_draw	f	draws one type-4 shadow block with software back-face cull in the far OT bin
+0x8002e25c	shadow_walk	f	walks a shadow tree; composes projection with the matching character node's world matrix
+0x8002e338	shadow_draw	f	planar shadow along the light direction with mask-bit bracket
+0x8002e54c	gte_project_verts	f	RTPT/RTPS of n vertices into scratchpad SXY and SZ
+0x8002e618	gte_light_pass	f	NCDT/NCDS diffuse groups + MVMVA/SQR/CDP specular groups into the shade table
+0x8002e81c	pack_f3	f	POLY_F3 packer (count 0x8c) stride 0x14
+0x8002e8fc	pack_g3	f	POLY_G3 packer (count 0x98) stride 0x1c
+0x8002ea10	pack_ft3	f	POLY_FT3 packer (count 0x90) stride 0x20
+0x8002eaf4	pack_gt3	f	POLY_GT3 packer (count 0x94) stride 0x28
+0x8002ec04	pack_g3_gt3	f	G3+GT3 in one 0x40 packet (count 0x9c)
+0x8002ed64	pack_f4	f	POLY_F4 packer (count 0x8e) stride 0x18
+0x8002ee60	pack_g4	f	POLY_G4 packer (count 0x9a) stride 0x24
+0x8002ef9c	pack_ft4	f	POLY_FT4 packer (count 0x92) stride 0x28
+0x8002f098	pack_gt4	f	POLY_GT4 packer (count 0x96) stride 0x34
+0x8002f1d4	pack_g4_gt4	f	G4 + GT4 as two chained packets (count 0x9e) stride 0x58
+0x8002f37c	pack_ft3_unlit	f	FT3 XY-only packer (count 0xa0) stride 0x20
+0x8002f430	pack_ft4_unlit	f	FT4 XY-only packer (count 0xa2) stride 0x28
+0x8002f50c	pack_g3_ft3	f	G3 + FT3 as two chained packets (count 0xa4) stride 0x3c
+0x800691a8	pad_id_word	d	s16[2] status|type<<8 per port
+0x80055024	pad_slot_mask	d	u8[10] category masks tested against pad_dir_nibble
+0x800687ea	pad_edge_ui	d	u16 per player (stride 8): rising-edge pad word read by the dialogs (+2 of a per-player record at 0x800687e8)
+0x80069268	light_euler_interval	d	s32[3] euler-blend length per light (0 idle)
+0x80069278	light_matrix_interval	d	s32[3] colour-matrix blend length per light
+0x80069298	light_colour_interval	d	s32[3] colour-word blend length per light
+0x80069350	light_euler_cursor	d	s32[3]
+0x80069360	light_matrix_cursor	d	s32[3]
+0x80069380	light_colour_cursor	d	s32[3]
+0x80069370	light_colour_cur	d	u32[3] current colour word
+0x80069288	light_colour_tgt	d	u32[3] target colour word
+0x800692f0	light_matrix_cur	d	MATRIX[3] current colour matrix
+0x80069208	light_matrix_tgt	d	MATRIX[3] target colour matrix
+0x800692a8	light_euler_cur	d	SVECTOR[9] current direction eulers (3 per light)
+0x800691c0	light_euler_tgt	d	SVECTOR[9] target direction eulers
+0x80061410	view_matrix	d	camera VIEW MATRIX, rewritten per frame by camera_matrix_build
+0x80077544	frame_parity	d	s32 double-buffer index of the node primitive pools
+0x80069390	card_sw_events	d	s32[4] SwCARD event handles: IOE ERROR TIMEOUT NEWCARD
+0x800693a0	card_hw_events	d	s32[4] HwCARD event handles
+0x80055030	card_path	d	"bu00:BESCES-01313"; byte [2] patched with the port digit
+0x80055044	card_header_template	d	0x100-byte card block header; byte +3 = block count
+0x800693b0	dlg_probe	d	s16 last card_probe_retry result
+0x800693b2	dlg_msg	d	s16 first message id, -1 none
+0x800693b4	dlg_lines	d	s16 message line count
+0x800693b6	dlg_colour	d	s16 text colour selector
+0x800693b8	dlg_timer	d	s16 frame countdown
+0x800693ba	dlg_choice	d	s8 highlighted option of the two-way prompt
+0x80055428	msg_string_tables	d	5 pointers (per language) to string-pointer arrays
+0x8005543c	msg_x_tables	d	5 pointers (per language) to u8 x-column tables
+0x80055450	push_prompt_x	d	u16[5] x of the push-button text per language
+0x8005545c	push_icon_x	d	u16[5] x of the button glyph per language
+0x80055468	msg_y_load	d	3 x {s16 y, s16 0} first-line y by line count (load dialog)
+0x80055474	msg_y_save	d	3 x {s16 y, s16 0} first-line y by line count (save dialog)
+0x80055480	push_prompt_strings	d	5 string pointers per language
+0x80055494	label_yes	d	5 string pointers per language
+0x800554a8	label_no	d	5 string pointers per language
+0x800ae98a	ui_frame_atlas	d	dialog frame texture record: u8 u @+0, u8 v @+1, u16 clut @+6, u16 tpage @+8 (inferred)
+0x800ae89a	ui_glyph_atlas	d	button glyph texture record: u8 u @+0, u8 v @+1, u16 clut @+6, u16 tpage @+8 (inferred)

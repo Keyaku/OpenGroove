@@ -1,0 +1,80 @@
+name: Improvement
+description: An enhancement, a setting, support for a system or device, or a better way to do something.
+labels: [improvement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The original game's behaviour stays the default: an enhancement becomes a setting the player turns on. Ideas still being shaped are welcome in [Discussions](https://github.com/Keyaku/OpenGroove/discussions) first.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: Pick every one that fits.
+      multiple: true
+      options:
+        - Performance
+        - Memory use
+        - Platform or hardware support not yet covered (a system, a device, a controller)
+        - Rendering or graphics
+        - Shaders and lighting
+        - Audio
+        - Controls and input
+        - Accessibility
+        - Menus, settings or translations
+        - Mods, the mod kit or custom content
+        - Documentation or research
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What you would like, in a few sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is needed
+      description: The problem it solves or what it makes possible, who benefits, and how the game behaves today.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work
+      description: A proposed approach, a setting's name and values, alternatives you considered, references (other engines, papers, the original's code).
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: The system it concerns, if only one.
+      options:
+        - All
+        - Linux
+        - Linux (Flatpak)
+        - Steam Deck
+        - Windows
+        - macOS
+        - Android
+        - iOS
+        - Other
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: For performance, memory or hardware support. Operating system and version, CPU, GPU and driver, memory; on a phone or a handheld, its model.
+      placeholder: Android 14, a phone with 4 GB of memory
+  - type: input
+    id: version
+    attributes:
+      label: OpenGroove version
+      description: The release (e.g. `v0.1.0`) or what `bust_a_groove --version` prints.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.

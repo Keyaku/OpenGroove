@@ -1,0 +1,33 @@
+# SYOW's behaviours
+
+# the sign (0x801e3ad0): the circling sprites, the sign's sheet, its quads, the tiles
+[behaviour]
+script = stages.beat_sparks
+min_nodes = 12
+swing = @node(0x801e2140) @node(0x801e26d4)
+arms = @node(0x801e3244) @node(0x801e3270)
+legs = @node(0x801e329c) @node(0x801e32c8)
+sprites[] = 5 0 0 0x20 0x28
+sprites[] = 6 0 0 0x20 0x18
+sprites[] = 9 0 0 0x18 0x20
+sprites[] = 9 0x18 0 0x18 0x20
+sprites[] = 7 0 0 0x18 0x20
+sprites[] = 8 0 0 0x18 0x20
+
+[behaviour]
+script = stages.horizon.sign
+
+[module]
+name = panorama
+tex = 11 4 2 12 3
+
+# the neon (0x801e20d0): TIM 10's row 9 / 8 over TIM 0's row 10 and TIM 0's row 13 / 14 over its row 9, flipped every 20
+# ticks, and TIM 1's rows 2..5 from TIM 10's rows 0..3 or 4..7 by a 16-step pattern every 10; from the first beat on, once a beat
+[behaviour]
+script = stages.beat_palettes
+toggles[] = 10 @u8(0x801e4e70,2) 0 @imm(0x801e18b4) 0 @imm(0x801e2294)
+toggles[] = 0 @u8(0x801e4e74,2) 0 @imm(0x801e193c) @imm(0x801e2050) @imm(0x801e22d4)
+pattern = 10 1 @imm(0x801e19c0) @imm(0x801e2354) @imm(0x801e2360)
+off = @shamt(0x801e19b4)
+mask = @imm(0x801e2314)
+bits = @u8(0x801e4e84,16)

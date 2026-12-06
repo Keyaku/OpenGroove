@@ -1,0 +1,7 @@
+The PNG files under this directory are from Kenney's "Input Prompts" (1.5A), www.kenney.nl,
+released under Creative Commons Zero (CC0 1.0): http://creativecommons.org/publicdomain/zero/1.0/
+The *_symbol.png files are cut from them by tools/dev/controller_icons.py.
+
+The button shapes and names they depict are trademarks of their owners (Sony Interactive Entertainment,
+Microsoft, Nintendo, Valve). They are used only to tell the player which button to press; this project is not
+affiliated with or endorsed by them.

@@ -1,0 +1,32 @@
+# FRIE's behaviours
+
+# the show (f_801e2070): the props by index (0x801e4a18), the rocking nodes (0x801e4a2c), the prop whose flight sets the
+# light set's word, the cues of prop 6's take-off (0x801e2a38) and of the rise (0x801e4a30), the strips' TIM and cells
+[behaviour]
+script = stages.wind_show
+min_nodes = 25
+props = @u8(0x801e4a18,20)
+orbits = @u8(0x801e4a2c,3)
+trigger = @imm(0x801e2a20)
+take_off[] = @imm(0x801e2a18)
+take_off[] = @imm(0x801e2a2c) @imm(0x801e2a30) @imm(0x801e2a34) 0     # sfx_play_slot(slot, cue, 0x7f, a3 = zero): hard left
+take_off[] = -1 @imm(0x801e2a40) 0 @imm(0x801e2a48)     # sfx_play(cue, a1 = zero, 0x7f): hard right
+rise = @imm(0x801e21e4) @u16(0x801e4a30,3)
+strips.tim = 3
+strips.cells = @u16(0x801e4a00,12,4)
+
+[module]
+name = clear_fade
+step = 0x10
+cap = 0x1000 0x2000
+
+# the sky (0x801e3584): the palm, the band at y over 0xfa (band 0xfa)
+[behaviour]
+script = stages.horizon.palm
+
+# the panorama slots are descriptors 2 (the sky band: 0x8005826c at 0x801e3d38 / 0x801e3f24) and 3 (the palm, 0x8005829c at
+# 0x801e3a90); the real frame's band packets use TIM 2's page and palette
+[module]
+name = panorama
+tex = 2 3
+band[] = 0xfa

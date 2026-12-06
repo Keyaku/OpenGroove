@@ -1,0 +1,71 @@
+# The CHEATS page (EXTRA > CHEATS; script/page.h, app/option_page.h): the save slot's cheats, handicaps and challenges, one
+# row per stat and side (game/mods.h), so no two settings conflict. They apply in battles against the computer.
+#   cheats: player attacks INFINITE, CPU attacks NONE, player start MAX, CPU growth FROZEN
+#   handicaps: both attacks NONE, LIMIT 1..6
+#   challenges: CPU attacks INFINITE, player attacks NONE, CPU start MAX, player growth FROZEN
+#   goofs: BROKEN MODE (the dancers unlit, rigid in their rest pose, moving and turning with the dance's root; no game
+#   effect), SELF ATTACK (an attack hits its own dancer)
+# The attacks' NORMAL / INFINITE / NONE: held at 2 / held at 0.
+
+[menu]
+title = CHEATS
+
+[row]
+label = "UNLOCK ALL DANCERS & STAGES"
+action = unlock_all
+confirm = "ARE YOU SURE?" "ONCE UNLOCKED, THEY" "CANNOT BE LOCKED AGAIN"
+available = not all_unlocked
+
+[header]
+label = ATTACKS
+
+[row]
+label = "PLAYER ATTACKS"
+option = player_attacks
+choices = NORMAL INFINITE NONE
+
+[row]
+label = "CPU ATTACKS"
+option = cpu_attacks
+choices = NORMAL INFINITE NONE
+
+[header]
+label = ENTHUSIASM
+
+[row]
+label = "PLAYER START"
+option = player_start
+choices = NORMAL MAX
+
+[row]
+label = "PLAYER GROWTH"
+option = player_growth
+choices = NORMAL FROZEN
+
+[row]
+label = "CPU START"
+option = cpu_start
+choices = NORMAL MAX
+
+[row]
+label = "CPU GROWTH"
+option = cpu_growth
+choices = NORMAL FROZEN
+
+[row]
+label = "LIMIT (BOTH)"
+option = limit
+choices = NONE 1 2 3 4 5 6
+
+[header]
+label = GOOFS
+
+[row]
+label = "BROKEN MODE"
+option = broken
+choices = OFF ON
+
+[row]
+label = "SELF ATTACK"
+option = self_attack
+choices = OFF ON

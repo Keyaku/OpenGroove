@@ -1,0 +1,52 @@
+# RAIL RIDE's numbers (.claude/docs/engine/STAGES.md, .claude/docs/engine/CHARTS.md).
+
+[stage]
+shadows = all
+master = 0x50
+song = "RAIL RIDE"
+
+# The chart: the song's tempo and the second its first beat falls on, then the round section by section. A row is whose
+# turn it is (free: both dance; p1 / p2: that player's solo, the other watches), its length in beats and a name. The first
+# row is the free lead-in. The names are the show's phases: stages/rail/show.lua reads the current one as ctx.section_name
+# and rides slowly through the tunnel, faster in the open and fastest in the rush.
+[chart]
+bpm = 140
+first_beat = 5.0
+
+[sections: turn beats name]
+free 16 tunnel
+p1   16 tunnel
+p2   16 tunnel
+free 16 tunnel
+p1   16 open
+p2   16 open
+free 32 open
+p1    8 rush
+p2    8 rush
+p1    8 rush
+p2    8 rush
+free 32 rush
+
+# The lights (model/light.h): 1 and 2 the dancers', 0 the set's. A warm lamp from above and a cold rim.
+[lights]
+light1_lcm = 4000 500 1000 3600 500 1600 3000 800 3400
+light1_bk = 70 66 80
+light1_e0 = 667 791 0
+light1_e2 = 231 1365 0
+light2_lcm = 4000 500 1000 3600 500 1600 3000 800 3400
+light2_bk = 70 66 80
+light2_e0 = 667 791 0
+light2_e2 = 231 1365 0
+light0_lcm = 3800 400 900 3400 400 1400 2800 700 3000
+light0_bk = 60 56 70
+light0_e0 = 667 791 0
+light0_e2 = 231 1365 0
+
+# The background colour (three tiers, 0x00BBGGRR as low and high halves): near black; the show draws its own backdrop.
+[tables]
+clear_colours = 2056 16 2056 16 2056 16
+
+[module]
+name = clear_fade
+step = 0x10
+cap = 0x1000 0x2000

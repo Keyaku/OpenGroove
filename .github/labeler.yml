@@ -1,0 +1,145 @@
+# Labels a pull request by the files it changes (actions/labeler, run by .github/workflows/labels.yml).
+
+"area: rendering":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/gfx/**
+          - engine/src/model/**
+          - engine/src/app/projection.*
+          - engine/src/app/scene.*
+          - engine/src/app/view*
+          - .claude/docs/Rendering.*
+          - .claude/docs/engine/VULKAN.*
+
+"area: shaders":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/scripts/shaders/**
+          - engine/src/app/shaders.*
+          - engine/tests/shaders/**
+          - .claude/docs/engine/SHADERS.*
+
+"area: audio":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/format/audio.*
+          - engine/src/format/music.*
+          - engine/src/format/sfx.*
+          - engine/src/format/xa.*
+          - engine/src/app/mixer.*
+          - engine/src/app/ui_sounds.*
+
+"area: gameplay":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/game/**
+          - engine/src/app/battle*
+          - engine/src/app/camera.*
+          - engine/src/app/hit.*
+          - .claude/docs/engine/BATTLE.*
+          - .claude/docs/engine/RULES.*
+          - .claude/docs/engine/CHARTS.*
+
+"area: input":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/platform/pad.*
+          - engine/src/app/pad_icons.*
+          - engine/src/app/touch_overlay.*
+          - .claude/docs/engine/CONTROLLERS.*
+
+"area: ui":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/app/option_*
+          - engine/src/app/settings_screen.*
+          - engine/src/app/slot_screen.*
+          - engine/src/app/frontend_draw.*
+          - engine/src/app/*font*
+          - engine/src/app/translate.*
+          - engine/scripts/lang/**
+          - .claude/docs/engine/MENUS.*
+          - .claude/docs/engine/LANGUAGES.*
+          - .claude/docs/engine/FONTS.*
+
+"area: editions":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/game/region*
+          - engine/src/format/discimg.*
+          - engine/src/app/disc_*
+          - decomp/map_*/**
+          - tools/editions/**
+          - .claude/docs/engine/REGIONS.*
+
+"area: mods":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/src/script/**
+          - engine/src/format/gltf.*
+          - engine/src/app/custom_stage.*
+          - engine/src/app/gltf_dancer.*
+          - engine/scripts/stages/**
+          - engine/scripts/custom_stages.lua
+          - tools/modkit/**
+          - .claude/docs/engine/CONTENT.*
+          - .claude/docs/engine/MODDING.*
+          - .claude/docs/engine/MODKIT.*
+
+"area: packaging":
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - packaging/**
+          - engine/Makefile
+          - engine/CMakeLists.txt
+          - .claude/docs/engine/DISTRIBUTION.*
+          - .claude/docs/engine/PORTABILITY.*
+
+"platform: linux":
+  - changed-files:
+      - any-glob-to-any-file:
+          - packaging/linux/**
+          - packaging/flatpak/**
+
+"platform: windows":
+  - changed-files:
+      - any-glob-to-any-file:
+          - packaging/windows/**
+
+"platform: macos":
+  - changed-files:
+      - any-glob-to-any-file:
+          - packaging/macos/**
+          - .github/scripts/macos_app.sh
+
+"platform: android":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/android/**
+          - engine/src/platform/android.*
+          - .claude/docs/engine/ANDROID.*
+
+"platform: ios":
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/ios/**
+          - engine/src/platform/ios.*
+          - .claude/docs/engine/IOS.*
+
+research:
+  - changed-files:
+      - any-glob-to-any-file:
+          - decomp/**
+          - .claude/docs/formats/**
+          - .claude/docs/mechanics/**
+          - .claude/docs/decomp/**
+          - tools/trace/**
+          - tools/overlay/**
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - docs/**
+          - "*.md"
+          - "**/README*.md"

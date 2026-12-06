@@ -1,0 +1,11 @@
+# Keeps the workflows' actions up to date; the engine has no package dependencies to watch.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["area: packaging"]

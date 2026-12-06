@@ -1,0 +1,18 @@
+# The Japanese edition's front-end pictures where they differ from intl.bdat (.claude/docs/decomp/japan.md): its label sheets
+# (SELECT.BPE 4, ST_SEL.BPE 16 / 17) hold other words than the windows cut, so the selects draw without their art
+# (bust_fe_screen_art false); its ST_SEL.BPE has two sheets where the other editions have five, so the noise and the stage
+# pictures sit 3 entries lower; its ENDING.BPE has three emblems (entries 4..6), so the portraits after STRI are 7..15.
+
+[art]
+# its OPTION.DFS (its ADVER's materials 0x800a6018): Titlebar.tim (entry 1), Option.tim (2), Font.tim (3), the noise (5 / 4,
+# drawn by the menu); the one sheet holds other words
+option_labels = none
+option_font = DFS1/OPTION.DFS 3
+option_page = DFS1/OPTION.DFS 2
+option_pairs = -1
+# the labels are entry 17 (16 its icons)
+vs_sheet = DFS1/ST_SEL.BPE 17
+vs_noise = DFS1/ST_SEL.BPE 18 19
+vs_stage = DFS1/ST_SEL.BPE 20 21 22 23 24 25 26 27 28 29 30
+credit_pic = DFS1/ENDING.BPE 0 1 2 7 8 9 10 11 12 13 14
+credit_emblem = DFS1/ENDING.BPE 4 5 6

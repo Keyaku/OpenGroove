@@ -1,0 +1,29 @@
+# KITY's traits
+
+[dancer]
+ending = KITY_END      # the ending movie (ADVER's table 0x800ae2bc)
+signature_row = 3             # fn_80026ae4: the EXE's signature moves row (0x80054e20), reaction 0x19
+props = true
+result_shot.clip = 0x4d
+result_shot.swap = far
+
+[effect]
+script = effects.prop_throw
+hand_parent = 24
+hand_node = 0x19
+prop_scale = 0x600
+prop_tilt = 0xe80
+
+# the walker (0x801db374): the tail, nodes 5..10 after their visits (0x801dae44): the aim halved and twisted by node 0's z
+# axis x |the piece's yaw - node 0's first yaw| >> 17, the node before's y / (3k + 4), no plane
+[dangle]
+kind = tail
+pieces[] = 5 -1 1
+pieces[] = 6 -1 1
+pieces[] = 7 -1 1
+pieces[] = 8 -1 1
+pieces[] = 9 -1 1
+pieces[] = 10 -1 1
+floor = after
+chain = 3
+ref = 0

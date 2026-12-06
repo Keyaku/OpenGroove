@@ -1,0 +1,38 @@
+# KITY's behaviours
+
+# (0x801e303c): two bands, and the billboards at node 0 (TIM 0 glows in rows 1 / 9, TIM 0 with TIM 8's palette in row 6)
+[behaviour]
+script = stages.horizon.two_bands
+
+[module]
+name = panorama
+tex = 1 2 5 3
+layers = 2
+
+[behaviour]
+script = stages.billboards
+node = @node(0x801e30fc)
+image_tim = 0
+clut_tim = 8
+rows = 1 9 6
+
+# the lasers from the back wall, their sparks and the falling sprites (f_801e1dc4): the sparks' cells 0x801e4b00 on the
+# shared sheet (kyotu00, descriptor 0x8005904c), the sprites' cells and index 0x801e4b80 on TIM 0 with TIM 8's palette
+[behaviour]
+script = stages.lasers
+cells = @u8(0x801e4b00,0x80)
+sprites = @u8(0x801e4b80,0x40)
+sheet = DFS1/G_COMM_E.DFS 1
+image_tim = 0
+clut_tim = 8
+
+# the palette (0x801e303c with f_801e182c): TIM 2's row 4 shows rows[i], i = m // 300 + 1 while m % 300 < 271, else 0,
+# m = game_ticks % 1200 (the two divisions compiled as reciprocal multiplications: literals)
+[behaviour]
+script = stages.clock_rows
+tim = 2
+rows = @u8(0x801e4aec,5)
+dst_row = @imm(0x801e1898)
+period = 1200
+phase = 300
+on = @imm(0x801e30c4)

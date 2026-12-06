@@ -1,0 +1,6 @@
+# GAME with the disc's data: the original's plates in a layout of its own, one line a setting (styles/game.lua)
+
+[menu]
+look = original
+style = game
+visible = disc_options

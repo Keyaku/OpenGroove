@@ -1,0 +1,93 @@
+# The text of every text-bearing image the engine draws from the disc (.claude/docs/engine/LANGUAGES.md): what a build without the
+# disc's art writes in its place, and what the art says for anyone replacing it.
+#   id       the label's name in the engine (bust_label)
+#   archive  the disc file, entry its texture, row the CLUT row it is drawn with
+#   u v w h  the window on the sheet (PAL's English sheets; "-" where the EXE or the content gives it per language)
+#   text     the words. Translations go through engine/scripts/lang/<language>.txt like any other text of the port.
+#            "-" on a name row: the dancer's name, which the disc's EXE holds as text ([dancer] name, .claude/docs/engine/CONTENT.md
+#            "Names"); no dancer, stage or song name is written here.
+# tools/text/labels_ocr.py reads each window off the disc and compares it with `text`.
+
+[labels: id archive entry row u v w h text]
+# the headers (the band's words)
+header.stage_select     "DFS1/MODESEL.DFS"  4 1   0   0 245 18 "STAGE SELECT"
+header.select           "DFS1/MODESEL.DFS"  4 1 124   0 122 18 "SELECT"
+header.option           "DFS1/OPTION.DFS"   4 1   0  18 144 18 "OPTION"
+header.game             "DFS1/OPTION.DFS"   4 1 144  18 108 18 "GAME"
+header.sound            "DFS1/OPTION.DFS"   4 1   0  36 126 18 "SOUND"
+header.mode             "DFS1/MODESEL.DFS"  4 1 128  36 112 18 "MODE"
+header.memory_card      "DFS1/MODESEL.DFS"  4 1   0  54 256 18 "MEMORY CARD"
+header.character        "DFS1/SELECT_E.BPE" 4 1   0   0 190 18 "CHARACTER"
+header.character_select "DFS1/SELECT_E.BPE" 4 1   0  18 122 18 "SELECT"
+header.versus           "DFS1/ST_SEL.BPE"  16 1   0   0 245 18 "STAGE SELECT"
+# the main menu's rows
+menu.player_game        "DFS1/MODESEL.DFS"  4 6   0  72 204 17 "PLAYER GAME"
+menu.one                "DFS1/MODESEL.DFS"  4 6 208  72  14 17 "1"
+menu.two                "DFS1/MODESEL.DFS"  4 6 224  72  22 17 "2"
+menu.practice           "DFS1/MODESEL.DFS"  4 6   0  89 136 17 "PRACTICE"
+menu.dance_view         "DFS1/MODESEL.DFS"  4 6   0 106 178 17 "DANCE VIEW"
+menu.options            "DFS1/MODESEL.DFS"  4 6   0 184 137 17 "OPTIONS"
+# the 1P select's name list (SELECT_E.BPE entry 4), by dancer
+select.name.HEAT        "DFS1/SELECT_E.BPE" 4 0   0  36  66  9 -
+select.name.FRIE        "DFS1/SELECT_E.BPE" 4 0  68  36  78  9 -
+select.name.STRI        "DFS1/SELECT_E.BPE" 4 0 148  36  90  9 -
+select.name.HAM         "DFS1/SELECT_E.BPE" 4 0   0  45  76  9 -
+select.name.KERY        "DFS1/SELECT_E.BPE" 4 0  76  45  80  9 -
+select.name.SYOW        "DFS1/SELECT_E.BPE" 4 0   0  54 102  9 -
+select.name.HIRO        "DFS1/SELECT_E.BPE" 4 0 102  54  66  9 -
+select.name.PINK        "DFS1/SELECT_E.BPE" 4 0 168  54  82  9 -
+select.name.GAS         "DFS1/SELECT_E.BPE" 4 0 156  45  78  9 -
+select.name.KITY        "DFS1/SELECT_E.BPE" 4 0   0  63 100  9 -
+select.tag_1p           "DFS1/SELECT_E.BPE" 4 4 100  63  32  9 "1P"
+# the versus select's two name groups (ST_SEL.BPE entry 16), by dancer
+versus.name.HEAT        "DFS1/ST_SEL.BPE"  16 0   0 132  66  9 -
+versus.name.FRIE        "DFS1/ST_SEL.BPE"  16 0  68 132  78  9 -
+versus.name.STRI        "DFS1/ST_SEL.BPE"  16 0 148 132  90  9 -
+versus.name.HAM         "DFS1/ST_SEL.BPE"  16 0   0 141  76  9 -
+versus.name.KERY        "DFS1/ST_SEL.BPE"  16 0  76 141  80  9 -
+versus.name.SYOW        "DFS1/ST_SEL.BPE"  16 0   0 150 102  9 -
+versus.name.HIRO        "DFS1/ST_SEL.BPE"  16 0 102 150  66  9 -
+versus.name.PINK        "DFS1/ST_SEL.BPE"  16 0 168 150  82  9 -
+versus.name.GAS         "DFS1/ST_SEL.BPE"  16 0 156 141  78  9 -
+versus.name.KITY        "DFS1/ST_SEL.BPE"  16 0   0 159 100  9 -
+versus.tag_p1           "DFS1/ST_SEL.BPE"  16 8 184 112  24  8 "P1"
+versus.tag_p2           "DFS1/ST_SEL.BPE"  16 9 208 112  24  8 "P2"
+# the HUD's banners (G_COMM_E.DFS entry 3; the EXE gives each language's window, PAL's English ones here)
+hud.ready               "DFS1/G_COMM_E.DFS" 3 6   0 112  96 17 "READY"
+hud.draw                "DFS1/G_COMM_E.DFS" 3 6  96 112  88 17 "DRAW"
+hud.go                  "DFS1/G_COMM_E.DFS" 3 6   0 129  68 17 "GO!"
+hud.game_over           "DFS1/G_COMM_E.DFS" 3 6   0 146 178 17 "GAME OVER"
+hud.wins                "DFS1/G_COMM_E.DFS" 3 6   0 163  92 17 "WINS!"
+hud.you_lose            "DFS1/G_COMM_E.DFS" 3 6   0 180 144 17 "YOU LOSE"
+hud.stage               "DFS1/G_COMM_E.DFS" 3 6 152 180  98 17 "STAGE"
+hud.continue            "DFS1/G_COMM_E.DFS" 3 6   0 214 172 17 "CONTINUE?"
+# text the EXE holds as strings per language (no image): the fallback when the EXE is absent; and whole phrases the art
+# builds from several windows, in the order a language writes them (the translation files hold each language's phrase)
+menu.one_player         -                   - -   -   -   -  - "1 PLAYER GAME"
+menu.two_player         -                   - -   -   -   -  - "2 PLAYER GAME"
+header.mode_select      -                   - -   -   -   -  - "MODE SELECT"
+header.character_full   -                   - -   -   -   -  - "CHARACTER SELECT"
+hud.single_stage        -                   - -   -   -   -  - "SINGLE STAGE"
+hud.miss                -                   - -   -   -   -  - "MISS"
+title.push_start        -                   - -   -   -   -  - "PUSH START BUTTON"
+title.demo              -                   - -   -   -   -  - "DEMONSTRATION"
+pause.retry             -                   - -   -   -   -  - "RETRY"
+pause.quit              -                   - -   -   -   -  - "QUIT"
+loading.now             -                   - -   -   -   -  - "NOW LOADING..."
+loading.stage           -                   - -   -   -   -  - "STAGE"
+# practice's words (the EXE's per-language pointer tables 0x800555ac..0x800556f8, the messages 0x80054fe8)
+practice.title          -                   - -   -   -   -  - "PRACTICE"
+practice.select         -                   - -   -   -   -  - "SELECT START LEVEL"
+practice.result         -                   - -   -   -   -  - "RESULT"
+practice.dance_score    -                   - -   -   -   -  - "DANCE SCORE"
+practice.dance_rate     -                   - -   -   -   -  - "DANCE RATE"
+practice.finish         -                   - -   -   -   -  - "FINISH COMBO"
+practice.total          -                   - -   -   -   -  - "TOTAL SCORE"
+practice.level          -                   - -   -   -   -  - "LEVEL"
+practice.points         -                   - -   -   -   -  - "POINTS"
+practice.rest           -                   - -   -   -   -  - "REST BEATS"
+practice.level_up       -                   - -   -   -   -  - "LEVEL UP!"
+practice.max_level      -                   - -   -   -   -  - "MAX LEVEL!"
+practice.great          -                   - -   -   -   -  - "GREAT!!!"
+practice.dancin         -                   - -   -   -   -  - "DANCIN!"
+practice.input_miss     -                   - -   -   -   -  - "INPUT MISS"

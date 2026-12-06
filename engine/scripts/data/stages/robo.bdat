@@ -1,0 +1,58 @@
+# ROBO's traits and behaviours
+
+# the world's scale divisor for the dancers (their scale, steering radius and offsets); the dancers' homes at node 12's first
+# two vertices x 0x600 / 4096 (dancer_ctrl_setup 0x800308a4); only the special dancer casts a planar shadow
+# (render_driver 0x80031570)
+[stage]
+versus = 0                    # the versus picker never offers it: its mask 0x800a34f0 is 0x3ff | flag << 10 (0x8009d218..0x8009d28c), no bit 11
+world_div = 8
+stage_depth = 0x24             # stage_draw (0x80037d04..0x80037d2c, 0x80037dd0..0x80037df8): the OT head 0x90 bytes up around the stage's nodes on stage type 11, its faces 0x24 buckets farther than the dancers'
+# the camera director's special-stage rules (the EXE's stage-11 tests, .claude/docs/mechanics/Camera.md); the Dance View's camera rows
+# past the 21 generic ones: the stage's sections 7..16 (VIEW.DBI 0x8009d348)
+camera = special
+dview_cameras = 7 10
+shadows = special
+markers = 12 0x600   # node scale
+
+# the twelve robots (nodes 0..11), their smoke and the light flash (0x801e298c); the robots' page TIM 3, its palettes
+# TIMs 7 - state
+[behaviour]
+script = stages.walkers
+seed = 0x524f424f
+page = 3
+palettes = 7
+smoke = DFS1/G_COMM_E.DFS 1
+fade_row = 11
+scale = 0x600
+
+# the tall band (0x801e4cfc, y over 0xf0: band 0xf0)
+[behaviour]
+script = stages.horizon.points
+
+[module]
+name = panorama
+tex = 4 5
+band[] = 0xf0
+
+# the walls and the corner panels (f_801e1f5c / f_801e22d0, f_801e2510 / f_801e2668): TIM 1's page (descriptor + 0x44 / + 0x46),
+# the walls' palette row 14 of it (+ 0x380), the panels' palette row 12 + table[step] of TIM 6 (descriptor + 0x134)
+[behaviour]
+script = stages.arena_walls
+page = 1
+wall_uv = 0x90 0xa7 0 0x3f
+wall_row = @imm(0x801e1fa8,shr=6)
+front = 0xa8 0xc7
+back = 0xc8 0xe7
+panel_v = 0 0x3f
+panel_palettes = 6
+panel_row = @imm(0x801e25a0)
+table = @u8(0x801e5b64,8)
+
+# row 0 (0x801e4cfc with f_801e1860): TIM 1's row 0 shows rows[a & 1 | (a & 0x20 ? 2 : 0)], a = game_ticks >> 4
+[behaviour]
+script = stages.clock_bits
+tim = 1
+rows = @u8(0x801e5b54,4)
+dst_row = 0
+shift = @shamt(0x801e4d38)
+high = @imm(0x801e4d3c)

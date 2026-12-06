@@ -1,0 +1,15 @@
+# PET's traits
+
+[dancer]
+announce_p2 = 0               # the loading page's announcer names it as player 2 with its first cue
+mirror_as = SYOW              # the ladder's mirror rule takes it for SYOW: the opponent's costume flips
+needs_unlock = 0
+stand.y = -0x40   # dancer_ctrl_setup's height
+stage = SYOW      # the stage it dances on: it has none of its own (mode22_init)
+target.squash_floor = 8
+
+[effect]
+script = effects.rain
+cue = 0x1c06
+voice = 0x1a
+size = 0xa0

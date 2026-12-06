@@ -1,0 +1,369 @@
+# Rendering
+
+How the engine turns a round into pixels: the renderer interface and its three back ends, what one frame draws and in what order, the primitives the renderer accepts, the projection and the frame's size, the light models, the graphics settings, the shader effects, the meshes the GPU transforms itself, and the parts of the picture the scripts own.
+
+The original's behaviour is the default at every step: the projection's integer arithmetic, the ordering table's buckets, the GTE's light pass, the 15-bit colour and its dither. Each step that departs from it (a float projection, a depth buffer, a softer light, drawing between the game's ticks, a higher resolution) is a setting. The research the defaults rest on is in [Rendering.md](../../.claude/docs/Rendering.md); the module layout is in [architecture](architecture.md).
+
+## The parts
+
+| Part | Files | Role |
+|---|---|---|
+| Renderer interface | `engine/src/gfx/gfx.h`, `gfx.c` | Textures, primitives, the sort, the culls, the flat layer, the GPU mesh pool; the software rasteriser |
+| OpenGL back end | `gfx/gfx_gl.[ch]`, `gl_api.h`, `mesh_glsl.h` | OpenGL 3.3 core, OpenGL ES 3.0 and OpenGL ES 2.0 |
+| Vulkan back end | `gfx/gfx_vk.[ch]`, `gfx/vk/` | Vulkan 1.3, SPIR-V built ahead of time into `gfx/vk/spirv.h` |
+| Texel kinds | `gfx/texels.[ch]` | What each 4 x 4 cell of a texture holds (transparent, opaque, STP), for the GPU back ends' ordered draw |
+| Scene | `engine/src/app/scene.[ch]` | The sky, the stage mesh, the floor, the shadows, the dancers: projected, lit and submitted |
+| Projection | `app/projection.[ch]`, `app/clip.c` | The pluggable projection, the near-plane cut |
+| View | `app/view.[ch]` | The drawing space for a framebuffer of any shape |
+| Camera | `app/camera.c` | The view matrix, in the original's integers or in floats |
+| Models | `engine/src/model/` | Meshes and their face lists, the light arithmetic and animation, the floor tables, the panorama band |
+| Retained sets | `engine/src/script/objects.[ch]` | The scripts' billboards, quads, lines and the rest, drawn by the engine |
+| Shader effects | `app/shaders.c` | The effect files, their builds and the SHADERS page |
+
+The scene never rasterises and the renderer never projects. The scene hands the renderer polygons whose corners are already in screen units, with a depth for the sort; the renderer orders them, culls them and draws them. A target that needs another projection replaces one function in the scene and nothing in the renderer.
+
+## The renderer interface
+
+A frame is bracketed by `bust_gfx_begin(r, clear_colour)` and `bust_gfx_end(r)`. Between them the caller submits polygons (`bust_gfx_submit`) and rectangles (`bust_gfx_draw_rect`); `bust_gfx_end` sorts what was submitted and draws it. The platform layer then presents the frame into the window at the picture's rectangle. `bust_gfx_pixels` and `bust_gfx_read_rect` read the finished frame back (screenshots, the debug console's stills, the automation's pixel reads).
+
+### The drawing space
+
+Everything is submitted in the drawing space, the console's units: 256 units tall, 512 wide at 4:3, each unit 2/3 as wide as it is tall (the console's 512 x 256 framebuffer shown at 4:3). `bust_gfx_set_view(r, view_w, view_h)` maps that space onto the framebuffer, x by `pixel_width / view_w` and y by `pixel_height / view_h`, so nothing above the renderer knows the framebuffer's size. A vertex keeps its fraction of a unit through the scaling: the original's integers stay exact, a float projection's sub-pixel positions are kept.
+
+`bust_gfx_origin_x` and `bust_gfx_origin_y` give where the console's 512-wide frame sits in a wider or taller space; the HUD and the 2D screens lay themselves out from there ([LAYOUT.md](../../.claude/docs/engine/LAYOUT.md)). `bust_gfx_set_view_y0` moves the space's top edge, which a frame narrower than 4:3 uses to centre the 256 lines in a taller space.
+
+### Textures
+
+A texture is either indexed or direct:
+
+- **Indexed:** an index plane of 4 or 8 bits a texel, and a bank of palette rows (CLUT rows) of RGB555 colours with the STP bit. A polygon picks the texture and the row, so one plane serves every palette the disc gives it. `bust_gfx_upload_tim` uploads a disc TIM this way.
+- **Direct:** a 16-bit RGB555 plane (the movies, the last frame, PNG and JPEG images of mods), its STP bit kept.
+
+A texel whose colour is 0 with the STP bit clear is transparent and is not written. A textured fragment is `texel * vertex_colour / 128`, the Gouraud colour first rounded to 8 bits, so a vertex colour of 128 shows the texture as it is and up to 255 brightens it.
+
+The stage overlays change their textures while a round runs, and the interface has the console's operations for it: `bust_gfx_texture_set_clut_row` (palette cycling), `bust_gfx_texture_copy_block` (the GPU's MoveImage between two rectangles of one TIM), `bust_gfx_texture_write_block` (indices written into a plane). The renderer keeps a texture's first uploaded state at its first change, and `bust_gfx_texture_revert` puts it back, which is how a retried round starts with its textures as loaded without reading them again.
+
+The texture id `BUST_GFX_FRAME_TEXTURE` is the previous finished frame. A polygon with it samples that frame, its u and v in drawing-space units (HIRO's live screen). The first frame that asks for it sees black.
+
+### The primitive
+
+A primitive is a `bust_poly`, a triangle or a quad:
+
+| Field | Meaning |
+|---|---|
+| `nverts` | 3 or 4 |
+| `x`, `y` | The corners in the drawing space |
+| `u`, `v` | Texture coordinates, in texels |
+| `vz` | The view distance of each corner, or 0. With every corner positive the texture and the colour are interpolated perspective-correct; at 0 the mapping is affine, as on the console |
+| `r`, `g`, `b` | The corner colours |
+| `depth` | Each corner's depth in the projection's units (larger is farther) |
+| `sort_set`, `sort_depth` | A sort depth given by the caller in place of the corners' mean (a mesh face's ordering-table bucket) |
+| `texture`, `clut_row` | The texture (0 untextured) and its palette row |
+| `blend` | The blend mode |
+| `double_sided`, `cull_cw` | No back-face test, or which winding is the front |
+| `mask` | The GPU's mask bit: set and checked |
+| `zgroup` | A dancer's or a companion's face, for the dancers' depth buffer |
+
+Three initialisers build the 2D sprites: `bust_poly_quad` (four corners, opaque, colour 0x80, depth 0), `bust_poly_window` (the texture, the row and a texel window; a reversed u mirrors) and `bust_poly_flat` (one colour and one depth on every corner).
+
+### Blend modes and the mask bit
+
+The blend modes are the console GPU's four semi-transparency rates beside opaque:
+
+| `bust_blend` | Result | The GPU's ABR |
+|---|---|---|
+| `BUST_BLEND_OPAQUE` | F | none |
+| `BUST_BLEND_AVG` | 0.5 B + 0.5 F | 0 |
+| `BUST_BLEND_ADDITIVE` | B + F | 1 |
+| `BUST_BLEND_SUBTRACTIVE` | B - F | 2 |
+| `BUST_BLEND_QUARTER` | B + F / 4 | 3 |
+
+On a textured polygon only the texels with the STP bit set blend; the others are written opaque. An untextured polygon blends everywhere. A mesh face takes its mode from its record's ABR field.
+
+A polygon with `mask` set skips every pixel that a masked polygon has already drawn this frame and marks the pixels it draws (the console's `SetDrawMask(1, 1)`): the shadows' pieces overlap and still darken the floor once. The GPU back ends keep the mask in the stencil.
+
+### What a submission goes through
+
+`bust_gfx_submit` applies the console GPU's rules before a polygon enters the frame's list, so every back end sees the same list:
+
+1. **The size limit.** A polygon whose corners are more than 1023 units apart across or 511 down is dropped, as the console's GPU drops it. The original has no near-plane clip, and this rule is what removes the polygons that straddle the camera under the integer projection ([Rendering.md](../../.claude/docs/Rendering.md), "The depth and the ordering").
+2. **The back-face test** (`bust_gfx_culled`), on the corners' winding in framebuffer pixels. Mesh faces all use one winding, as the original's packers test the sign of NCLIP the same way on every mesh; a double-sided polygon is never culled.
+3. **The draw group's box.** The caller tags what it submits with a group (`bust_gfx_set_group`: the stage, the floor, each shadow, each dancer and companion, the effects, the HUD), and each polygon widens its group's screen box. The automation's `state().draw` and the `BUST_POLY_DUMP` file read them ([testing](testing.md)).
+4. **The off-screen test** (`bust_gfx_offscreen`). A polygon with every corner past one edge of the drawing space covers no pixel and is dropped, except one that shows the last frame, which keeps that frame coming.
+5. **The key.** The polygon's sort key is its `sort_depth` when set, otherwise the mean of its corners' depths. The key is inverted so that a larger key is nearer.
+
+A caller that has run the back-face test itself uses `bust_gfx_submit_front`, and the scene tests a mesh face for both culls before it lights it, so a dropped face costs no light pass.
+
+### The sort and the depth modes
+
+`bust_gfx_set_depth_mode` picks how depth resolves:
+
+| Mode | Setting | What happens |
+|---|---|---|
+| `BUST_DEPTH_SORT` | DEPTH: SORTED | The original's painter's order: the list is sorted far to near and drawn in that order, the nearest painted last |
+| `BUST_DEPTH_DANCERS` | DEPTH: REFINED, under the original's projection or in the software rasteriser | The sort, plus a depth buffer among the dancers' own faces (`zgroup`): a dancer's fragment is drawn when nearer than the dancer's fragment under it; every other polygon passes and puts its pixels back to the far plane, so against the stage, the floor, the shadows and the effects the sort's order stands |
+| `BUST_DEPTH_SCENE` | DEPTH: REFINED, under the float projection on a GPU renderer | The sort, plus a depth test among every mesh face, the stage's included: a face is drawn where it is not behind what the faces painted before it left, and each face is a small step nearer than the one before it, so faces on one plane are painted in the sort's order. Opaque faces write the depth. Every other polygon (floor, shadows, effects, sprites, 2D) is painted in its place untested |
+| `BUST_DEPTH_BUFFER` | `--depth buffer`, debugging only | A depth buffer over the whole scene: the opaque polygons in submission order, then the semi-transparent ones far to near, tested without writing the depth, then the 2D parts untested in the sort's order |
+
+The sort is a stable radix sort on the keys: polygons of equal key keep their submission order. The scene relies on this to reproduce the console's ties ("Depth and ordering" below).
+
+REFINED also applies a stage's layers: a stage's data can name a node that is painted under the other nodes of its object (`[layer]`, `under` and `over`). The faces of the `over` nodes that the sort would paint before the `under` node are painted straight after it, in the order the sort gave them, and the `under` node keeps its place against the rest of the scene. One stage uses it, for two bins whose dark inside the original's sort paints over their front from above.
+
+REFINED exists because the original buckets a face on two of its corners, which lets a dancer's own limbs cross in the wrong order for a moment, a large ground face cover what stands on its far half, and the parts of one stage object cover each other ([Rendering.md](../../.claude/docs/Rendering.md), "Layers"); the whole-scene buffer is not offered because the stages layer coplanar faces whose look depends on the painting order ([SETTINGS.md](../../.claude/docs/engine/SETTINGS.md), "DEPTH: REFINED").
+
+### The flat layer and the screen layer
+
+The picture's 2D parts can be drawn at the output's resolution whatever the 3D frame's is. The app gives the layer's size each pass (`bust_gfx_set_flat_layer`: the picture's rectangle on the window, in pixels) and brackets the 2D parts with `bust_gfx_flat_begin` and `bust_gfx_flat_end`: a battle's HUD, what it draws over the scene (the pause, the prompts, practice's panels, the help), what closes a frame (notices, dialogs), and the whole of a 2D screen (the title, the menus, the selects, the loading page, the credits). Between the brackets the polygons and rectangles go to the layer, still in the drawing space and in the sort's order among themselves, and the back end draws them after the 3D picture at the window's own pixels.
+
+- **OpenGL and Vulkan** draw the layer in the present, after the frame is scaled into the window; a semi-transparent piece blends with the picture under it.
+- **The software rasteriser** stretches the finished frame by whole pixels into a buffer of the layer's size and rasterises the layer over it there (at most 720 lines tall; a taller picture is drawn at a whole fraction of its height).
+- **A read-back** (a shot, a still) and a polygon that shows the last frame get the layer drawn into the frame as well, so they see the whole picture.
+
+The layer is on under every graphics type but the PS1 ones, and off with the console's colour (the 15-bit colour and the dither belong to the frame's pixels) and when the frame already has the window's size. The disc's art keeps its own texels in the layer; what the engine rasterises itself (the open fonts' text, the pad icons) is made at the layer's pixels (`bust_gfx_unit_pixels`).
+
+The screen layer (`bust_gfx_screen_begin`, OpenGL and Vulkan only) is the touch buttons': drawn after the picture is presented, straight into the window at its pixels, untouched by the render resolution, the aspect, the fit, the console's colour and the filter.
+
+## The back ends
+
+All three take the same primitive list after the sort and the culls, and draw the same picture: the GPU back ends differ from the software rasteriser only on single pixels along polygon edges, where the rasterisers break ties differently.
+
+| | Software | OpenGL | Vulkan |
+|---|---|---|---|
+| Needs | nothing | OpenGL 3.3 core, OpenGL ES 3.0 or OpenGL ES 2.0 | Vulkan 1.3 (dynamic rendering, dynamic depth and stencil state, demote to helper invocation) |
+| Render resolution | 1X or 2X | up to 8X, or the window's size | up to 8X, or the window's size |
+| Indexed textures | the palette expanded per texture, looked up per texel | an atlas: index planes in one 8-bit integer texture, palette rows in one RGBA texture, looked up in the fragment shader | the same atlas design |
+| Shader effects | no | 3.3 and ES 3.0 | from SPIR-V builds |
+| GPU meshes | no | 3.3 and ES 3.0 | yes |
+| Built | always | always | by default; `make VULKAN=0` leaves it out |
+
+**The software rasteriser** (`gfx.c`) is the reference and the headless path. It walks each triangle's rows with integer edge functions on a 1/16-pixel grid, interpolates the texture and the Gouraud colour affinely (or perspective-correct for a polygon with `vz`), fetches texels nearest, and blends into a 0xAARRGGBB framebuffer. The frame is cut into bands of rows that a pool of threads takes in turn; each band draws the whole list in order clipped to its rows, so the output is bit-identical at any thread count. The pool has one thread per 512 x 256 pixels of the frame, at most the machine's processors; `BUST_RASTER_THREADS` forces a count. Flat-coloured screen sprites whose texels step one per pixel take a faster row walk.
+
+**The OpenGL back end** (`gfx_gl.c`) receives the polygons in framebuffer pixels and draws them into an off-screen target of the framebuffer's size, which the present scales into the window. A batch is one texture and one blend; the atlas lets a frame's opaque polygons draw in a few batches. A semi-transparent textured batch draws in two passes (the STP-clear texels opaque, then the STP-set ones blended). The scene's fragment shader comes in four variants (palette or direct texture, with or without the console's colour) so no pixel pays for a branch it does not take. The context is OpenGL 3.3 core where the driver has it, else ES 3.0, else ES 2.0 (`BUST_GLES=1` or `2` puts an ES kind first). ES 2.0 runs a second set of float-only shaders and has neither shader effects nor GPU meshes.
+
+**The GPU.** Vulkan picks its device itself: a discrete GPU first, then an integrated one (`BUST_VK_DEVICE` names another). An OpenGL window would get the system's default GPU, so before the first one the engine asks the Vulkan loader for the same pick and names it to the OpenGL driver (`.claude/docs/engine/VULKAN.md`); both renderers then draw on the same GPU. The start prints the renderer and its GPU.
+
+**The Vulkan back end** (`gfx_vk.c`) follows the OpenGL back end's contract item for item: the same atlas, batches, two STP passes, mask bit, depth modes and colour modes. It links nothing: every function comes through the loader's `vkGetInstanceProcAddr`. A frame is recorded at `bust_vk_end` and waited for at the next use of its buffers, so the next frame is built while it draws. The meshes' pipelines are made on a thread during a round's loading page (`bust_gfx_load_begin`, `bust_gfx_load_done`), and the page does not close before they are ready. The back end's own details (the present, the rotated surfaces of phones, the validation layer) are in [VULKAN.md](../../.claude/docs/engine/VULKAN.md).
+
+**The painter's order through the depth buffer.** Under DEPTH: SORTED with the original's projection, Vulkan (and OpenGL ES 3.0, or any OpenGL but ES 2.0 with `BUST_GL_ORDER=1`) draws the sorted list another way with the same pixels: each polygon's depth is its place in the order, and the polygons go to three lists by the kinds of texel they span (`texels.c`). The solid ones (no transparent texel) are drawn first by a shader that cannot discard, then the ones with transparent texels, both nearest first, then the blended ones in the painter's order against that depth. A tile-based GPU then shades each pixel's visible layer alone. `BUST_VK_ORDER=0` keeps Vulkan on the painter's draws.
+
+**Choosing a back end.** SYSTEM > RENDERER picks SOFTWARE, OPENGL or VULKAN; the switch happens while running (`main.c` `switch_renderer`), and every texture the renderer keeps in memory is replayed into the new back end. Where Vulkan does not start the run goes on with OpenGL, and where OpenGL does not start either, with the software rasteriser; the setting follows what runs. ENHANCED measures OpenGL against Vulkan on a fixed battle frame at the frame's size once per machine, driver and window size, and draws with the faster ([SETTINGS.md](../../.claude/docs/engine/SETTINGS.md), "The renderer benchmark"). The platforms' defaults are in [platforms](platforms.md).
+
+## A frame
+
+A battle's frame (`main.c` `draw_battle_scene`, then `battle_overlays`) is submitted in this order; the sort then interleaves the 3D parts by depth.
+
+```
+bust_gfx_begin(clear colour of the stage's score tier)
+  bust_scene_render                    the 3D scene (bust_gfx_set_scene on)
+    panorama                           screen-space band, farthest depths
+    stage mesh                         posed, lit by light 0, fogged
+    floor                              tile grid, far layer (STRI: sorted)
+    stage scripts' sets                retained objects, before / after phase
+    shadows                            per dancer and companion
+    dancers, then companions           posed, lit by lights 1 and 2, props
+  attacks                              each side's attack effect quads
+  stage scripts' late sets             retained objects, late phase
+  [flat layer] HUD art and text
+  dancers' effects                     sparks and rings
+  [flat layer] pause, prompts, practice panels, help, dialogs
+  finale skip fade                     full-screen subtractive quad
+bust_gfx_end                           sort, cull, draw
+present                                scale into the window, flat layer, screen layer
+```
+
+The other screens are simpler: a 2D screen is one flat-layer bracket after `bust_gfx_begin`; the Dance View and practice's level select draw the scene and then their menu in the layer.
+
+### The clear colour and the sky
+
+The frame clears to the stage's background colour, which steps or fades through three colours as the human player's score tier changes (`[module] clear_fade` or `clear_tier`, [STAGES.md](../../.claude/docs/engine/STAGES.md)).
+
+Seven stages draw a horizon panorama (`emit_panorama`, `model/panorama.c`): a band of screen-space quads whose basis comes from the camera matrix (the view matrix without its x stretch), three far points projected through the overlay projection, the band scrolling sideways with the camera's yaw. The band repeats in halves that alternate an A and a B content, and the content is the stage script's panorama lists. Each layer goes to the farthest depths (0xfffe for the far band, one nearer for the near band), and within a band the quads go out last first, as the overlay links them into one ordering-table bin, strip by strip across the halves so that a strip scrolled into the next half lies under that half's nearer strips. The construction is in [overlay_stages.md](../../.claude/docs/decomp/overlay_stages.md) ("The horizon panorama"); the other five stages have their backdrops in their meshes ([Rendering.md](../../.claude/docs/Rendering.md), "The sky").
+
+### The stage mesh
+
+The stage's nodes carry their own world matrices. Under the original's projection the rest nodes are composed in the original's integers (`bust_scene.gte_chain`: `CompMatrix` of the integer view and each node's integer world, `model.c` `compute_world`), which keeps the original's matrix words and so its seams; under the float projection the chain is float ([Rendering.md](../../.claude/docs/Rendering.md), "The stage's integer matrix chain"). The stage scripts' poses are applied over the rest (`bust_scene.pose_ops`: hinges, children re-parented under a posed node, subtrees moved by a matrix, spins, set and world matrices, turns about y, hidden nodes); a hinge about x on a rest node is rebuilt in the original's integers, as the overlays rebuild it (`bust_mesh_gte_hinge_x`). A stage of its own made from a `.glb` plays its own animation into the nodes' worlds (`bust_scene.stage_world`).
+
+The faces are lit by the stage's light 0 and fogged by depth ("Lighting" below), then emitted as mesh faces ("The mesh pass").
+
+### The floor
+
+The floor is not on the disc: each overlay builds a grid of textured quads on the y = 0 plane, world-fixed, and the engine draws the same grid from the extracted tables (`emit_floor`, `model/floor_tiles.c`, the stage's `[floor]` and `[floor_tiles]`). Every tile is one flat colour, light 0's NCDS colour of the floor's base colour. The tiles are ordered by a per-tile word the overlay sets when it builds the floor: a tile goes to the floor's far layer at depth `0xfff0 - 16 x word`, so the tiles draw far bin first, behind every face and over the panorama. A tile is drawn under the overlay's own tests: one tested corner's raw depth inside the drawer's window (`(SZ >> 2) - 0x60 < 0x1000`), and not all four corners off one side of the screen. Most stages skip the whole floor while the camera's eye is below y = 0 ([Rendering.md](../../.claude/docs/Rendering.md), "The floor is not drawn while the camera is below it").
+
+The tiles go to the far layer (depth 0xfff0), behind everything but the sky. STRI's floor is the exception: each tile sorts at its own bin, `(SZ >> 2) + floor_sort` converted to depth units, among the stage's faces ([Rendering.md](../../.claude/docs/Rendering.md), "STRI's floor is depth-sorted"). The grid's corners are projected once a draw and shared by the four tiles around each, and a quad's corners go in the order 1, 3, 2, 0 so that the renderer's fan cuts it on the console's diagonal.
+
+Under the original's projection and the sorted depth, with the GPU meshes on, the floor is a GPU mesh too (`floor_gpu`): a face a tile under one node, the view; a frame gives the tiles' colour, the palette rows that changed and each drawn tile's sort depth, and the depth test of a tile stays on the CPU.
+
+### The shadows
+
+Each dancer's planar shadow (`emit_shadows`) follows the original's `shadow_draw`: the dancer's type-4 shadow pieces, each placed under the body node its shadow list names, flattened onto y = 0 along row 0 of that dancer's own light direction (`x' = x - (p.x / p.y) y`, `z' = z - (p.z / p.y) y`), projected like any vertex, front faces only, as flat 0x30 grey in the subtractive mode with the mask bit, at depth 0xffe0 (after the floor, before everything else). No shadow is drawn while the camera's eye is at or below the floor or the light's y is not positive; STRI's stage draws none, ROBO's only the special dancer's ([Rendering.md](../../.claude/docs/Rendering.md), "The planar shadow (`shadow_draw`)"). A glTF dancer's shadow is its own marked faces, or its whole body, flattened the same way.
+
+### The dancers and their companions
+
+A dancer is drawn under its placement (position, yaw and the character's uniform scale; the console's x stretch and y flip are in the view matrix). Its nodes take the pose of the clip at the drawn time, the root motion and the rig's commands; the second root's chain and the default parts that an alternate hand replaces are hidden. Each node gets its light matrix from the dancer's light ("Lighting"), and the faces go through the mesh pass with `zgroup` set. A held prop is drawn after the body with the body's texture, unlit. Both dancers are drawn before either companion.
+
+### The attacks, the late sets and the effects
+
+The attacks are each side's attack effect (`bust_setup_draw_attacks`): screen quads that the effect's retained sets make through the scene's projection ("The scripts' retained sets"). They are submitted after the scene and sort among it by depth. Between ticks the quads are walked from this frame's place to the look-ahead copy's.
+
+The stage scripts' late sets (`late = true`) come after the attacks. The dancers' sparks and rings (`hud_art.c`) are submitted with the overlays but belong to the frame, not to the flat layer, so they sort with the scene and take the render resolution.
+
+## Depth and ordering
+
+The console has no depth buffer: the GTE gives each vertex a 16-bit depth `SZ` (larger is farther), the packers link each polygon into a 4096-bin ordering table at a bucket made from two of its corners' depths, and the GPU walks the table from the far end. The engine keeps the same numbers ([Rendering.md](../../.claude/docs/Rendering.md), "The depth and the ordering"):
+
+- **Depth units.** A projected vertex carries `sz` (the raw `SZ`) and `depth = SZ x 0x155 >> 12`, the GTE's depth scale. The renderer's keys are in depth units.
+- **A mesh face's bucket.** A face sorts on the bucket of its packer's two corners, `(SZa + SZc) >> 3` of the raw depths: a triangle on its record's index bytes 1 and 2, a quad on bytes 1 and 3. The bucket goes to `sort_depth` as `bucket x 4 x 0x155 / 4096`. A mean of every corner would put a large roof triangle in front of a hand just above it ([Rendering.md](../../.claude/docs/Rendering.md), "The OT bucket and its ties").
+- **Ties.** The packers link each packet at its bin's head, so a bin draws its packets in the reverse of their linking. The scene emits each mesh's faces last first and the sort is stable, which gives the same order. A composite pair (a gouraud underlay and its textured decal) stays underlay then decal; a dancer's decal sits one bucket nearer than its underlay.
+- **Other polygons** sort on the mean of their corners' depths. An overlay's "n bins nearer" is `n / 3` depth units (`OT_NEARER`), since one bin is three depth units.
+
+The fixed layers, farthest first:
+
+| Depth | What |
+|---|---|
+| 0xfffe, 0xfffd | The panorama's far and near band |
+| 0xfff0 | The floor (STRI: its tiles' bins); a stage of its own's `floor = true` faces |
+| 0xffe0 | The shadows |
+| projected | The stage, the dancers, the scripts' sets, the attacks, the effects |
+| 0 | The 2D sprites, unless they give a depth |
+
+Under a depth buffer the projection's depth is resolved per pixel instead. In a frame that draws GPU mesh faces the buffer holds `0.5 (1 - near / distance)` for the meshes and the polygons alike, and the fixed layers' depths go linearly into the buffer's other half, so the floor and the shadows stay behind every mesh (`gfx.h` `bust_gfx_mesh_depth`).
+
+## The projection
+
+A projection (`bust_projection`, `app/projection.h`) maps a vertex under its world matrix (the view and the placement already composed in) to a screen position in the drawing space, a depth and a raw `SZ`, and reports whether the vertex is behind the camera and whether it would set the GTE's error flag. The scene holds two: one for the meshes, the shadows and the scripts, and one for the overlay's environment (the panorama).
+
+| Implementation | Setting | What it does |
+|---|---|---|
+| `bust_projection_original` | VERTEX PRECISION: PS1 (WOBBLE) | The GTE's transform in integers: the matrix product with the rotation as s16 (4096 = 1.0), the UNR reciprocal divide (`bust_gte_div`), IR1 and IR2 saturated to s16, the screen position saturated to [-1024, 1023]. Every vertex lands on a whole unit; a vertex behind the camera is flung out by the saturation |
+| `bust_projection_overlay` | with the above | The same arithmetic for the overlays' own geometry path, SZ held at 1 or more |
+| `bust_projection_enhanced`, `_enhanced_overlay` | VERTEX PRECISION: PRECISE | The same transform in floats, without saturation: positions keep their sub-pixel part, and each vertex's distance goes to `vz` for perspective-correct texturing. Polygons are cut at the near plane (z = 192, half the default H) before projecting (`app/clip.c`), since without the saturation a vertex behind the camera has no position |
+| `bust_projection_perspective` | `--projection perspective` | A plain perspective divide with a fixed field of view; no assumption about the original's arithmetic |
+
+The screen origin is (256, 128) and the projection distance H is the camera director's `gte_h`: 384 by default, and the current camera-path section's value while a section sets one (the `h` field of `bust_projection`, set each frame from `camdir_publish`). The constants and their evidence are in [Rendering.md](../../.claude/docs/Rendering.md) ("The GTE projection", "The camera path").
+
+The view matrix is the camera's look-at with the console's x stretch on its first row: 6150 / 4096 on PAL, 6554 / 4096 on NTSC-U, whose 240 lines are brought into the 256-line frame by a 16/15 scale on y. Under the original's projection the camera builds the view in the original's integers (libgte's `RotMatrix`, the roll, `ApplyMatrixLV`), word for word with the real game's ([Rendering.md](../../.claude/docs/Rendering.md), "The builder in integers"); under the float projections it stays float.
+
+### The frame's size and the x shift
+
+The framebuffer and the drawing space follow the render resolution and the render aspect (`settings.c` `recompute_framebuffer`, `app/view.c`):
+
+- **4:3** draws the console's shape, 512k x 256k pixels, anamorphic. RENDER RESOLUTION 1X is the console's own 512 x 256; MATCH takes the smallest k whose height reaches the window's.
+- **Widescreen** draws square pixels at the window's shape: 256k lines tall at a multiple, or the window's own size under MATCH.
+
+The drawing space is always 256 units tall and `view_w = picture_aspect x 384` units wide (the picture's aspect is the framebuffer's width over its height for square pixels, 4/3 for the console's shape). A wider picture shows more of the world to the sides at the same height, and the projection adds `x_shift = (view_w - 512) / 2` to every x so the 4:3 picture's centre stays in the middle. The shift is added after the saturation clamp, which stays the console's own.
+
+| Framebuffer | Drawing space | x shift |
+|---|---|---|
+| 512 x 256 | 512 x 256 | 0 |
+| 1440 x 1080 (4:3) | 512 x 256 | 0 |
+| 1920 x 1080 (16:9) | 683 x 256 | 85 |
+| 2560 x 1080 (21:9) | 910 x 256 | 199 |
+| 1280 x 1024 (5:4) | 512 x 273 | 0 (y shift 8) |
+
+A picture narrower than 4:3 keeps the 512 units and grows in height instead, the console's 256 lines centred in it. Both projections take the same shift, so the floor and the sky stay registered with the meshes. A resolution change resizes the framebuffer and rebuilds the projections between two frames (`main.c` `apply_view`).
+
+## Lighting
+
+The original lights every mesh corner in the GTE at run time, and the engine runs the same arithmetic on the CPU or in the GPU mesh shader (`model/light.[ch]`; [Rendering.md](../../.claude/docs/Rendering.md), "The light pass").
+
+- **Three lights.** Light 0 lights the stage's lit faces and the floor; lights 1 and 2 light player 1 and player 2 and give each its shadow's direction. A light is a direction matrix, a colour matrix and a back (ambient) colour. The stage's `[lights]` set them, and `bust_light_anim` animates them as the original's `light_anim_update` does, with the overlays' retargets on score-tier changes extracted into `light_retargets` ([STAGES.md](../../.claude/docs/engine/STAGES.md), "States: the score tiers and the lights").
+- **Per node.** A node's light matrix is the light's direction matrix times the node's composed rotation (`bust_actor_node_lights` for a dancer; the stage's from each node's world with its columns normalised). A corner is lit by the light matrix of the node that owns its normal record, so a face at a seam takes its neighbour's lit colour, as the original's light pass does.
+- **The arithmetic.** NCDS: `ir = clamp(LLM . n >> 12, 0, 0x7fff)`, `c = clamp((BK x 16 x 4096 + LCM . ir) >> 12, 0, 0x7fff)`, `rgb = clamp(base x c >> 12, 0, 255)`. A shiny record squares its light term as many times as its colour word's top byte says, a narrowing highlight ([Rendering.md](../../.claude/docs/Rendering.md), "Shiny normal records").
+- **The depth fog.** The original's NCDT uses the IR0 that the node's vertex transform left, the depth cue of the node's last vertex, for the whole node, toward a black far colour: fully lit up to depth 12288, black from 16384 (`node_fog`, `BUST_FOG_DQA` and `BUST_FOG_DQB`). Unlit faces are not fogged ([Rendering.md](../../.claude/docs/Rendering.md), "The stage light pass and the depth fog"). DEPTH FOG turns it off.
+- **Unlit faces.** The flat-textured slots carry a literal colour and are never lit; a prop is drawn unlit.
+
+LIGHTING picks the model:
+
+| LIGHTING | Model |
+|---|---|
+| ORIGINAL | The GTE's NCDS as above |
+| SOFT | The same lights and records with a wrapped term (`((d + 1) / 2)^2`, half Lambert): a side turned from a light keeps some of it. A term past 1.0 (the shiny records) and a light of negative colour keep the original's term, so no lit channel is darker than the original's ([SHADERS.md](../../.claude/docs/engine/SHADERS.md), "Light models") |
+| OFF | Every corner at its record's base colour |
+
+## Graphics settings
+
+The graphics types (presets) set the rows below together; CUSTOM keeps any combination. The player's view of the rows is in [running](running.md) ("The graphics types"); the rows' rules are in [SETTINGS.md](../../.claude/docs/engine/SETTINGS.md).
+
+| Row | Engine state | PS1 (ORIGINAL) | PERFORMANCE | ENHANCED |
+|---|---|---|---|---|
+| RENDERER | the back end attached | OpenGL | OpenGL | OpenGL or Vulkan, measured |
+| RENDER RESOLUTION | the framebuffer's size | 1X | MATCH | MATCH |
+| RENDER ASPECT | 4:3 or the window's shape | 4:3 | 4:3 | widescreen |
+| COLOUR DEPTH | `bust_gfx_set_ps1_colour` | 15-bit | 15-bit | 24-bit |
+| DITHERING | `bust_gfx_set_dither` | its own row | its own row | its own row |
+| UPSCALE FILTER | the present's filter | nearest | nearest | nearest |
+| VERTEX PRECISION | the projection | integer | integer | float |
+| TEXTURE CORRECTION | `bust_scene.persp_texture` | affine | affine | perspective |
+| DEPTH | `bust_gfx_set_depth_mode` | sorted | sorted | refined |
+| LIGHTING | `bust_scene.light_model`, `light_enabled` | original | original | soft |
+| DEPTH FOG | `bust_scene.fog_enabled` | original | original | off |
+| (motion) | drawing between ticks, GPU meshes | off | on | on |
+
+- **Colour depth.** The console's colour reduces every fragment to 5 bits a channel (expanded back by bit replication), after the GPU's 4 x 4 ordered dither for the shaded polygons (textured, or with corner colours that differ); a flat untextured polygon is not dithered. The dither is keyed to the framebuffer's pixel, so it is the console's pattern at 512 x 256. DITHERING off truncates each channel to 5 bits.
+- **Texture correction** needs the float projection's distances: it is perspective-correct only under PRECISE.
+- **The filter.** The PS1 types draw a low-resolution frame that the present stretches to the window, nearest or linear; the other types draw at the window's resolution and present it nearest.
+- **The PS1 types' motion.** A battle's picture changes once a game frame as on the console, nothing drawn between ticks, and the mesh pass stays on the CPU; under PS1 (ORIGINAL) the GRAPHICS rows are locked.
+
+### Drawing between ticks
+
+The game's state moves by whole ticks. Under every type but the PS1 ones a round is drawn at the draw's own time, the fraction of a tick past the last one (`bust_scene.draw_sub`), so every frame at a display's rate is a new picture. Only the drawing moves; the game's state, its cues and the oracles' numbers stay the ticks' ([ARCHITECTURE.md](../../.claude/docs/engine/ARCHITECTURE.md), "The frame rate"):
+
+- the dancers' clips are sampled at the drawn time, their placement and the camera director's eye, target and roll glide between steps (a cut is shown at once);
+- the stage nodes that a script posed are drawn between their last two poses (`bust_scene.smooth_props`, `bust_scene_stage_node_between`: each pose's rotation along its arc, its scale blended apart, a spawn not blended);
+- the lights are drawn from the frame before's to this one's (`bust_scene_blend_lights`);
+- the attacks and the dancers' effects are drawn between this frame's quads and a look-ahead copy's;
+- the scripts' retained records moved on a tick are drawn between their two places.
+
+The HUD, the palette cycles and the animated textures stay on the ticks.
+
+## Shader effects
+
+An effect is a Lua file with GLSL (`engine/scripts/shaders/<id>.lua`, or a mod's `shaders/`), picked under EXTRA > SHADERS ([SHADERS.md](../../.claude/docs/engine/SHADERS.md)). One scene shader and one screen shader can be on together:
+
+| Kind | Stage | Runs on |
+|---|---|---|
+| Scene shader | `shade`: `vec3 fx_shade(vec3 c, vec3 shade, vec3 texel)` | Each pixel of the 3D scene's polygons (what `bust_scene_render` submits under `bust_gfx_set_scene`: the sky, the stage, the floor, the scripts' sets, the shadows, the dancers), before the console's colour |
+| Scene shader | `post`: `vec3 fx_post(vec2 uv)` | The 3D frame as it is put on the window, in place of the plain blit; `fx_scene` tells the scene's pixels apart. The flat layer is drawn after it |
+| Screen shader | `screen`: `vec3 fx_screen(vec2 uv)` | The whole picture: the frame and the flat layer composed at the window's resolution first. The touch buttons stay over it |
+
+The OpenGL back end compiles the stages into its own shaders at run time (3.3 or ES 3.0; not ES 2.0). Vulkan takes SPIR-V: `engine/tools/vk_effect.py` builds `<id>.spv` beside the Lua file, and the engine uses it only when its hash matches the loaded GLSL. The software rasteriser runs no effect. A GPU mesh goes through the same fragment shaders, so a shade stage applies to it.
+
+## The mesh pass and the GPU meshes
+
+The mesh pass is each face of the stage, the dancers, the companions and their props: projected, culled, lit and submitted (`scene.c` `emit_mesh`, `emit_face`). It is most of a frame's CPU time when the CPU does it.
+
+**On the CPU** (the PS1 types, the software rasteriser, OpenGL ES 2.0, and every case below that the GPU path excludes):
+
+- A mesh's faces are decoded once per load into a face list (`model.c` `bust_mesh_faces`) and walked each frame, last first.
+- A vertex record is projected once a pass and a shade record lit once a pass under the same node (thread-local caches); each node's matrix is turned into the projection's integers once (`bust_projection.matrix`, `project_im`).
+- A face is tested for both culls before it is lit.
+- A large mesh that one thread is measured slow at is cut into up to 16 contiguous pieces for the worker pool, and the pieces' polygons are submitted in order, so the list is the one a single thread makes (`BUST_MESH_THREADS` forces a count; not under the float projection, whose clipper keeps state between faces).
+
+**On the GPU** (OpenGL 3.3, ES 3.0 and Vulkan, under every type but the PS1 ones; `BUST_GPU_MESH=0` or `1` forces it):
+
+- **Upload once.** At a mesh's first draw its faces become records (`bust_mesh_rec`, 128 bytes a face): the face's four positions with their nodes, the four shade records and base colours, the four texels, the palette row and the texture's place in the atlas. A face is four vertices that carry nothing: the vertex shader reads the record of its vertex's number / 4, from a storage buffer under Vulkan and from an integer texture under OpenGL. One array holds every mesh of the round, written again only when a mesh loads, the back end changes, the atlas is repacked or a face's palette row is set.
+- **A frame gives the nodes.** Per mesh, `bust_gfx_mesh_frame` hands over each node's matrix (in the projection's integers or as floats), its light matrix, its fog IR0 and whether it is hidden, plus the light's colour matrix and back colour and the light model: at most 336 nodes and 16 meshes a frame (`BUST_MESH_NODES_MAX`, `BUST_MESH_MAX`); a mesh past them goes through the CPU.
+- **The vertex shader does the pass** (`gfx/vk/mesh.vert`, one source for both back ends). Under the original's projection it is the GTE's integer arithmetic, so every corner lands on the pixel `bust_projection_original` gives; under the float projection it places the corner in clip space with its distance as w and lets the GPU cut at the near plane (192). It runs the light pass (ORIGINAL or SOFT, with the fog), and each corner tests its whole face (the back face, the size limit, the dither rule), so a dropped face has every corner at one point outside the picture.
+- **The sort is kept.** The CPU still makes each face's bucket from the two bucket vertices' `SZ` (`bust_projection_sz_im`, `_sz_view`) and submits the faces with `bust_gfx_mesh_faces`; the frame's sort orders mesh faces and polygons together, and a run of mesh faces in the sorted list goes to the back end in one call (`bust_gpu_frame_mesh_faces`) and is one draw from the mesh buffer. Under the whole-scene depth buffer no bucket is made, except for a mesh with semi-transparent faces.
+
+**What stays on the CPU:** a glTF mesh (its float vertices, skinning and morphs), the free perspective projection, the float projection with affine textures, a polygon dump (`BUST_POLY_DUMP`), and everything that is not a mesh: the floor under a depth buffer or the float projection, the sky, the shadows, the scripts' sets, the attacks, the effects and the 2D parts, which stay polygons. While an automation script runs the CPU pass also runs, unsubmitted, to measure the draw groups. `BUST_GPU_MESH_CHECK=1` draws the scene both ways at intervals in a run and logs the pixels that differ ([ARCHITECTURE.md](../../.claude/docs/engine/ARCHITECTURE.md), "The GPU meshes").
+
+## The scripts' retained sets
+
+The game's scripts never draw in a draw (a mod's stage behaviour may, from a `draw` hook: [scripting.md](scripting.md) "What runs in a draw"). What a stage behaviour or an attack effect shows is a set of records it makes once (in `init`) and changes on the tick; the engine draws every set in every draw with the original's arithmetic, without running Lua and without allocating ([CONTENT.md](../../.claude/docs/engine/CONTENT.md), "Retained objects"). The API is in [scripting](scripting.md).
+
+- **The stage's sets** (`bust.scene`): billboards, world quads, lines and tapers, gouraud triangles, flares, searchlight cones, and rigs (a stage node's rest frame turned and scaled, which other sets can ride or follow). They are drawn at the owning instance's place in the scene, after the floor and before the shadows, in the instances' order and each set in the order it was made; `after = true` puts a set after the instance's other sets, `late = true` in the late phase after the attacks.
+- **The effects' sets** (`bust.draw`): billboards (the executable's plain and turned billboard quads), sprites, quads, bands, discs and ripples (strips of the last frame shifted for a shimmer). They are drawn into the effect's quad list through its projection, copied with the effect for the look-ahead that draws the attacks between ticks.
+- **What a record holds for rendering:** its texture (a stage TIM, a texture handle, the shared effects sheet, or the last frame), palette row, blend mode and colours; and its depth, either as projected, or a number of ordering-table bins nearer (`bins`, three depth units a bin), or the executable's billboard bin (`depth = "ot"`). Each kind keeps the original's tests: the depth window `0x60 <= otz < 0x1060`, the GTE's error flag, the culls.
+- **Between ticks** a record moved on a tick is drawn between its place at the update before and its current place; one placed anew is not blended until it moves again.
+
+The scripts also reach the renderer in two other ways: the pose operations on the stage's nodes ("The stage mesh") and the panorama lists ("The clear colour and the sky"), both set on the tick, and the texture operations (palette rows, block copies, CLUT cycles) on their stage's images.
+
+## Debugging the picture
+
+- `BUST_POLY_DUMP=FILE` writes every polygon of the `--shot` frame as a text line (texture, row, blend, corners, depth, whether the frame culls it, the mesh node, face slot and shade records, the sort key), with the HUD's and the overlays' polygons after marker lines.
+- The draw groups' boxes (`bust_gfx_measured`) give each part's screen extent and centroid for the automation scripts.
+- `BUST_TIMING_LOG=1` prints the GPU back ends' draw calls and vertices, and the mesh faces drawn on the GPU.
+- The debug console hides the stage, a dancer, the shadows, the light or the fog for a look at one part.
+
+The tests that hold the renderers and the scene to the software rasteriser and to the real game's frames are in [testing](testing.md).

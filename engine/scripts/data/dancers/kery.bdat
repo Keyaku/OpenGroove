@@ -1,0 +1,19 @@
+# KERY's traits
+
+[dancer]
+ending = KELY_END      # the ending movie (ADVER's table 0x800ae2bc)
+signature_row = 1             # fn_80026ae4: the EXE's signature moves row (0x80054e20), reaction 0x19
+
+[effect]
+script = effects.stars
+
+# the walker (0x801db618): nodes 14..17, 0x801dae04, planes through nodes 9, 1 (z / 0x30) and 0 (z / 0x20), the tip kept at
+# y >= 0 before the plane test
+[dangle]
+kind = pendulum
+pieces[] = 14 9 0x30
+pieces[] = 15 1 0x30
+pieces[] = 16 0 0x20
+pieces[] = 17 0 0x20
+floor = first
+wind = true

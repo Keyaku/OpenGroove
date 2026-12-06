@@ -1,0 +1,47 @@
+[menu]
+title = settings.system
+
+[tab]
+label = settings.display
+
+[rows]
+rows = graphics_type window_type window_resolution display_aspect fit_mode frame_rate vsync
+
+[tab]
+label = settings.graphics
+
+[rows]
+rows = render_resolution render_aspect renderer dithering upscale_filter vertex_precision texture_correction depth colour_depth lighting depth_fog
+
+[tab]
+label = settings.interface
+
+[rows]
+rows = show_hud show_score show_fps
+
+[rows]
+heading = settings.background
+rows = active_in_background mute_in_background
+
+[rows]
+heading = settings.startup
+rows = logos intro_movie
+
+[tab]
+label = settings.game_data
+
+[rows]
+rows = language disc
+
+[rows]
+heading = settings.mobile_os
+rows = orientation display_out output_resolution import_game_data
+
+# under every tab
+[tab]
+
+[row]
+label = settings.reset
+action = reset
+gap = 8
+confirm = "ARE YOU SURE?"

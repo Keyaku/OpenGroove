@@ -1,0 +1,13 @@
+# Custom dancers (.claude/docs/engine/CONTENT.md "The roster"): dancers past the disc's, each a copy of a base dancer
+#   code   the new dancer's code (up to 7 letters), its traits in data/dancers/<code>.bdat
+#   base   the dancer it copies: files, rig, voices, traits and rule rows, until its own file says otherwise
+#
+# e.g.
+#   TWIN FRIE
+# with data/dancers/twin.bdat:
+#   [dancer]
+#   name = "Twin"
+#   stage = KITY      # the stage it dances on (default: its base's)
+#   rules = STRI      # the dancer whose moves it uses (default: its base's)
+
+[dancers: code base]

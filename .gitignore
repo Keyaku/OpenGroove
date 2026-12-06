@@ -1,0 +1,55 @@
+# Redaction: never commit disc images, RAM dumps, or decoded payload.
+*.bin
+*.iso
+*.cue
+*.img
+*.exe
+*.EXE
+decoded_*.json
+proprietary/
+
+# Editor / OS cruft
+*.swp
+.DS_Store
+__pycache__/
+*.pyc
+
+# Python venv (created by ./setup-venv.sh)
+.venv/
+
+# Autonomous workflow
+/.claude/handoff/
+logs/
+
+# Engine build output
+engine/build/
+# the version a release build prints, written by the release jobs (engine/Makefile BUST_VERSION)
+engine/VERSION
+
+# C build output (engine/)
+build/
+
+# The frozen test build.
+dist/
+
+# The editor workspace file (a local convenience, not the repo's)
+.vscode/
+
+# Local work documents (kept on disk, not published)
+HANDOFF.md
+BUGS*.md
+docs/MILESTONES.md
+
+# local credentials
+.claude/*.env
+.claude/.*.env
+.claude/*.psk
+.claude/.*.psk
+
+# Claude Code: a checkout's own notes and settings
+CLAUDE.local.md
+.claude/settings.local.json
+docs/local/
+
+# Claude Code: machine-local state under .claude/
+.claude/scheduled_tasks.lock

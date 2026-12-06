@@ -1,0 +1,28 @@
+# The options list, opened in place from the main menu. SOUND opens the port's SOUND page (menus/sound.bdat), GAME its
+# gameplay page (menus/game.bdat); SAVES the save slots (the port's own: there is no memory card); CONTROLS the key and pad
+# bindings; SYSTEM the port's settings.
+
+[menu]
+title = OPTIONS
+
+[row]
+action = page
+page = sound
+label = SOUND
+
+[row]
+action = page
+page = game
+label = GAME
+
+[row]
+action = saves
+label = SAVES
+
+[row]
+action = controls
+label = CONTROLS
+
+[row]
+action = pc_settings
+label = SYSTEM

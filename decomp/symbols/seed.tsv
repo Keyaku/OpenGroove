@@ -1,0 +1,56 @@
+# addr	name	kind	note   (kind: f = function, d = data; names are lower_snake_case; sources: docs/Functions.md, Timing.md)
+0x80039b74	workcel_build	f	loader / WorkCel builder + ctx seeder
+0x8001e83c	archive_subentry	f	sub-entry getter: entry = base + (idx<<3)
+0x8001e0ec	memcpy_words	f	word fast-path memcpy
+0x800299ac	node_dir_fixup	f	node directory to tree: parent/sibling/child/root links
+0x80029a74	scene_walk	f	scene-graph DFS, 0x28-byte transform state
+0x800296f4	node_layout_build	f	per-node sub-table layout builder
+0x80031138	render_driver	f	stores charStruct to 0x800693d0; dispatches slot overlays
+0x8004acc0	gte_node_xform	f	libgte CompMatrix: out = m0 * m1 through MVMVA (0x8004ace8 lies inside it)
+0x80030100	pose_walk	f	recursive pose/transform walker
+0x8002dc08	render_walk	f	render walker, drives the draw
+0x8002d66c	draw_frame	f	per-node draw
+0x8002e618	gte_light_pass	f	GTE vertex transform / light pass
+0x80028148	prim_template_build	f	load-time prim-template builder
+0x8002ad70	scene_lights_set	f	sets 3 scene lights
+0x8004c5b0	atan2_fix	f	atan2 for camera yaw
+0x8004a710	vec_normalize32	f	s32 vector normalize
+0x8004a740	vec_normalize16	f	s16 vector normalize
+0x8004b150	set_rot_matrix	f	libgte SetRotMatrix
+0x8004b180	set_light_matrix	f	libgte SetLightMatrix
+0x8004b1e0	set_trans_matrix	f	libgte SetTransMatrix
+0x8004b600	rot_trans_pers3	f	libgte RotTransPers3
+0x8004b5d0	rot_trans_pers	f	libgte RotTransPers
+0x80036030	billboard_draw	f	billboard sprite draw
+0x8004a588	gte_init	f	GTE constants init
+0x80034a6c	set_geom_offset_rt	f	runtime SetGeomOffset
+0x800348a8	set_geom_screen_rt	f	runtime SetGeomScreen
+0x80017f80	camera_path_drive	f	stage camera-path driver
+0x80016f14	camera_path_fetch	f	camera-path record fetch
+0x80016cf4	camera_matrix_build	f	builds VIEW and camera matrix
+0x8004a920	vec_lerp32	f	s32 vector lerp
+0x8004d198	move_image	f	libgpu MoveImage
+0x80050250	rand_	f	rand()
+0x80020b50	ai_decide_move	f	AI move decision; runs only in a free (level 0) section
+0x80022958	score_active_turn	f	active player's code to scoring
+0x80022204	score_move_result	f	move-result handler
+0x8001f5b4	chart_move_build	f	chart move builder
+0x8001f260	mode13_update	f	mode 13 update
+0x8001f15c	mode13_init	f	mode 13 init (row = rand mod 4)
+0x8001d14c	mode7_init	f	mode 7 init (row = round counter)
+0x8001d280	mode7_update	f	mode 7 update
+0x8001fb10	dancer_state_machine	f	per-player dancer state machine
+0x80030160	dancer_cmd	f	dancer clip command
+0x8002a118	pad_matcher	f	pad matcher: code from input
+0x80068750	chart_row	d	chart row (u8)
+0x80068763	chart_cursor	d	chart cursor (u8)
+0x8006875c	beat_gate	d	gate word; bits 2-3 = turn
+0x80068740	beat_countdown	d	beat countdown
+0x80068798	score_word	d	s32[2] score per player
+0x80068790	score_word2	d	s32[2] second accumulator per player
+0x80068770	moveset_index	d	s32[2] per-player move-set index
+0x800687b0	player_state	d	20-byte stride per player; +4 combo, +6 flags, +8 last code
+0x80068782	active_player	d	turn/AI selector byte
+0x80068498	beat_counter	d	s16 song beat counter
+0x800684b0	beat_times	d	per-song beat timestamp table
+0x80097ac0	music_clock	d	music clock

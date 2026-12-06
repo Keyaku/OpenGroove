@@ -1,0 +1,41 @@
+# KAPO's behaviours
+
+# the twelve panels (nodes 35, 32, ..., 2) open at tier 2; TIM 1's row 1 shows the shut row while they are shut, the open row
+# once they move (0x801e2cc4)
+[behaviour]
+script = stages.swing_panels
+nodes = @seq(@node(0x801e2e28),@node(0x801e2e58),@imm(0x801e2e5c))
+tier = 2
+speed = 8
+open = @imm(0x801e2dfc)
+cue = @imm(0x801e2d98)
+palette = 1 @imm(0x801e2d30)
+palette_rows = @u8(0x801e4694,2)
+
+# the grey clear at tier 2 (the word 0xc0c0c001 written over the clear's flag byte: the colour is its top three bytes)
+[module]
+name = clear_tier
+tier = 2
+colour = @imm(0x801e43b8,wide,shr=8)
+
+# the sky behind the doors (the frame function 0x801e2f34): the descriptors 0x80058d90 / dc0 / df0 / d60 are TIMs 3, 4, 5, 2; the early sky under
+# the beat count of its slti (0xa1)
+[behaviour]
+script = stages.horizon.kapo_sky
+early_beat = @imm(0x801e2f88)
+
+[module]
+name = panorama
+tex = 3 4 5 2
+by_index = 1
+
+[stage]
+needs_clear = 0               # the versus picker offers it after the first clear (0x800a34f0)
+
+# the light beams (f_801e1994, set up by f_801e182c): six beams of three points of data node 0 each, cast to the floor by
+# a light circling above, fading in to the colour 0x801e4680 once the tier has left 0
+[behaviour]
+script = stages.light_beams
+node = @node(0x801e185c)
+beams = @imm(0x801e1980)
+colour = @s16(0x801e4680,3)

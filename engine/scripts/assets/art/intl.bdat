@@ -1,0 +1,86 @@
+# The front end's pictures (app/frontend_draw.c): `key = archive entry ...`, the disc archive (its English name: the assets
+# layer maps it to the language's or the edition's file) and the entries in the order the code draws them. The art set
+# of PAL and NTSC-U; ja.bdat gives the Japanese edition's differences, any key it lacks is read here
+# (.claude/docs/engine/PORTABILITY.md "The front end's art layout"). A mod's copy wins. `none`: the set has no such picture.
+
+[art]
+# the title: the two halves, then the copyright strip
+title = DFS1/TITLE.DFS 0 1
+title_legal = DFS1/TITLE.DFS 2
+# the boot logos (game/logos.c)
+logo = DFS1/M_LOGO.BPE 0 1 2 3 4 5 6 7 8 9
+
+# the main menu: its panel, the label sheet by language (E F G I S), the noise's two frames
+menu_panel = DFS1/MODESEL.DFS 1
+menu_sheet = DFS1/MODESEL.DFS 4 5 6 7 8
+menu_noise = DFS1/MODESEL.DFS 2 3
+# the option screen: its title bar (Titlebar.tim), the label sheet by language (Font.tim; option_font: an edition's sheet
+# drawn as it is, none here), the five Option.tim copies (materials 8..12: each its own texture page, a sprite samples
+# one through another's palette), the menu's section plate (texels, then the palette)
+option_title = DFS1/OPTION.DFS 1
+option_labels = DFS1/OPTION.DFS 4 5 6 7 8
+option_font = none
+option_page = DFS1/OPTION.DFS 9 10 11 12 13
+option_plate = DFS1/OPTION.DFS 9 10
+# the pairs of option_page's copies the looks draw from: texels, palette
+option_pairs = 0 0   1 1   1 0
+# the Dance View's sheet, the ASCII font of the option pages and the Dance View
+dview_ui = DFS1/DAN_VIEW.DFS 1
+ascii_font = DFS1/ASCIFONT.DFS 0
+
+# the battle HUD: kyotu20's sheet, then kyotu00's page and the palettes of kyotu12 (the buttons, the bursts), kyotu13 (the levels)
+# and kyotu10 (the hit's orbit, the rising puffs)
+hud_sheet = DFS1/G_COMM_E.DFS 3
+hud_page = DFS1/G_COMM_E.DFS 1 4 5 2
+# the pause's picture while no pad is connected: the kyotu table's entry 5 (controll.tim, the sixth TIM the table loads from
+# sub-entry 1), drawn whole by pause_menu 0x80025af4
+no_pad = DFS1/G_COMM_E.DFS 6
+
+# the window icon (app/icons.c): a picture and its cut (palette row, x, y, w, h), drawn on black with 2 pixels around (the
+# logo in one stage file's TIM 4, its lit pixels at x 2..125, y 179..202)
+icon_logo = STAGEE/ST_HIRO.DFS 4
+icon_logo_cut = 4 0 177 128 28
+
+# the 1P select: its title bar, the noise's two frames, the label sheet, the curtain, the right plate, the portraits and the
+# emblems by select slot
+sel_titlebar = DFS1/SELECT_E.BPE 1
+sel_noise = DFS1/SELECT_E.BPE 2 3
+sel_sheet = DFS1/SELECT_E.BPE 4
+sel_curtain = DFS1/SELECT_E.BPE 5
+sel_right = DFS1/SELECT_E.BPE 6
+sel_portrait = DFS1/SELECT_E.BPE 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+sel_emblem = DFS1/SELECT_E.BPE 21 22 23 24 25 26 27 28 29 30 31 32 33 34
+
+# the versus select: the cells' portraits, the panel, the label sheet by language (E F G I S), the noise's two frames, the
+# stage pictures
+vs_cell = DFS1/ST_SEL.BPE 1 2 3 4 5 6 7 8 9 10 11 12 13 14
+vs_panel = DFS1/ST_SEL.BPE 15
+vs_sheet = DFS1/ST_SEL.BPE 16 17 18 19 20
+vs_noise = DFS1/ST_SEL.BPE 21 22
+vs_stage = DFS1/ST_SEL.BPE 23 24 25 26 27 28 29 30 31 32 33
+
+# the credits: the font, the twelve portraits (the TexEntry tables at 0x8009e1dc / 0x8009e32c name them, by dancer code,
+# HEAT, FRIE, STRI, then KITY, KERY, HIRO, KAPO, GAS, PINK, HAM, SYOW, ROBO), the extra emblems 0xb1.. (five small
+# logo pictures: the archive's entries in order, inferred from the order and their logo-sized pictures)
+credit_font = DFS1/ENDING.BPE 3
+credit_pic = DFS1/ENDING.BPE 0 1 2 9 10 11 12 13 14 15 16 17
+credit_emblem = DFS1/ENDING.BPE 4 5 6 7 8
+
+# The words the label sheets hold, cut into the menus' own letters (app/art_font.c; FrontEnd.md; each window's fill blobs
+# match its letters, measured on the disc): the archive, the entry, the window and the spelling. A letter is
+# taken from the first word that has it. The headers' words (18 high), then the menu rows' (17 high).
+[font_header: archive entry u v w h word]
+DFS1/MODESEL.DFS  4 128 36 112 18 MODE
+DFS1/MODESEL.DFS  4 124 0 122 18 SELECT
+DFS1/SELECT_E.BPE 4 0 0 190 18 CHARACTER
+DFS1/OPTION.DFS   4 0 18 144 18 OPTION
+DFS1/OPTION.DFS   4 0 36 126 18 SOUND
+DFS1/OPTION.DFS   4 144 18 108 18 GAME
+
+[font_row: archive entry u v w h word]
+DFS1/MODESEL.DFS  4 0 72 204 17 "PLAYER GAME"
+DFS1/MODESEL.DFS  4 208 72 14 17 1
+DFS1/MODESEL.DFS  4 224 72 22 17 2
+DFS1/MODESEL.DFS  4 0 89 136 17 PRACTICE
+DFS1/MODESEL.DFS  4 0 106 178 17 "DANCE VIEW"
+DFS1/MODESEL.DFS  4 0 184 137 17 OPTIONS

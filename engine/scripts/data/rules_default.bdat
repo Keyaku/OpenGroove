@@ -1,0 +1,80 @@
+# The engine's own rule set (.claude/docs/engine/RULES.md "The engine's default rules"): used when the content root has no
+# rules.bdat (a build without the disc, or a content pack that brings no rules). Authored for the engine, not read from
+# any disc. A mod replaces this file whole (mods/<name>/data/rules_default.bdat).
+#
+# Steps: a d-pad step is 16 up, 32 right, 64 down, 128 left; a face step 1 triangle, 2 circle, 4 cross, 8 square
+# (.claude/docs/mechanics/Prompts.md). Every list a move needs (the free sections' and the turns' matcher lists) is derived from these
+# records (script/rules.c "derive"), so a move is written once.
+
+[rules]
+# the gauge's level thresholds, 8.8 fixed (256 = 1.0 enthusiasm; the gauge stops at the last)
+level_thresh = 0 3200 6400 10240 14080 19200 25600
+# the matcher's slot masks: which face buttons search which list (one slot per button and per pair; the lists the
+# derivation fills are the four single-button slots, 6 cross, 7 triangle, 8 square, 9 circle)
+slot_mask = 0x5 0xc 0x6 0x9 0x3 0xa 0x4 0x1 0x8 0x2
+# the combo reactions (cue ids of the stage's bank): none
+combo_effect = 0 0 0 0 0 0 0 0 0 0
+# the free section's prompt before any move: one circle
+dummy_steps = 1 2
+
+[moves]
+# the plain moves, codes 1 .. 35: move[] = code enth score n steps... Longer moves are worth more and raise the gauge
+# faster; every move ends on circle or cross.
+move[] = 1 1 100 1 2
+move[] = 2 1 100 1 4
+move[] = 3 1 150 2 16 2
+move[] = 4 1 150 2 64 4
+move[] = 5 1 150 2 128 2
+move[] = 6 1 150 2 32 4
+move[] = 7 1 150 2 16 4
+move[] = 8 1 150 2 64 2
+move[] = 9 1 150 2 128 4
+move[] = 10 1 150 2 32 2
+move[] = 11 2 250 3 16 64 2
+move[] = 12 2 250 3 128 32 4
+move[] = 13 2 250 3 64 16 4
+move[] = 14 2 250 3 32 128 2
+move[] = 15 2 300 3 16 16 4
+move[] = 16 2 300 3 64 64 2
+move[] = 17 2 300 3 128 128 4
+move[] = 18 2 300 3 32 32 2
+move[] = 19 3 450 4 16 128 64 2
+move[] = 20 3 450 4 16 32 64 4
+move[] = 21 3 450 4 64 128 16 4
+move[] = 22 3 450 4 64 32 16 2
+move[] = 23 3 500 4 128 16 32 2
+move[] = 24 3 500 4 32 64 128 4
+move[] = 25 3 550 4 16 64 16 4
+move[] = 26 3 550 4 128 32 128 2
+move[] = 27 3 800 5 16 128 64 32 2
+move[] = 28 3 800 5 16 32 64 128 4
+move[] = 29 3 800 5 64 32 16 128 2
+move[] = 30 3 800 5 128 64 32 16 4
+move[] = 31 4 900 5 16 16 64 64 2
+move[] = 32 4 900 5 128 32 128 32 4
+move[] = 33 4 1200 6 16 128 64 32 16 4
+move[] = 34 4 1200 6 64 32 16 128 64 2
+move[] = 35 4 1300 6 128 128 32 32 16 2
+
+[moveset]
+# every dancer's chains when its own file has none: 3 tiers x 4 (the turns' chain codes 50 .. 53, 60 .. 63, 70 .. 73),
+# entry[] = enth score n steps... The first tier is the hard one: little for its first two moves, the most for its last two.
+entry[] = 10 80 4 32 16 128 2
+entry[] = 10 120 4 128 64 32 4
+entry[] = 14 1800 4 16 32 64 2
+entry[] = 14 2400 4 64 128 16 4
+entry[] = 9 250 3 32 32 2
+entry[] = 9 550 3 128 16 2
+entry[] = 10 850 4 64 64 64 4
+entry[] = 10 1150 4 16 128 128 4
+entry[] = 8 120 2 16 4
+entry[] = 8 280 3 128 128 2
+entry[] = 9 480 3 32 16 4
+entry[] = 9 680 3 64 32 4
+
+[dancer]
+# a dancer's rows the disc would bind to its clips and cues: a miss and a stolen move play the idle (move 0), no attack
+# effect (255), no win reaction
+idle_anim = 0 0 0 0 0 0 0 0
+attack_anim = 0 255
+win_reaction = 0

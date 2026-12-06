@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the system's splash black, no icon, then the window's background (values/styles.xml). -->
+<resources>
+	<style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+		<item name="android:windowBackground">@drawable/splash</item>
+		<item name="android:windowSplashScreenBackground">@android:color/black</item>
+		<item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+	</style>
+</resources>

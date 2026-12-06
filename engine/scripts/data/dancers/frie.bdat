@@ -1,0 +1,18 @@
+# FRIE's traits
+
+[dancer]
+ending = FRIE_END      # the ending movie (ADVER's table 0x800ae2bc)
+signature_row = 0             # fn_80026ae4: the EXE's signature moves row (0x80054e20), reaction 0x19
+
+[effect]
+script = effects.orb
+cue = 0x1106
+
+# the walker (0x801db468): after nodes 13 and 14 the pendulum 0x801dac68, planes through nodes 11 and 8 (z / 0x30), the tip
+# kept at y >= 0 after its update; on stage 2 the wind once 0x801e5cf0 is set
+[dangle]
+kind = pendulum
+pieces[] = 13 11 0x30   # node plane div
+pieces[] = 14 8 0x30
+floor = after
+wind = true

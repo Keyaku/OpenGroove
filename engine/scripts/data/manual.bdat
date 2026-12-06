@@ -1,0 +1,158 @@
+# The in-game manual (EXTRA > MANUAL; app/manual_screen.c, .claude/docs/engine/MENUS.md "The manual"): a booklet of
+# sections (the tabs), each a run of pages. The text is the port's own, in English here; the other languages' sentences
+# are in lang/<letter>_text.txt under the row's id (`manual.<id>=TEXT`) and the tabs' and titles' words in
+# lang/<letter>.txt.
+#
+# A row is one block of a page, top to bottom: the section, the kind, the kind's key (- none), the text's id (- none: a
+# title, a figure, a page break) and the text:
+#   title    the page's heading, in the menus' font (its translation: the word in lang/<letter>.txt)
+#   text     a paragraph, wrapped
+#   item     a paragraph with a bullet
+#   key      a button and what it does: the button's name first (up down left right circle cross triangle square start
+#            select l1 r1 confirm back attack dodge; the last four follow the settings and the dancer's own lists), then
+#            the text
+#   figure   a picture drawn from the player's disc: prompts (a move in its bar), confirms (the two confirm buttons),
+#            beat_bar (practice's bar), levels (the gauge at levels 1, 4 and 7), attacks (the attack icons), routes (a
+#            solo's two bars)
+#   dancer   a dancer's card (the portrait and name from the disc) with a few lines about them beside it: the dancer's
+#            code, then the text; a dancer not open yet shows no text of its own. Every dancer with a stage of their
+#            own has one; the others have none
+#   page     ends the page
+# A page that would run past the frame is a failure of tests/test_manual.c, in every language.
+
+[tabs]
+names = GAME CONTROLS BATTLE MENUS DANCERS
+
+[manual: tab kind key id text]
+GAME title - - "A DANCE BATTLE"
+GAME text - game.01 "Welcome to the dance floor! In a dance battle, two dancers face off over a single song."
+GAME text - game.02 "Dance commands appear on screen as the music plays. Enter them in time with the beat and your dancer performs the move, earning you points."
+GAME text - game.03 "When the music stops, the dancer with the higher score wins."
+GAME page - - ""
+GAME title - - "GAME MODES"
+GAME item - game.04 "In the 1 PLAYER GAME you dance your way through twelve stages, taking on a new opponent each time."
+GAME item - game.05 "The 2 PLAYER GAME lets two players battle each other, each with a controller or one side of the keyboard."
+GAME item - game.06 "PRACTICE is where you dance alone and polish your timing with the help of a beat bar."
+GAME item - game.07 "DANCE VIEW lets you sit back and watch the moves of any dancer who has cleared the 1 PLAYER GAME."
+GAME page - - ""
+GAME title - - "YOUR FIRST STEPS"
+GAME text - game.08 "New to the groove? Choose PRACTICE, press L1 or R1 on the dancer select screen to switch to the Tutorial, then pick your dancer."
+GAME text - game.09 "The Tutorial takes you through a complete dance battle, explaining each part of the screen as it comes up."
+GAME text - game.10 "You can also press L1 or R1 on the 1 PLAYER dancer select screen to switch to Free Play, a single battle against the opponent of your choice."
+
+CONTROLS title - - "DURING A BATTLE"
+CONTROLS key up controls.01 "Use the directional buttons to enter the arrows of a dance command."
+CONTROLS key circle controls.02 "Press this button on the 4th beat to complete a dance command that ends with it."
+CONTROLS key cross controls.03 "Some dance commands end with this button instead."
+CONTROLS key attack controls.04 "Press this button on the 4th beat to attack your opponent."
+CONTROLS key dodge controls.05 "Press this button on the 4th beat to dodge an attack."
+CONTROLS key start controls.06 "Pauses the battle. From the pause menu you can RETRY or QUIT."
+CONTROLS page - - ""
+CONTROLS title - - "IN THE MENUS"
+CONTROLS key up controls.07 "Move the cursor with Up and Down, and change a setting with Left and Right."
+CONTROLS key confirm controls.08 "Confirms your selection."
+CONTROLS key back controls.09 "Returns to the previous screen."
+CONTROLS key select controls.10 "Shows or hides a description of the highlighted item."
+CONTROLS key l1 controls.11 "Together with R1, switches between the tabs of a screen and between the modes on a dancer select screen."
+CONTROLS key start controls.12 "Applies your changes on screens that ask for it."
+CONTROLS page - - ""
+CONTROLS title - - "CUSTOMISING"
+CONTROLS text - controls.13 "You can assign every key and button to suit yourself in OPTIONS, under CONTROLS. Each save slot remembers its own setup."
+CONTROLS text - controls.14 "The button symbols shown during the game match the controller you are holding, or the keyboard. You can choose a different set in SYSTEM, under INTERFACE."
+CONTROLS text - controls.15 "On a touch screen the buttons appear on the screen itself, and SYSTEM lets you rearrange them."
+CONTROLS text - controls.16 "Pressing Esc pauses a battle. Anywhere else, it asks whether you really want to quit."
+
+BATTLE title - - "DANCE COMMANDS"
+BATTLE figure prompts - ""
+BATTLE text - battle.01 "A dance command is a row of arrows followed by a button. Enter the arrows in order with the directional buttons. You can take them at your own pace, as long as you finish in time."
+BATTLE text - battle.02 "The boxes under the command flash on beats 1, 2 and 3. When the last box flashes on the 4th beat, hit the button shown at the end of the command."
+BATTLE figure confirms - ""
+BATTLE page - - ""
+BATTLE title - - "FEEL THE RHYTHM"
+BATTLE figure beat_bar - ""
+BATTLE text - battle.03 "In PRACTICE and in the Tutorial, a beat bar shows one bar of the music with a marker moving across it. The green part is the 4th beat, and a white line shows the moment you pressed the button."
+BATTLE text - battle.04 "Hit the button too early or too late and you get a MISS."
+BATTLE text - battle.05 "If your screen or your speakers lag behind, adjust PRESS TIMING in the GAME options or SOUND DELAY in the SOUND options."
+BATTLE page - - ""
+BATTLE title - - "COMBOS AND THE FREEZE"
+BATTLE text - battle.06 "Every dance command you complete brings up the next one, and each is a little harder than the last. Keep them coming without a miss and every move is worth more than the one before."
+BATTLE text - battle.07 "Follow a combo all the way to its final command and your dancer strikes a Freeze pose, the highest scoring move of all."
+BATTLE text - battle.08 "Miss a command and the combo is over. You start again from the easiest moves."
+BATTLE page - - ""
+BATTLE title - - "ENTHUSIASM"
+BATTLE figure levels - ""
+BATTLE text - battle.09 "The gauge beneath your dancer's name shows how excited the crowd is about you. It has 7 levels. Good moves push it up and misses bring it down."
+BATTLE text - battle.10 "The higher your level, the more difficult and rewarding the dance commands you are offered."
+BATTLE page - - ""
+BATTLE title - - "A CHOICE OF COMMANDS"
+BATTLE figure routes - ""
+BATTLE text - battle.11 "Once your level is high enough, two dance commands appear together and you may enter either one. The lower command is harder, and scores more."
+BATTLE page - - ""
+BATTLE title - - "ATTACK AND DODGE"
+BATTLE figure attacks - ""
+BATTLE key attack battle.12 "Enter an attack on the 4th beat instead of a dance command. Each icon at the top of the screen is one attack, and you have two for every battle."
+BATTLE text - battle.13 "If your attack hits, you steal most of your opponent's Enthusiasm and your opponent is left unable to dance for the next few commands."
+BATTLE key dodge battle.14 "When your opponent attacks you, dodge on the 4th beat of the next command and the attack misses."
+BATTLE page - - ""
+BATTLE title - - "SOLOS"
+BATTLE figure routes - ""
+BATTLE text - battle.15 "At certain points in the song, one dancer takes a solo while the other watches. Then the two change places."
+BATTLE text - battle.16 "During your solo two routes are displayed. Choose one and follow it from command to command. The lower route scores more."
+BATTLE text - battle.17 "A solo lasts for 2 or 4 bars, and neither dancer can attack or dodge while it lasts."
+BATTLE page - - ""
+BATTLE title - - "WINNING THE BATTLE"
+BATTLE text - battle.18 "When the song ends, the scores are compared and the dancer in the lead is declared the winner."
+BATTLE text - battle.19 "Win in the 1 PLAYER GAME and you move on to the next stage. Lose, and the CONTINUE? countdown begins. Press the START button to try the stage again."
+BATTLE text - battle.20 "If you win by a wide margin with your Enthusiasm at its highest level, you are rewarded with Fever Time, a solo finale all of your own."
+
+MENUS title - - "THE MAIN MENU"
+MENUS text - menus.01 "The 1 PLAYER GAME, the 2 PLAYER GAME, PRACTICE, OPTIONS and DANCE VIEW all come from the original game. EXTRA is where you will find everything OpenGroove adds."
+MENUS text - menus.02 "The 2 PLAYER GAME requires a second controller, or one controller and the keyboard."
+MENUS text - menus.03 "DANCE VIEW becomes available once a dancer has cleared the 1 PLAYER GAME."
+MENUS page - - ""
+MENUS title - - "CHARACTER SELECT"
+MENUS text - menus.04 "Move through the dancers with Up and Down. The two buttons at the top right of the screen show the mode and the costume."
+MENUS key l1 menus.05 "Together with R1, changes the mode. Choose between Story and Free Play in the 1 PLAYER GAME, or between Practice and the Tutorial in PRACTICE."
+MENUS key select menus.06 "Hold this button as you confirm to wear the alternative costume. You can also click or tap the costume button."
+MENUS text - menus.07 "A star appears beside every dancer who has cleared the 1 PLAYER GAME."
+MENUS page - - ""
+MENUS title - - "OPTIONS"
+MENUS item - menus.08 "SOUND lets you choose the version of the songs, set the volumes and correct any sound delay."
+MENUS item - menus.09 "GAME covers the difficulty level, the press timing and the way dance commands are displayed."
+MENUS item - menus.10 "SAVES holds your save slots. Your progress is saved automatically."
+MENUS item - menus.11 "CONTROLS lets you assign every key and button."
+MENUS item - menus.12 "SYSTEM contains the display, graphics, language and interface settings."
+MENUS page - - ""
+MENUS title - - "EXTRA"
+MENUS item - menus.13 "MANUAL opens this booklet."
+MENUS item - menus.14 "CHEATS offers cheats, handicaps and challenges for the 1 PLAYER GAME."
+MENUS item - menus.15 "SHADERS adds visual effects to the picture."
+MENUS text - menus.16 "Any mods you install can add entries of their own to this menu."
+
+DANCERS title - - "THE DANCERS"
+DANCERS text - dancers.01 "Every dancer has a stage, a song and a set of moves all of their own."
+DANCERS text - dancers.02 "More dancers join the line-up once you have cleared the 1 PLAYER GAME."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer HEAT dancer.HEAT "A 19-year-old former racing driver. A crash left him badly burned, yet he made a miraculous recovery, and the Groove-a-tron's mysterious energy from outer space has let him control fire at will ever since."
+DANCERS dancer FRIE dancer.FRIE "At 17 she already works as a graphic artist. She is so in tune with the groove that the Groove-a-tron inspires her pictures, and people say her art dances along with her."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer STRI dancer.STRI "A 21-year-old street gang member, currently behind bars, where the other inmates look up to him as their leader. He has formed a dance team with his fellow prisoners. His favourite word is freedom."
+DANCERS dancer HAM dancer.HAM "Once a dancer, now 30, he fell for fast food and took a job in a hamburger restaurant. He hopes the power of the Groove-a-tron will help him with his diet."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer KERY dancer.KERY "By day this 23-year-old works in an office. By night she dresses up in costumes and goes to exclusive parties. Her biggest worry right now is paying back the money she borrowed for her latest outfit."
+DANCERS dancer SYOW dancer.SYOW "Only 12 years old, she is the daughter of a diplomat and a supermodel. She loves animals, sweets and games, and her latest craze is collecting pop hits on cassette."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer HIRO dancer.HIRO "A 20-year-old who lives alone in a run-down apartment building and spends his days at his computer. Every Saturday night, though, he goes out dancing in style."
+DANCERS dancer PINK dancer.PINK "A professional dancer with a talent for reading fortunes. She is mysterious in many ways, and rumour has it that dancing is not her only line of work."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer GAS dancer.GAS "He has wanted to be a scientist ever since he read science fiction at the age of 8, and he built his own underground laboratory at 14. Now 15, this mad scientist hopes the Groove-a-tron will help him invent new poison gases."
+DANCERS dancer KITY dancer.KITY "A minor television star, 16 years old, on a secret break from her series. Her dream is to use the power of the Groove-a-tron to become a major screen idol."
+DANCERS page - - ""
+DANCERS title - - "THE DANCERS"
+DANCERS dancer KAPO dancer.KAPO "Visitors from a distant planet who say they have come to see the Groove-a-tron used for peace. Their real reason is a love of old metal signboards, ever since they fell for the model pictured on one."
+DANCERS dancer ROBO dancer.ROBO "A giant robot controlled by a secret organisation that wants the Groove-a-tron for its own evil ends. Apart from its size and its talent for vogueing, very little is known about it."

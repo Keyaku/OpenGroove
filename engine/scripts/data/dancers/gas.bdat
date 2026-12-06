@@ -1,0 +1,15 @@
+# GAS's traits
+
+[dancer]
+ending = GAS_END       # the ending movie (ADVER's table 0x800ae2bc)
+steal_clip = 0x7b             # bust_score_move_result: the steal's clip as the attacker, not the attack_anim table's
+props = true
+
+[effect]
+script = effects.prop_drop
+event = 1
+land_cue = 0x1806
+bubble_cue = 0x180a
+bubble_voice = 0x22
+smoke_cmd = 0x76e
+smoke_node = 8

@@ -1,0 +1,274 @@
+# The controller icons (app/pad_icons.h, .claude/docs/engine/CONTROLLERS.md), written by tools/dev/controller_icons.py from
+# Kenney's Input Prompts 1.5A (CC0, www.kenney.nl; LICENSE.txt). Regenerate rather than edit; a mod's copy wins.
+# [brand]: a choice of the CONTROLLER ICONS row. [layout]: a brand's pad (which pads are which: pads.bdat); a
+# button's line is `file "NAME" "SHORT"` (the text when the icon is not drawn, and the short one
+# where room is tight); `sym_<face>` is the face's bare symbol for the battle prompts. Files relative to this one.
+
+[brand]
+key = playstation
+name = "PLAYSTATION"
+
+[brand]
+key = xbox
+name = "XBOX"
+
+[brand]
+key = nintendo
+name = "NINTENDO"
+
+[brand]
+key = steam
+name = "STEAM"
+
+[layout]
+key = dualshock3
+brand = playstation
+name = "DUALSHOCK 3"
+bottom = playstation/playstation_button_color_cross.png "CROSS" "X"
+sym_bottom = playstation/playstation_button_color_cross_symbol.png
+right = playstation/playstation_button_color_circle.png "CIRCLE" "O"
+sym_right = playstation/playstation_button_color_circle_symbol.png
+left = playstation/playstation_button_color_square.png "SQUARE" "SQ"
+sym_left = playstation/playstation_button_color_square_symbol.png
+top = playstation/playstation_button_color_triangle.png "TRIANGLE" "TR"
+sym_top = playstation/playstation_button_color_triangle_symbol.png
+start = playstation/playstation3_button_start.png "START" "START"
+select = playstation/playstation3_button_select.png "SELECT" "SELECT"
+l1 = playstation/playstation_trigger_l1.png "L1" "L1"
+r1 = playstation/playstation_trigger_r1.png "R1" "R1"
+l2 = playstation/playstation_trigger_l2.png "L2" "L2"
+r2 = playstation/playstation_trigger_r2.png "R2" "R2"
+up = playstation/playstation_dpad_up.png "UP" "UP"
+down = playstation/playstation_dpad_down.png "DOWN" "DOWN"
+dleft = playstation/playstation_dpad_left.png "LEFT" "LEFT"
+dright = playstation/playstation_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = dualshock4
+brand = playstation
+name = "DUALSHOCK 4"
+bottom = playstation/playstation_button_color_cross.png "CROSS" "X"
+sym_bottom = playstation/playstation_button_color_cross_symbol.png
+right = playstation/playstation_button_color_circle.png "CIRCLE" "O"
+sym_right = playstation/playstation_button_color_circle_symbol.png
+left = playstation/playstation_button_color_square.png "SQUARE" "SQ"
+sym_left = playstation/playstation_button_color_square_symbol.png
+top = playstation/playstation_button_color_triangle.png "TRIANGLE" "TR"
+sym_top = playstation/playstation_button_color_triangle_symbol.png
+start = playstation/playstation4_button_options.png "OPTIONS" "OPTIONS"
+select = playstation/playstation4_button_share.png "SHARE" "SHARE"
+l1 = playstation/playstation_trigger_l1.png "L1" "L1"
+r1 = playstation/playstation_trigger_r1.png "R1" "R1"
+l2 = playstation/playstation_trigger_l2.png "L2" "L2"
+r2 = playstation/playstation_trigger_r2.png "R2" "R2"
+up = playstation/playstation_dpad_up.png "UP" "UP"
+down = playstation/playstation_dpad_down.png "DOWN" "DOWN"
+dleft = playstation/playstation_dpad_left.png "LEFT" "LEFT"
+dright = playstation/playstation_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = dualsense
+brand = playstation
+name = "DUALSENSE"
+bottom = playstation/playstation_button_cross.png "CROSS" "X"
+sym_bottom = playstation/playstation_button_cross_symbol.png
+right = playstation/playstation_button_circle.png "CIRCLE" "O"
+sym_right = playstation/playstation_button_circle_symbol.png
+left = playstation/playstation_button_square.png "SQUARE" "SQ"
+sym_left = playstation/playstation_button_square_symbol.png
+top = playstation/playstation_button_triangle.png "TRIANGLE" "TR"
+sym_top = playstation/playstation_button_triangle_symbol.png
+start = playstation/playstation5_button_options.png "OPTIONS" "OPTIONS"
+select = playstation/playstation5_button_create.png "CREATE" "CREATE"
+l1 = playstation/playstation_trigger_l1.png "L1" "L1"
+r1 = playstation/playstation_trigger_r1.png "R1" "R1"
+l2 = playstation/playstation_trigger_l2.png "L2" "L2"
+r2 = playstation/playstation_trigger_r2.png "R2" "R2"
+up = playstation/playstation_dpad_up.png "UP" "UP"
+down = playstation/playstation_dpad_down.png "DOWN" "DOWN"
+dleft = playstation/playstation_dpad_left.png "LEFT" "LEFT"
+dright = playstation/playstation_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = xbox360
+brand = xbox
+name = "XBOX 360"
+bottom = xbox/xbox_button_color_a.png "A" "A"
+sym_bottom = xbox/xbox_button_color_a_symbol.png
+right = xbox/xbox_button_color_b.png "B" "B"
+sym_right = xbox/xbox_button_color_b_symbol.png
+left = xbox/xbox_button_color_x.png "X" "X"
+sym_left = xbox/xbox_button_color_x_symbol.png
+top = xbox/xbox_button_color_y.png "Y" "Y"
+sym_top = xbox/xbox_button_color_y_symbol.png
+start = xbox/xbox_button_start_icon.png "START" "START"
+select = xbox/xbox_button_back_icon.png "BACK" "BACK"
+l1 = xbox/xbox_lb.png "LB" "LB"
+r1 = xbox/xbox_rb.png "RB" "RB"
+l2 = xbox/xbox_lt.png "LT" "LT"
+r2 = xbox/xbox_rt.png "RT" "RT"
+up = xbox/xbox_dpad_up.png "UP" "UP"
+down = xbox/xbox_dpad_down.png "DOWN" "DOWN"
+dleft = xbox/xbox_dpad_left.png "LEFT" "LEFT"
+dright = xbox/xbox_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = xboxone
+brand = xbox
+name = "XBOX ONE / SERIES"
+bottom = xbox/xbox_button_color_a.png "A" "A"
+sym_bottom = xbox/xbox_button_color_a_symbol.png
+right = xbox/xbox_button_color_b.png "B" "B"
+sym_right = xbox/xbox_button_color_b_symbol.png
+left = xbox/xbox_button_color_x.png "X" "X"
+sym_left = xbox/xbox_button_color_x_symbol.png
+top = xbox/xbox_button_color_y.png "Y" "Y"
+sym_top = xbox/xbox_button_color_y_symbol.png
+start = xbox/xbox_button_menu.png "MENU" "MENU"
+select = xbox/xbox_button_view.png "VIEW" "VIEW"
+l1 = xbox/xbox_lb.png "LB" "LB"
+r1 = xbox/xbox_rb.png "RB" "RB"
+l2 = xbox/xbox_lt.png "LT" "LT"
+r2 = xbox/xbox_rt.png "RT" "RT"
+up = xbox/xbox_dpad_up.png "UP" "UP"
+down = xbox/xbox_dpad_down.png "DOWN" "DOWN"
+dleft = xbox/xbox_dpad_left.png "LEFT" "LEFT"
+dright = xbox/xbox_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = wii
+brand = nintendo
+name = "WII CLASSIC"
+bottom = switch/switch_button_b.png "B" "B"
+sym_bottom = switch/switch_button_b_symbol.png
+right = switch/switch_button_a.png "A" "A"
+sym_right = switch/switch_button_a_symbol.png
+left = switch/switch_button_y.png "Y" "Y"
+sym_left = switch/switch_button_y_symbol.png
+top = switch/switch_button_x.png "X" "X"
+sym_top = switch/switch_button_x_symbol.png
+start = wii/wii_button_plus.png "PLUS" "+"
+select = wii/wii_button_minus.png "MINUS" "-"
+l1 = wii/wii_button_l.png "L" "L"
+r1 = wii/wii_button_r.png "R" "R"
+l2 = wii/wii_button_zl.png "ZL" "ZL"
+r2 = wii/wii_button_zr.png "ZR" "ZR"
+up = wii/wii_dpad_up.png "UP" "UP"
+down = wii/wii_dpad_down.png "DOWN" "DOWN"
+dleft = wii/wii_dpad_left.png "LEFT" "LEFT"
+dright = wii/wii_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = wiiu
+brand = nintendo
+name = "WII U PRO"
+bottom = switch/switch_button_b.png "B" "B"
+sym_bottom = switch/switch_button_b_symbol.png
+right = switch/switch_button_a.png "A" "A"
+sym_right = switch/switch_button_a_symbol.png
+left = switch/switch_button_y.png "Y" "Y"
+sym_left = switch/switch_button_y_symbol.png
+top = switch/switch_button_x.png "X" "X"
+sym_top = switch/switch_button_x_symbol.png
+start = wii/wii_button_plus.png "PLUS" "+"
+select = wii/wii_button_minus.png "MINUS" "-"
+l1 = wiiu/wiiu_button_l.png "L" "L"
+r1 = wiiu/wiiu_button_r.png "R" "R"
+l2 = wiiu/wiiu_button_zl.png "ZL" "ZL"
+r2 = wiiu/wiiu_button_zr.png "ZR" "ZR"
+up = wii/wii_dpad_up.png "UP" "UP"
+down = wii/wii_dpad_down.png "DOWN" "DOWN"
+dleft = wii/wii_dpad_left.png "LEFT" "LEFT"
+dright = wii/wii_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = switch
+brand = nintendo
+name = "SWITCH"
+bottom = switch/switch_button_b.png "B" "B"
+sym_bottom = switch/switch_button_b_symbol.png
+right = switch/switch_button_a.png "A" "A"
+sym_right = switch/switch_button_a_symbol.png
+left = switch/switch_button_y.png "Y" "Y"
+sym_left = switch/switch_button_y_symbol.png
+top = switch/switch_button_x.png "X" "X"
+sym_top = switch/switch_button_x_symbol.png
+start = wii/wii_button_plus.png "PLUS" "+"
+select = wii/wii_button_minus.png "MINUS" "-"
+l1 = switch/switch_button_l.png "L" "L"
+r1 = switch/switch_button_r.png "R" "R"
+l2 = switch/switch_button_zl.png "ZL" "ZL"
+r2 = switch/switch_button_zr.png "ZR" "ZR"
+up = switch/switch_dpad_up.png "UP" "UP"
+down = switch/switch_dpad_down.png "DOWN" "DOWN"
+dleft = switch/switch_dpad_left.png "LEFT" "LEFT"
+dright = switch/switch_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = switch2
+brand = nintendo
+name = "SWITCH 2"
+bottom = switch/switch_button_b.png "B" "B"
+sym_bottom = switch/switch_button_b_symbol.png
+right = switch/switch_button_a.png "A" "A"
+sym_right = switch/switch_button_a_symbol.png
+left = switch/switch_button_y.png "Y" "Y"
+sym_left = switch/switch_button_y_symbol.png
+top = switch/switch_button_x.png "X" "X"
+sym_top = switch/switch_button_x_symbol.png
+start = wii/wii_button_plus.png "PLUS" "+"
+select = wii/wii_button_minus.png "MINUS" "-"
+l1 = switch/switch_button_l.png "L" "L"
+r1 = switch/switch_button_r.png "R" "R"
+l2 = switch2/switch_button_zl.png "ZL" "ZL"
+r2 = switch2/switch_button_zr.png "ZR" "ZR"
+up = switch/switch_dpad_up.png "UP" "UP"
+down = switch/switch_dpad_down.png "DOWN" "DOWN"
+dleft = switch/switch_dpad_left.png "LEFT" "LEFT"
+dright = switch/switch_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = steam
+brand = steam
+name = "STEAM CONTROLLER"
+bottom = xbox/xbox_button_color_a.png "A" "A"
+sym_bottom = xbox/xbox_button_color_a_symbol.png
+right = xbox/xbox_button_color_b.png "B" "B"
+sym_right = xbox/xbox_button_color_b_symbol.png
+left = xbox/xbox_button_color_x.png "X" "X"
+sym_left = xbox/xbox_button_color_x_symbol.png
+top = xbox/xbox_button_color_y.png "Y" "Y"
+sym_top = xbox/xbox_button_color_y_symbol.png
+start = xbox/xbox_button_start_icon.png "START" "START"
+select = xbox/xbox_button_back_icon.png "BACK" "BACK"
+l1 = steam/steam_lb.png "L1" "L1"
+r1 = steam/steam_rb.png "R1" "R1"
+l2 = steam/steam_lt.png "L2" "L2"
+r2 = steam/steam_rt.png "R2" "R2"
+up = steam/steam_dpad_up.png "UP" "UP"
+down = steam/steam_dpad_down.png "DOWN" "DOWN"
+dleft = steam/steam_dpad_left.png "LEFT" "LEFT"
+dright = steam/steam_dpad_right.png "RIGHT" "RIGHT"
+
+[layout]
+key = steam2
+brand = steam
+name = "STEAM CONTROLLER (2026)"
+bottom = switch/switch_button_a.png "A" "A"
+sym_bottom = switch/switch_button_a_symbol.png
+right = switch/switch_button_b.png "B" "B"
+sym_right = switch/switch_button_b_symbol.png
+left = switch/switch_button_x.png "X" "X"
+sym_left = switch/switch_button_x_symbol.png
+top = switch/switch_button_y.png "Y" "Y"
+sym_top = switch/switch_button_y_symbol.png
+start = steam/controller_button_options.png "MENU" "MENU"
+select = steam/controller_button_view.png "VIEW" "VIEW"
+l1 = steam/controller_button_l1.png "L1" "L1"
+r1 = steam/controller_button_r1.png "R1" "R1"
+l2 = steam/controller_button_l2.png "L2" "L2"
+r2 = steam/controller_button_r2.png "R2" "R2"
+up = steam/steam_dpad_up.png "UP" "UP"
+down = steam/steam_dpad_down.png "DOWN" "DOWN"
+dleft = steam/steam_dpad_left.png "LEFT" "LEFT"
+dright = steam/steam_dpad_right.png "RIGHT" "RIGHT"

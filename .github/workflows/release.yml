@@ -1,0 +1,242 @@
+name: Release
+
+# Push an annotated tag to publish a release: its message is the description, the commit titles since the previous tag
+# are the changelog, and the builds are attached.
+#
+#   git tag -a v0.1.0 -m "First public build: ..."   &&   git push origin v0.1.0
+#
+# A tag with a hyphen (v0.1.0-rc1) is published as a pre-release.
+#
+# A dry run (Actions > Release > Run workflow, or `gh workflow run release.yml -f version=v0.0.0-dry`) builds every
+# platform from the chosen branch under that version and keeps the files as the run's artifacts; nothing is published.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version the dry run's builds carry (numbers for iOS: v0.0.0-dry gives 0.0.0)"
+        default: v0.0.0-dry
+
+env:
+  VER: ${{ inputs.version || github.ref_name }}
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/check_redaction.sh
+      - name: Version
+        run: echo "${VER}" > engine/VERSION
+      - run: .github/scripts/install_sdl3.sh
+      - name: Build and test
+        working-directory: engine
+        # the archive carries libSDL3.so.0 beside the binary (bin/, found through the rpath $ORIGIN)
+        run: export LDFLAGS='-Wl,-rpath,\$$ORIGIN' && make RELEASE=1 -j"$(nproc)" && make RELEASE=1 -j"$(nproc)" test-nodata
+      - run: .github/scripts/package.sh "${VER}" linux-x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
+          path: dist/OpenGroove-*.tar.gz
+
+  other:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, os: macos-latest, shell: bash, plat: macos-arm64, ext: zip }
+          - { name: macOS x86-64, os: macos-15-intel, shell: bash, plat: macos-x86_64, ext: zip }
+          - { name: Windows, os: windows-latest, shell: "msys2 {0}", plat: windows-x86_64, ext: zip }
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        shell: bash   # msys2 is not installed yet
+        run: echo "${VER}" > engine/VERSION
+      - name: Toolchain (macOS)
+        if: runner.os == 'macOS'
+        # SDL3 as the release's framework (bundled into the app), not Homebrew's dylib
+        run: |
+          brew install pkg-config vulkan-headers
+          v=3.4.18
+          curl -fsSL -o "$RUNNER_TEMP/sdl.dmg" "https://github.com/libsdl-org/SDL/releases/download/release-$v/SDL3-$v.dmg"
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/sdlmnt" "$RUNNER_TEMP/sdl.dmg"
+          fw="$RUNNER_TEMP/sdl3/macos-arm64_x86_64"
+          mkdir -p "$fw" "$RUNNER_TEMP/pc"
+          cp -R "$RUNNER_TEMP/sdlmnt/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework" "$fw/"
+          hdiutil detach "$RUNNER_TEMP/sdlmnt"
+          printf 'Name: sdl3\nDescription: SDL3\nVersion: %s\nCflags: -F%s -I%s\nLibs: -F%s -framework SDL3\n' \
+            "$v" "$fw" "$(brew --prefix)/include" "$fw" > "$RUNNER_TEMP/pc/sdl3.pc"
+          echo "PKG_CONFIG_LIBDIR=$RUNNER_TEMP/pc" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-Wl,-rpath,@executable_path/../Frameworks" >> "$GITHUB_ENV"
+          echo "SDL3_FRAMEWORK=$fw/SDL3.framework" >> "$GITHUB_ENV"
+      - name: Toolchain (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: make zip mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-vulkan-headers
+      - name: SDL3 (Windows)
+        if: runner.os == 'Windows'
+        # SDL's own build: MSYS2's SDL3.dll needs libiconv-2.dll beside it
+        run: |
+          v=3.4.18
+          curl -fsSL -o /tmp/sdl3.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$v/SDL3-devel-$v-mingw.tar.gz"
+          echo "049b9dd711e3fb3f8d84feb998dfec54a75e17cf539c4a80ff4d058d839771cf  /tmp/sdl3.tar.gz" | sha256sum -c -
+          tar xzf /tmp/sdl3.tar.gz -C /tmp
+          root="$(cygpath -m /tmp)/SDL3-$v/x86_64-w64-mingw32"
+          echo "PKG_CONFIG_LIBDIR=$root/lib/pkgconfig" >> "$(cygpath -u "$GITHUB_ENV")"
+          echo "SDL3_DLL=$root/bin/SDL3.dll" >> "$(cygpath -u "$GITHUB_ENV")"
+      - name: Build
+        working-directory: engine
+        # the game alone: `all` also runs check_help, which on macOS finds no SDL3.framework outside the app's bundle
+        run: make RELEASE=1 -j4 build/bust_a_groove fonts
+      - name: Package
+        run: |
+          if [ "${{ runner.os }}" = macOS ]; then
+            name="OpenGroove-${VER}-${{ matrix.plat }}"
+            mkdir -p "dist/$name"
+            .github/scripts/macos_app.sh "${VER}" "dist/$name" "$SDL3_FRAMEWORK"
+            cp LICENSE README.md "dist/$name/" && mkdir -p "dist/$name/docs" && cp docs/i18n/README.*.md "dist/$name/docs/"
+            (cd dist && ditto -c -k --keepParent "$name" "$name.zip")
+          else
+            .github/scripts/package.sh "${VER}" ${{ matrix.plat }}
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.plat }}
+          path: dist/OpenGroove-*.${{ matrix.ext }}
+
+  flatpak:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        run: echo "${VER}" > engine/VERSION
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: OpenGroove-${{ env.VER }}-linux-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.Keyaku.OpenGroove.yml
+          upload-artifact: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: OpenGroove-*.flatpak
+
+  android:
+    # One APK for the four ABIs, signed with the project's release key (the repository secrets below; without them the
+    # release has no APK). Obtainium follows these releases, so the version code rises with every release run.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        run: echo "${VER}" > engine/VERSION
+      - name: Release key
+        id: key
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
+            echo "::warning::No ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASS secret: this release has no APK"
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "have=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Toolchain
+        if: steps.key.outputs.have == '1'
+        # SDL3 on the host for bustpack, which draws the launcher icons; the runner carries the Android SDK and NDK
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          .github/scripts/install_sdl3.sh
+      - name: Build
+        if: steps.key.outputs.have == '1'
+        working-directory: engine
+        env:
+          RELEASE: "1"
+          ABIS: arm64-v8a armeabi-v7a x86 x86_64
+          VERSION_CODE: ${{ github.run_number }}
+        run: KEYSTORE="$RUNNER_TEMP/release.keystore" VERSION_NAME="${VER#v}" android/build.sh
+      - name: Package
+        if: steps.key.outputs.have == '1'
+        run: |
+          mkdir -p dist
+          cp engine/build/android/bust_a_groove-release.apk "dist/OpenGroove-${VER}-android.apk"
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.have == '1'
+        with:
+          name: android
+          path: dist/OpenGroove-*.apk
+
+  ios:
+    # Built on Linux (engine/ios/build.sh): an ad-hoc signed .ipa that a sideloading tool signs again on install.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        run: echo "${VER}" > engine/VERSION
+      - name: Toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld llvm cmake ninja-build zip
+          echo "$(llvm-config --bindir)" >> "$GITHUB_PATH"
+          .github/scripts/install_sdl3.sh
+      - name: Build
+        working-directory: engine
+        # the bundle's version is numbers only: v0.1.0-rc1 -> 0.1.0
+        run: v="${VER#v}"; RELEASE=1 VERSION="${v%%-*}" ios/build.sh
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp engine/build/ios/OpenGroove.ipa "dist/OpenGroove-${VER}-ios.ipa"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: dist/OpenGroove-*.ipa
+
+  publish:
+    needs: [linux, other, flatpak, android, ios]
+    # The Linux build gates the release; a failed macOS, Windows, Flatpak, Android or iOS build just leaves its file out.
+    # A dry run (workflow_dispatch) publishes nothing.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Notes
+        run: .github/scripts/release_notes.sh "${VER}" > notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "${VER}" in *-*) flags="--prerelease" ;; esac
+          gh release create "${VER}" artifacts/* \
+            --title "OpenGroove ${VER}" --notes-file notes.md --verify-tag $flags

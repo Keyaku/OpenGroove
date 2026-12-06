@@ -1,0 +1,371 @@
+# The port's sentences (the help box, the disc window): KEY=TEXT, the key the English sentence; write the text as it should show (mixed case, accents).
+Story mode: dance against the computer through twelve stages, one opponent after another.=
+Two players dance against each other. Needs a second controller.=
+Dance alone on your dancer's stage, with the move prompts, at the level you choose.=
+Sound, gameplay, save slots, controls and system settings.=
+Watch any dancer's moves and pick the camera. Opens after a Story run is cleared.=
+Extras added by this port: cheats, handicaps and challenges.=
+Song version, stereo or mono, volumes, and the music and sound tests.=
+Gameplay settings: difficulty, Story's stage order, Free Play's opponent strength, intro poses, prompts.=
+Choose, start or delete a save slot. Progress is saved automatically.=
+Keyboard keys and controller buttons for every action.=
+Display, graphics, interface and startup settings of this port.=
+Return to the previous menu.=
+Cheats, handicaps, challenges and goofs for battles against the computer.=
+Return to the main menu.=
+How strong the computer starts and how far it can grow during a Story run.=
+LINEAR: one of the original's four orders. WEIGHTED: shuffled each run as the original leans, the last kept last; custom stages too.=
+Free Play's opponent strength. OFF: as Story's first stage. RISING: as where Story meets them. PAST SCORES: from your Story wins.=
+The intro poses' start. AUTO: the disc's edition. LATE: the longest pose ends on the beat. EARLY: they start earlier.=
+Show the loading page with the announcer before a battle.=
+PLAY: Fever Time plays after a high-level win. SKIP: the win ends with the victory dance alone.=
+How far the dancers stray from their spots. ORIGINAL: as the original. LESS, MINIMAL: they come back sooner.=
+Moves the window for the beat's button earlier, for players who press ahead of the beat. ORIGINAL: 4 ticks before the beat to 5 after.=
+Scene shaders change the 3D picture alone: the stage and the dancers, under the HUD and the menus.=
+Screen shaders change the whole screen, the HUD and the menus too, after the scene shader.=
+Show the move's button prompts during a battle.=
+Return to the options.=
+Opens every secret dancer, stage and the Dance View in this save. It cannot be undone.=
+Your attack stock: NORMAL, INFINITE (never used up) or NONE.=
+The computer's attack stock: NORMAL, INFINITE or NONE.=
+MAX starts you at the top enthusiasm level.=
+FROZEN keeps your enthusiasm gauge where it starts.=
+MAX starts the computer at the top enthusiasm level.=
+FROZEN keeps the computer's enthusiasm gauge where it starts.=
+The highest enthusiasm level either dancer can reach.=
+A goof: the dancers stiff in their rest pose, unlit. No effect on the game.=
+A goof: an attack hits its own dancer.=
+Return to the extras.=
+VOCAL or INSTRUMENTAL versions of the songs.=
+STEREO or MONAURAL sound.=
+The music's volume.=
+Choose a track; confirm to play it, Triangle to stop.=
+The sound effects' volume.=
+Choose a sound effect; confirm to play it.=
+Put the sound settings back to the original's.=
+PS1 (ORIGINAL) the PlayStation's look, PS1 (CUSTOM) it with your changes, ENHANCED cleaner, PERFORMANCE faster, CUSTOM yours.=
+Windowed, borderless or fullscreen.=
+The window's size.=
+The shape of your display, so the picture is not stretched.=
+Frames drawn a second: 30 for a slow machine, UNLIMITED for all it can, without VSync. The game's speed stays the original's.=
+Wait for the display's refresh: no tearing, a little more latency.=
+The PlayStation's colour dither under 15-bit colour. Off: smoother, more banding.=
+The resolution the 3D scene is drawn at. AUTO 1440 (phones): up to 1440 lines, at most twice the screen's.=
+The original's 4:3 picture or a wider one that shows more to the sides.=
+SOFTWARE draws on the processor; OPENGL on the graphics card.=
+How the picture is scaled to the window: sharp or smooth.=
+How the picture fills the window: kept in shape, stretched, and so on.=
+ORIGINAL: the PlayStation's integer positions, which wobble. Higher: steadier shapes.=
+ORIGINAL: the PlayStation's warping textures. Corrected: textures that stay in perspective.=
+SORTED: the original's order. REFINED: the same, with each dancer's own parts overlapping right.=
+15-bit colour as on the PlayStation, or full colour.=
+The lighting of the dancers and the stage: the original's, SOFT (rounder, lit past the edge), or none.=
+The original's fade to black with distance.=
+Whose button pictures the menus and prompts show. AUTO follows the pad in hand, or the keys.=
+Which of the brand's controllers. Under AUTO it is the one in hand.=
+Show the buttons' names instead of their pictures.=
+Show the battle's on-screen displays.=
+Show the scores and the enthusiasm gauge as numbers (the original shows neither).=
+Show the frames drawn each second.=
+The on-screen buttons. AUTO hides them while a controller or the keyboard is in use, and shows them again at a touch.=
+ORIGINAL: the menus' original label art. CUSTOM: the same words in the port's font.=
+Keep the game running when its window is not in front.=
+Silence the game when its window is not in front.=
+Which face button confirms in the menus (the bottom or the right one); the other goes back.=
+Show the publishers' logos at start.=
+Play the opening movie at start.=
+The game's language.=
+A system setting of this port.=
+The key that confirms in the menus. The left and right clicks act on the menus by themselves.=
+The key that goes back in the menus. Esc always opens the screen's prompt; it cannot be rebound.=
+The key that moves up in the menus.=
+The key that moves down in the menus.=
+The key that changes a value or a tab to the left in the menus.=
+The key that changes a value or a tab to the right in the menus.=
+Switches Story and Free Play on the character select (L1).=
+Switches Story and Free Play on the character select (R1).=
+Shows this help box in the menus, and picks costume B on the character select (SELECT).=
+The key that pauses a battle.=
+Waiting for a key or a mouse button... Esc to cancel.=
+A move's Up in a battle.=
+A move's Down in a battle.=
+A move's Left in a battle.=
+A move's Right in a battle.=
+Dodges an attack in a battle (Square).=
+Ends a move in a battle (Circle).=
+Attacks the other dancer in a free section, and ends a move (Triangle).=
+Ends a move in a battle (Cross).=
+In a Story battle, skips the stage once every dancer has cleared a run (L2 with SELECT).=
+Two keys an action: Left and Right pick one, confirm then press the new key, Delete clears it.=
+Which controller face button dodges (the original's Square). MOVE 2 takes the one left over.=
+Which controller face button ends a move as MOVE 1 (the original's Circle).=
+Which controller face button attacks (the original's Triangle).=
+Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=
+Start this stage again.=
+Leave the battle.=
+Leave this stage and pick another opponent.=
+Close this and carry on.=
+Yes.=
+No.=
+Plays Bust a Groove from your own disc=
+Change disc=
+Drop your disc's .cue or .bin on this window=
+(a .cue / .bin dump keeps the music and movies)=
+Browse...=
+Or play a disc you already imported:=
+PAL (Europe)=
+NTSC-U (North America)=
+Japan=
+Unknown edition=
+up to date=
+made by another version=
+Esc: back to the game=
+Esc: quit=
+Reading the disc=
+Packing the graphics and sounds=
+Packing the movies=
+Packing the songs=
+Finishing the pack=
+Once for every disc=
+Step 1 of 3: your disc=
+Step 2 of 3: the language=
+Step 3 of 3: the game's pack=
+Choose the game's language=
+You can change it later in the options=
+Up / Down: choose    Enter: confirm    Esc: back=
+Left / Right: choose    Enter: confirm    Esc: back=
+How should the game's pack be made?=
+Smaller pack=
+Quicker setup=
+Confirm=
+Pack size=
+Setup time=
+about=
+MB=
+The game plays the same either way.=
+Only the setup's time and the disk space differ.=
+A few seconds=
+Already imported:=
+Its pack is up to date. Make it again anyway?=
+Its pack was made by another version. Make it again?=
+Make it again=
+Keep it=
+That file is no pack=
+Cannot read the disc image=
+Not a Bust a Groove disc=
+The pack could not be made (the log says why)=
+How much later than the system says your Bluetooth device is heard. The dance follows the sound you hear.=
+Set the delay by ear: a clap that must be heard in the green. Needs a Bluetooth device playing.=
+Only while ACTIVE IN BACKGROUND is on: a frozen game is silent.=
+Connect another display to choose.=
+Only while DISPLAY OUT is EXTEND and a display is connected.=
+An UNLIMITED FRAME RATE does not wait for the display.=
+CONTROLLER ICONS is ORIGINAL, which has only its own pictures.=
+CONTROLLER ICONS is AUTO: the layout is that of the pad in hand.=
+There is nothing else to choose here.=
+No controller is connected: the keyboard confirms with its own keys.=
+A BORDERLESS window takes the desktop's size.=
+Set by the GRAPHICS TYPE. Choose another one to change this.=
+Put this page's settings back to their defaults.=
+# the Tutorial's lessons (app/tutorial_draw.c); %b is the button
+# MOVES: enter the arrows shown here, in order, at your own pace. The bar flashes on beats 1, 2 and 3.
+tutorial.hud.moves=
+# CONFIRM: then finish the move with this button, right on beat 4, when its box flashes.
+tutorial.hud.confirm=
+# BEAT BAR: one bar of music. Land your beat 4 press in the green zone. The white line marks your press.
+tutorial.hud.bar=
+# FREEZE! You chained moves all the way to the last one. Each move in a chain scores more than the one before, and the Freeze that ends it scores the most.
+tutorial.freeze=
+# ENTHUSIASM: how far the crowd is behind you, in 7 levels. Moves raise it, misses lower it. Your Freeze took it to level 2. Higher levels bring harder moves that score more.
+tutorial.gauge=
+# A SECOND BAR: now you choose. Enter either move. The lower bar is harder and scores more.
+tutorial.second=
+# ATTACKS: each icon is one attack on your opponent. They are switched off for now.
+tutorial.attacks=
+# YOUR OPPONENT has its own display on the right: moves, Enthusiasm, attacks. The higher score when the song ends wins.
+tutorial.enemy=
+# Time for a real battle. The song starts over, without the beat bar: follow the flashing boxes and the music.
+tutorial.reset=
+# ATTACK INCOMING! If it lands, your opponent takes most of your Enthusiasm and you miss your next moves. Dodge it on beat 4.
+tutorial.dodge=
+# YOUR ATTACKS are on. An attack is entered on beat 4, in place of a move, and uses up one icon.
+tutorial.attack=
+# SOLO: you dance alone while your opponent waits, then you swap. Two routes show: pick one and stay on it. The lower route scores more. A solo lasts 2 or 4 bars. No attacks or dodges during one.
+tutorial.solo=
+# Press %b to continue
+tutorial.press.continue=
+# Press %b to dodge!
+tutorial.press.dodge=
+# Press %b to attack!!
+tutorial.press.attack=
+# Tap to continue
+tutorial.press.tap=
+# Well, well... a secret route! Looks like somebody has been here before. Every dancer has a move set all of their own, secrets included. Go and find the rest!
+tutorial.secret=
+# A secret route! So you know about those... but not when to use them. In a short solo it scores far less than the routes on screen. Save it for a long one, where it beats them both.
+tutorial.secret_short=
+# That's everything there is to teach. The rest of the song is yours: give it all you've got!
+tutorial.final=
+# the manual (data/manual.bdat)
+How to play: the game, the controls, a battle's screen, the menus and the dancers.=
+# Welcome to the dance floor! In a dance battle, two dancers face off over a single song.
+manual.game.01=
+# Dance commands appear on screen as the music plays. Enter them in time with the beat and your dancer performs the move, earning you points.
+manual.game.02=
+# When the music stops, the dancer with the higher score wins.
+manual.game.03=
+# In the 1 PLAYER GAME you dance your way through twelve stages, taking on a new opponent each time.
+manual.game.04=
+# The 2 PLAYER GAME lets two players battle each other, each with a controller or one side of the keyboard.
+manual.game.05=
+# PRACTICE is where you dance alone and polish your timing with the help of a beat bar.
+manual.game.06=
+# DANCE VIEW lets you sit back and watch the moves of any dancer who has cleared the 1 PLAYER GAME.
+manual.game.07=
+# New to the groove? Choose PRACTICE, press L1 or R1 on the dancer select screen to switch to the Tutorial, then pick your dancer.
+manual.game.08=
+# The Tutorial takes you through a complete dance battle, explaining each part of the screen as it comes up.
+manual.game.09=
+# You can also press L1 or R1 on the 1 PLAYER dancer select screen to switch to Free Play, a single battle against the opponent of your choice.
+manual.game.10=
+# Use the directional buttons to enter the arrows of a dance command.
+manual.controls.01=
+# Press this button on the 4th beat to complete a dance command that ends with it.
+manual.controls.02=
+# Some dance commands end with this button instead.
+manual.controls.03=
+# Press this button on the 4th beat to attack your opponent.
+manual.controls.04=
+# Press this button on the 4th beat to dodge an attack.
+manual.controls.05=
+# Pauses the battle. From the pause menu you can RETRY or QUIT.
+manual.controls.06=
+# Move the cursor with Up and Down, and change a setting with Left and Right.
+manual.controls.07=
+# Confirms your selection.
+manual.controls.08=
+# Returns to the previous screen.
+manual.controls.09=
+# Shows or hides a description of the highlighted item.
+manual.controls.10=
+# Together with R1, switches between the tabs of a screen and between the modes on a dancer select screen.
+manual.controls.11=
+# Applies your changes on screens that ask for it.
+manual.controls.12=
+# You can assign every key and button to suit yourself in OPTIONS, under CONTROLS. Each save slot remembers its own setup.
+manual.controls.13=
+# The button symbols shown during the game match the controller you are holding, or the keyboard. You can choose a different set in SYSTEM, under INTERFACE.
+manual.controls.14=
+# On a touch screen the buttons appear on the screen itself, and SYSTEM lets you rearrange them.
+manual.controls.15=
+# Pressing Esc pauses a battle. Anywhere else, it asks whether you really want to quit.
+manual.controls.16=
+# A dance command is a row of arrows followed by a button. Enter the arrows in order with the directional buttons. You can take them at your own pace, as long as you finish in time.
+manual.battle.01=
+# The boxes under the command flash on beats 1, 2 and 3. When the last box flashes on the 4th beat, hit the button shown at the end of the command.
+manual.battle.02=
+# In PRACTICE and in the Tutorial, a beat bar shows one bar of the music with a marker moving across it. The green part is the 4th beat, and a white line shows the moment you pressed the button.
+manual.battle.03=
+# Hit the button too early or too late and you get a MISS.
+manual.battle.04=
+# If your screen or your speakers lag behind, adjust PRESS TIMING in the GAME options or SOUND DELAY in the SOUND options.
+manual.battle.05=
+# Every dance command you complete brings up the next one, and each is a little harder than the last. Keep them coming without a miss and every move is worth more than the one before.
+manual.battle.06=
+# Follow a combo all the way to its final command and your dancer strikes a Freeze pose, the highest scoring move of all.
+manual.battle.07=
+# Miss a command and the combo is over. You start again from the easiest moves.
+manual.battle.08=
+# The gauge beneath your dancer's name shows how excited the crowd is about you. It has 7 levels. Good moves push it up and misses bring it down.
+manual.battle.09=
+# The higher your level, the more difficult and rewarding the dance commands you are offered.
+manual.battle.10=
+# Once your level is high enough, two dance commands appear together and you may enter either one. The lower command is harder, and scores more.
+manual.battle.11=
+# Enter an attack on the 4th beat instead of a dance command. Each icon at the top of the screen is one attack, and you have two for every battle.
+manual.battle.12=
+# If your attack hits, you steal most of your opponent's Enthusiasm and your opponent is left unable to dance for the next few commands.
+manual.battle.13=
+# When your opponent attacks you, dodge on the 4th beat of the next command and the attack misses.
+manual.battle.14=
+# At certain points in the song, one dancer takes a solo while the other watches. Then the two change places.
+manual.battle.15=
+# During your solo two routes are displayed. Choose one and follow it from command to command. The lower route scores more.
+manual.battle.16=
+# A solo lasts for 2 or 4 bars, and neither dancer can attack or dodge while it lasts.
+manual.battle.17=
+# When the song ends, the scores are compared and the dancer in the lead is declared the winner.
+manual.battle.18=
+# Win in the 1 PLAYER GAME and you move on to the next stage. Lose, and the CONTINUE? countdown begins. Press the START button to try the stage again.
+manual.battle.19=
+# If you win by a wide margin with your Enthusiasm at its highest level, you are rewarded with Fever Time, a solo finale all of your own.
+manual.battle.20=
+# The 1 PLAYER GAME, the 2 PLAYER GAME, PRACTICE, OPTIONS and DANCE VIEW all come from the original game. EXTRA is where you will find everything OpenGroove adds.
+manual.menus.01=
+# The 2 PLAYER GAME requires a second controller, or one controller and the keyboard.
+manual.menus.02=
+# DANCE VIEW becomes available once a dancer has cleared the 1 PLAYER GAME.
+manual.menus.03=
+# Move through the dancers with Up and Down. The two buttons at the top right of the screen show the mode and the costume.
+manual.menus.04=
+# Together with R1, changes the mode. Choose between Story and Free Play in the 1 PLAYER GAME, or between Practice and the Tutorial in PRACTICE.
+manual.menus.05=
+# Hold this button as you confirm to wear the alternative costume. You can also click or tap the costume button.
+manual.menus.06=
+# A star appears beside every dancer who has cleared the 1 PLAYER GAME.
+manual.menus.07=
+# SOUND lets you choose the version of the songs, set the volumes and correct any sound delay.
+manual.menus.08=
+# GAME covers the difficulty level, the press timing and the way dance commands are displayed.
+manual.menus.09=
+# SAVES holds your save slots. Your progress is saved automatically.
+manual.menus.10=
+# CONTROLS lets you assign every key and button.
+manual.menus.11=
+# SYSTEM contains the display, graphics, language and interface settings.
+manual.menus.12=
+# MANUAL opens this booklet.
+manual.menus.13=
+# CHEATS offers cheats, handicaps and challenges for the 1 PLAYER GAME.
+manual.menus.14=
+# SHADERS adds visual effects to the picture.
+manual.menus.15=
+# Any mods you install can add entries of their own to this menu.
+manual.menus.16=
+# Every dancer has a stage, a song and a set of moves all of their own.
+manual.dancers.01=
+# More dancers join the line-up once you have cleared the 1 PLAYER GAME.
+manual.dancers.02=
+# the manual's dancers (their codes in data/manual.bdat)
+# You have yet to meet this dancer.
+manual.dancer.locked=
+# A 19-year-old former racing driver. A crash left him badly burned, yet he made a miraculous recovery, and the Groove-a-tron's mysterious energy from outer space has let him control fire at will ever since.
+manual.dancer.HEAT=
+# At 17 she already works as a graphic artist. She is so in tune with the groove that the Groove-a-tron inspires her pictures, and people say her art dances along with her.
+manual.dancer.FRIE=
+# A 21-year-old street gang member, currently behind bars, where the other inmates look up to him as their leader. He has formed a dance team with his fellow prisoners. His favourite word is freedom.
+manual.dancer.STRI=
+# Once a dancer, now 30, he fell for fast food and took a job in a hamburger restaurant. He hopes the power of the Groove-a-tron will help him with his diet.
+manual.dancer.HAM=
+# By day this 23-year-old works in an office. By night she dresses up in costumes and goes to exclusive parties. Her biggest worry right now is paying back the money she borrowed for her latest outfit.
+manual.dancer.KERY=
+# Only 12 years old, she is the daughter of a diplomat and a supermodel. She loves animals, sweets and games, and her latest craze is collecting pop hits on cassette.
+manual.dancer.SYOW=
+# A 20-year-old who lives alone in a run-down apartment building and spends his days at his computer. Every Saturday night, though, he goes out dancing in style.
+manual.dancer.HIRO=
+# A professional dancer with a talent for reading fortunes. She is mysterious in many ways, and rumour has it that dancing is not her only line of work.
+manual.dancer.PINK=
+# He has wanted to be a scientist ever since he read science fiction at the age of 8, and he built his own underground laboratory at 14. Now 15, this mad scientist hopes the Groove-a-tron will help him invent new poison gases.
+manual.dancer.GAS=
+# A minor television star, 16 years old, on a secret break from her series. Her dream is to use the power of the Groove-a-tron to become a major screen idol.
+manual.dancer.KITY=
+# Visitors from a distant planet who say they have come to see the Groove-a-tron used for peace. Their real reason is a love of old metal signboards, ever since they fell for the model pictured on one.
+manual.dancer.KAPO=
+# A giant robot controlled by a secret organisation that wants the Groove-a-tron for its own evil ends. Apart from its size and its talent for vogueing, very little is known about it.
+manual.dancer.ROBO=
+# the GAME page's ON LOSS row (help), and the continue countdown's two buttons (by id)
+PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=
+# Retry
+hud.count.retry=
+# Speed up
+hud.count.faster=

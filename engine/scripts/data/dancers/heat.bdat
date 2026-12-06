@@ -1,0 +1,10 @@
+# HEAT's traits (.claude/docs/engine/CONTENT.md "Hand-written data"; the keys: .claude/docs/engine/CONTENT.md "Hand-written data")
+
+[dancer]
+ending = HEAT_END      # the ending movie (ADVER's table 0x800ae2bc)
+result_shot.clip = 0x4f   # camera_select 0x80017a1c
+result_shot.swap = both
+
+[effect]
+script = effects.fireball
+cue = 0x1005

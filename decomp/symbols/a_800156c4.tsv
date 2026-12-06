@@ -1,0 +1,111 @@
+# addr	name	kind	note   (range 0x800156c4-0x8001ba88)
+0x800156c4	vec3_blend_s16	f	out[i] = (a*wa>>12)+(b*wb>>12), GTE GPF+GPL on three s16
+0x80015738	matrix_blend_ortho	f	blend rows 1,2 of count MATRIX pairs, rebuild row0=r1xr2 and row2=r0xr1, normalise; skips a->t[0]==0x80000000
+0x800158d4	vec3_normalize_table	f	custom ABI (t0-t2 in/out): normalise s16 triple using the inv-sqrt table at 0x80010000
+0x80015998	matrix_blend_ortho_next	f	NOT a function: loop continuation of matrix_blend_ortho (advance a,b,dst by 0x20, re-enter 0x80015794)
+0x800159e4	block_list_ptrs	f	walk {s32 size; payload} blocks until size==0, store payload ptrs, return count
+0x80015a14	clip_frame_counts	f	u16 frame count (clip+4) per clip into CharStruct+0x370c
+0x80015a68	follow_two_offsets	f	dst[i] = p + *p where p = src[i] + *src[i] (two chained relative offsets; role not known)
+0x80015aa8	clip_bind	f	bind an e1 clip to a ClipPlayer: seeds and delta cursors
+0x80015c00	clip_rewind	f	restore cursors and seeds, cur_kf = 0
+0x80015c64	clip_seek	f	seek to keyframe (rate-divided), integrate escape-coded deltas
+0x80015e44	clip_sample_root	f	seek and return root translation / 2 (x>>3 in stage 11 when CH_FLAG5 == 0)
+0x80015f4c	clip_apply_tracks	f	30 track MATRIXes from current values (RotMatrix per group, 0x80000000 = invalid)
+0x8001604c	pose_root_blend	f	pose a root node blended with its previous matrix, then pose_children
+0x800162a4	pose_children	f	recursive pose walk: world = parent * local (no light/view)
+0x800163ec	pose_relight	f	recursive light+view recompute over an already-posed tree
+0x800164f4	pose_root_blend_lit	f	pose_root_blend plus light/view, then pose_children_lit
+0x8001677c	pose_children_lit	f	pose_children plus light matrix, column scale and VIEW*world
+0x800168f4	matrix_scale_columns	f	M * diag(scale) on the 3x3 rotation (GPF per column)
+0x800169a8	pose_children_local_lit	f	pose walk using the node's local matrix as-is, with light/view
+0x80016b30	tracks_copy_valid	f	copy track MATRIXes whose t[0] != 0x80000000
+0x80016ba0	camera_focus_point	f	dancer root position (+w) or couple midpoint (kind 10)
+0x80016c3c	camera_angles_update	f	angle triple {-pitch, 0x400-yaw, 0x800} for a target
+0x80016cf4	camera_matrix_build	f	camera matrix + VIEW (row0 and T.x scaled by 0x1806/4096); the seed address 0x80016cf0 is the previous function's delay slot
+0x80016edc	block_list_ptrs_aligned	f	block_list_ptrs with size & ~3 (builds StageCtx.index_ptr)
+0x80016f14	camera_path_fetch	f	read record idx of a camera-path section into eye/target/roll
+0x800170c8	camera_path_update	f	mode 1: start (section!=0) / per-frame (section==0) camera-path playback
+0x8001746c	camera_follow_update	f	mode 2: start (state!=0) / per-frame score or dancer follow camera
+0x80017f80	camera_path_drive	f	mode 3: EXE camera-cut table driver (rows at 0x80051590)
+0x80018348	camera_blend_update	f	mode 4: timed blend between two stored poses
+0x800184f4	camera_reset_default	f	mode 0, restore saved pose
+0x8001859c	camera_script_start	f	thunk: camera_path_update
+0x800185bc	camera_follow_start	f	camera_follow_update(state); cam_side = a2
+0x800185e8	camera_table_start	f	camera_path_drive(row+1); cam_side = a1
+0x80018614	camera_blend_start	f	thunk: camera_blend_update
+0x80018634	camera_director	f	per-frame camera entry: intro, gate-driven scripts, driver dispatch, matrices
+0x8001980c	camera_init	f	default pose, reset, start the stage intro path
+0x80019930	point_in_triangle	f	same-side sign test of a point against a triangle (edge cross products)
+0x80019b58	segment_plane_intersect	f	line p1-p2 vs plane(p3,p4,p5); returns 1 on failure/parallel
+0x80019da4	vec3_dot_s16	f	dot of the low 16 bits of two s32[3] (GTE MVMVA row 3; clobbers RT31-33, V0)
+0x80019df8	min3	f	minimum of three
+0x80019e58	vec3_scale_down	f	v >> (0x12 - min LZCR) when positive
+0x80019ec4	vec2_scale_down	f	v >> ((0x11 - min LZCR) & 31)
+0x80019f20	fx_start	f	start effect kind on a dancer (CharStruct+0x4730)
+0x80019fcc	fx_dispatch	f	per-frame effect update/draw by kind
+0x8001a1f4	fx_stop	f	effect kind = 0
+0x8001a1fc	fx_rise_init	f	kind 2/0x66 init: 8 rising sparkles
+0x8001a3b8	fx_rise_particle	f	kind 2/0x66 update+draw of particle i
+0x8001a918	fx_orbit_init	f	kind 1 init: 8 sprites orbiting the head
+0x8001aa2c	fx_orbit_update	f	kind 1 update+draw
+0x8001b244	fx_flash_init	f	kind 3 init
+0x8001b294	fx_flash_update	f	kind 3 update+draw
+0x8001b390	fx_burst_init	f	kinds 4..8 init
+0x8001b57c	fx_spark_angles	f	seed sparks 1..n (n=4,8): angle tables, radius, jitter, spawn delay
+0x8001b8d4	fx_ring_fade	f	kind 4 ring fade in/out
+0x8001b9ac	fx_ring_fade2	f	kind 5 ring fade + fx_spark_fade
+0x8001ba88	fx_burst4_update	f	kind 6: four sparks flying out
+0x80010000	inv_sqrt_table	d	192 x s16 = round(4096*sqrt(0x40/(0x40+i))); first bytes of the EXE image
+0x80010194	fx_angles_diag	d	(b_8001be08 name) 4 words 0x200,0x600,0xa00,0xe00; copied by fx_spark_angles
+0x800101a4	fx_angles_axis	d	(b_8001be08 name) 4 words 0,0x400,0x800,0xc00
+0x80051ae0	cam_neutral_eye	d	s32[4] (0,752,4000,0): default intro eye
+0x80051af0	cam_neutral_target	d	s32[4] (0,752,0,0): default intro target
+0x80051590	cam_cut_table	d	CamCutRow[] (194 B rows: u16 count + 16 x {u16 dur,u16 roll,s16 x,y,z,pad})
+0x80051b00	cam_timeline_tab	d	u16[] music-clock thresholds for the solo timeline (starts 93,99,105,...)
+0x80051c30	fx_clut_cycle	d	s32[6] 8,9,10,11,10,9: CLUT row cycle of the orbit effect's odd sprites
+0x800544e8	cam_zero_offset	d	CamOffset all zero (no offset, no flags)
+0x80059062	fx_tex_tpage	d	TexEntry[0].tpage of the effect atlas (TexEntry table 0x8005904c)
+0x80059090	fx_tex_clut	d	TexEntry[1].clut of the effect atlas
+0x80061300	pose_node_counter	d	u8, reset by pose_root_blend, ++ per pose_children node (role not known)
+0x80061308	cam_step_left	d	camera-cut step countdown
+0x8006130c	cam_step_len	d	camera-cut step length
+0x80061318	cam_vel	d	s32[3] camera-cut eye velocity
+0x80061328	cam_blend_to_eye	d	VECTOR blend destination eye
+0x80061338	cam_blend_to_target	d	VECTOR blend destination target
+0x80061348	cam_blend_from_eye	d	VECTOR blend start eye
+0x80061358	cam_blend_from_target	d	VECTOR blend start target
+0x80061368	cam_blend_t	d	blend ticks elapsed
+0x8006136c	cam_blend_len	d	blend length in ticks
+0x80061370	cam_who	d	s32 player whose attack is framed, -1 none
+0x80061374	tl_idx	d	u16 solo-timeline step
+0x80061376	tl_last_pick	d	s8 last random section pick, -1 none
+0x80061377	tl_wait_start	d	u8
+0x80061378	tl_free_cam	d	u8 1-in-4 random orbit camera enabled
+0x80061379	tl_wait_zero	d	u8
+0x8006137c	cam_smooth_score	d	low-passed score difference (+-0x1000)
+0x80061388	cam_def_eye	d	VECTOR eye the duel camera eases toward
+0x80061398	cam_def_target	d	VECTOR target the duel camera eases toward
+0x800613a8	cam_gate_prev	d	previous beat_gate
+0x800613ac	cam_side	d	s8 player followed, -1 none
+0x800613b0	cam_path_phase	d	12.12 phase of the playing path
+0x800613b4	cam_path_rate	d	phase units per tick
+0x800613b8	cam_off	d	s32[3] offset added to eye/target
+0x800613c4	cam_flags	d	bit2 mirror x, low bits 1/2 offset mode
+0x800613c8	cam_extra_y	d	extra target y for offset mode 2
+0x800613cc	cam_follow_t	d	ticks since the follow camera started
+0x800613d0	cam_first	d	camera-cut first-frame flag
+0x800613d4	cam_step	d	camera-cut step index
+0x800613e8	cam_path_section	d	u16* current camera-path section or 0
+0x800613f0	cam_target	d	VECTOR look-at target
+0x80061400	cam_follow_state	d	1 score camera, 2 dancer follow
+0x80061404	cam_shake	d	shake amplitude / ticks left
+0x80061408	cam_intro	d	0 start blend, 1 blending, 2 running
+0x80061410	view_matrix	d	VIEW MATRIX (rewritten each frame)
+0x80061430	cam_saved_eye	d	VECTOR eye restored by camera_reset_default
+0x80061440	cam_matrix	d	camera MATRIX
+0x80061460	cam_mode	d	0 idle,1 path,2 follow,3 cut table,4 blend
+0x80061464	cam_row	d	camera-cut table row
+0x80061468	cam_angles	d	s16[3] {-pitch, 0x400-yaw, 0x800}
+0x80061470	cam_eye	d	VECTOR eye
+0x80061480	cam_saved_target	d	VECTOR target restored by camera_reset_default
+0x80061490	cam_roll	d	roll angle

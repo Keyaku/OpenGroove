@@ -1,0 +1,24 @@
+# HAM's traits
+
+[dancer]
+ending = HAM_END       # the ending movie (ADVER's table 0x800ae2bc)
+clip_start = 0x514 0x516   # the hand commands every clip start issues (dancer_ctrl_tick 0x800319c8)
+sets_unlock = 1
+aim_plus_scale = 1   # the placement init lifts dancer 3's camera aim (+0x43dc) by its scale (0x80032364)
+props = true
+result_shot.clip = 0x4f
+result_shot.swap = none
+
+# the flattening prop (cue 0x1306) and the hands' billboard (40 x 32 at (0xd8, 0xe0), row 9, scale / 2)
+[effect]
+script = effects.hand_prop
+cue = 0x1306
+prop_node = 0
+hand_parent = 17
+hand_default = 0x12
+hand_parents = 14 17
+hand_defaults = 0xf 0x12
+art = 0xd8 0xe0 0x28 0x20 9
+scale = 1 2
+bounce = 5 5 5 5
+hand_cmds = 0x514 0x517

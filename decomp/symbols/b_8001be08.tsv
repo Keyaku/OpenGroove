@@ -1,0 +1,151 @@
+# addr	name	kind	note   (range 0x8001be08-0x80022204)
+0x80010194	fx_angles_diag	d	4 words: 0x200,0x600,0xa00,0xe00
+0x800101a4	fx_angles_axis	d	4 words: 0,0x400,0x800,0xc00
+0x800101b4	fx_angles_fifth	d	5 words: 0x333,0x666,0x999,0xccc,0xfff
+0x80010208	str_backslash	d	rodata: 2 bytes backslash+NUL used as path prefix by cd_load_file_sync
+0x80010234	mode13_phase_jt	d	5-word jump table battle_phase 0..4 in mode13_run
+0x8001024c	cursor_delta_jt	d	10-word jump table for mode13_exit: cursor-2 -> ai_level delta
+0x80010274	dancer_state_jump_table	d	101 u32 handler addresses; states 0-3,0xa-0xf,0x14-0x16 live, rest -> 0x80020878 (return)
+0x80010408	mode17_phase_jt	d	5-word jump table battle_phase 0..4 in mode17_run
+0x80019fcc	fx_dispatch	d	caller of the five fx functions (other range); switch on obj+0x4730
+0x8001be08	fx_burst5_update	f	effect kind 7: five-spark burst around a dancer (role inferred)
+0x8001c19c	fx_burst8_update	f	effect kind 8: eight sparks + centre glow
+0x8001c6e8	fx_spark_init	f	seeds sparks 1..last (angles from shuffled tables, radius, spawn delay)
+0x8001ca64	fx_spark_fade	f	shared tail phase: spark fade in/out, ends the effect
+0x8001cd48	fx_ring_draw	f	16-triangle gouraud fan ring, semi-trans, OT-sorted
+0x8001d110	decompress_to	f	calls 0x8003a244(src,&0x800615a0,dst); stores src+len at 0x800615a4
+0x8001d14c	mode7_init	f	mode 7 init: round counter row, move-set pick, branch byte 0x32; sets mode_index 8
+0x8001d280	mode7_update	f	mode 7 update: dispatch on mode_stage
+0x8001d330	mode7_setup	f	mode 7 stage 0: title text + load steps 0..3
+0x8001d5b4	mode7_run	f	mode 7 stage 1: battle, any pad edge or 1500 ticks ends it
+0x8001d870	mode7_teardown	f	mode 7 stage 2: restore tempo byte, go to mode 0x1f
+0x8001d964	main_loop	f	never returns; per-frame mode_table[mode_index]()
+0x8001dcc0	mode0_boot	f	mode 0: reset counters, load JOCYUS_E.DFS, go to mode 0x1d
+0x8001dda8	tick_callback	f	vblank callback (fn_80045000 channel 4): pad poll 0x800691b0, ++tick_counter, ++music_clock
+0x8001ddf4	timer_callback	f	registered with fn_8004cd34: timer_sample = fn_80029e68()
+0x8001de18	display_set_size	f	sets w,h of both DISPENV.disp and DRAWENV.clip
+0x8001de4c	display_init	f	double buffer 512x256 setup + PutDispEnv/PutDrawEnv
+0x8001df60	gpu_clear_vram	f	ClearImage(0,0,0x400,0x200) + DrawSync
+0x8001dfac	rot_matrix	f	libgte RotMatrix: M = Rz*Ry*Rx from s16 euler (4096/rev), sin LUT 0x80051cc8
+0x8001e0ec	memcpy_words	f	word memcpy, BIOS memcpy fallback if misaligned; word path returns dst+n
+0x8001e17c	matrix_copy	f	copies 32 bytes (a libgte MATRIX)
+0x8001e1c4	scale_matrix	f	libgte ScaleMatrix: m[r][c] = m[r][c]*v[c]>>12 via GPF
+0x8001e278	rot_trans_pers_n	f	libgte RotTransPersN-style: project n SVECTORs, RTPT pipelined for n>=6
+0x8001e454	bpe_decode	f	Gage byte-pair decoder; tables in scratchpad 0x1f800008/0x1f800108, stack 0x1f800208
+0x8001e5f0	cd_load_file_sync	f	CdReadFile+CdReadSync of root file into dest
+0x8001e694	cd_load_file_start	f	CdReadFile retried until accepted; no sync
+0x8001e70c	cd_read_poll	f	one CdReadSync(1) poll
+0x8001e730	cd_seek_file	f	CdSearchFile + CdControl(0x15 CdlSeekL)
+0x8001e768	overlay_install	f	copy blob+0xc (size +4), zero +8 bytes, FlushCache under critical section
+0x8001e7f4	is_dfs	f	u32 == DFS_ (0x5f534644)
+0x8001e80c	is_dbi	f	u32 == DBI_ (0x5f494244)
+0x8001e824	is_bpe	f	u32 == BPE_ (0x5f455042); not a decompiler-listed function
+0x8001e83c	archive_subentry	f	DFS/DBI directory entry: out = base+off(+8+8i), returns size
+0x8001e860	text_system_init	f	sets up text rows, font tables, prim buffers, loads ascifont.dfs, registers 4 fonts
+0x8001e9dc	text_clear_all	f	clears all 30 text rows
+0x8001ea14	text_row_clear	f	clear one row: flags 0, x 0, y row*8, chars/attrs 0
+0x8001ea68	text_put_string	f	(col,row,str): copy into row, attr=(font<<4)+palette, set row flag 1
+0x8001eb3c	text_put_number	f	(col,row,value): decimal itoa then text_put_string
+0x8001ebe4	text_flush	f	builds textured-rect sprites for all rows into the frame's OT, then DrawOTag of other frame
+0x8001efb0	text_font_setup	f	(font,x,y,clut_x,clut_y[stack]): fills FontFace u_base/v_base/tpage/clut
+0x8001f084	text_measure	f	pixel width of string in current font
+0x8001f15c	mode13_init	f	slot 13 init: chart row = rand mod 4, cursor 0, ai_level seed by difficulty, mode_index = 14
+0x8001f260	mode13_update	f	slot 14 update: dispatch on mode_stage (0 chart_move_build, 1 mode13_run, 2 mode13_exit)
+0x8001f318	mode13_run	f	mode 13 stage 1 frame: score tier, ai_level clamp, battle_phase dispatch, players, HUD
+0x8001f5b4	chart_move_build	f	mode 13 stage 0: next opponent from chart, alt-costume toggle, character load, dancer init, beat table
+0x8001f8b4	mode13_exit	f	mode 13 stage 2: round end; PF_AHEAD -> cursor step + ai_level delta (jump table 0x8001024c), 12 steps = clear
+0x8001fb10	dancer_state_machine	f	per-player dancer state machine; state in PlayerState.chain_state (+8); jump table 0x80010274
+0x80020890	cpu_player_update	f	per-player update, CPU driven (modes 7, and 13's non-active dancer)
+0x80020b50	ai_decide_move	f	CPU move decision for a free section
+0x80020ee4	ai_continue_move	f	CPU continuation on its own turn
+0x8002102c	ai_pick_chain_move	f	next move of the last-played chain
+0x800210d4	ai_try_attack_easy	f	easy tier attack trigger (reads the active player's state)
+0x800211cc	ai_try_attack_hard	f	hard tier attack trigger
+0x800212ac	mode_record_clear	f	marks moveset_index[active] cleared in 0x80051c18[14]; advances clear/unlock flags
+0x80021350	all_chars_cleared	f	1 when all 14 bytes at 0x80051c18 are 1
+0x80021390	mode13_skip_check	f	pad bit0 held + bit 0x100 edge + all cleared -> mode_stage 2, PF_AHEAD (a secret skip, inferred)
+0x8002142c	mode17_init	f	slot 17 init: stage 12->5, 13->3, mode_index = 18
+0x800214bc	mode17_update	f	slot 18 update: dispatch on mode_stage (0 fn_8002571c, 1 mode17_run, 2 fn_80025920)
+0x80021574	mode17_run	f	mode 18 stage 1 frame: both players human, tier from max score, fn_800248c4 dancers
+0x8002171c	attack_promote	f	confirm pulse: queued attack -> opponent PF_STEAL_PENDING; code-edge reaction cue
+0x80021858	steal_transfer	f	moves 4/5 of the victim's gauge to the other player
+0x800218e8	steal_take	f	clears PF_STEAL_PENDING, returns gauge*4/5
+0x80021954	battle_phase_open_music	f	battle_phase 0: open the stage song, wait for the driver
+0x800219f0	battle_phase_wait_start	f	battle_phase 1: wait for music_clock >= chart start tick
+0x80021a28	beat_handler	f	battle_phase 2: beat/bar/confirm clock and stream reader
+0x80021d04	battle_phase_song_end	f	battle_phase 3: clear beat/confirm, flag music idle
+0x80021d40	human_player_update	f	per-player update, pad driven (pad history ring + pad_matcher)
+0x800221c8	player_reset	f	miss: clears combo/last move/chain, sets PF_RESET
+0x80022204	score_move_result	f	move validation/scoring for the non-active turn role + dancer clip command
+0x80051c48	mode_table	d	32 function pointers indexed by mode_index
+0x80054558	glyph_table_font0	d	glyph table: 'SF',height,pad, then {u,v,w}x(ch-0x20) from +4
+0x8005473c	glyph_table_font1	d	glyph table font 1
+0x80054920	glyph_table_font2	d	glyph table font 2
+0x80054b04	glyph_table_font3	d	glyph table font 3
+0x80054ce8	chart_rows	d	s8[?][12] chart/move table; row first byte = stage id in mode 7 (also named opponent_chart in another file)
+0x80054d18	idle_anim_table	d	s8[moveset][8] clip ids for an armed-but-missed move
+0x80054f80	enth_level_thresholds	d	s16[7] gauge thresholds for levels 0-6
+0x80054fac	combo_effect_table	d	u16[] effect id by move level
+0x80054fcc	attack_anim_table	d	u8[attack_param][2] clip id, effect (0xff none)
+0x800555c0	demo_title_text	d	per-language pointer table, entry DEMONSTRATION
+0x80056758	move_record_table	d	stride 8 by (code-1): +4 s16 gauge base, +6 s16 score base
+0x80056cf4	input_tables_free	d	u8 *[14] pad records, free section
+0x80056d2c	input_tables_turn	d	u8 *[14] pad records, own turn
+0x800614a0	fx_ring_points	d	16 x {x,y,pad,pad} stride 16
+0x800615a8	cur_isbg_ptr	d	ptr to this frame's DRAWENV.isbg
+0x800615ac	frame_start_time	d	s32 timer sample
+0x800615b0	update_start_time	d	s32
+0x800615b4	skip_present	d	s32 nonzero: main loop skips display/text pass
+0x800615bc	frame_cost	d	s32
+0x800615c0	last_tick_sample	d	s32 copy of timer_sample
+0x800615c4	update_cost	d	s32
+0x800673f8	frame_counter	d	s32
+0x800673fc	frame_tick_prev	d	s32
+0x80067400	clock_mode	d	s32 stored 2 by every battle init (role not known) (also named vsync_mode in another file)
+0x80067408	drawenv	d	DRAWENV[2], stride 0x5c
+0x800674c0	dispenv	d	DISPENV[2], stride 0x14
+0x800674e8	tick_counter	d	s32
+0x800674f8	mode_step	d	s32
+0x80067504	timer_sample	d	s32 written by timer_callback
+0x80067510	text_glyph_tables	d	u32[4] pointers to the 4 glyph tables
+0x80068428	text_prim_bufs	d	u32[2] primitive buffer starts (buf, buf+size/2)
+0x80068430	text_prim_ptr	d	next free primitive byte
+0x80068438	text_font_faces	d	FontFace[4], 8 bytes: u_base,v_base,tpage,clut
+0x8006845c	text_prim_buf_size	d	total primitive buffer size
+0x80068460	text_ot	d	two 3-entry ordering tables (stride 12): 0x80068460, 0x8006846c
+0x80068478	dancer_intro_seen	d	u8[2] per-player flag used by state 0xd (finale enter)
+0x80068488	beat_threshold	d	s16 next confirm beat (+=4 per pulse, init 4)
+0x80068498	beat_counter	d	s16 beats elapsed
+0x8006849c	music_flag	d	s32 argument of fn_8003cc30 each frame (also named music_hold in another file) (also named music_mode in another file) (also named music_pump_on in another file)
+0x800684a0	round_counter	d	u16 mode 7: 0..3
+0x800684a8	music_target	d	u32 music_pos captured at song open (also named xa_pos_at_open in another file)
+0x800684b0	beat_times	d	s16[] per-song beat onset ticks
+0x80068740	beat_countdown	d	s16 beats left in the current stream code
+0x80068748	ai_used_word	d	u32[2] per-player CPU flags, bit 0 = attack used
+0x80068750	chart_row	d	u8
+0x80068751	ai_counter	d	u8 CPU decision counter / aggression tier (also named ai_level in another file) (also named branch_byte in another file)
+0x80068752	stage_id	d	s16
+0x80068754	alt_costume	d	u8[2] per-player alternate costume flag (set on mirror match)
+0x80068756	beat_start_tick	d	s16 chart hw[0], music-clock tick of beat 0
+0x80068758	ai_level_saved	d	u8 ai_level snapshot at round start (restored on retry)
+0x8006875c	beat_gate	d	u32 beat/confirm gate; bit 0x800 = retry request in this range
+0x80068760	beat_subtick	d	s16 ticks since the previous beat onset (g2)
+0x80068763	chart_cursor	d	u8
+0x8006876c	score_tier	d	u8
+0x8006876d	round_flag_6d	d	u8 cleared by mode13_init; no reader in range
+0x8006876e	tempo_byte_saved	d	u8 (also named tempo_saved in another file)
+0x80068770	moveset_index	d	s32[2]
+0x8006877c	stream_cursor	d	pointer to the last consumed stream code (s16 *)
+0x80068782	active_player	d	s8
+0x8006878c	clock_snapshot	d	s32 music_clock sampled per frame by the mode update (also named frame_snapshot in another file) (also named music_clock_snap in another file)
+0x80068790	score_word2	d	s32[2] enthusiasm gauge
+0x80068798	score_word	d	s32[2]
+0x800687a1	pad_scan_frames	d	s8 frames of pad history scanned by a confirm; also late-window width in ticks
+0x800687a4	pad_match_param	d	s32 third arg of pad_matcher (role inferred)
+0x800687b0	player_state	d	PlayerState[2], stride 0x14
+0x800687da	beat_total	d	s16 N beats in the song
+0x800693c8	scene_arg_a	d	s32 (also named scene_exit_kind in another file)
+0x800693cc	scene_arg_b	d	s32 (also named scene_exit_arg in another file)
+0x80077650	reaction_fx_word	d	u16; 0xffff = reaction effect finished (inferred)
+0x80097ac0	music_clock	d	s32 bumped by tick_callback
+0x800b0288	dfs_buffer	d	buffer the boot DFS is read into (also named file_load_buffer in another file)

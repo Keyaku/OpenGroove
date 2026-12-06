@@ -1,0 +1,45 @@
+# The CONTROLS page (OPTIONS > CONTROLS; app/option_page.h): its rows in order, under their headings. The rows' labels, values, when
+# they are listed and when they are locked are the engine's (app/options.c); a heading with no row listed is left out. A row is
+# the name of its text without `settings.` (data/text.bdat); title and heading are ids there.
+# settings.mobile_os is the system's own name (ANDROID or IOS). `look = NAME` and [look]: app/look.h.
+
+[menu]
+title = settings.controls
+
+[tab]
+label = settings.buttons
+
+[rows]
+rows = controller_icons icon_layout icons_as_text confirm_button
+
+[tab]
+label = settings.touch_screen
+
+[rows]
+rows = touch_buttons touch_layout
+
+[tab]
+label = settings.keyboard
+
+[rows]
+heading = settings.keys_menus
+rows = confirm back menu_up menu_down menu_left menu_right mode_previous mode_next help_costume
+
+[rows]
+heading = settings.keys_battle
+rows = pause up down left right dodge move_1 move_2 attack level_skip
+
+[tab]
+label = settings.controller
+
+[rows]
+rows = pad_square pad_circle pad_triangle
+
+# under every tab
+[tab]
+
+[row]
+label = settings.reset
+action = reset
+gap = 8
+confirm = "ARE YOU SURE?"

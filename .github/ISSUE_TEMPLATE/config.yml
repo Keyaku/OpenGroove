@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/Keyaku/OpenGroove/discussions
+    about: Getting the game running, settings, mods, ideas still taking shape.
+  - name: Security problem
+    url: https://github.com/Keyaku/OpenGroove/security/advisories/new
+    about: A crafted disc image, save, pack or mod that crashes or corrupts memory. Report it privately.

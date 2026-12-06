@@ -1,0 +1,29 @@
+# addr	name	kind	note   (SELECT.DBI and SELECT2P.DBI overlays, load 0x8009cca8; rows `SELECT@0x...` / `SELECT2P@0x...`)
+SELECT@0x8009ced4	select_mode11_init	f	1P dancer select init: dfs1\SELECT_<lang>.BPE, roster mask, XA channel
+SELECT@0x8009d314	select_mode12_update	f	1P dancer select update; dispatch table 0x800a55e0 (4 states)
+SELECT@0x800a18e4	select_cursor	f	Up/Down over 14 slots, wraps mod 14, skips locked slots 10..13
+SELECT@0x8009e738	select_confirm	f	Start/Cross on an unlocked slot; Select held = costume B
+SELECT@0x8009fe64	select_free	f	frees the bank, gfx_state_init
+SELECT@0x8009fed0	select_exit	f	picks (mode, overlay) from scene_kind
+SELECT@0x8009ffa8	select_back	f	cancel: mode 9 (Start+Select) or mode 5 (idle voice ended)
+SELECT@0x801ca808	select_cursor_pos	d	s16 slot 0..13
+SELECT@0x801ca854	select_mask	d	u16 selectable slots: 0x3ff | record_flag_a<<10 | record_flag_b<<11 | record_unlock_5<<12 | record_unlock_3<<13
+SELECT@0x801ca856	select_confirm_mask	d	u16 slots that can be confirmed: = select_mask, but for scene_kind 4 only the dancers whose record_cleared byte is set (0x8009e738 tests it)
+SELECT@0x801ca86d	select_phase	d	u8 0 choosing, 1 confirmed, 2 cancel (Start+Select), 3 idle timeout
+SELECT@0x800a5628	select_slot_to_dancer	d	u8[14] slot -> dancer id (0,2,1,3,4,5,8,6,9,7,10,11,12,13)
+SELECT2P@0x8009ce2c	select2p_mode15_init	f	2P select (dancers and stage) init: dfs1\st_sel.bpe
+SELECT2P@0x8009d298	select2p_mode16_update	f	2P select update; table 0x800a32c4 (4 states)
+SELECT2P@0x800a1bd4	select2p_input	f	both players' cursors and phases
+SELECT2P@0x800a1ca8	select2p_cursor	f	(player) Left/Right +-1 and Up/Down +-7 on the 14-cell grid, locked cells refused
+SELECT2P@0x800a2258	select2p_phase	f	(player) Start/Cross advances the phase 0..2, Triangle goes back
+SELECT2P@0x8009f5c4	select2p_exit	f	writes moveset_index[0..1], stage_id, picks the next mode from scene_kind
+SELECT2P@0x8009f768	select2p_back	f	cancel: mode 9 / idle: mode 5
+SELECT2P@0x800a3508	select2p_phase_state	d	s8[2] per-player phase (0 pick dancer, 1 locked, 2 ready)
+SELECT2P@0x800a350a	select2p_cell	d	u8[2] per-player grid cell
+SELECT2P@0x800a3511	select2p_stage_cell	d	u8 stage cell
+SELECT2P@0x800a34ee	select2p_cell_mask	d	u16 selectable dancer cells: record_flag_a | 0x1f3e | record_flag_b<<6 | record_unlock_5<<7 | record_unlock_3<<13
+SELECT2P@0x800a34f0	select2p_stage_mask	d	u16 selectable stage cells: 0x3ff | record_flag_a<<10
+SELECT2P@0x800a32a4	select2p_id_to_pos	d	u8[14] dancer/stage id -> list position (0,2,1,3,4,5,7,9,6,8,10..13), the inverse of select_slot_to_dancer
+SELECT2P@0x800a3304	select2p_cell_to_dancer	d	u8[14] grid cell -> dancer id: row0 10,0,2,1,3,4,11 row1 12,5,8,6,9,7,13
+SELECT2P@0x800a3314	select2p_pos_to_stage	d	u8[12] stage list position -> stage id (0,2,1,3,4,5,8,6,9,7,10,11)
+SELECT2P@0x800a32b4	select2p_pos_to_cell	d	u8[14] list position -> grid cell (1,2,3,4,5,8,9,10,11,12,0,6,7,13)

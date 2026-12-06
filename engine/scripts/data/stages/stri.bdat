@@ -1,0 +1,26 @@
+# STRI's traits
+
+# the floor (f_801e1a6c 0x801e1bb4..0x801e1ce0): each tile into OT bin (SZ >> 2) - 0x60 + 0x80 (ot + 4 bin + 0x200), not the
+# farthest bin the other floors use, so the stage below it stays under it
+[stage]
+shadows = none
+floor_sort = 0x80
+
+# the drops that fall from above the back of the set in a burst every 300 ticks from the first tier, splash on the floor
+# and fade (f_801e1d74): their cells 0x801e2ab4 (the last byte, past the overlay file, reads 0) on kyotu00's page (descriptor 0x8005904c's tpage) with palette row 11 of
+# kyotu12's (descriptor 0x800590dc's CLUT + 0x2c0): the shared effects sheet
+[behaviour]
+script = stages.splash_drops
+cells = @u8(0x801e2ab4,0x7f)
+sheet = common
+row = 11
+
+# the sign (0x801e2654 with f_801e182c): TIM 1's 16 x 24 cells at (8, 64) of its image, cell (game_ticks >> 7) % 3
+[behaviour]
+script = stages.clock_cells
+tim = 1
+cells = @u8(0x801e2aa0,6)
+size = @imm(0x801e187c) @imm(0x801e1884)
+at = @imm(0x801e1898) @imm(0x801e18ac)
+shift = @shamt(0x801e2664)
+count = 3

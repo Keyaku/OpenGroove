@@ -1,0 +1,23 @@
+# The DEBUG page (EXTRA > DEBUG; app/option_page.h): the developer's tools; a release build has no DEBUG TOOLS row.
+#   versus_unlock: the 2 player game offered without a second player's input (every build has the row).
+#   debug_tools: the debug keys (F9 the freeze, the console's key, F5 autoplay, F6 its level, F7 the free camera, R the
+#   reset) and the console; error_line: the engine's latest warning or error in red along the bottom (F8 with the tools).
+# .claude/docs/engine/TESTING.md "Debug tools".
+
+[menu]
+title = DEBUG
+
+[row]
+label = "DEBUG TOOLS"
+option = debug_tools
+choices = OFF ON
+
+[row]
+label = "ERROR LINE"
+option = error_line
+choices = OFF ON
+
+[row]
+label = "UNLOCK 2 PLAYER"
+option = versus_unlock
+choices = OFF ON

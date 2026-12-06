@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's plate (packaging/linux/io.github.Keyaku.OpenGroove.svg), under the record. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+	<gradient android:angle="315" android:startColor="#3a1466" android:endColor="#0f0524" />
+</shape>

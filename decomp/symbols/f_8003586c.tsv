@@ -1,0 +1,116 @@
+# addr	name	kind	note   (range 0x8003586c-0x8003c8d4; kind: f = function, d = data)
+0x8003586c	sprite_rot_screen	f	TexEntry drawn as a rotated POLY_FT4 about a SCREEN point (no GTE); angle 12-bit, scale 256=1.0
+0x80035b50	billboard_draw_view	f	world point to POLY_FT4, explicit u,v,w,h,clut,tpage; loads VIEW first
+0x80035dc4	billboard_rec_view	f	as billboard_draw_view, texture fields from a TexEntry
+0x80036030	billboard_draw	f	world point to POLY_FT4 billboard, explicit texture fields, no matrix load
+0x80036288	billboard_draw_flipx	f	billboard_draw with the texture mirrored horizontally
+0x800364e0	billboard_rec	f	billboard_draw with texture fields from a TexEntry
+0x80036730	billboard_stand_draw_view	f	bottom-anchored billboard (quad stands on the projected point), explicit fields, VIEW loaded
+0x800369a0	billboard_stand_rec_view	f	TexEntry form of billboard_stand_draw_view
+0x80036c08	billboard_rot_draw_view	f	billboard rolled about the projected point by a 12-bit angle, explicit fields, VIEW loaded
+0x80036fac	billboard_rot_rec_view	f	TexEntry form of billboard_rot_draw_view
+0x80037340	strip_draw_view	f	two-point ribbon (RotTransPers3 on a,b,b), explicit fields, VIEW loaded
+0x8003759c	strip_rec_view	f	TexEntry form of strip_draw_view
+0x800377f8	tile_draw	f	flat TILE (+ optional DR_MODE for semi-transparency) linked at an OT head
+0x80037af8	stage_draw	f	per-frame draw of the active StageCtx: per-stage hook, root culling, producer + draw walk
+0x80037e1c	language_menu_update	f	language-select mode update (cursor, hold repeat, confirm, fade, JOCYUS_x.DFS load)
+0x800383a0	language_menu_init	f	language-select mode init; selects mode 0x1e
+0x80038438	tex_table_load	f	load a TexEntry table from archive sub-entries (optional BPE), upload CLUT+pixels
+0x80038798	tex_table_load_hl	f	tex_table_load with an 86080-byte stack scratch; returns next sub-entry index
+0x800387dc	tex_table_attach	f	register a TexEntry table from sub-entries without upload (keeps data pointers)
+0x80038adc	tex_file_load	f	load a TexEntry table from per-entry files (optional BPE), upload
+0x80038e68	tex_file_attach	f	read per-entry files back to back and register without upload
+0x800391dc	dancer_hook_a	f	dispatch TBL_DANCER_HOOK_A[side*14+dancer](cel)
+0x8003922c	dancer_hook_b	f	dispatch TBL_DANCER_HOOK_B[side*14+dancer](cel)
+0x8003927c	dancer_companion_build	f	build the companion body of a dancer (types 0xc/0xa)
+0x80039524	dancer_build	f	build one dancer slot: DancerCel, clip tables, nodes, templates, companion/prop
+0x80039b20	stage_clip_u16_fill	f	ctx.clip_u16[i] = *(u16*)(clip_ptrs[i]+4)
+0x80039b74	workcel_build	f	stage render ctx (StageCtx) builder; seed-named
+0x80039fd8	stage_fx_reset	f	blank flag, far colour 0, fog near/far 0xc48/0x1060, score tier 0
+0x8003a020	stage_setup	f	run the stage overlay setup fn; returns bytes used
+0x8003a07c	battle_scene_reset	f	restart both dancers and the stage without reloading
+0x8003a244	common_assets_load	f	load DFS1\G_COMM_<lang>.DFS, copy sub-entry 0, build index, load kyotu TIMs
+0x8003a338	p1_assets_load	f	P1 texture DFS finisher: player1 TIMs, slot-0 overlay, dancer TexEntry table, sound bank
+0x8003a4d8	p2_assets_load	f	P2 texture DFS finisher (slot-1 overlay, bank copied to top of P2 buffer)
+0x8003a8ac	scene_start	f	set DancerCel.flag05 by play mode, run stage_setup
+0x8003a9cc	p1_dancer_finish	f	build P1 DancerCel (+companion), default lighting, start animation
+0x8003abc4	p2_dancer_finish	f	P2 counterpart; opens P2's sound bank first
+0x8003add0	view_assets_load	f	single-dancer modes: now TIMs, then sound bank or view1 TIMs
+0x8003aee0	dancer_slot_clear	f	mark the missing player's slot empty (dancer=0xff), clear flag05
+0x8003af7c	loading_screen_step	f	per-frame scene loader state machine + loading page + announcer voice sequence
+0x8003c3a8	view_mode_update	f	mode 0x18 update: finish load, CANCEL/QUIT dialog on Start
+0x8003c73c	view_mode_init	f	mode 0x18 init
+0x8003c7bc	xa_init	f	wait for CD, locate the five DANCEXA?.XA files, music_reset, volume 0x7f
+0x8003c86c	music_reset	f	stop music, clear XA state, CD Mute
+0x8003c8d4	xa_open	f	open music channel (file=channel>>3, interleave=channel&7)
+0x80061410	view_matrix	d	libgte VIEW MATRIX (32 bytes)
+0x80097a28	score_tier_prev	d	u8 previous-frame copy of score_tier (written by stage_draw after the stage hook)
+0x8006876c	score_tier	d	u8 score tier 0/1/2 (docs/Functions.md)
+0x80056dd0	stage_frame_fn_tbl	d	u32[12] per-stage per-frame hook (overlay code)
+0x80056da0	stage_cull_k_tbl	d	u32[12] screen-cull constant per stage, all 0xc0000
+0x80056e00	stage_root_pairs	d	u8[10][2] (a,b): stage 9 hides root b when root a is invisible
+0x8005901c	stage_setup_fn_tbl	d	u32[12] stage overlay setup fn(pool)->end
+0x80058fec	stage_texdesc_tbl	d	u32[12] TexEntry table per stage (BSS 0x80057ffc..)
+0x80057f1c	dancer_init_fn_tbl	d	u32[2][14] per-dancer overlay init fn(cel)
+0x80057f8c	dancer_post_fn_tbl	d	u32[2][14] per-dancer post-build / reset hook(cel)
+0x80097a38	lang_menu_state	d	u8: 0 choosing, >=1 fading out/applying
+0x80097a39	lang_menu_cursor	d	s8 row 0..4
+0x80097a3a	lang_menu_confirmed	d	u8
+0x80097a3c	lang_menu_up_hold	d	u8[2] per pad
+0x80097a3e	lang_menu_down_hold	d	u8[2] per pad
+0x80097a40	lang_menu_idle	d	u32 ticks without input; >=0x5dc auto-confirms
+0x80097a44	lang_menu_fade_in	d	u16 0..0x1000
+0x80097a46	lang_menu_fade_out	d	u16 0..0x1000+
+0x80056e14	lang_code_tbl	d	u8[5] menu row to language code
+0x80056e1c	jocyus_name_tbl	d	char*[4] DFS1\JOCYUS_{F,G,I,S}.DFS
+0x80068782	active_player	d	u8 (seed)
+0x80068763	chart_cursor	d	u8 (seed); the loading page indexes the round names with it
+0x80097a30	stage_pool_end	d	u32 end of the stage build area
+0x80097a70	stage_setup_arg	d	u32 last pool argument of stage_setup
+0x80097a4d	load_step	d	u8 loading_screen_step state 0..0xe
+0x80097a4c	load_page_frames	d	u8 frames the loading page has been built (0..2)
+0x80097a48	load_ticks	d	u32 accumulated ticks
+0x80097a50	load_buffer	d	u32 current DFS read buffer
+0x80097a54	load_size_p1	d	u32 size of the P1 model file
+0x80097a58	load_size_p2	d	u32 size of the P2 model file
+0x80097a5c	voice_handle	d	u32 sfx handle of the current announcer line
+0x80097a60	snd_bank_p1	d	u32 P1 sound bank copy
+0x80097a64	snd_bank_tail	d	u32 aligned end of the P1 bank copy / destination of the P2 second bank
+0x80097a68	snd_bank_p2	d	u32 P2 sound bank copy
+0x80097a6c	voice_stage	d	u8 announcer sequence 0..4
+0x80097a6d	voice_bank_id	d	u8 handle returned by the P1 bank open
+0x800693f8	pool_end_p1	d	u32 end of P1's build
+0x800693fc	pool_end_p2	d	u32 end of P2's build
+0x800693d8	prop_root_p1	d	u32 prop root chain of P1's dancer (ids 3/7/9/13) or 0
+0x800693e0	prop_root_p2	d	u32 prop root chain of P2's dancer or 0
+0x800594fc	comm_name_tbl	d	char*[5] DFS1\G_COMM_{E,F,G,I,S}.DFS
+0x80059510	p1_a1_name_tbl	d	char*[5][56] PLAYER1E/3E P_xxxA1/B1 names; index lang*56+(sel>>4)*28+(sel&15)
+0x80059548	p2_b1_name_tbl	d	same table, B column (= +14 entries)
+0x80059970	p1_a2_name_tbl	d	char*[56] PLAYER2/4 P_xxxA2/B2 names
+0x800599a8	p2_b2_name_tbl	d	B column of the above
+0x80059a50	stage_name_tbl	d	char*[5][12] STAGE?\ST_xxxx.DFS
+0x80059b40	practi_name_tbl	d	char*[5] DFS1\PRACTI_x.DFS
+0x80059b54	round_name_tbl	d	char*[12] ' 1'..'12' (loading page round number)
+0x80059bd0	voice_sfx_tbl	d	u16[14][2] announcer sfx ids per dancer
+0x80059b94	load_label_uvwh	d	u8[5][4] u,v,w,h of the centre label per language
+0x80059ba8	load_bar_uvwh	d	u8[5][8] two bottom-label rects per language
+0x8005937c	tex_rects_p1	d	s16[N][4] clut_x,clut_y,img_x,img_y overrides for P1/view layout
+0x80059394	tex_rects_p2	d	s16[N][4] same for P2 layout
+0x800591fc	player1_tim_tbl	d	TexEntry[] player1.tim..
+0x800592bc	player2_tim_tbl	d	TexEntry[] player2.tim..
+0x8005919c	view1_tim_tbl	d	TexEntry[] view1.tim..
+0x8005931c	now_tim_tbl	d	TexEntry[] now.tim..
+0x8001209c	overlay_dest_p1	d	u32 0x801da7f0 slot-0 overlay load address
+0x800120a0	overlay_dest_p2	d	u32 0x801de00c slot-1 overlay load address
+0x800120a4	overlay_dest_stage	d	u32 0x801e1828 stage overlay load address
+0x80097a88	view_loading	d	u8 1 while the view mode is still loading
+0x80097a89	dialog_cursor	d	u8 0 CANCEL, 1 QUIT
+0x80097a8a	dialog_state	d	u8 0 closed, 1 open, 2 quit chosen
+0x80055598	cancel_str_tbl	d	char*[5] CANCEL
+0x80059c08	dialog_x_line0	d	u16[5] pixel x of the CANCEL line per language
+0x80059c14	dialog_x_line1	d	u16[5] pixel x of the QUIT line
+0x80059c20	dialog_width	d	u16[5] highlight width
+0x80097aa0	xa_loc_tbl	d	CdlLOC[5] start position of each XA file
+0x80097ab4	xa_flags	d	u16 bit0 stop at end
+0x80097ac8	xa_interleave	d	u8 channel&7
+0x80059c2c	xa_file_name_tbl	d	char*[5] \XA\DANCEXA{1..5}.XA;1

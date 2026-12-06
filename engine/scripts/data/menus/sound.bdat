@@ -1,0 +1,92 @@
+# The SOUND page (OPTIONS > SOUND): the original page's rows in its own look (the layout's [look_original]), and what the
+# original has not. Without `look` the same rows are the port's plain list.
+#   alt_song (0 VOCAL, 1 INSTRUMENTAL; read when a round begins); mono; music_volume, sfx_volume (percent)
+#   test_song, test_sfx: the sound tests' picks, the disc's own lists
+#   bt_delay (app/settings.h): how much later than the system says a Bluetooth output is heard, in ms
+# RESET SOUND puts the original DEFAULT's values back (both volumes up); the Bluetooth delay belongs to the headset and stays.
+# The keys are src/script/page.h's.
+
+[menu]
+title = SOUND
+
+# the original's page; the strip is shown only where BLUETOOTH has rows
+[tab]
+label = SOUND
+
+[row]
+label = SONG
+option = alt_song
+choices = VOCAL INSTRUMENTAL
+
+[row]
+label = OUTPUT
+option = mono
+choices = STEREO MONAURAL
+
+[row]
+label = "MUSIC VOLUME"
+badge = MUSIC
+badge_art = 136 87 56 9
+text = VOLUME
+option = music_volume
+range = 0 100 5
+reset = 100
+gap = 8
+
+[row]
+label = "MUSIC TEST"
+badge = MUSIC
+badge_art = 136 87 56 9
+text = TEST
+option = test_song
+action = play_song
+visible = disc_options
+
+[row]
+label = "SE VOLUME"
+badge = SE
+badge_art = 192 87 32 9
+text = VOLUME
+option = sfx_volume
+range = 0 100 5
+reset = 100
+colour = 255 0 0
+
+[row]
+label = "SE TEST"
+badge = SE
+badge_art = 192 87 32 9
+text = TEST
+option = test_sfx
+action = play_sfx
+visible = disc_options
+
+[legend]
+play = PLAY
+stop = STOP
+visible = disc_options
+
+[row]
+label = "RESET SOUND"
+action = reset
+confirm = "ARE YOU SURE?"
+gap = 4
+
+# only where the system tells that the sound goes to a Bluetooth output (Android)
+[tab]
+label = BLUETOOTH
+
+[row]
+label = "SOUND DELAY"
+option = bt_delay
+range = -200 500 5
+unit = MS
+reset = false
+visible = tells_bluetooth
+
+# the calibration screen (app/calibrate.h); offered while a Bluetooth output plays
+[row]
+label = CALIBRATE
+action = calibrate
+visible = tells_bluetooth
+available = bluetooth

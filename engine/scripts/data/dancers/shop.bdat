@@ -1,0 +1,26 @@
+# SHOP's traits
+
+[dancer]
+loading_name_x = 0x15e 0xa2   # the loading page's name centres (player 1, player 2; others 0x180, 0x80)
+clip_start = 0x514 0x516
+needs_unlock = 1
+stand.y = -0x50   # dancer_ctrl_setup's height
+stage = HAM       # the stage it dances on: it has none of its own (mode22_init)
+props = true
+hides_figure = A
+cue_dview_off[] = 0x1d03
+target.head_offset = 0 200 0x78
+target.prop_scale_add = 600
+
+# the prop from node 10, the hands nodes 9 / 10 (64 x 47 at (0, 0x6d), row 5, scale x 64 / 0x58), the bounce 0x801db6dc
+[effect]
+script = effects.hand_prop
+cue = 0x1d04
+prop_node = 10
+hand_parent = 17
+hand_default = 0x12
+hand_nodes = 9 10
+art = 0 0x6d 0x40 0x2f 5
+scale = 64 0x58
+bounce = 0x19 6 5 4
+hand_cmds = 0x514 0x517

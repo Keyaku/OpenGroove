@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+	<id>io.github.Keyaku.OpenGroove</id>
+	<name>OpenGroove</name>
+	<summary>Open-source engine for the 1998 PlayStation dance battle game</summary>
+	<metadata_license>CC0-1.0</metadata_license>
+	<project_license>GPL-3.0-or-later</project_license>
+	<developer id="io.github.keyaku">
+		<name>OpenGroove contributors</name>
+	</developer>
+	<description>
+		<p>OpenGroove plays Bust a Groove from your own copy of the disc on a modern computer, as close to the original as possible, with PC settings on top: higher resolutions, widescreen, OpenGL and Vulkan, controller support, remappable keys and save slots.</p>
+		<p>OpenGroove contains no game data. On the first start it asks for a dump of your disc (a .cue/.bin pair is best) and copies the game's files from it.</p>
+	</description>
+	<launchable type="desktop-id">io.github.Keyaku.OpenGroove.desktop</launchable>
+	<url type="homepage">https://github.com/Keyaku/OpenGroove</url>
+	<url type="bugtracker">https://github.com/Keyaku/OpenGroove/issues</url>
+	<content_rating type="oars-1.1"/>
+	<supports>
+		<control>keyboard</control>
+		<control>gamepad</control>
+		<control>pointing</control>
+		<control>touch</control>
+	</supports>
+	<categories>
+		<category>Game</category>
+	</categories>
+</component>

@@ -1,0 +1,12 @@
+# PINK's behaviours
+
+# ST_PINK 0x801e2164 / 0x801e3308: while bit 6 of the frame counter is set the floor's CLUT row 0 (else 10) and column 1 of
+# the dancers' colour matrices; 0x801e2d94: `sw zero, 0x1f0(*(stage_ctx + 0xc))` every frame of the second sequence's hold:
+# node 1's type word (+0xf0, stride 0x100) to 0, so the pyramid's top is never drawn again
+[behaviour]
+script = stages.ship
+glow_node = @node(0x801e2a40)
+blink_bit = @shamt(0x801e323c)
+floor_rows = 0 @imm(0x801e20f4,shr=6)
+light_col = @imm(0x801e331c) @imm(0x801e3328) @imm(0x801e3334)
+broken_node = @imm(0x801e2d94,shr=8)

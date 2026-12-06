@@ -1,0 +1,60 @@
+# addr	name	kind	note   (globals/functions used by more than one range; one canonical name each)
+0x800300d0	clip_advance	f	clip advance step; returns u32, bit0 = clip finished (0 while a queued second clip is pending) (e_8002f628 disasm)
+0x8003a674	stage_load	f	loads the STAGE: overlay, BGM pick, tex table, workcel_build, lighting; arg block at 0x80097a74..0x80097a85
+0x80051c04	save_payload	d	persisted payload; 0x2a bytes copied to/from the card
+0x80051cc8	sin_table	d	s16 sine LUT, sin(a)=tab[a&0xfff], cos(a)=tab[(a&0xfff)+0x400]
+0x80054fc0	stage_volume_table	d	u8[12] per-stage volume: master_volume(L, L) is called with u8[0x80054fc0 + stage_id] after the beat table is built (0x8003557c = master_volume)
+0x800555ac	pause_str_quit	d	u32[5] second pause line per language
+0x80056d9c	prim_pool	d	next free primitive address
+0x80057eac	dancer_texdesc_tbl	d	u32[2][14] TexEntry table per (side,dancer) (BSS 0x80056e2c..)
+0x8005904c	kyotu_tim_tbl	d	TexEntry[] kyotu00.tim..
+0x8005940c	dancer_hook_a_tbl	d	u32[2][14] dispatched by dancer_hook_a
+0x8005947c	dancer_hook_b_tbl	d	u32[2][14] dispatched by dancer_hook_b
+0x80061498	language	d	u8 0..4 = E F G I S
+0x800615a0	cam_path_blob	d	pointer to {u32 count=21; u32 *paths} generic camera-path table (decompress_to 0x8001d110)
+0x800615b8	scene_kind	d	u16; 3/4 = non-battle presentations (e_8002f628 name)
+0x800615c8	clear_bg	d	s32 DRAWENV.isbg for both buffers (also named frame_flag_c8 in another file)
+0x800615cc	mono_mode	d	1 = mono output
+0x800615d0	frame_pace	d	ticks per displayed frame
+0x800615d4	alt_song_flag	d	u8 (also named stage_alt_flag in another file)
+0x800674ec	mode_index	d	s32
+0x800674f0	mode_substate	d	u32 mode sub-state; the dialogs and the turn machine share it
+0x800674f4	mode_stage	d	s32 0 setup 1 run 2 teardown
+0x80067500	buf_index	d	s32 double-buffer index (also named frame_buf_index in another file)
+0x80067508	pending_ot	d	s32[2] OT of each buffer not yet drawn
+0x80067520	text_color_word	d	GP0 colour word of text sprites (rgb 0x7f7f7f; top byte forced 0x64 per flush)
+0x80067528	text_slots	d	30 x 0x80-byte text slots {flags,x,y,chars[0x3c],attr[0x3c]}
+0x80068458	text_font	d	u16 attribute high-nibble source for ui_text_put
+0x8006845a	text_palette	d	u16 current text palette
+0x80068762	difficulty	d	s8 0/1/2 selects ai_level seed and window (also named difficulty_mode in another file)
+0x80068768	hud_prompts_on	d	u8/u32 show move prompt rows (inferred: an option; d-range names it setting_d)
+0x800687a8	menu_choice	d	u8/s8 retry-quit selection of the pause menu and the result screen (0 retry, 1 quit)
+0x800687e8	pad_state	d	per-pad words, stride 8: +0 held, +2 newly pressed
+0x800687f8	pad_raw_buf	d	BIOS pad receive buffers, 0x22 bytes per port: [0] status [1] type [2][3] button bytes (active low)
+0x80068840	pad_history	d	PadHistEntry[0x96] per player, stride 0x4b0
+0x800691a0	pad_history_head	d	s32 ring index of newest history entry
+0x800691a4	pad_dir_nibble	d	byte; high nibble selects the move-list categories pad_matcher searches (inferred)
+0x800691b0	pad_live_template	d	2 x {held,rise,fall,prev} u16; filled by pad_sample, copied by pad_history_push
+0x800693c0	light_matrix_ptr	d	MATRIX * light matrix of the object being drawn: &StageCtx.light (+0x20) for the stage, anim+0x4400 for a dancer; passed as the light operand of the matrix multiply at 0x8002dea0 (disasm 0x80037d6c, 0x8002dea0)
+0x800693e8	dancer_slots	d	base of the four dancer-object slots {P1 primary, P1 companion, P2 primary, P2 companion} = CharStruct*/DancerCel*/anim handle (the same words are the 'dancer_handle(s)', 'player_chars', 'move_handle' and light-object pointers of the range tables); light 1 is published at +0x4400 of the pointed anim
+0x800693ec	dancer_slot_p1_comp	d	DancerCel* P1 companion or 0 (second word of the P1 slot)
+0x800693f0	dancer_slot_p2	d	DancerCel* P2 primary (first word of the P2 slot)
+0x800693f4	dancer_slot_p2_comp	d	DancerCel* P2 companion or 0 (second word of the P2 slot)
+0x80069400	dancer_ctrl	d	DancerCtrl[2] stride 0x88; +0x44 = partner controller
+0x80077538	gte_h	d	GTE projection plane distance H, the SetGeomScreen argument: 0x180 at init (0x80034a64), rewritten from camera-path flags & 0xfff (0x80016f2c, 0x180 when 0).
+0x8007753c	ot_head	d	u32* ordering-table slot HUD/effects insert at
+0x80077540	frame_dt	d	frame delta in ticks
+0x80077598	voices	d	Voice[24], 8 bytes
+0x80077658	master_scale	d	s16 volume scale 0x1000 = 1.0
+0x80087666	player_side_hint	d	u16 player/side scratch: set to the player whose combo reached 7 (turn handlers) and to the side that triggers an sfx cue (sound, cleared at cue start); one word, two writers (inferred, 7 code xrefs)
+0x80097a2c	stage_ctx	d	StageCtx* of the active stage
+0x80097a74	stage_pool	d	u32 base/destination of the stage build area
+0x80097a78	loader_stage_id	d	u8 stage id passed to the loader (the loader arg block, not the battle's stage_id at 0x80068752)
+0x80097a7c	p1_buffer	d	u32 P1 model DFS read buffer and P1 pool base
+0x80097a80	p2_buffer	d	u32 P2 model DFS read buffer and P2 pool base
+0x80097a84	p1_selector	d	u8 (variant<<4)|dancer, 0xff none
+0x80097a85	p2_selector	d	u8
+0x80097a9a	cd_volume	d	u8 CD/XA volume level (saved at payload +0x24): handed to set_cd_volume (0x8003cb14 -> CdMix); the fade at 0x8003cd18 scales it by the remaining fade fraction; not a pitch/tempo value
+0x80097ab8	xa_position	d	u32 packed MSF of the song start
+0x80097abc	xa_channel	d	s16 open channel, -1 none
+0x80097ac4	xa_position_copy	d	u32

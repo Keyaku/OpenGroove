@@ -1,0 +1,29 @@
+# KAPO's traits
+
+[dancer]
+needs_clear = 0               # the selects open it after the first clear (clear_a, 0x800a34ee)
+ending = CAPO_END      # the ending movie (ADVER's table 0x800ae2bc)
+# the couple: home x 0x210, + 0x20 on the markers, -/+0x100 in the Dance View, the partner 0x200 outside (a KAPO-as-player-1
+# capture: 4851 of 4858 battle frames; 896 in 4, the pair clip), GAS's and HAM's props
+# land 0x100 outside (0x801dbab8)
+stand.x = 0x210
+couple.marker_x = 0x20
+couple.dance_view_x = 0x100
+couple.partner_x = 512
+couple.pair_shift = 0x100
+result_shot.clip = 0x4e
+result_shot.swap = far
+
+[effect]
+script = effects.shimmer
+cue = 0x1a05
+
+# dancer_cmd: the partner copies the posed tree 0x200 beside the dancer (/ 8 on stage 11); clip 0x4d is a pair move, the
+# partner turned by +/-0x400 and run by its own controller
+[companion]
+rig = KAPO
+mode = mirror
+entry = 2
+offset = 0x200
+pair_clip = 0x4d
+pair_turn = 0x400

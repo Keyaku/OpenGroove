@@ -1,0 +1,50 @@
+# HIRO: its lights are extracted from the disc (the overlay copies its own matrices over the EXE's defaults:
+# .claude/docs/decomp/overlay_stages.md "Exceptions and notes"); the floor below lights the dancers and the stage.
+#
+# An engine override of the generated stages/hiro.bdat (.claude/docs/engine/CONTENT.md): its keys replace the generated ones.
+
+# the floor: 12 x 12 tiles of 0x228 from -0xcf0, rows 8..13 and their light (0x801e467c)
+[behaviour]
+script = stages.pattern_floor
+grid = 12
+first_row = 8
+tile = 0x228
+origin = @imm(0x801e1994,neg)
+colours = @u8(0x801e467c,24,4,3)
+
+# the screen, glints, flare and cone at node 1 (its 16 points and the corners 16..19), the ball node 0 (seed: 8 x 77 + 5)
+[behaviour]
+script = stages.video_screen
+node = @node(0x801e3ddc)
+ball = 0
+colours = @u8(0x801e4694,14)
+capture_y = @imm(0x801e2540)
+seed = 621
+cone_tier = 2
+light = 0 4096 0
+points[] = 0 4096 0
+points[] = 256 4096 0
+points[] = -128 4096 128
+points[] = -128 4096 -128
+
+# the flash (0x801e3bcc): TIM 0's row 5 shows rows[i], i = m // 300 + 1 while m % 300 < 271, else 0, m = game_ticks % 900
+# (the divisions compiled as reciprocal multiplications: literals)
+[behaviour]
+script = stages.clock_rows
+tim = 0
+rows = @u8(0x801e46a4,4)
+dst_row = @imm(0x801e406c)
+period = 900
+phase = 300
+on = @imm(0x801e401c)
+
+# the band (0x801e3bcc): TIM 1's rows 14 and 15 show TIM 3's rows rows[k] and rows[k + 1], k = (game_ticks >> 5) % 6
+[behaviour]
+script = stages.clock_band
+src_tim = 3
+rows = @u8(0x801e46a8,7)
+dst_tim = 1
+dst_row = @imm(0x801e40f0)
+n = 2
+shift = @shamt(0x801e40a4)
+count = 6

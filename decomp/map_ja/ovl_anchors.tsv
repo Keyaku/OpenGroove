@@ -1,0 +1,27 @@
+# kind	id	pal_lo	pal_hi	ja_lo	basis (addresses only)
+slot	5	0x801daa68	0x801daa6c	0x801d5ae8	SYOW: the companion's node-map init, the leaf that fills CharStruct +0x36b4.. after her own (inferred: same stores)
+slot	8	0x801dbb14	0x801dbb18	0x801d6ccc	HIRO: the per-frame palette switch (order and size between paired neighbours; 0.46 normalised similarity, next 0.13)
+ADVER	0	0x800a5618	0x800a561c	0x8009dd4c	the option screen's page 1 handler: the page table (PAL 0x800aec94, JA 0x800a616c) entry 1
+ADVER	0	0x800a877c	0x800a8780	0x800a0834	the option screen's page 2 handler: the page table entry 2
+VIEW	0	0x8009fdec	0x8009fe90	0x8009af18	the Dance View's move names, ids, beats and presets (each found by content, one shift)
+ENDING	0	0x8009e59c	0x8009e71c	0x80099e60	the credits' font {u, v, w, h} x 96 (found by content)
+stage	9	0x801e2618	0x801e261c	0x801ddc10	GAS's disc descriptor (data/stages/gas.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	9	0x801e261c	0x801e2620	0x801ddc14	GAS's disc descriptor (data/stages/gas.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e2518	0x801e251c	0x801ddb88	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e2578	0x801e257c	0x801ddbec	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e25d0	0x801e25d4	0x801ddc48	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e2624	0x801e2628	0x801ddca0	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e1fb8	0x801e1fbc	0x801dd594	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	3	0x801e1f80	0x801e1f84	0x801dd56c	HAM's disc descriptor (data/stages/ham.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	10	0x801e2dfc	0x801e2e00	0x801de418	KAPO's disc descriptor (data/stages/kapo.bdat): the slti / li 0x320 clamp, the only one of four li 0x320 in that shape
+stage	10	0x801e43b8	0x801e43bc	0x801dfbf4	KAPO's disc descriptor (data/stages/kapo.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	6	0x801e331c	0x801e3320	0x801deb68	PINK's disc descriptor (data/stages/pink.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	6	0x801e3328	0x801e332c	0x801deb84	PINK's disc descriptor (data/stages/pink.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	6	0x801e3334	0x801e3338	0x801deb94	PINK's disc descriptor (data/stages/pink.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	5	0x801e2140	0x801e2144	0x801dd84c	SYOW's disc descriptor (data/stages/syow.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	5	0x801e3244	0x801e3248	0x801de9c0	SYOW's disc descriptor (data/stages/syow.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	5	0x801e3270	0x801e3274	0x801de9ec	SYOW's disc descriptor (data/stages/syow.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	5	0x801e329c	0x801e32a0	0x801dea18	SYOW's disc descriptor (data/stages/syow.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	5	0x801e32c8	0x801e32cc	0x801dea44	SYOW's disc descriptor (data/stages/syow.bdat): the same instruction (opcode and immediate), unique in the overlay
+stage	10	0x801e43bc	0x801e43c0	0x801dfbfc	KAPO's colour, the ori after the lui (a jump sits between them in the Japanese code)
+ENDING	0	0x8009e71c	0x8009e720	0x80099fe0	the credits' records {x, y, 0, string}: the longest run of that shape (141 records, from BUST A MOVE STAFF)

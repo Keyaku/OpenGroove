@@ -1,0 +1,9 @@
+# The songs as files, for a build without the disc's XA (.claude/docs/engine/PORTABILITY.md "Running without the disc"): a song
+# number of the song table (music.bdat; 0x1e + 2 * language the main menu's, 0x1f + 2 * language the ladder and versus
+# selects', 0x0c the option screen and the other selects') and a FLAC or 16-bit WAV file, relative to this file's
+# directory. Used only when the XA song does not play. The engine ships no music: a mod adds its own copy of this table
+# with its files (mods/<name>/data/song_files.bdat, mods/<name>/data/music/menu.flac).
+#
+# 30  music/menu.flac
+
+[songs: song file]

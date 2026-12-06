@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window's background until SDL's surface draws: black (a splash picture is to come). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+	<solid android:color="@android:color/black" />
+</shape>

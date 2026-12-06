@@ -1,0 +1,20 @@
+# ROBO's traits
+
+[dancer]
+needs_clear = 1               # the selects open it after the second clear (clear_b, 0x800a34ee)
+announce_p2 = 0               # the loading page's announcer names it as player 2 with its first cue
+signature_row = 4             # fn_80026ae4: the EXE's signature moves row (0x80054e20), reaction 0x19
+target.beam_ground = true
+# the hand hook (0x801da930): command 0x834 sets the camera's shake to 0x18 (the special ROBO's landing)
+camera_shake.cmd = 0x834
+camera_shake.amount = 0x18
+# the special ROBO: dancer_ctrl_setup raises it 0x1000; dancer_cmd plays its anim 0x69 as clip 0x54 from y 0
+special.ready_anim = 0x69
+special.ready_clip = 0x54
+special.raise = 0x1000
+
+[effect]
+script = effects.shots
+cues = 0x1b02 0x1b03 0x1b0a
+voice = 0x1c
+volume = 0x6e

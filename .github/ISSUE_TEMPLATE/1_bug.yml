@@ -1,0 +1,132 @@
+name: Bug report
+description: Something breaks, or behaves differently from the original game.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. One rule first: **never attach game data** (disc images, RAM dumps, extracted textures, sounds, models or movies). Say where things are in the game instead (the screen, the mode, the dancer's code). A short screenshot or video of the problem is fine.
+
+        Search the [open issues](https://github.com/Keyaku/OpenGroove/issues) first; questions and help go to [Discussions](https://github.com/Keyaku/OpenGroove/discussions).
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: Pick every one that fits.
+      multiple: true
+      options:
+        - Rendering or graphical oddity
+        - Audio, music, or timing against the music
+        - Gameplay differs from the original (scoring, opponents, camera, rules)
+        - Controls and input
+        - Menus, text or translations
+        - Performance (slowdown, stutter, frame pacing)
+        - Crash or freeze
+        - Memory leak or excessive memory use
+        - Regression (it worked in an earlier version)
+        - Disc import or game data
+        - Installation, packaging or build
+        - Mods or the mod kit
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happens, and what you expected instead. If the original game does it differently, say what the original does at the same moment.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From the start of the game, or a command line. Say if it happens every time, sometimes or once.
+      placeholder: |
+        1. Start STORY with the first dancer.
+        2. Win the first round.
+        3. At the results screen, ...
+  - type: input
+    id: regression
+    attributes:
+      label: Last version that worked
+      description: For a regression only. The release tag or commit where it still worked.
+  - type: input
+    id: version
+    attributes:
+      label: OpenGroove version
+      description: The release you downloaded (e.g. `v0.1.0`), or what `bust_a_groove --version` prints for a build of your own.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - Linux (Flatpak)
+        - Steam Deck
+        - Windows
+        - macOS
+        - Android
+        - iOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name and version; on Linux also the desktop and whether it runs on Wayland or X11.
+      placeholder: Fedora 43, GNOME 49 (Wayland) / Windows 11 24H2 / Android 15
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: CPU, GPU and its driver version, memory. On a phone or a handheld, its model.
+      placeholder: Core i5-12400, GeForce RTX 3060 (driver 580), 16 GB
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      description: OPTIONS > SYSTEM, under ADVANCED GRAPHICS > RENDERER.
+      options:
+        - Software
+        - OpenGL
+        - OpenGL ES
+        - Vulkan
+        - I don't know
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Disc edition
+      options:
+        - PAL (Europe, SCES-01313)
+        - NTSC-U (USA, SCUS-94263)
+        - Japanese (SLPS-01232)
+        - None (the problem happens before a disc is imported)
+    validations:
+      required: true
+  - type: input
+    id: input
+    attributes:
+      label: Controller or input device
+      description: If it matters (keyboard, the pad's make and model, a touch screen).
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The terminal output, trimmed to the relevant part: start the game from a terminal (the Flatpak: `flatpak run io.github.Keyaku.OpenGroove`). The releases write no log file. On Android, logcat's lines tagged `bust`.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Settings you changed, mods installed, a screenshot or a short video of the problem.

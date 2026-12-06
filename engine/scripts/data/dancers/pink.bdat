@@ -1,0 +1,11 @@
+# PINK's traits
+
+[dancer]
+ending = PINK_END      # the ending movie (ADVER's table 0x800ae2bc)
+signature_row = 2             # fn_80026ae4: the EXE's signature moves row (0x80054e20), reaction 0x19
+
+[effect]
+script = effects.cards
+cue = 0x1603
+bounce_cue = 0x1609
+bounce_voice = 0x18

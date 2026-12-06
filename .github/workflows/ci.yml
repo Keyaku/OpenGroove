@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  redaction:
+    name: No game data or personal paths
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/check_redaction.sh
+
+  python:
+    name: Python tools and doc references
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m compileall -q tools engine/tools engine/tests
+      - name: Document references resolve
+        run: python tools/dev/check_doc_links.py
+      - name: The scripts' API is documented
+        run: python tools/dev/check_api_doc.py
+
+  linux:
+    name: Linux (build and tests that need no game data)
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/install_sdl3.sh
+      - name: Build with SDL
+        working-directory: engine
+        run: make -j"$(nproc)"
+      - name: Build headless and the asset packer
+        working-directory: engine
+        run: make clean && make -j"$(nproc)" && make pack -j"$(nproc)"
+      - name: Tests
+        working-directory: engine
+        run: make -j"$(nproc)" test-nodata
+      - name: CMake build
+        working-directory: engine
+        run: cmake -B build-cmake -DBUST_SDL=ON && cmake --build build-cmake -j"$(nproc)"
+
+  other:
+    name: ${{ matrix.name }} (build only)
+    runs-on: ${{ matrix.os }}
+    # Not play-tested yet: a failure here is reported but does not block.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, os: macos-latest, shell: bash }
+          - { name: macOS x86-64, os: macos-15-intel, shell: bash }
+          - { name: Windows (MSYS2), os: windows-latest, shell: "msys2 {0}" }
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl3 pkg-config vulkan-headers
+      - name: Toolchain (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: make mingw-w64-x86_64-gcc mingw-w64-x86_64-sdl3 mingw-w64-x86_64-pkgconf mingw-w64-x86_64-vulkan-headers
+      - name: Build
+        working-directory: engine
+        run: make -j4

@@ -1,0 +1,42 @@
+# pal_lo	pal_hi	ja_lo	basis (each found by content in SLPS_012.32; addresses only)
+0x80059a50	0x80059a80	0x8005534c	stage file name pointers, 12 words, same order (the strings read stage\ST_<CODE>.DFS)
+0x80051530	0x80051590	0x8004d980	the chart pointer table, 24 words (its first word is the only pointer to the first stream; .claude/docs/decomp/japan.md)
+0x8004fbc0	0x8004fbc4	0x80048cd8	libgpu SetPolyF3 (len 4, code 0x20): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fbe0	0x8004fbe4	0x80048cec	libgpu SetPolyFT3 (7, 0x24): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fc00	0x8004fc04	0x80048d00	libgpu SetPolyG3 (6, 0x30): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fc20	0x8004fc24	0x80048d14	libgpu SetPolyGT3 (9, 0x34): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fc40	0x8004fc44	0x80048d28	libgpu SetPolyF4 (5, 0x28): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fc60	0x8004fc64	0x80048d3c	libgpu SetPolyFT4 (9, 0x2c): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fc80	0x8004fc84	0x80048d50	libgpu SetPolyG4 (8, 0x38): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fca0	0x8004fca4	0x80048d64	libgpu SetPolyGT4 (12, 0x3c): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fcc0	0x8004fcc4	0x80048da0	libgpu SetSprt (4, 0x64): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fce0	0x8004fce4	0x80048df0	libgpu SetTile (3, 0x60): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004fd00	0x8004fd04	0x80048e04	libgpu SetLineF2 (3, 0x40): the only li len / sb +3 / li code / jr / sb +7 body with that pair
+0x8004d198	0x8004d19c	0x80049adc	libgpu MoveImage: the function that passes the "MoveImage" string to the debug print (PAL 0x80015508, JA 0x8001287c)
+0x80077534	0x80077538	0x8006f63c	the overlays' frame counter: 4 aligned stage-overlay references agree
+0x8006876c	0x8006876d	0x8006f638	score_tier: 21 aligned stage-overlay references (the 8 others are score_tier_prev, 0x8006eacc)
+0x80077540	0x80077544	0x80075f00	frame_dt: 38 aligned stage-overlay references
+0x80059510	0x80059548	0x8005518c	dancer file pointers, 14 words (PLAYER1E ...A1.DFS); the strings match, lower-case directory
+0x80059548	0x80059580	0x800551c4	dancer file pointers, 14 words (PLAYER1E ...B1.DFS); the strings match, lower-case directory
+0x80059580	0x800595b8	0x800551fc	dancer file pointers, 14 words (PLAYER3E ...A3.DFS); the strings match, lower-case directory
+0x800595b8	0x800595f0	0x80055234	dancer file pointers, 14 words (PLAYER3E ...B3.DFS); the strings match, lower-case directory
+0x80059970	0x800599a8	0x8005526c	dancer file pointers, 14 words (PLAYER2 ...A2.DFS); the strings match, lower-case directory
+0x800599a8	0x800599e0	0x800552a4	dancer file pointers, 14 words (PLAYER2 ...B2.DFS); the strings match, lower-case directory
+0x800599e0	0x80059a18	0x800552dc	dancer file pointers, 14 words (PLAYER4 ...A4.DFS); the strings match, lower-case directory
+0x80059a18	0x80059a50	0x80055314	dancer file pointers, 14 words (PLAYER4 ...B4.DFS); the strings match, lower-case directory
+0x80061474	0x80061478	0x800760fc	the camera eye y the stage overlays test (11 aligned references)
+0x8004fac0	0x8004fac4	0x800489a4	libgpu GetTPage: the same field arithmetic, after a GetGraphType (0x80049638) test the PAL library lacks
+0x8004fafc	0x8004fb00	0x80048a74	GetTPage's end: GetClut's start
+0x8004fb00	0x8004fb04	0x80048a74	libgpu GetClut: sll a1 6 / sra a0 4 / andi 0x3f, the only body of that shape
+0x8004fb18	0x8004fb1c	0x80048a8c	GetClut's end
+0x8004fd40	0x8004fd44	0x80048eac	libgpu SetDrawMode: sb 1 at +3, the 0xe100 command with 0x200 / 0x400 bits, after a GetGraphType test
+0x8001f084	0x8001f088	0x8001c8c4	text_font_setup's end (PAL 0x8001efb0..0x8001f084, JA 0x8001c7d8..0x8001c8c4)
+0x80068438	0x8006845c	0x80075588	the font faces {u, v, tpage, clut} x 4 (text_font_setup stores +0 / +2 / +4 / +6 at 0x80075588 + 8 * font); the current font and palette after them (inferred)
+0x8001e9dc	0x8001e9e0	0x8001c294	text_system_init's end (PAL 0x8001e860 + 0x17c, JA 0x8001c120 + 0x174)
+0x80051590	0x80051ae4	0x8004d9e0	camera_path_drive's cut rows and what follows them (0x554 bytes equal, pointers masked)
+0x80054ed8	0x80054f1e	0x80051258	the dancers' name banners {u, v, page, row, w} x 14 (same records, the widths differ: the Japanese art)
+0x80054e04	0x80054e20	0x80051220	combo_popup's glyphs {u, v, w, h} x 7 (equal bytes)
+0x80054d94	0x80054d98	0x800511d4	hud_stock_icons' frames (equal bytes; hud_stock_icons reads 0x800511d4)
+0x80054fe8	0x80054ff0	0x80051324	the battle messages: MISS, DANCIN! (the Japanese table has ATTACK!!! and OOPS!!! before INPUT MISS.)
+0x80054ff0	0x80054ff4	0x80051334	INPUT MISS.
+0x80097a28	0x80097a29	0x8006eacc	score_tier_prev: each stage overlay compares it with score_tier after the same jalr (KERY 0x801ddb2c, KAPO 0x801de56c, FRIE 0x801df8d4, HEAT 0x801deccc), and the EXE stores it at three sites (0x80034d0c, 0x80036dc4, 0x80037420) as PAL's does

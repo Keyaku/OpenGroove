@@ -1,0 +1,31 @@
+# HEAT's behaviours (.claude/docs/engine/CONTENT.md "Hand-written data"): [behaviour] a script (scripts/stages/) and its self.params,
+# [module] one of the engine's C modules and its parameters, run in file order.
+
+[behaviour]
+script = stages.video_wall
+node = @node(0x801e19a0)
+cue = @imm(0x801e22a8) @imm(0x801e22ac)
+seed = 1
+
+# the horizon (0x801e3604): blocks drawn once a wall tile is lit
+[behaviour]
+script = stages.horizon.blocks
+
+[module]
+name = panorama
+tex = 4 5
+after_wall = true
+
+# the barrels' flames (0x801e18b4 -> f_801e1944 / f_801e26b0): node 4's points 64.. (0x200 / 8), 12 of them, flames 3..8
+# throw sparks; the descriptor 0x80058100 is the stage's TIM 5 (CLUT at VRAM (1008, 32), 8 rows; the flame strip u 32..255,
+# v 0xc0..0xff beside the lit tile's cell), row 7 (clut + 0x1c0); the spark cells at 0x801e4a8c
+[behaviour]
+script = stages.flames
+node = 4
+first = 64
+count = 12
+sparks = 3 8
+tim = 5
+row = 7
+spark_uv[] = 0x18 0xb0
+spark_uv[] = 0x28 0xb0

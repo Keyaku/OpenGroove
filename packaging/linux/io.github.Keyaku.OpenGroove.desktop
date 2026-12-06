@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenGroove
+GenericName=Dance battle game engine
+Comment=Play Bust a Groove from your own disc
+Exec=bust_a_groove
+Icon=io.github.Keyaku.OpenGroove
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=dance;rhythm;music;PlayStation;
+PrefersNonDefaultGPU=true

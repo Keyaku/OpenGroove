@@ -1,0 +1,42 @@
+# SYOW's traits
+
+[dancer]
+ending = SOTY_END      # the ending movie (ADVER's table 0x800ae2bc)
+sets_unlock = 0
+stand.y = 0x38
+target.squash_companion = true
+
+[effect]
+script = effects.rain
+cue = 0x1507
+voice = 0x1a
+size = 0x100
+
+# the follower after the walker (0x801dc76c): nodes 13 and 14 follow tips 0x3113 down their y axes with velocities
+# (+= (tip - point) >> 5, at most 32 long), leaning along node 12's z axis by counter^2 / 64 while she turns
+[dangle]
+kind = spring
+pieces[] = 13 -1 1
+pieces[] = 14 -1 1
+tip = 0x3113
+ref = 12
+wind = true
+wind_push = 0x140
+wind_shift = 6
+
+# dancer_build 0x80039524 builds a companion from the model file's next entry; dancer_ctrl_setup 0x800308a4 homes a
+# companion (side + 2) at x -/+0x590, y -0x40 (dancer 12's lift); dancer_cmd 0x80030160 ticks it with the dancer's command.
+# The post-build (0x801dd338) hides it and carries it in her chain 21..26; the hook's 0x5dc (0x801daf48: combo above 6) lets
+# it go from node 22 with her body chain back (0x10001), cue 0x1504, and its drop each frame
+[companion]
+rig = PET
+mode = follow
+entry = 2
+home = 0x590 -0x40
+release.cmd = 0x5dc
+release.combo = 7
+release.rig = 0x10001
+release.node = 22
+release.cue = 0x1504
+release.lift = 0x18
+release.slide_x = 10

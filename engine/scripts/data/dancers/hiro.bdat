@@ -1,0 +1,12 @@
+# HIRO's traits
+
+[dancer]
+ending = HIRO_END      # the ending movie (ADVER's table 0x800ae2bc)
+special_voice = 0x1707 6      # special_move_voice 0x80026bdc: cues 0x1707..0x170c at random
+frame_rands = 1   # the overlay's per-frame draws rand() once after its blinkers, the result unused (0x801dbc40)
+
+[effect]
+script = effects.photo
+cue = 0x1703
+hand_parent = 17
+hand_default = 18

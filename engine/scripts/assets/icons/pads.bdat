@@ -1,0 +1,100 @@
+# Which icon layout (icons.bdat [layout] key) a connected pad is: app/pad_icons.c, .claude/docs/engine/CONTROLLERS.md "The pad
+# rules". Rules are tried in order and the first whose every field matches wins; a pad no rule takes gets [default].
+# A mod's copy of this file wins (a new controller is a rule here, and a layout in icons.bdat if it needs new pictures).
+#
+#   vendor      the USB vendor id
+#   product     USB product ids, any of them
+#   not_product USB product ids it must not be
+#   type        SDL's type words, any of them: standard xbox360 xboxone ps3 ps4 ps5 switch_pro joycon_left joycon_right
+#               joycon_pair gamecube steam unknown
+#   name        words the pad's name holds, any of them (case ignored)
+#   south       the label SDL reports on the bottom face button: a, b or cross
+#
+# The ids are SDL's (src/joystick/usb_ids.h). Under Steam Input SDL reports the real pad behind Steam's virtual one, so
+# these rules see the pad in the player's hands.
+
+# Nintendo
+[pad]
+layout = switch2
+vendor = 0x057e
+product = 0x2066 0x2067 0x2069 0x2073   # Joy-Con 2 (R), Joy-Con 2 (L), Switch 2 Pro, NSO GameCube controller
+
+[pad]
+layout = wiiu
+vendor = 0x057e
+product = 0x0306 0x0330
+name = "Pro Controller"                 # SDL's "Nintendo Wii U Pro Controller", the kernel's "Nintendo Wii Remote Pro Controller"
+
+[pad]
+layout = wii
+vendor = 0x057e
+product = 0x0306 0x0330                 # a Wii Remote (Plus), with or without its Classic Controller
+
+[pad]
+layout = switch2
+name = "Switch 2" "Switch2"
+
+[pad]
+layout = wiiu
+name = "Wii U"
+
+[pad]
+layout = wii
+name = "Wii"
+
+[pad]
+layout = switch
+type = switch_pro joycon_left joycon_right joycon_pair gamecube
+
+# Valve (0x11ff is Steam's virtual pad: left to its type)
+[pad]
+layout = steam
+vendor = 0x28de
+product = 0x1102 0x1106 0x1142         # the Steam Controller (2015): wired, Bluetooth, the dongle
+
+[pad]
+layout = steam2
+vendor = 0x28de
+not_product = 0x11ff                    # the Steam Controller (2026), the Steam Deck, other Valve pads
+
+[pad]
+layout = steam2
+name = "Steam Deck"
+
+[pad]
+layout = steam2
+type = steam
+
+# Sony
+[pad]
+layout = dualshock3
+type = ps3
+
+[pad]
+layout = dualshock4
+type = ps4
+
+[pad]
+layout = dualsense
+type = ps5
+
+# Microsoft
+[pad]
+layout = xbox360
+type = xbox360
+
+[pad]
+layout = xboxone
+type = xboxone
+
+# A pad SDL knows by its mapping alone: whose labels its bottom button carries
+[pad]
+layout = dualshock4
+south = cross
+
+[pad]
+layout = switch
+south = b
+
+[default]
+layout = xboxone

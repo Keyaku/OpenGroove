@@ -1,0 +1,8 @@
+# addr	name	kind	note   (EXE names learned from the mode/stage overlays; see .claude/docs/decomp/overlays.md)
+0x80051c14	record_flag_a	d	u8 first-clear flag (record +0x10): unlocks roster slot 10 in the 1P select (SELECT mask, mode 11 init)
+0x80051c15	record_flag_b	d	u8 second-clear flag (record +0x11): unlocks roster slot 11
+0x80051c16	record_unlock_5	d	u8 record +0x12, set by clearing as dancer 5: unlocks roster slot 12
+0x80051c17	record_unlock_3	d	u8 record +0x13, set by clearing as dancer 3: unlocks roster slot 13
+0x80051c18	record_cleared	d	u8[14] per-dancer cleared bytes (record +0x14)
+0x8003caa4	xa_cue_channel	f	(channel) select an XA music channel for the next play (inferred from the overlay option/select init and the SOUND test row)
+0x8003cc0c	xa_fade_out	f	(ticks) start a fade of the current XA channel (0x50 on a confirm, 0x1e leaving the option pages); inferred

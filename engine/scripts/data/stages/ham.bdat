@@ -1,0 +1,63 @@
+# HAM's behaviours
+
+# the stack (root slots 1..7, at tier 2), the arms on its stand (nodes 19, 21 swing about sin - 0x1000, 23, 25 about sin;
+# with more than 25 nodes) and the stand's sprites (node 29's points, TIM 3)
+[behaviour]
+script = stages.piece_stack
+slots = 1 2 3 4 5 6 7
+tier = @imm(0x801e30b0)
+arms[] = @node(0x801e2518) 0x1000
+arms[] = @node(0x801e2578) 0x1000
+arms[] = @node(0x801e25d0) 0
+arms[] = @node(0x801e2624) 0
+arms_min_nodes = 25
+stand.node = @node(0x801e2684)
+stand.tim = 3
+
+# the figure: nodes 0..10 by the archive's last entry, one clip per tier (groups 0x801e1e00), node 0's root halved
+[behaviour]
+script = stages.figure
+entry = -1
+map = 0 1 2 3 8 9 10 11 12 13 16
+root_shift = 1
+clips = 3
+
+# the counter in TIM 1: glyphs at (0x1a + 2 digit, 0x10), cells at (0x1c + 2 column + 0xc row, 3), 2 x 10
+[behaviour]
+script = stages.counter_digits
+tim = 1
+patterns = @u8(0x801e3f90,16,4)
+glyph = @imm(0x801e1fb8) @imm(0x801e1fd0)
+cell = @imm(0x801e1f80) @imm(0x801e1fec) @imm(0x801e2024)
+size = @imm(0x801e1fa8) @imm(0x801e1fb0)
+seed = 1
+
+# the lamps (0x801e21dc with f_801e2058): TIM 0's rows 7..10, one lit (TIM 6's row i) per 64 ticks of each 256, the others
+# TIM 0's own rows 11..14 (the descriptors 0x800582fc and + 0x120: TIMs 0 and 6, literals; four rows: the four flags)
+[behaviour]
+script = stages.clock_lamps
+tim = 0
+lit_tim = 6
+dim_first = @imm(0x801e20b4)
+dst_first = @imm(0x801e20dc)
+n = 4
+shift = @shamt(0x801e2878)
+
+# the skyline (0x801e21dc): the halves culled by the yaw window
+[behaviour]
+script = stages.horizon.skyline
+
+[module]
+name = panorama
+tex = 7 8 9
+yaw_window = 0x7d 0xed0 0xa21
+
+# the bins: the dark inside (nodes 35, 34) under its own bin (the body, the flap and the lid). The original's sort paints
+# it over the front from above (the real ordering table, .claude/docs/Rendering.md "Layers"); the REFINED depth does not
+[layer]
+under = 35
+over = 22 23 27
+
+[layer]
+under = 34
+over = 24 25 28

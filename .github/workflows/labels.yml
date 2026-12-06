@@ -1,0 +1,100 @@
+name: Labels
+
+# Issues: the Category and Platform answers of the issue forms become labels.
+# Pull requests: the files changed (.github/labeler.yml) and the ticked "Kind" boxes become labels.
+# Labels are only ever added, so a maintainer's triage is kept. No code from a pull request is checked out or run.
+
+on:
+  issues:
+    types: [opened, edited]
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  files:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
+
+  answers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const item = context.payload.issue || context.payload.pull_request;
+            const body = item.body || '';
+            const byAnswer = {
+              // issue forms: Category
+              'Rendering or graphical oddity': 'area: rendering',
+              'Audio, music, or timing against the music': 'area: audio',
+              'Gameplay differs from the original (scoring, opponents, camera, rules)': 'area: gameplay',
+              'Controls and input': 'area: input',
+              'Menus, text or translations': 'area: ui',
+              'Performance (slowdown, stutter, frame pacing)': 'performance',
+              'Crash or freeze': 'crash',
+              'Memory leak or excessive memory use': 'memory',
+              'Regression (it worked in an earlier version)': 'regression',
+              'Disc import or game data': 'area: editions',
+              'Installation, packaging or build': 'area: packaging',
+              'Mods or the mod kit': 'area: mods',
+              'Performance': 'performance',
+              'Memory use': 'memory',
+              'Rendering or graphics': 'area: rendering',
+              'Shaders and lighting': 'area: shaders',
+              'Audio': 'area: audio',
+              'Accessibility': 'area: accessibility',
+              'Menus, settings or translations': 'area: ui',
+              'Mods, the mod kit or custom content': 'area: mods',
+              'Documentation or research': 'documentation',
+              // issue forms: Platform
+              'Linux': 'platform: linux',
+              'Linux (Flatpak)': 'platform: linux',
+              'Steam Deck': 'platform: linux',
+              'Windows': 'platform: windows',
+              'macOS': 'platform: macos',
+              'Android': 'platform: android',
+              'iOS': 'platform: ios',
+            };
+            const byKind = {
+              'Bug fix': 'bug',
+              'Improvement': 'improvement',
+              'Research': 'research',
+              'Documentation': 'documentation',
+              'Build, packaging or CI': 'area: packaging',
+            };
+
+            // An issue form renders each answer as "### <label>" followed by its value; a multiple choice is joined with
+            // ", ", which some options contain too, so the options are found by substring (the ones that are substrings of
+            // others map to the same label).
+            const section = (title) => {
+              const m = body.match(new RegExp('^### ' + title + '\\s*\\n([\\s\\S]*?)(?=^### |(?![\\s\\S]))', 'm'));
+              return m ? m[1].trim() : '';
+            };
+            const labels = new Set();
+            if (context.payload.issue) {
+              const categories = section('Category');
+              for (const answer of Object.keys(byAnswer)) {
+                if (!byAnswer[answer].startsWith('platform: ') && categories.includes(answer)) labels.add(byAnswer[answer]);
+              }
+              const platform = section('Platform');
+              if (byAnswer[platform] && byAnswer[platform].startsWith('platform: ')) labels.add(byAnswer[platform]);
+            } else {
+              for (const m of body.matchAll(/^- \[[xX]\] ([^(\n]+)/gm)) {
+                const label = byKind[m[1].trim()];
+                if (label) labels.add(label);
+              }
+            }
+            if (labels.size === 0) return;
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: item.number,
+              labels: [...labels],
+            });

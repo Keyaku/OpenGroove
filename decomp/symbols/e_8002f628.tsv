@@ -1,0 +1,93 @@
+# addr	name	kind	note   (range 0x8002f628-0x80035678; confidence in .claude/docs/decomp/e_8002f628.md)
+0x8002f628	prim_pack_g4_g4	f	packer: Gouraud quad + Gouraud quad, stride 0x4c, Z v0+v2
+0x8002f774	prim_pack_f3_g3	f	packer: flat tri + Gouraud tri, stride 0x34, Z v0+v1
+0x8002f878	prim_pack_f4_g4	f	packer: flat quad + Gouraud quad, stride 0x40, Z v0+v2
+0x8002f99c	prim_pack_f3	f	packer: flat tri baked colour, stride 0x14
+0x8002fa50	prim_pack_f4	f	packer: flat quad baked colour, stride 0x18
+0x8002fb20	prim_pack_hdr_f3_col	f	packer: 8-byte header + flat tri with shade colour, stride 0x1c
+0x8002fc00	prim_pack_hdr_f4_col	f	packer: 8-byte header + flat quad with shade colour, stride 0x20
+0x8002fcfc	prim_pack_hdr_g3	f	packer: 8-byte header + Gouraud tri, stride 0x24
+0x8002fe10	prim_pack_hdr_g4	f	packer: 8-byte header + Gouraud quad, stride 0x2c
+0x8002ff4c	prim_pack_hdr_f3	f	packer: 8-byte header + flat tri baked colour, stride 0x1c
+0x80030000	prim_pack_hdr_f4	f	packer: 8-byte header + flat quad baked colour, stride 0x20
+0x800300d0	clip_advance	f	has the dancer's clip finished? returns 0 while a queued second clip is pending, else the clip status (bit 0 = finished)
+0x80030100	pose_walk	f	recursive local-to-world transform over child/sibling
+0x80030160	dancer_cmd	f	play a move id on a dancer (id to clip translation, partner special cases)
+0x800308a4	dancer_ctrl_setup	f	choose start position/scale, then dancer_ctrl_init
+0x80030b84	dbi_load_sync	f	mode 31 helper (index): blocking load of BIN1 DBI file index 0..5 (game, view, select, select2p, ending, adver) and overlay_install at 0x8009cca8 (six files; .claude/docs/decomp/overlays.md)
+0x80030bf0	scene_reload_and_switch	f	stop music, reload DBI by scene_arg_b, clear voices, next mode = scene_arg_a
+0x80030c34	pose_sample	f	sample two frames (2-slot pose cache) and blend into the track matrices
+0x8003105c	pose_sample_on_scratchpad	f	pose_sample with the stack switched to the scratchpad (0x1f8003fc)
+0x80031094	pose_scale_y	f	scale row 1 and T.y of every node matrix (vertical squash)
+0x80031138	render_driver	f	sample, pose, cull and draw one dancer (anim struct)
+0x8003166c	dancer_root_rebase	f	re-anchor the placement translation on a clip restart/wrap
+0x80031714	follow_steer	f	pull the dancer back toward follow_pos by 1/32 when outside the radius
+0x800317dc	dancer_clip_status	f	bit0 clip over after 2 ticks, bit1 hold-at-end
+0x80031858	clip_next_sync	f	next non-zero sync point of the clip header
+0x800318e4	dancer_rate_fit	f	refit the 4.28 playback rate to the next sync point
+0x800319c8	dancer_ctrl_tick	f	advance a dancer controller one frame (events, wrap, start, blend, render)
+0x800321e0	dancer_ctrl_init	f	bind controller to a dancer: blend/rate defaults, placement MATRIX, scale
+0x80032388	mode22_init	f	mode 0x16 init: stage from moveset, clear other moveset, start sequence 3
+0x80032460	mode22_update	f	mode 0x16 per-frame update: dispatch on mode_stage
+0x80032510	mode22_setup	f	mode 0x16 stage 0: load steps, dancer setup, counters reset
+0x8003277c	mode22_run	f	mode 0x16 stage 1: dispatch on battle_phase
+0x800328d8	mode22_teardown	f	mode 0x16 stage 2: silence, free banks, leave to mode 0x1f
+0x80032964	beat_bar_hud	f	beat bar tiles + LEVEL/POINTS/REST BEATS texts of the dance turn
+0x80032fdc	turn_beat_handler	f	per confirm pulse: pad-history scan, pad_matcher, level-up, score accumulation
+0x80033348	hud_status	f	move prompt row, combo digits, reset/miss/dancin' message
+0x800336a0	tile_add	f	TILE (flat rect) at OT bucket 0
+0x80033784	level_up_banner	f	blinking LEVEL UP / MAX LEVEL / GREAT texts
+0x80033bb0	practice_level_select	f	phase 0/1 start-level screen with arrows
+0x800340f8	result_screen	f	phase 3/4 result screen, retry/quit
+0x800348a8	set_geom_screen_rt	f	per-frame start: SetGeomScreen, OT clear, pool reset, frame_dt, display enable (historic name)
+0x80034a18	gfx_state_init	f	reset frame state, OTs, H=0x180, SetDispMask(0), SetGeomOffset(0x100,0x80)
+0x80034a84	sound_system_init	f	SPU library bring-up
+0x80034ab4	sound_state_reset	f	reset volumes, banks, tables, mono/stereo, reverb off
+0x80034bbc	sfx_bank_load	f	register one VAB bank and its cue table
+0x80034e08	sfx_bank_load_index	f	bank n of a 3-table archive
+0x80034e9c	sfx_banks_free_from	f	drop banks first.., rewind staging, recount entries
+0x80034f84	sfx_clear_voices	f	stop all and free the 24 voice slots
+0x80034fc8	sfx_tick	f	per frame voice status refresh and slot freeing
+0x80035060	sfx_play_slot	f	start a cue on a given voice slot (slot 0x17 = announcer)
+0x80035204	sfx_play	f	start a cue on the first free slot 0..19
+0x800352b8	sfx_stop	f	key a voice off and free the slot
+0x80035320	sfx_bend	f	retune a playing voice
+0x800353b0	sfx_set_volume	f	set a playing voice's volume (mono merges channels)
+0x80035488	seq_start	f	open+play sequence id, set volume
+0x80035510	seq_set_volume	f	sequence volume
+0x8003557c	master_volume	f	SPU main volume scaled by master scale
+0x80035618	reverb_set_enabled	f	reverb on/off parameter block (inferred)
+0x80035654	prim_pool_reset	f	prim pool = 0x80087a28 + db_index*0x8000
+0x80035678	sprite_quad_add	f	scaled centred POLY_FT4 at OT bucket 0
+0x80055884	t_clip_cmd	d	u8[36] move id 0..35 to e1 clip
+0x800558a8	t_clip_alt	d	15 rows x 4 bytes {base,alt,cond0,cond1}
+0x800558e4	t_clip_solo	d	u8[9] ids 50-52,60-62,70-72 to clips 51..59
+0x800558f0	t_clip_state	d	u8[80] ids 100..179 to clips (0xff unused)
+0x80055940	t_clip_pair_a	d	u8[3] two-part move first clip (ids 200..)
+0x80055948	t_clip_pair_b	d	u8[3] two-part move second clip
+0x80055950	t_char_scale	d	u8[14] model scale per character id
+0x80055960	t_str_dbi	d	char*[6] bin1 DBI file names indexed by overlay index (game, view, select, select2p, ending, adver)
+0x80055978	t_char_fn	d	per-character frame callbacks, index char*4 + side*0x38
+0x800693d0	dancer_char2	d	last anim rendered with char id 2
+0x800693d4	dancer_char4	d	last anim rendered with char id 4
+0x800693dc	dancer_char7	d	last anim rendered with char id 7
+0x80061410	view_matrix	d	camera MATRIX used by every GTE load
+0x80077530	frame_warmup	d	frames since display enable, saturating at -1
+0x80077534	game_ticks	d	running total of frame_dt
+0x80077528	ot_tables	d	u32[2] ordering tables 0x8006b528, 0x80071528
+0x800674fc	pause_flag	d	nonzero freezes game_ticks
+0x80087668	sfx_entries	d	SfxEntry[80], 12 bytes
+0x80077548	sfx_count	d	valid entries
+0x80077578	voice_state	d	u8[24] status per slot
+0x80077550	bank_start	d	u32[8] staging offset per bank
+0x80077590	bank_count	d	loaded banks
+0x80087660	staging_cursor	d	write cursor in the 64K staging area at 0x80077660
+0x80069510	hud_msg_x	d	x of the miss message
+0x80069512	practice_done	d	practice start level confirmed
+0x80069514	beat_cursor	d	index into beat_times (steps of 4)
+0x80069516	levelup_timer	d	s16 level-up banner frames left
+0x80069518	hits_scored	d	s16 scored turns
+0x8006951c	total_score	d	s32 sum of score_word
+0x80069520	bar_mark_x	d	s16 beat bar position of last press
+0x80069522	finish_combos	d	s16 finish combos
+0x80069524	turns_played	d	s16 confirm beats

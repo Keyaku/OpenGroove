@@ -1,0 +1,89 @@
+# The engine's debug stage: its numbers (.claude/docs/engine/STAGES.md). The engine's own values, nothing read from the disc.
+
+[stage]
+shadows = all          # every dancer casts a planar shadow, along its light's row 0
+master = 0x50          # the loudest master volume (a stage of its own's songs are files)
+
+# The chart, authored (.claude/docs/engine/CHARTS.md): 120 beats a minute, beat 0 at 5.025 s of the song (tick 250 on a PAL disc),
+# at whichever tick rate the edition runs. 160 beats: a free lead-in of 16, then the players' turns of 16, a shared 32 and
+# turns again. The names are what show.lua and camera.lua see as ctx.section_name. Without an [alt_chart] the alternate
+# song plays the same chart.
+[chart]
+bpm = 120
+first_beat = 5.025
+
+[sections: turn beats name]
+free 16 lead_in
+p1   16 turn
+p2   16 turn
+p1   16 turn
+p2   16 turn
+free 32 together
+p1   16 turn
+p2   16 turn
+free 16 finale
+
+# the lights (model/light.h): the colour matrix's columns are lights A, B, C (rows red, green, blue; 4096 = 1.0), the back
+# colour the ambient; the directions are row 0 of RotMatrix(e0) (A, the key: from above, right and front), its negation (B, a
+# faint under light) and row 0 of RotMatrix(e2) (C, a rim from the front left). Lights 1 and 2 light the dancers, light 0
+# the stage's lit faces. Tier 0: a cool white key and a blue rim
+[lights]
+light1_lcm = 3800 400 1200 3800 500 1800 4096 900 3400
+light1_bk = 72 72 88
+light1_e0 = 667 791 0
+light1_e2 = 231 1365 0
+light2_lcm = 3800 400 1200 3800 500 1800 4096 900 3400
+light2_bk = 72 72 88
+light2_e0 = 667 791 0
+light2_e2 = 231 1365 0
+light0_lcm = 3600 300 1000 3600 400 1500 4096 800 3000
+light0_bk = 64 64 80
+light0_e0 = 667 791 0
+light0_e2 = 231 1365 0
+
+# tier 1 (the leading score over 15000): a warm key and a teal rim, over a second
+[retarget]
+trigger = tier1
+interval = 50
+blends = colour matrix
+light1_bk = 88 76 64
+light1_lcm = 4600 600 600 3600 400 2400 2400 300 2800
+light1_e0 = 667 791 0
+light1_e2 = 231 1365 0
+light2_bk = 88 76 64
+light2_lcm = 4600 600 600 3600 400 2400 2400 300 2800
+light2_e0 = 667 791 0
+light2_e2 = 231 1365 0
+light0_bk = 80 68 56
+light0_lcm = 4400 500 600 3400 400 2200 2200 300 2600
+light0_e0 = 667 791 0
+light0_e2 = 231 1365 0
+
+# tier 2 (over 44999): magenta, the key swung lower. The trigger is "the tier changed and is not 1" (with a tier1 record a
+# stage takes the tier1 / tier_not1 pair; KAPO's beat-dependent tier2_early / tier2_late is the other scheme, model/light.c)
+[retarget]
+trigger = tier_not1
+interval = 50
+blends = colour matrix euler
+light1_bk = 96 64 104
+light1_lcm = 4800 800 3600 2200 400 1200 4400 900 4800
+light1_e0 = 667 600 0
+light1_e2 = 231 1365 0
+light2_bk = 96 64 104
+light2_lcm = 4800 800 3600 2200 400 1200 4400 900 4800
+light2_e0 = 667 600 0
+light2_e2 = 231 1365 0
+light0_bk = 88 56 96
+light0_lcm = 4600 700 3400 2000 400 1100 4200 800 4600
+light0_e0 = 667 600 0
+light0_e2 = 231 1365 0
+
+# the background (the clear colour, game/stage_fx.h): navy, fading to purple through tier 1 and magenta through tier 2;
+# three 0x00BBGGRR colours as their low and high halves
+[tables]
+clear_colours = 3082 30 4136 60 2630 60
+
+[module]
+name = clear_fade
+step = 0x10
+cap = 0x1000 0x2000

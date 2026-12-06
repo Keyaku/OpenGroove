@@ -1,0 +1,64 @@
+# addr	name	kind	note   (ADVER.DBI overlay, load 0x8009cca8: overlay-local rows are written `ADVER@0x...`, see .claude/docs/decomp/overlay_adver.md)
+ADVER@0x800a2bac	adver_mode1_logo_init	f	mode 1: dfs1\m_logo.bpe, five publisher logos, then mode 2
+ADVER@0x800a2c88	adver_mode2_logo_update	f	mode 2: logo state machine; Start skips to mode 3
+ADVER@0x800a2de0	adver_logo_step	f	logo fade in / hold / fade out (50 steps each) and the two-tile draw
+ADVER@0x800a32ac	adver_logo_done	f	logos finished: mode 3
+ADVER@0x800a32ec	adver_mode3_movie_open	f	opening movie \STR\OPENING.STR;1, 0x259 frames, then mode 4
+ADVER@0x800a3334	adver_mode4_movie_play	f	movie frame; Start or Cross skips; end of movie sets mode 5
+ADVER@0x800ad038	adver_mode5_title_init	f	loads dfs1\title.dfs, mode 6
+ADVER@0x800ad0f0	adver_mode6_title	f	title screen: PUSH START blink, Start -> mode 9, 0x5db frames idle -> demo (mode 7)
+ADVER@0x800ad2bc	adver_title_draw	f	title fade-in (0x400 units, 0x20 per tick) and logo prims
+ADVER@0x8009d6f4	adver_mode9_menu_init	f	mode select init: loads dfs1\modesel.dfs, XA channel 0x1e + 2*language, resets moveset_index
+ADVER@0x8009d96c	adver_mode10_menu	f	mode select update: dispatch table 0x800ae4c8 (3 states)
+ADVER@0x8009da64	adver_menu_cursor	f	main menu Up/Down with auto repeat; item 1 skipped unless two digital pads
+ADVER@0x8009e52c	adver_menu_press	f	any Start/Cross edge picks active_player and plays sfx 0x100
+ADVER@0x8009ee14	adver_menu_leave	f	frees the sfx bank, picks confirm (substate 4) or timeout (substate 5)
+ADVER@0x8009ee7c	adver_menu_dispatch	f	cursor -> (mode, overlay, scene_kind) once the XA voice has finished
+ADVER@0x8009efa4	adver_menu_timeout	f	timeout: mode 31, next mode 5, overlay 5
+ADVER@0x8009d5c4	adver_mode27_end_open	f	ending movie of moveset_index[active_player] when < 11, else straight to the credits
+ADVER@0x8009d66c	adver_mode28_end_play	f	ending movie frame; Start skips; end -> mode 31 {25, ENDING}
+ADVER@0x800a339c	adver_mode19_option_init	f	option screen init: dfs1\option.dfs, copies the live settings into the edit copies
+ADVER@0x800a3570	adver_mode20_option	f	option screen update: page table 0x800aec94 (5 pages)
+ADVER@0x800a3898	adver_option_page_menu	f	page 0: 4 rows, Start/Cross enters page cursor+1
+ADVER@0x800a5618	adver_option_page_sound	f	page 1: SOUND
+ADVER@0x800a80cc	adver_sound_input	f	SOUND page input: rows, defaults, commit
+ADVER@0x800a85bc	adver_slider_step	f	(limit, &value, step) Left/Right slider with auto repeat
+ADVER@0x800a877c	adver_option_page_game	f	page 2: GAME (difficulty, prompts)
+ADVER@0x800a9ef0	adver_option_page_card	f	page 3: MEMORY CARD dispatcher, table 0x800af1b4 (menu, card_save_ui, card_load_ui)
+ADVER@0x800aa278	adver_card_menu	f	memory card menu rows (SAVE, LOAD, back)
+ADVER@0x800aabdc	adver_option_page_exit	f	page 4: exit; waits for the voice, frees the bank, mode 9
+ADVER@0x800a4f28	adver_menu_vertical	f	(rows) Up/Down cursor wrap with auto repeat on the page cursor
+ADVER@0x800ac6d0	adver_movie_open	f	(path, buffer, frames) STR movie player setup; sets skip_present = 1
+ADVER@0x800aca20	adver_movie_frame	f	per-frame movie decode/present
+ADVER@0x800acb50	adver_movie_close	f	stops the movie, restores display and skip_present = 0
+ADVER@0x801a4500	adver_logo_index	d	u16 current logo pair, +2 per logo (5 logos)
+ADVER@0x801a45a0	adver_title_blink	d	u16 blink timer (PUSH START toggles every 0x1a ticks)
+ADVER@0x801a45a2	adver_title_blink_on	d	u8
+ADVER@0x801a45a6	adver_title_fade	d	u16 fade-in phase 0..0x400
+ADVER@0x801a45a8	adver_title_ready	d	u8 1 once the fade-in is done
+ADVER@0x801a44da	adver_menu_state	d	u8 main-menu state 0 intro, 1 idle, 2 leave
+ADVER@0x801a44dc	adver_menu_sub	d	u16 substate inside the state
+ADVER@0x801a44f4	adver_cleared_count	d	u16 sum of record_cleared[14]
+ADVER@0x801a44f6	adver_any_cleared	d	u8 cleared_count != 0: shows the fifth item
+ADVER@0x801a44f7	adver_menu_timeout_flag	d	u8 1 when the idle voice ended without input
+ADVER@0x801a44f8	adver_menu_one_pad	d	u8 1 unless both controller ids are digital pads (id 0x41): hides item 1
+ADVER@0x801a44fc	adver_menu_cursor_pos	d	s16 main menu cursor 0..4
+ADVER@0x801a4508	adver_option_page	d	u16 current option page 0..4
+ADVER@0x801a450a	adver_option_page_next	d	u16
+ADVER@0x801a4528	adver_opt_cursor_menu	d	s16 page 0 cursor
+ADVER@0x801a452a	adver_opt_cursor_sound	d	s16 SOUND cursor 0..7
+ADVER@0x801a452c	adver_opt_cursor_game	d	s16 GAME cursor 0..2
+ADVER@0x801a452e	adver_opt_cursor_card	d	s16 MEMORY CARD cursor 0..2
+ADVER@0x801a4538	adver_edit_difficulty	d	s16 edit copy of difficulty
+ADVER@0x801a453a	adver_edit_prompts	d	u16 edit copy of hud_prompts_on
+ADVER@0x801a4548	adver_edit_alt_song	d	u16 edit copy of alt_song_flag
+ADVER@0x801a454a	adver_edit_mono	d	u16 edit copy of mono_mode
+ADVER@0x801a454c	adver_edit_cd_volume	d	u16 edit copy of cd_volume
+ADVER@0x801a454e	adver_test_music	d	u16 SOUND test row: music index 0..11
+ADVER@0x801a4550	adver_edit_master_scale	d	s16 edit copy of master_scale
+ADVER@0x801a4552	adver_test_sfx	d	u16 SOUND test row: sfx index 0..0x24
+ADVER@0x800aec94	adver_option_pages	d	void (*)(void)[5] option page handlers
+ADVER@0x800ae4c8	adver_menu_states	d	void (*)(void)[3] main menu states
+ADVER@0x800aec64	adver_test_music_xa	d	u32[12] XA channel of the SOUND test row
+ADVER@0x800af078	adver_sound_row_count	d	u32[8] value counts per SOUND row (2,2,0x80,0xc,0x1001,0x25,0,0)
+ADVER@0x800af1b4	adver_card_states	d	void (*)(void)[3]: card menu, EXE card_save_ui 0x8002c1f8, EXE card_load_ui 0x8002ba80

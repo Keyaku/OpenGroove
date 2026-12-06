@@ -1,0 +1,9 @@
+# The announcer bank's cues as files, for a build without the disc's bank (DFS1/JOCYUS_<l>.DFS entry 0;
+# .claude/docs/engine/PORTABILITY.md "Running without the disc", .claude/docs/mechanics/Cues.md for the cue numbers): a cue, a 16-bit FLAC
+# or PCM WAVE file relative to this file's directory, and its volume (0..127; 100 the usual). A file's cue replaces the
+# engine's own tone for it; the voice lines (0x13..0x1e, 0x21) play only from files. The engine ships no recordings: a mod
+# adds its own copy of this table with its files (mods/<name>/data/sound_files.bdat, mods/<name>/data/voice/you_win.wav).
+#
+# 0x11  voice/you_win.wav   100
+
+[sounds: cue file volume]

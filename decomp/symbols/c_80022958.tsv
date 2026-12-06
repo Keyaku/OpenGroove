@@ -1,0 +1,88 @@
+# addr	name	kind	note   (range 0x80022958-0x80029eb4)
+0x80022958	score_active_turn	f	turn handler for the active player (level == p+1): chain-code acceptance, score/gauge add, dancer clip
+0x800230e0	hud_frame	f	HUD of both players
+0x80023110	hud_text_reset	f	clear text layer + debug-overlay bit
+0x8002313c	hud_player	f	per-player HUD: gauge clamp, name plate, stock icons, prompt rows, combo popup, reset message
+0x80023744	hud_prompt_row	f	row of pad-prompt icons from [n][sym..][0xff]
+0x80023c28	hud_beat_markers	f	six beat markers under a prompt row
+0x80023e88	hud_stock_icons	f	attack-stock icon row
+0x800240c0	hud_portrait	f	name plate dispatch by player
+0x800240f4	hud_plate_p0	f	player 0 name plate (static)
+0x800242a4	hud_plate_p1	f	player 1 name plate (static)
+0x80024468	move_row_index	f	move id 1..0x1c -> id + triangular row (else -10)
+0x800244c8	move_level_info	f	(row-1)<<8 | (T(row)-id); specials 0x723-id; low byte = required level (inferred)
+0x80024530	dancer_intro_machine	f	per-player intro state machine, state in PlayerState+0xa
+0x800248c4	end_machine	f	per-player end-of-song state machine of mode 17/18, state in PlayerState+8
+0x80025394	battle_prep	f	stop music, enable pump, clear text
+0x800253d0	beat_table_build	f	chart header -> beat_times[], tempo byte, per-round state reset
+0x8002571c	mode18_setup	f	mode 17/18 stage 0 (setup) by mode_step
+0x80025920	mode18_teardown	f	mode 17/18 stage 2: back to menu mode 0x1f
+0x800259b4	pause_check	f	START or non-digital pad -> battle_phase 100
+0x80025af4	pause_menu	f	RETRY / QUIT pause menu (battle_phase 100)
+0x8002613c	reaction_dispatch	f	release queued reaction on beat 2 of the bar
+0x800261c4	reaction_queue	f	set pending reaction id
+0x800261d0	combo_popup	f	combo counter popup for combos 2..7
+0x80026660	hud_banner_flash	f	centre banner with random scale
+0x8002673c	ambience_init	f	start ambience object pair at level 7
+0x800267ec	ambience_swell	f	fade mode 0: up then down
+0x80026828	ambience_rise	f	fade mode 1
+0x80026868	ambience_fall	f	fade mode 2
+0x800268a8	ambience_update	f	per-frame fader step
+0x80026ae4	signature_move_cue	f	1/10: dancer's signature move -> reaction 0x19
+0x80026bdc	special_move_voice	f	moveset 8 special voice 0x1707..0x170c
+0x80026c5c	hud_banner_result	f	result banner (end state 0x15)
+0x80026e08	hud_banner_a	f	language banner y 0x6c
+0x80026f78	hud_banner_b	f	language banner y 0x80
+0x8002710c	hud_banner_c	f	language banner (intro states 3,4)
+0x800272bc	hud_banner_d	f	language banner (intro state 5)
+0x80027474	hud_countdown	f	label + ones digit countdown
+0x80027794	hud_name_banner	f	dancer-name sprite + word banner
+0x80027adc	hud_round_banner	f	label + chart_cursor+1 banner (mode 14 intro)
+0x80028148	prim_template_build	f	load-time GPU packet template builder for one geometry block
+0x8002962c	shadow_prims_build	f	packets for a type-4 (shadow) block
+0x800296f4	node_layout_build	f	lay geometry block sub-tables out, return end
+0x800299ac	node_dir_fixup	f	node directory -> parent/sibling/child/root pointers
+0x80029a74	scene_walk	f	DFS load of node tree from stream
+0x80029bac	pool_fill	f	DFS bake of packet templates into the pool (static)
+0x80029d20	scene_pool_fill	f	entry thunk of pool_fill (buf = double-buffer slot)
+0x80029d4c	node_matrix_bind	f	per-node MATRIX slot: RotMatrix + translation
+0x80029dd4	rcnt2_start	f	open/enable RCntCNT2 event, SetRCnt 0xffff, StartRCnt
+0x80029e40	rcnt2_stop	f	StopRCnt, clear overflow count
+0x80029e68	rcnt2_read	f	(overflows<<16) + GetRCnt
+0x80029e98	rcnt2_overflow_handler	f	++rcnt2_overflows
+0x80029eb4	pad_system_init	f	clear pad rings/buffers/templates, InitPAD + StartPAD
+0x800674f8	mode_step	d	s32
+0x80068490	miss_text_ptr	d	u32[2] reset message string pointer per player
+0x800684a4	miss_text_timer	d	u16[2] frames left for the reset message
+0x8006849a	reaction_pending	d	u16 queued reaction id, 0xffff none
+0x80068480	stagger_flag	d	u8[2] end state 0xd stagger
+0x80068764	fade_mode	d	s16 ambience fader mode (-1 idle,0 swell,1 rise,2 fall)
+0x80068780	fade_len	d	s16 fader length in frames
+0x80068784	fade_tick	d	s16 fader frames elapsed
+0x800687a0	fade_from	d	u8 level when the fade started
+0x800687a9	fade_target	d	u8
+0x800687aa	ambience_cur	d	u8 current ambience level
+0x800687d8	fade_floor	d	u8 swell floor
+0x800687e0	rcnt2_overflows	d	s32 high word of the 32-bit timer
+0x80068778	hud_debug_flags	d	u8 bit0 debug overlay (never set in the EXE)
+0x80054d18	idle_anim_table	d	s8[14][8] miss clip ids per dancer
+0x80054d88	miss_text_x	d	u16[5] x of reset message per language
+0x80054d94	stock_frames	d	s8[4] stock icon frame per bar beat
+0x80054d98	dancer_names	d	u32[14] name string pointers by move-set
+0x80054dd0	name_x_p1	d	s8[14] player-1 name x offset per dancer
+0x80054de0	pause_x_table	d	u16[5] pause line 1 x per language
+0x80054dec	pause_x2_table	d	u16[5] pause line 2 x
+0x80054df8	pause_w_table	d	u16[5] pause window width - 0x10
+0x80054e04	combo_glyphs	d	{u,v,w,h}[7] combo popup sprites
+0x80054e20	signature_moves	d	u8[5][3] dancer signature move ids
+0x80054e30	banner_result_u	d	u8[5] banner rect tables 0x80054e30..0x80054f68 (shape only; see hud.c)
+0x80054f90	win_reaction_table	d	u16[14] win reaction id per dancer
+0x80054fac	combo_effect_table	d	u16[] reaction ids by 8-2*(t-5)
+0x80054fe8	miss_text_ptrs	d	u32[5][3] reset message strings
+0x80051530	chart_ptr_table	d	u32[24] per-stage chart (Timing.md)
+0x80055a98	prompt_unknown_move	d	prompt string used when the last move is unknown
+0x80056d64	moveset_table	d	u32[14] -> MoveSet (0x60 bytes)
+0x800555d4	pause_str_retry	d	u32[5] first pause line per language
+0x80010704	node_type_jt	d	jump table of scene_walk types (Functions.md)
+0x80010490	intro_state_jt	d	6-entry jump table of dancer_intro_machine
+0x8001071c	pool_fill_jt	d	5-entry jump table of pool_fill

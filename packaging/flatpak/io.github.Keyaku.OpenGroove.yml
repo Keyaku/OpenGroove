@@ -1,0 +1,70 @@
+# The Flatpak: flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.Keyaku.OpenGroove.yml
+# (from the repository's root; the checkout as it is, with proprietary/ and the local build products skipped). The runtime carries SDL3
+# and the Vulkan headers; the open fonts come as pinned sources, the same files and hashes as engine/tools/fetch_fonts.sh.
+id: io.github.Keyaku.OpenGroove
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: bust_a_groove
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=all              # gamepads (and the GPU)
+  - --filesystem=home:ro      # the disc dump where it is: a .cue names its .bin beside it
+  - --filesystem=/run/media:ro
+  - --filesystem=/media:ro
+modules:
+  - name: opengroove
+    buildsystem: simple
+    build-commands:
+      - make -C engine RELEASE=1 -j"$FLATPAK_BUILDER_N_JOBS" build/bust_a_groove fonts
+      - install -Dm755 engine/build/bust_a_groove /app/bin/bust_a_groove
+      - mkdir -p /app/scripts /app/bin/fonts
+      - cp -R engine/scripts/. /app/scripts/
+      - cp engine/build/fonts/*.ttf engine/build/fonts/*-OFL.txt /app/bin/fonts/
+      - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.desktop -t /app/share/applications
+      - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.svg -t /app/share/icons/hicolor/scalable/apps
+    sources:
+      - type: dir
+        path: ../..
+        skip: [proprietary, .git, .venv, .vscode, .claude, dist, logs, engine/build, docs/local, build-flatpak, .flatpak-builder]
+      - &font
+        type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/chango/Chango-Regular.ttf
+        sha256: 3e566f4b881f24198fe1b6525aae970f9200078136e3416abc7ba0272d2f80d9
+        dest: engine/build/fonts
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/chango/OFL.txt
+        sha256: e98ce988fba1c138f4e7c0c5120809706ab1b24a3c29638ca83ab2ff082e08db
+        dest: engine/build/fonts
+        dest-filename: Chango-OFL.txt
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/rubikmonoone/RubikMonoOne-Regular.ttf
+        sha256: b22624b6a36e543e942106edfccd198c50b57b65b924bfe02a6f0a5699429e6b
+        dest: engine/build/fonts
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/rubikmonoone/OFL.txt
+        sha256: 43d530580461a574f6dfed9e15af6a74e95f7c04d9bfa1174a63ff036e8eee07
+        dest: engine/build/fonts
+        dest-filename: RubikMonoOne-OFL.txt
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/pressstart2p/PressStart2P-Regular.ttf
+        sha256: 034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d
+        dest: engine/build/fonts
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/pressstart2p/OFL.txt
+        sha256: 705960c3281a5765ecc0b59bd4ed7ca59eed165748076bc2fc3e8fdbfeb944b0
+        dest: engine/build/fonts
+        dest-filename: PressStart2P-OFL.txt
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/dotgothic16/DotGothic16-Regular.ttf
+        sha256: 3ad9af88726d42b40f7f365f0dcac785af73cf20ea6f1d5b44e57cc21150b8f1
+        dest: engine/build/fonts
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/dotgothic16/OFL.txt
+        sha256: b6630c61ea078cacd7fabe37d14ffe557a0b45b06683374a9aa9e24262993e33
+        dest: engine/build/fonts
+        dest-filename: DotGothic16-OFL.txt

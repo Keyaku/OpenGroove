@@ -1,0 +1,79 @@
+name: Compatibility report
+description: OpenGroove on your system or device, working or not. Reports fill in the README's table of tested systems.
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only a few systems have been tested so far. A report that it works is as useful as one that it does not. A problem you can reproduce is better filed as a bug report.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Plays fully
+        - Plays, with problems (describe them below)
+        - Starts, but cannot be played
+        - Does not start
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenGroove version
+      description: The release (e.g. `v0.1.0`) or what `bust_a_groove --version` prints.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - Linux (Flatpak)
+        - Steam Deck
+        - Windows
+        - macOS
+        - Android
+        - iOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name and version; on Linux also the desktop and Wayland or X11.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: CPU and its architecture, GPU and driver, memory. On a phone, a tablet or a handheld, its model.
+    validations:
+      required: true
+  - type: checkboxes
+    id: renderers
+    attributes:
+      label: Renderers tried
+      options:
+        - label: Software
+        - label: OpenGL
+        - label: OpenGL ES
+        - label: Vulkan
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Disc edition
+      options:
+        - PAL (Europe, SCES-01313)
+        - NTSC-U (USA, SCUS-94263)
+        - Japanese (SLPS-01232)
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Frame rate at your settings, the controller used, anything that did not work.

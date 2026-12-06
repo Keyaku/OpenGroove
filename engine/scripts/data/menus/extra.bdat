@@ -1,0 +1,31 @@
+# The EXTRA list: menu entries added by the port and by mods. The main menu lists its EXTRA row only when this list offers a
+# row; BACK (the bottom bar's button) returns to the main menu.
+# A row (src/script/menu.h): action, label, menu / page, available / visible conditions; `action = script` with
+# `script = <module>` runs a Lua function that answers with an action. For example:
+#   [row]
+#   label = "QUICK PRACTICE"
+#   action = script
+#   script = mods.quick_practice     # returns function(ctx) return "practice" end
+# back = TEXT in [menu] adds a BACK row with that label (the submenus' BACK is the bottom bar's button).
+
+[menu]
+title = EXTRA
+
+[row]
+label = MANUAL
+action = manual   # the booklet (data/manual.bdat, app/manual_screen.h)
+
+[row]
+label = CHEATS
+action = page
+page = cheats   # menus/cheats.bdat
+
+[row]
+label = SHADERS
+action = page
+page = shaders   # built by the engine from scripts/shaders/ and the mods' shaders/ (app/shaders.h; .claude/docs/engine/SHADERS.md)
+
+[row]
+label = DEBUG
+action = page
+page = debug    # menus/debug.bdat

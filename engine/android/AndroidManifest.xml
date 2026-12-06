@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Bust a Groove engine's APK (build.sh). The activity is SDL3's, subclassed in java/. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+	package="io.opengroove.engine"
+	android:versionCode="1"
+	android:versionName="0.1">
+
+	<uses-feature android:glEsVersion="0x00030000" />
+	<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+	<uses-feature android:name="android.hardware.gamepad" android:required="false" />
+	<uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+	<uses-feature android:name="android.hardware.usb.host" android:required="false" />
+	<uses-permission android:name="android.permission.VIBRATE" />
+
+	<!-- appCategory game (API 26+): the system's GameManager, Game Mode and game dashboards treat it as a game; isGame the
+	     older launchers' flag -->
+	<application android:label="@string/app_name"
+		android:appCategory="game"
+		android:isGame="true"
+		android:icon="@mipmap/ic_launcher"
+		android:allowBackup="false"
+		android:theme="@style/AppTheme"
+		android:hardwareAccelerated="true"
+		android:extractNativeLibs="false">
+		<!-- Jetpack WindowManager's entries (its AAR's manifest; build.sh has no merger): the device's own window library, which
+		     reports a fold's hinge or two screens' gap (FoldTracker), on the devices that have it -->
+		<uses-library android:name="androidx.window.extensions" android:required="false" />
+		<uses-library android:name="androidx.window.sidecar" android:required="false" />
+		<activity android:name="BustActivity"
+			android:label="@string/app_name"
+			android:alwaysRetainTaskState="true"
+			android:launchMode="singleInstance"
+			android:screenOrientation="sensorLandscape"
+			android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+			android:preferMinimalPostProcessing="true"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+			<!-- a mod: a zip opened with the app (a file manager, a download) or shared to it; installed into its mods -->
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="content" />
+				<data android:scheme="file" />
+				<data android:mimeType="application/zip" />
+				<data android:mimeType="application/x-zip" />
+				<data android:mimeType="application/x-zip-compressed" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.SEND" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:mimeType="application/zip" />
+				<data android:mimeType="application/x-zip" />
+				<data android:mimeType="application/x-zip-compressed" />
+			</intent-filter>
+		</activity>
+	</application>
+</manifest>

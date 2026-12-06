@@ -1,0 +1,833 @@
+/* slots.c — the save slots. */
+#include "slots.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../script/page.h"
+#include "../util/bust_a_groove.h"
+#include "../util/sink.h"
+#include "paths.h"
+#include "translate.h"
+
+/* The .keys file's tag for the actions' layout (an older file begins with a binding count, at most BUST_KEY_COUNT). */
+#define BUST_SLOT_KEYS_ACTIONS 0x31544341u   /* "ACT1" */
+
+/* The slot file's name in the directory. */
+static void slot_path(char *const out, int const out_size, char const *const dir, int const slot)
+{
+	/* The directory is bounded by BUST_SLOT_DIR_MAX, so the copy cannot
+	 * overrun the buffer. */
+	snprintf(out, out_size, "%.*s/slot%d.bin", BUST_SLOT_DIR_MAX, dir, slot);
+}
+
+/* The shared settings' file in the directory. */
+static void settings_path(char *const out, int const out_size, char const *const dir)
+{
+	snprintf(out, out_size, "%.*s/settings.txt", BUST_SLOT_DIR_MAX, dir);
+}
+
+/* The marker naming the slot used last: the engine loads it on start (the original loads nothing on a fresh start; here the
+ * latest save is the one the player continues). */
+static void last_path(char *const out, int const out_size, char const *const dir)
+{
+	snprintf(out, out_size, "%.*s/last", BUST_SLOT_DIR_MAX, dir);
+}
+
+/* The directory of the slots of the content played: the settings' own for the original content, else content/<its key>
+ * under it (BUST_SLOT_DIR_MAX bounds the result). */
+static void slot_dir(bust_slots const *const s, char *const out, int const out_size)
+{
+	if (s->content) {
+		snprintf(out, (size_t)out_size, "%.*s/content/%016llx", BUST_SLOT_DIR_MAX - 30, s->dir, (unsigned long long)s->content);
+	} else {
+		snprintf(out, (size_t)out_size, "%.*s", BUST_SLOT_DIR_MAX - 1, s->dir);
+	}
+}
+
+static void write_last(bust_slots const *const s)
+{
+	char sd[BUST_SLOT_DIR_MAX];
+	slot_dir(s, sd, sizeof sd);
+	if (s->current < 0 || !s->dir[0] || !bust_make_dirs(sd)) {
+		return;
+	}
+	char p[BUST_SLOT_DIR_MAX + 64], tmp[BUST_SLOT_DIR_MAX + 72];
+	last_path(p, sizeof(p), sd);
+	FILE *const f = bust_atomic_open(p, tmp, sizeof tmp, "wb");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "%d\n", s->current);
+	bust_atomic_close(f, tmp, p, true);
+}
+
+/* A slot's progress before anything is written to it. */
+static void progress_reset(bust_progress *const g)
+{
+	memset(g, 0, sizeof(*g));
+	g->last_dancer = -1;
+	g->last_stage = -1;
+	g->difficulty = BUST_DIFFICULTY_DEFAULT;
+	bust_mods_default(&g->mods);
+}
+
+/* The difficulty belongs to the slot, as the original keeps it in the card's
+ * payload; the settings screen edits the shared settings' copy. Taking a slot
+ * loads its value into the settings, as the card dialog does on a load
+ * (DIFFICULTY = payload[0x28]). */
+static void apply_slot_difficulty(bust_slots *const s)
+{
+	bust_slot const *const cur = bust_slots_current(s);
+	if (cur && s->settings) {
+		bust_settings_set_difficulty(s->settings, cur->progress.difficulty);
+	}
+}
+
+bust_slots *bust_slots_create(void)
+{
+	bust_slots *const s = bust_calloc(1, sizeof(*s));
+	if (!s) {
+		return NULL;
+	}
+	s->settings = bust_settings_create();
+	if (!s->settings) {
+		bust_free(s); return NULL;
+	}
+	s->current = -1;
+	s->run_projection = s->file_projection = -1;
+	for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+		progress_reset(&s->slots[i].progress);
+	}
+	return s;
+}
+
+void bust_slots_destroy(bust_slots *const s)
+{
+	if (!s) {
+		return;
+	}
+	bust_settings_destroy(s->settings);
+	bust_free(s);
+}
+
+/* The slot's own state, written into the original's block shape.
+ *
+ * The block carries the signature, the master word, the fourteen per-dancer
+ * progress bytes and the score totals. The input bindings are the slot's
+ * own, so they are written beside the block rather than inside it - the
+ * original's block had no room for them. */
+/* The custom dancers' progress (ids from BUST_ROSTER_DISC: the block holds the disc's 14 by id), in the slot's own text
+ * file beside the block, by dancer code so a changed roster keeps each dancer's line:
+ *   <code> <cleared> <played> <best score> <total score>
+ * A code the roster does not have now is kept as read (its mod may come back). */
+enum { ROSTER_KEEP = 4096 };
+typedef struct { char kept[ROSTER_KEEP]; } roster_extra;
+static roster_extra g_roster_kept[BUST_SLOT_COUNT + 1];
+
+static void roster_path(char *const out, size_t n, char const *const path) { snprintf(out, n, "%.*s.roster", (int)(n - 10), path); }
+
+static bool roster_any(char const *const kept)
+{
+	bool any = kept && kept[0];
+	for (int i = BUST_ROSTER_DISC; i < bust_roster_count(); i++) {
+		any = any || bust_roster_has(i);
+	}
+	return any;
+}
+
+static void roster_emit(bust_slot const *const slot, char const *const kept, bust_sink *const o)
+{
+	bust_progress const *const g = &slot->progress;
+	for (int i = BUST_ROSTER_DISC; i < bust_roster_count(); i++) {
+		if (bust_roster_has(i)) {
+			bust_sink_printf(o, "%s %d %d %d %d\n", bust_roster_codes[i], g->records.cleared[i], g->dancer[i].played, g->dancer[i].best_score, g->dancer[i].total_score);
+		}
+	}
+	if (kept) {
+		bust_sink_write(o, kept, strlen(kept));
+	}
+}
+
+static bool roster_write(bust_slot const *const slot, char const *const path, char const *const kept)
+{
+	char rp[1500];
+	roster_path(rp, sizeof rp, path);
+	if (!roster_any(kept)) {
+		remove(rp); return true;
+	}
+	FILE *const f = fopen(rp, "w");
+	if (!f) {
+		return false;
+	}
+	bust_sink o;
+	bust_sink_init(&o, f);
+	roster_emit(slot, kept, &o);
+	if (fclose(f) != 0) {
+		o.ok = false;
+	}
+	return o.ok;
+}
+
+static void roster_read(bust_slot *const slot, char const *const path, char *const kept)
+{
+	bust_progress *const g = &slot->progress;
+	char rp[1500], line[128];
+	roster_path(rp, sizeof rp, path);
+	if (kept) {
+		kept[0] = 0;
+	}
+	FILE *const f = fopen(rp, "r");
+	if (!f) {
+		return;
+	}
+	while (fgets(line, sizeof line, f)) {
+		char code[16];
+		int cleared, played, best, total;
+		if (sscanf(line, "%15s %d %d %d %d", code, &cleared, &played, &best, &total) != 5) {
+			continue;
+		}
+		int const id = bust_roster_id(code);
+		if (id >= BUST_ROSTER_DISC && id < BUST_ROSTER_MAX) {
+			g->records.cleared[id] = cleared ? 1 : 0;
+			g->dancer[id].played = played;
+			g->dancer[id].best_score = best;
+			g->dancer[id].total_score = total;
+		} else if (id < 0 && kept && strlen(kept) + strlen(line) + 1 < ROSTER_KEEP) {
+			strcat(kept, line);
+		}
+	}
+	fclose(f);
+}
+
+static u64 slots_fingerprint(bust_slots const *s, bust_slot const *cur);
+
+/* The slot's block as its file holds it. */
+static void slot_pack(bust_slot const *const slot, bust_save *const out)
+{
+	bust_save s;
+	bust_save_init(&s);
+	bust_progress const *const g = &slot->progress;
+	/* The original's own bytes: the clear/unlock record and the difficulty. */
+	bust_records_pack(&g->records, s.payload);
+	bust_save_set_difficulty(&s, (u8)g->difficulty);
+	bust_mods_pack(&g->mods, s.payload + BUST_SAVE_MODS_OFFSET);
+	bust_mods_pack_goofs(&g->mods, s.payload + BUST_SAVE_GOOFS_OFFSET);
+	wr32(s.payload + BUST_SAVE_STORY_OFFSET, (u32)g->story_wins);
+	wr32(s.payload + BUST_SAVE_STORY_OFFSET + 4, (u32)g->story_win_score);
+	s.payload[BUST_SAVE_ORDER_OFFSET] = (u8)(g->mods.stage_order + 1);
+	for (int i = 0; i < BUST_SAVE_NAME_LEN && slot->name[i]; i++) {
+		s.payload[BUST_SAVE_NAME_OFFSET + i] = (u8)slot->name[i];
+	}
+	/* The marker that says the file carries the CRC-32 of the whole payload. */
+	s.payload[BUST_SAVE_FORMAT_OFFSET] = BUST_SAVE_FORMAT_CRC;
+	/* The port's counters, past the original's fields. */
+	u8 *const counts = s.payload + 0xe0;
+	wr32(counts + 0, (u32)g->songs_played);
+	wr32(counts + 4, (u32)g->songs_cleared);
+	for (int i = 0; i < BUST_ROSTER_DISC; i++) {
+		int played = g->dancer[i].played;
+		if (played > 255) {
+			played = 255;
+		}
+		if (played < 0) {
+			played = 0;
+		}
+		counts[8 + i] = (u8)played;
+	}
+	/* The totals, past the original's fields: the block is 256 bytes, and
+	 * the original used 48 of them. */
+	u8 *const tail = s.payload + 0x50;
+	wr32(tail + 0, (u32)g->best_score);
+	wr32(tail + 4, (u32)g->best_combo);
+	wr32(tail + 8, (u32)g->total_score);
+	wr32(tail + 12, (u32)g->last_dancer);
+	wr32(tail + 16, (u32)g->last_stage);
+	/* The per-dancer scores, past the originals. */
+	u8 *const dscores = tail + 32;
+	for (int i = 0; i < BUST_ROSTER_DISC; i++) {
+		wr32(dscores + i * 8, (u32)g->dancer[i].best_score);
+		wr32(dscores + i * 8 + 4, (u32)g->dancer[i].total_score);
+	}
+	*out = s;
+}
+
+/* The .keys file's bytes. */
+static void keys_emit(bust_slot const *const slot, bust_sink *const o)
+{
+	/* The layout, little-endian: the u32 BUST_SLOT_KEYS_ACTIONS tag, a u32 action count, each action's BUST_ACTION_KEYS
+	 * s32 keys (-1 an empty place), then BUST_FACE_COUNT (key, pad) s32 pairs for the face-button rebind. The older layout
+	 * began with a u32 count (at most BUST_KEY_COUNT) of (key, pad button) u32 pairs. */
+	u8 w[8];
+	wr32(w, BUST_SLOT_KEYS_ACTIONS);
+	wr32(w + 4, BUST_ACTION_COUNT);
+	bust_sink_write(o, w, 8);
+	for (int a = 0; a < BUST_ACTION_COUNT; a++) {
+		for (int i = 0; i < BUST_ACTION_KEYS; i++) {
+			wr32(w, (u32)bust_input_map_key(&slot->input, a, i));
+			bust_sink_write(o, w, 4);
+		}
+	}
+	for (int i = 0; i < BUST_FACE_COUNT; i++) {
+		wr32(w, (u32)slot->rebind.key[i]);
+		wr32(w + 4, (u32)slot->rebind.pad[i]);
+		bust_sink_write(o, w, 8);
+	}
+}
+
+static bool slot_write(bust_slot const *const slot, char const *const path)
+{
+	bust_save s;
+	slot_pack(slot, &s);
+	if (!bust_save_write(&s, path)) {
+		return false;
+	}
+
+	/* The bindings, in the slot's own file beside the block. */
+	char bpath[BUST_SLOT_DIR_MAX + 64], ktmp[BUST_SLOT_DIR_MAX + 72];
+	snprintf(bpath, sizeof(bpath), "%.*s.keys", (int)(sizeof(bpath) - 8), path);
+	/* written whole or not at all: a crash mid-write cannot leave a truncated bindings file */
+	FILE *const f = bust_atomic_open(bpath, ktmp, sizeof ktmp, "wb");
+	if (!f) {
+		return false;
+	}
+	bust_sink o;
+	bust_sink_init(&o, f);
+	keys_emit(slot, &o);
+	return bust_atomic_close(f, ktmp, bpath, o.ok);
+}
+
+static bool slot_read(bust_slot *const slot, char const *const path)
+{
+	bust_save s;
+	if (!bust_save_read(&s, path)) {
+		return false;
+	}
+	bust_progress *const g = &slot->progress;
+	u8 const format = s.payload[BUST_SAVE_FORMAT_OFFSET];
+	/* The marker is 0 (the earlier port layout), BUST_SAVE_FORMAT, or
+	 * BUST_SAVE_FORMAT_CRC (whose CRC bust_save_read has checked). Anything
+	 * else is damage: refuse the block rather than reinterpret it. */
+	if (format != 0 && format != BUST_SAVE_FORMAT && format != BUST_SAVE_FORMAT_CRC) {
+		return false;
+	}
+	if (format != 0) {
+		bust_records_unpack(&g->records, s.payload);
+		g->difficulty = bust_save_difficulty(&s);
+		bust_mods_unpack(&g->mods, s.payload + BUST_SAVE_MODS_OFFSET);
+		bust_mods_unpack_goofs(&g->mods, s.payload + BUST_SAVE_GOOFS_OFFSET);
+		g->story_wins = rds32(s.payload + BUST_SAVE_STORY_OFFSET);
+		g->story_win_score = rds32(s.payload + BUST_SAVE_STORY_OFFSET + 4);
+		if (g->story_wins < 0 || g->story_win_score < 0) {
+			g->story_wins = g->story_win_score = 0;
+		}
+		{ u8 const o = s.payload[BUST_SAVE_ORDER_OFFSET]; g->mods.stage_order = o >= 1 && o <= BUST_STAGE_ORDER_COUNT ? (u8)(o - 1) : 0; }
+		{   /* the name, as bust_slots_set_name would keep it (a damaged one is the default) */
+			char nm[BUST_SAVE_NAME_LEN + 1];
+			memcpy(nm, s.payload + BUST_SAVE_NAME_OFFSET, BUST_SAVE_NAME_LEN);
+			nm[BUST_SAVE_NAME_LEN] = 0;
+			slot->name[0] = 0;
+			bool ok = true;
+			for (int i = 0; nm[i]; i++) {
+				ok = ok && bust_slot_name_char((u8)nm[i]) == (u8)nm[i];
+			}
+			if (ok) {
+				snprintf(slot->name, sizeof slot->name, "%s", nm);
+			}
+		}
+		u8 const *const counts = s.payload + 0xe0;
+		g->songs_played = rds32(counts + 0);
+		g->songs_cleared = rds32(counts + 4);
+		for (int i = 0; i < BUST_ROSTER_DISC; i++) {
+			g->dancer[i].played = counts[8 + i];
+		}
+	} else {
+		/* The earlier port layout: the record and the difficulty are not in
+		 * their places, so they stay at their defaults. */
+		u16 const master = bust_save_master(&s);
+		g->songs_played = master & 0xff;
+		g->songs_cleared = master >> 8;
+		for (int i = 0; i < BUST_SAVE_FLAG_COUNT && i < BUST_ROSTER_MAX; i++) {
+			g->dancer[i].played = bust_save_dancer_flag(&s, i);
+		}
+	}
+	u8 const *const tail = s.payload + 0x50;
+	g->best_score = rds32(tail + 0);
+	g->best_combo = rds32(tail + 4);
+	g->total_score = rds32(tail + 8);
+	g->last_dancer = (int)rds32(tail + 12);
+	g->last_stage = (int)rds32(tail + 16);
+	u8 const *const dscores = tail + 32;
+	for (int i = 0; i < BUST_ROSTER_DISC; i++) {
+		g->dancer[i].best_score = rds32(dscores + i * 8);
+		g->dancer[i].total_score = rds32(dscores + i * 8 + 4);
+	}
+	/* The bindings. */
+	bust_input_map_default(&slot->input);
+	char bpath[BUST_SLOT_DIR_MAX + 64];
+	snprintf(bpath, sizeof(bpath), "%.*s.keys", (int)(sizeof(bpath) - 8), path);
+	FILE *const f = fopen(bpath, "rb");
+	if (f) {
+		u8 w[8];
+		u32 count = 0;
+		bool ok = fread(w, 1, 4, f) == 4;
+		if (ok && rd32(w) == BUST_SLOT_KEYS_ACTIONS) {
+			ok = fread(w, 1, 4, f) == 4;
+			if (ok) {
+				count = rd32(w);
+			}
+			if (count > 64) {
+				ok = false;
+			}
+			for (u32 a = 0; a < count; a++) {
+				if (!ok) {
+					break;
+				}
+				s32 k[BUST_ACTION_KEYS];
+				for (int i = 0; i < BUST_ACTION_KEYS; i++) {
+					if (!ok) {
+						break;
+					}
+					if (fread(w, 1, 4, f) != 4) {
+						ok = false; break;
+					}
+					k[i] = rds32(w);
+				}
+				if (ok) {
+					bust_input_map_set(&slot->input, (int)a, k[0], k[1]);
+				}
+			}
+			if (ok && count < BUST_ACTION_MENU_UP) {   /* saved before the menus' arrows: they follow the player's directions */
+				for (int d = 0; d < 4; d++) {
+					bust_input_map_set(&slot->input, BUST_ACTION_MENU_UP + d, BUST_INPUT_NONE, BUST_INPUT_NONE);
+				}
+			}
+			if (ok) {
+				bust_input_map_add_escape(&slot->input);   /* Esc ESCAPE's alone, whatever the file says */
+			}
+		} else if (ok) {
+			s32 legacy[BUST_KEY_COUNT];
+			for (int k = 0; k < BUST_KEY_COUNT; k++) {
+				legacy[k] = BUST_INPUT_NONE;
+			}
+			count = rd32(w);
+			if (count > BUST_KEY_COUNT) {
+				ok = false;
+			}
+			for (u32 i = 0; i < count; i++) {
+				if (!ok) {
+					break;
+				}
+				if (fread(w, 1, 8, f) != 8) {
+					ok = false; break;
+				}
+				u32 const key = rd32(w), btn = rd32(w + 4);
+				if (key < (u32)BUST_KEY_COUNT) {
+					legacy[key] = (s32)btn;
+				}
+			}
+			bust_input_map_from_legacy(&slot->input, legacy);
+		}
+		/* The rebind, kept only when it passes the same validation as a
+		 * live rebind (bust_rebind_valid). */
+		bust_rebind rb;
+		bust_rebind_default(&rb);
+		for (int i = 0; i < BUST_FACE_COUNT; i++) {
+			if (!ok) {
+				break;
+			}
+			if (fread(w, 1, 8, f) != 8) {
+				ok = false; break;
+			}
+			rb.key[i] = (int)rds32(w);
+			rb.pad[i] = (int)rds32(w + 4);
+		}
+		if (ok && bust_rebind_valid(&rb)) {
+			slot->rebind = rb;
+		}
+		fclose(f);
+	}
+	return true;
+}
+
+/* Writes the shared settings, with a one-run projection replaced by the file's own. */
+static void save_settings(bust_slots const *const s, char const *const path)
+{
+	bust_settings *const view = bust_settings_saved_view(s->settings);   /* the console's changes for the run left out */
+	bust_settings const *const src = view ? view : s->settings;
+	if (s->run_projection >= 0 && bust_settings_projection(src) == s->run_projection
+		&& bust_settings_preset(src) == s->run_preset) {
+		bust_settings_save_with_projection(src, path, s->file_projection, s->file_preset);
+	} else {
+		bust_settings_save(src, path);
+	}
+	bust_settings_destroy(view);
+}
+
+void bust_slots_run_projection(bust_slots *const s, int const kind)
+{
+	if (!s) {
+		return;
+	}
+	if (s->run_projection < 0) {
+		s->file_projection = bust_settings_projection(s->settings);
+		s->file_preset = bust_settings_preset(s->settings);
+	}
+	s->run_projection = kind;
+	bust_settings_set_projection(s->settings, kind);
+	s->run_preset = bust_settings_preset(s->settings);
+}
+
+static void load_slot_files(bust_slots *s);
+
+bool bust_slots_load(bust_slots *const s, char const *const dir)
+{
+	if (!s || !dir) {
+		return false;
+	}
+	snprintf(s->dir, sizeof(s->dir), "%s", dir);
+	/* The shared settings. */
+	char spath[BUST_SLOT_DIR_MAX + 64];
+	settings_path(spath, sizeof(spath), dir);
+	bust_settings_load(s->settings, spath);
+	load_slot_files(s);
+	return true;
+}
+
+/* The slots of the content played: a missing slot is unused; a damaged one is reported and left unused. */
+static void load_slot_files(bust_slots *const s)
+{
+	char dir[BUST_SLOT_DIR_MAX];
+	slot_dir(s, dir, sizeof dir);
+	for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+		char p[1200];
+		slot_path(p, sizeof(p), dir, i);
+		bust_slot *const slot = &s->slots[i];
+		/* Start from the defaults, so a damaged file does not leave
+		 * stale state behind. */
+		progress_reset(&slot->progress);
+		bust_input_map_default(&slot->input);
+		bust_rebind_default(&slot->rebind);
+		slot->used = false;
+		slot->name[0] = 0;   /* not another content's */
+		bool ok = slot_read(slot, p);
+		if (!ok) {
+			/* No file, or a damaged one: an interrupted autosave may have
+			 * left the complete new block beside it. */
+			char tp[1300];
+			snprintf(tp, sizeof(tp), "%s.tmp", p);
+			progress_reset(&slot->progress);
+			ok = slot_read(slot, tp);
+		}
+		if (ok) {
+			roster_read(slot, p, g_roster_kept[i].kept);
+		} else {
+			g_roster_kept[i].kept[0] = 0;
+		}
+		/* Neither validates: the slot stays empty. */
+		if (!ok) {
+			progress_reset(&slot->progress);
+			bust_input_map_default(&slot->input);
+			bust_rebind_default(&slot->rebind);
+		}
+		slot->used = ok;
+	}
+	/* The slot in use: the one used last (the marker), else the first written one. */
+	s->current = -1;
+	{
+		char lp[BUST_SLOT_DIR_MAX + 64];
+		last_path(lp, sizeof(lp), dir);
+		FILE *lf = fopen(lp, "rb");
+		int n = -1;
+		if (lf) {
+			if (fscanf(lf, "%d", &n) != 1) {
+				n = -1;
+			}
+			fclose(lf);
+		}
+		if (n >= 0 && n < BUST_SLOT_COUNT && s->slots[n].used) {
+			s->current = n;
+		}
+	}
+	for (int i = 0; s->current < 0 && i < BUST_SLOT_COUNT; i++) {
+		if (s->slots[i].used) {
+			s->current = i;
+		}
+	}
+	apply_slot_difficulty(s);
+	/* what the files hold now: bust_slots_changed is false until something changes */
+	bust_slot const *const cur = bust_slots_current(s);
+	s->saved_valid = cur && cur->used;
+	if (s->saved_valid) {
+		s->saved_hash = slots_fingerprint(s, cur);
+	}
+}
+
+bool bust_slots_set_content(bust_slots *const s, u64 const key)
+{
+	if (!s || s->content == key) {
+		return false;
+	}
+	s->content = key;
+	if (s->dir[0]) {
+		load_slot_files(s);
+	} else {
+		for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+			progress_reset(&s->slots[i].progress);
+			bust_input_map_default(&s->slots[i].input);
+			bust_rebind_default(&s->slots[i].rebind);
+			s->slots[i].used = false;
+			s->slots[i].name[0] = 0;
+		}
+		s->current = -1;
+		s->saved_valid = false;
+	}
+	return true;
+}
+
+bool bust_slots_save(bust_slots *const s, char const *const dir)
+{
+	if (!s || !dir) {
+		return false;
+	}
+	if (!bust_make_dirs(dir)) {
+		return false;   /* the first save makes the configuration directory */
+	}
+	/* The slot in use takes the difficulty the settings screen set. */
+	bust_slot *const cur = bust_slots_current(s);
+	if (cur) {
+		cur->progress.difficulty = bust_settings_difficulty(s->settings);
+	}
+	/* The shared settings, in one file beside the slots. */
+	char spath[BUST_SLOT_DIR_MAX + 64];
+	settings_path(spath, sizeof(spath), dir);
+	save_settings(s, spath);
+	/* The slots, in the content's directory (beside the settings when the dir is theirs). */
+	bool ok = true;
+	char sd[BUST_SLOT_DIR_MAX];
+	if (strcmp(dir, s->dir)) {
+		snprintf(sd, sizeof sd, "%.*s", BUST_SLOT_DIR_MAX - 1, dir);
+	} else {
+		slot_dir(s, sd, sizeof sd);
+	}
+	if (!bust_make_dirs(sd)) {
+		return false;
+	}
+	for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+		if (!s->slots[i].used) {
+			continue;
+		}
+		char p[1200];
+		slot_path(p, sizeof(p), sd, i);
+		if (!slot_write(&s->slots[i], p) || !roster_write(&s->slots[i], p, g_roster_kept[i].kept)) {
+			ok = false;
+		}
+	}
+	write_last(s);
+	return ok;
+}
+
+/* A hash of what bust_slots_autosave writes: the shared settings as save_settings writes them, the slot in use's block, its
+ * bindings and roster files, and which slot is in use. */
+static u64 slots_fingerprint(bust_slots const *const s, bust_slot const *const cur)
+{
+	bust_sink o;
+	bust_sink_init(&o, NULL);
+	u64 h[2];
+	bust_settings *const view = bust_settings_saved_view(s->settings);   /* what save_settings writes */
+	bust_settings const *const src = view ? view : s->settings;
+	bool const run = s->run_projection >= 0 && bust_settings_projection(src) == s->run_projection
+		&& bust_settings_preset(src) == s->run_preset;
+	h[0] = bust_settings_fingerprint(src, run ? s->file_projection : -1, run ? s->file_preset : -1);
+	bust_settings_destroy(view);
+	h[1] = (u64)(s64)s->current;
+	bust_sink_write(&o, h, sizeof h);
+	bust_save b;
+	slot_pack(cur, &b);
+	bust_sink_write(&o, b.payload, BUST_SAVE_PAYLOAD_SIZE);
+	keys_emit(cur, &o);
+	char const *const kept = g_roster_kept[s->current].kept;
+	if (roster_any(kept)) {
+		roster_emit(cur, kept, &o);
+	}
+	return o.hash;
+}
+
+bool bust_slots_changed(bust_slots const *const s)
+{
+	if (!s || !s->dir[0]) {
+		return false;
+	}
+	bust_slot const *const cur = bust_slots_current((bust_slots *)s);
+	if (!cur) {
+		return false;
+	}
+	bust_slot c = *cur;
+	c.progress.difficulty = bust_settings_difficulty(s->settings);
+	return !s->saved_valid || slots_fingerprint(s, &c) != s->saved_hash;
+}
+
+bool bust_slots_autosave(bust_slots *const s)
+{
+	if (!s || !s->dir[0]) {
+		return false;
+	}
+	bust_slot *const cur = bust_slots_current(s);
+	if (!cur) {
+		return false;
+	}
+	cur->used = true;
+	cur->progress.difficulty = bust_settings_difficulty(s->settings);
+	u64 const fp = slots_fingerprint(s, cur);
+	if (s->saved_valid && fp == s->saved_hash) {
+		return true;   /* nothing to write: the files hold this already */
+	}
+	if (!bust_make_dirs(s->dir)) {
+		bust_errorf("autosave: could not make %s\n", s->dir); return false;
+	}
+	char spath[BUST_SLOT_DIR_MAX + 64];
+	settings_path(spath, sizeof(spath), s->dir);
+	save_settings(s, spath);
+	char path[1200], tmp[1300], keys[1300], tmpkeys[1400], sd[BUST_SLOT_DIR_MAX];
+	slot_dir(s, sd, sizeof sd);
+	if (!bust_make_dirs(sd)) {
+		bust_errorf("autosave: could not make %s\n", sd); return false;
+	}
+	slot_path(path, sizeof(path), sd, s->current);
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	snprintf(keys, sizeof(keys), "%.*s.keys", (int)(sizeof(keys) - 8), path);
+	snprintf(tmpkeys, sizeof(tmpkeys), "%s.keys", tmp);
+	if (!slot_write(cur, tmp)) {
+		bust_errorf("autosave: could not write %s\n", tmp); return false;
+	}
+	bool const ok = bust_replace_file(tmp, path) && bust_replace_file(tmpkeys, keys) && roster_write(cur, path, g_roster_kept[s->current].kept);
+	if (!ok) {
+		bust_errorf("autosave: could not replace %s\n", path);
+	}
+	write_last(s);
+	s->saved_valid = ok;
+	s->saved_hash = fp;
+	return ok;
+}
+
+bool bust_slots_select(bust_slots *const s, int const slot)
+{
+	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
+		return false;
+	}
+	/* Leaving a slot keeps the difficulty the player set on it. */
+	bust_slot *const prev = bust_slots_current(s);
+	if (prev) {
+		prev->progress.difficulty = bust_settings_difficulty(s->settings);
+	}
+	s->current = slot;
+	write_last(s);
+	/* A slot that has been written brings its difficulty; a fresh one keeps
+	 * what is set. */
+	if (s->slots[slot].used) {
+		apply_slot_difficulty(s);
+	}
+	return true;
+}
+
+bust_slot *bust_slots_current(bust_slots *const s)
+{
+	if (!s || s->current < 0 || s->current >= BUST_SLOT_COUNT) {
+		return NULL;
+	}
+	return &s->slots[s->current];
+}
+
+bool bust_slots_delete(bust_slots *const s, int const slot)
+{
+	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
+		return false;
+	}
+	/* The slot's files go, and the slot becomes empty again. */
+	if (s->dir[0]) {
+		char p[BUST_SLOT_DIR_MAX + 64], sd[BUST_SLOT_DIR_MAX];
+		slot_dir(s, sd, sizeof sd);
+		slot_path(p, sizeof(p), sd, slot);
+		remove(p);
+		char bpath[BUST_SLOT_DIR_MAX + 64];
+		snprintf(bpath, sizeof(bpath), "%.*s.keys", (int)(sizeof(bpath) - 8), p);
+		remove(bpath);
+		/* An interrupted autosave's leftovers would bring the slot back
+		 * at the next load. */
+		char tp[BUST_SLOT_DIR_MAX + 80];
+		snprintf(tp, sizeof(tp), "%s.tmp", p);
+		remove(tp);
+		snprintf(tp, sizeof(tp), "%s.tmp.keys", p);
+		remove(tp);
+		char rp[BUST_SLOT_DIR_MAX + 80];
+		roster_path(rp, sizeof rp, p);
+		remove(rp);
+		g_roster_kept[slot].kept[0] = 0;
+	}
+	bust_slot *const sl = &s->slots[slot];
+	progress_reset(&sl->progress);
+	bust_input_map_default(&sl->input);
+	bust_rebind_default(&sl->rebind);
+	sl->used = false;
+	sl->name[0] = 0;
+	if (s->current == slot) {
+		s->saved_valid = false;   /* its files are gone */
+		s->current = -1;
+		for (int i = 0; i < BUST_SLOT_COUNT; i++) {
+			if (s->slots[i].used) {
+				s->current = i; break;
+			}
+		}
+	}
+	return true;
+}
+
+void bust_slots_slot_name(bust_slots const *const s, int const slot, char *const out, int const out_size)
+{
+	if (!out || out_size <= 0) {
+		return;
+	}
+	out[0] = 0;
+	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
+		return;
+	}
+	if (s->slots[slot].name[0]) {
+		snprintf(out, (size_t)out_size, "%s", s->slots[slot].name);
+	} else {
+		snprintf(out, (size_t)out_size, "%s %d", bust_tr_text("slots.slot"), slot + 1);
+	}
+}
+
+int bust_slot_name_char(int c)
+{
+	if (c >= 'a' && c <= 'z') {
+		c -= 'a' - 'A';
+	}
+	if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '.' || c == '!' || c == '?') {
+		return c;
+	}
+	return 0;
+}
+
+bool bust_slots_set_name(bust_slots *const s, int const slot, char const *const name)
+{
+	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
+		return false;
+	}
+	char *const out = s->slots[slot].name;
+	int n = 0;
+	char const *p = name;
+	while (p && *p && n < BUST_SLOT_NAME_MAX) {
+		int const c = bust_slot_name_char((u8)*p);
+		if (c && !(c == ' ' && n == 0)) {
+			out[n++] = (char)c;
+		}
+		p++;
+	}
+	while (n > 0 && out[n - 1] == ' ') {
+		n--;
+	}
+	out[n] = 0;
+	return true;
+}

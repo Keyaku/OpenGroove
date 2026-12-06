@@ -1,0 +1,28 @@
+# The main menu (mode 9): its rows in order, when each is offered, and what it does (src/script/menu.h,
+# .claude/docs/engine/MENUS.md). The original five draw the original's label art; `option` opens the "options" list in place.
+# The EXTRA row opens the "extra" list (menus/extra.bdat) and is listed only when that list offers a row.
+
+[menu]
+
+[row]
+action = ladder
+
+[row]
+action = versus
+available = two_pads
+
+[row]
+action = practice
+
+[row]
+action = option
+
+[row]
+action = dance_view
+available = any_cleared
+
+[row]
+action = menu
+menu = extra
+label = EXTRA
+visible = has_rows extra

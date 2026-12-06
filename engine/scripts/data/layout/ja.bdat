@@ -1,0 +1,118 @@
+# The Japanese art set's coordinates (SLPS_012.32, .claude/docs/decomp/japan.md), where they differ from intl.bdat; a key missing
+# here is intl.bdat's. Its screens are 240 lines; the engine centres them in its 256 (8 lines down, or the values below).
+
+[title]
+# PUSH START on its 240-line title, which fills the frame (x 16/15): 171, as NTSC-U's (both 60 Hz editions)
+push = 256 171
+
+[select]
+# the body: its top 0x29 - 8, the noise to the frame's bottom 0xdf, the curtains' travel 0xc7; the list's pitch 18
+body_top = 33
+fill_h = 223
+body_h = 199
+row_pitch = 18
+# its frames' and tag's y (its packets: .claude/docs/decomp/japan.md "The 1P select"), the portraits' centre
+frame = 43 166
+tag = 126 47   216 64 32 9
+portrait = 96 415 93
+# its list's pieces: v + 32, each row's piece at the name - 5, no separator, the bottom piece 13 high; the connector's stub
+# (121 - 8)
+piece_top = 0 105 24
+piece_row = 0 129 18
+piece_sep = 0 147 0
+piece_bottom = 0 147 13
+piece_dy = -5
+rail = 173 4   160 17 113   173 12
+# its names' windows (SELECT.BPE entry 4, 256 x 256: x u v w), drawn semi-transparent off the cursor
+names = 223 136 0 65   216 136 9 78   210 160 54 90   217 144 18 76   216 128 93 79   205 144 27 101   223 160 45 64   214 160 36 82   216 128 84 78   206 144 146 99
+# the emblems' drop: its slot 4 inferred (NTSC-U's)
+emblem_dy = 40 40 40 40 32 40 40 40 40 40 40 40 40 40
+# its words, 20 high: (12, 17) and (234, 17)
+head = 234 0 21 139 20   12 0 63 216 20
+# the icons go under the right column's picture (its band's right quarter is its logo), from there: the y offset of that
+# place below the right column's origin is the body's top + its height - 4
+icon_place = 1
+
+[versus]
+# the names' y 131 - 8, the stage picture's y 127 - 8, the cells' rows 51 - 8 and 89 - 8
+names_y = 123
+stage = 179 119
+cell_y = 43 81
+# its groups' names (ST_SEL.BPE entry 17; its versus select's packets, drawn semi-transparent)
+names = 35 136 0 65   28 136 9 78   22 160 54 90   29 144 18 76   28 128 93 79   17 144 27 101   35 160 45 64   26 160 36 82   28 128 84 78   18 144 146 99
+tag_win = 184 208 240 24 8
+# its words, 20 high: (16, 17) and (155, 17)
+head = 155 0 21 139 20   16 0 0 133 20
+
+[menu]
+# its own sheet (MODESEL.DFS entry 4, palettes 6 / 7 as PAL's) and windows (ADVER, its idle packets on the real game:
+# tools/trace/fe_probe.lua + tools/overlay/ot_packets.py, .claude/docs/decomp/japan.md "The main menu"); the header words 20 high
+# at y 17 of its band; its rows 30 apart from y 64 on 240 lines. Drawn as the real game's, 8 up as the Japanese selects,
+# versus and practice (their band where PAL's is): the rows' end 176 (row 0 at 176 - 4 x 30 = 56); the cursor's gold frame 27 high (its LineF3
+# pairs (119, 59)..(394, 85) and (120, 60)..(393, 84) round row 0, PAL's 28)
+rows_end = 176
+row_pitch = 30
+frame = 10 5 27
+head_e = 12 9 0 84 121 20   139 9 0 21 138 20
+row_e0 = 128 0 168 178 20 17   148 0 0 161 237 17
+row_e1 = 124 0 192 178 28 17   152 0 0 161 237 17
+row_e2 = 174 0 0 178 164 17
+row_e3 = 191 0 0 212 131 17
+row_e4 = 156 0 0 195 201 17
+
+[header]
+label_dy = 9
+# the Japanese band: a list's title left-aligned at x 12, as its header words, clear of its logo quarter (x 384)
+title = 12 8 1
+
+[help]
+# its band holds its own words on the left and its logo on the right: the button under the band's right end
+button = 450 36
+
+[band]
+# three plain quarters and the logo's at x 384 (its ADVER's packets); outside the 512 the plain quarter repeats
+pattern = 0 0   0 0   0 0   41 0
+repeat = 0
+
+[hud_art]
+# hud_round_banner's label-digit gap (0x80025194: x 0x100 - 0x9e / 2, the digit at + 0x8a)
+round = 20 111
+# the WINS word right after the name, no gap (the real game's won round: the name 92 wide at x 158, WINS! 104 wide at
+# x 250, y 100; .claude/docs/decomp/japan.md "The round")
+wins_gap = 0
+
+[loading]
+# its loader 0x800380d0.. (the real game's packets, .claude/docs/decomp/japan.md "The loading page"): the art and gradients 8 lines
+# higher, the names 10; its labels 192 x 9 at (30, 216) and 68 x 24 centred on (256, 120)
+label_bottom = 30 216 192 9
+label_centre = 256 120 68 24
+dy = -8 -10
+
+[practice]
+# its x's as immediates (0x80030ee8 PRACTICE 0xb4, SELECT START LEVEL 0x6e; 0x80031364 RESULT 0xc4; RETRY 0x50 - 7, QUIT
+# 0x15d - 0x100: .claude/docs/decomp/japan.md "Practice")
+words_x = 180 110 196 73 93 94
+# its labels at + 0x1e, values at + 0x46 (its practice packets)
+stats = 250 30 70   58 73 98 113 138 153
+# the choice's tile at 256 * choice + 0x49, y 0xc0 (+ 8), 0x6e x 0x10 (0x800316a4 .. 0x800316dc): the RETRY side at RETRY's x
+# (PAL's: one left of it)
+result_choice = 200 16 256 240 203 7 196 220   0
+
+[select_intro]
+start = 0 -183   326 -183   184 232
+
+[vs_intro]
+leave = -157 -168 526 252
+
+[dview]
+# its own places (VIEW.DBI on 240 lines; the real Dance View's packets, .claude/docs/decomp/japan.md "The Dance View"), centred + 8
+# as its battle HUD (the Japanese screens at their own heights): the labels at y 40
+# 80 120 160 with their values 10 below; the step list at x 32 from y 40, 10 apart; the arrow (16, 39); the bottom row's
+# icons at y 210, its texts at 212, the ON / OFF plate at 209
+labels = 48 58 88 98 128 138 168 178
+steps = 32 48 10
+arrow = 16 47 10
+# the arrow on the value rows (preset, speed, camera, free camera): x 348 (the labels' 364 - 16), y 44 84 124 164 (the real
+# Dance View's packets with the cursor moved up through them), + 8
+arrow_values = -16 52 92 132 172
+bottom = 218 220 217 24

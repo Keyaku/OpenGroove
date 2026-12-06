@@ -1,0 +1,13 @@
+# Python deps for the OpenGroove tooling. Install via ./setup-venv.sh
+# (creates .venv/ and pip-installs these into it).
+#
+# Pillow  -- atlas PNG rasterisation / gap-fill / encoding (existing dep, used
+#            by extract_char_mesh.py bake_atlas and dfs_unpack.py TIM decode).
+# numpy   -- array math (existing dep, dfs_unpack/validate_tim).
+# trimesh -- glTF 2.0 / .glb export (mesh + material + texture + alpha,
+#            self-contained binary). Replaces the Blender-as-converter path
+#            for Godot-targeted exports; the optional .blend still uses flatpak
+#            Blender for Blender-specific users.
+Pillow>=10.0
+numpy>=1.24
+trimesh>=4.0

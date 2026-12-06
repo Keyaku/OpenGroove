@@ -1,0 +1,97 @@
+# addr	name	kind	note   (ENDING.DBI, VIEW.DBI and the stage overlays; rows `<OVERLAY>@0x...`, see .claude/docs/decomp/overlay_ending.md, overlay_view.md, overlay_stages.md)
+ENDING@0x8009ddb4	ending_mode25_init	f	credits init: dfs1\ending.bpe at 0x8009ef20, two TIM tables, state words 0x80193160..6c cleared, mode 26
+ENDING@0x8009deb0	ending_mode26_update	f	credits update: 12 page fades, ends when xa_channel == -1 or Start of the active player
+ENDING@0x8009da24	ending_text_draw	f	(table, x, y) draws a credit page from {x, y, string, ...} records with the overlay's own glyph tables
+ENDING@0x80193160	ending_page	d	s32 page 0..12
+ENDING@0x80193164	ending_page_time	d	s32 ticks in the page (0x226 per page)
+ENDING@0x80193168	ending_total_time	d	s32 total ticks; the closing line appears at 0x186c
+VIEW@0x8009d28c	view_look_at	f	(point) camera yaw/pitch toward a point: 0x80061468 = -atan2(dy, dist), 0x8006146a = 0x400 - atan2(dz, dx), 0x8006146c = 0x800
+VIEW@0x8009d348	view_frame	f	dance view per-frame hook (called from view_mode_update): menu, clip choice, free camera
+VIEW@0x8009f58c	view_init_hook	f	dance view loader args: character of the active player (+0x10 for costume B), stage = character (12 -> 5, 13 -> 3)
+VIEW@0x8009f6ac	view_done_hook	f	after the loader: binds the dancer handles, clears the menu state, starts XA channel stage_id (+0x10 when alt_song_flag)
+VIEW@0x801da7a0	view_slots	d	s16[15] chosen move-id slot list (-1 empty)
+VIEW@0x801da7c0	view_cursor	d	s32 menu row 0..0x12 (15 move slots, mode/pose rows, speed, target, exit)
+VIEW@0x801da7be	view_speed	d	s16 playback speed 4..0x3c (default 0x1e)
+VIEW@0x8009fe00	view_move_ids	d	u8[66] menu row -> move id (docs/Functions.md)
+ST_FRIE@0x801e469c	frie_setup	f	setup (EXE table 0x8005901c[2]): scene_lights_set(set0), floor build, props init
+ST_FRIE@0x801e3584	frie_frame	f	per-frame (EXE table 0x80056dd0[2]): floor, sky, props, tier light retarget, clear colour
+ST_FRIE@0x801e198c	frie_floor_draw	f	floor draw
+ST_FRIE@0x801e32d8	frie_floor_build	f	floor prim grid build (26x26 FT4, double buffered)
+ST_FRIE@0x801e1c8c	frie_props_init	f	prop WorkCels
+ST_FRIE@0x801e34b8	frie_project	f	(x, z, out) projects a ground point for the sky quads
+ST_FRIE@0x801e470c	frie_light_set0	d	LightSet tier 0 / initial (0xb4 bytes)
+ST_FRIE@0x801e47c0	frie_light_set1	d	LightSet tier 1
+ST_FRIE@0x801e4874	frie_light_set2	d	LightSet tier 2 / reset
+ST_FRIE@0x801e4928	frie_light_set3	d	LightSet beat alternative
+ST_FRIE@0x801e4b80	frie_progress	d	s32 0..0x2000 clear-colour ramp
+STRI@0x801e182c	stri_sign_show	f	the sign shows cell i: 16 x 24 halfwords from TIM 1's image + the cell table 0x801e2aa0 to (8, 64), unless shown (0x801e2b34)
+STRI@0x801e2654	stri_frame	f	frame function: stri_sign_show((game_ticks >> 7) % 3), stri_floor, stri_drops, the light retargets, light_anim_update
+STRI@0x801e1a6c	stri_floor	f	the floor's per-frame
+STRI@0x801e1d74	stri_drops	f	the drops' per-frame ("STRI's drops")
+STRI@0x801e2aa0	stri_sign_cells	d	u8 x, y a cell: three cells, halfwords from TIM 1's image origin
+STRI@0x801e2b34	stri_sign_cell	d	u8 the cell last copied; 0xff from the setup
+KITY@0x801e182c	kity_clut_show	f	TIM 2's live CLUT row 4 shows step i: the 16 x 1 rect at its CLUT origin + (0, rows[i]) (0x801e4aec) to + (0, 4), unless shown (0x801e4c34)
+KITY@0x801e303c	kity_frame	f	frame function: kity_floor, kity_clut_show(m % 300 < 271 ? m / 300 + 1 : 0) with m = game_ticks % 1200, billboards, bands, lasers, retargets, light_anim_update
+KITY@0x801e4874	kity_setup	f	setup: the stage's lights, 0x801e2cc0, kity_clut_cur = 0xff, kity_lasers_init
+KITY@0x801e1a58	kity_floor	f	the floor's per-frame
+KITY@0x801e1d5c	kity_lasers_init	f	clears the lasers' state (0x801e6c44..4a) and the spark and sprite records
+KITY@0x801e2cc0	kity_setup_rest	f	called by the setup, its result returned; not read
+KITY@0x801e4aec	kity_clut_rows	d	u8 a step: TIM 2's CLUT row shown (step 0 the flash)
+KITY@0x801e4c34	kity_clut_cur	d	u8 the step last copied; 0xff from the setup
+HIRO@0x801e3bcc	hiro_frame	f	frame function: matrices, floor pattern, cone, glints, ball, floor, screen, then the three palette rows (0x801e3fc0..0x801e418c) and the lens flare
+HIRO@0x801e43a8	hiro_setup	f	setup: the palette choices to 0xff, floor build, screen cleared, floor pattern 1, light matrix, screen corners
+HIRO@0x801e46a4	hiro_flash_rows	d	u8[4] TIM 0's source row by flash step (step 0 the flash)
+HIRO@0x801e46a8	hiro_band_rows	d	u8[7] TIM 3's source row by band index
+HIRO@0x801e472f	hiro_flash_last	d	u8 the flash step last copied; 0xff from the setup
+HIRO@0x801e4730	hiro_band_last	d	u8[2] the band indices last copied to TIM 1's rows 14 and 15; 0xff
+KAPO@0x801e2cc4	kapo_bank_show	f	TIM 1's row 1 shows state i (0 open, 1 shut): the 16 x 1 rect at its CLUT origin + (0, rows[i]) (0x801e4694) to + (0, 1), unless shown (0x801e474c)
+KAPO@0x801e2f34	kapo_frame	f	frame function (no argument): the doors' swing and light set at the change to tier 2, the sky while open, kapo_bank_show(angle == 0), 0x801e2858, the beams, light_anim_update, the clear word
+KAPO@0x801e2d68	kapo_panels_swing	f	a non-zero speed starts the doors' swing (with its cue); the angle steps by speed * frame_dt to 0x320 or 0; the twelve panels' matrices rebuilt
+KAPO@0x801e4694	kapo_bank_rows	d	u8[2] TIM 1's CLUT row by state: open, shut
+KAPO@0x801e4748	kapo_door_angle	d	s16 the doors' swing, 0 .. 0x320
+KAPO@0x801e474c	kapo_bank_shown	d	u8 the state last copied; 0xff from the setup
+ROBO@0x801e1860	robo_row0_show	f	TIM 1's row 0 shows step i: the 16 x 1 rect at its CLUT origin + (0, rows[i]) (0x801e5b54) to the origin, unless shown (0x801e5ef4)
+ROBO@0x801e18ec	robo_bot_palette	f	(row, state) TIM 3's row takes TIM 7 - state's same row, unless the row holds state (0x801e5f04, by row)
+ROBO@0x801e4cfc	robo_frame	f	frame function: robo_row0_show(a & 0x20 ? (a & 1) | 2 : a & 1), a = game_ticks >> 4; the horizon, the arena (0x801e1f2c), light_anim_update, the flash
+ROBO@0x801e58e8	robo_setup	f	setup: the light sets, row 0's step and the twelve rows' states to 0xff, the flash cleared, the robots' records
+ROBO@0x801e5b54	robo_row0_src	d	u8[4] TIM 1's source row by step
+ROBO@0x801e5ef4	robo_row0_cur	d	u8 the step last copied to TIM 1's row 0; 0xff from the setup
+ROBO@0x801e5f04	robo_bot_pal	d	u8[12] by palette row: the state last copied over TIM 3's row; 0xff
+SYOW@0x801e1844	syow_neon_a_show	f	toggle A: TIM 10's row a_rows[s] (0x801e4e70) over TIM 0's row 10, unless shown (0x801e5024)
+SYOW@0x801e18d0	syow_neon_b_show	f	toggle B: TIM 0's row b_rows[s] (0x801e4e74) over its row 9, unless shown (0x801e5025)
+SYOW@0x801e1960	syow_neon_row_show	f	(i, on) TIM 10's row i or i + 4 over TIM 1's row i + 2, unless shown (0x801e5028[i])
+SYOW@0x801e20d0	syow_show	f	the show's per-frame: the beat count, the swing, bursts and confetti, the neon (timers before the first beat and in free play, else a beat), the sparks, the puppet
+SYOW@0x801e4e70	syow_neon_a_rows	d	u8[2] TIM 10's row for toggle A's state 0, 1
+SYOW@0x801e4e74	syow_neon_b_rows	d	u8[2] TIM 0's row for toggle B's state 0, 1
+SYOW@0x801e4e84	syow_neon_bits	d	u8[16] the pattern's steps, one bit a row
+SYOW@0x801e5024	syow_neon_a_last	d	u8 toggle A's state last copied; 0xff from the setup
+SYOW@0x801e5025	syow_neon_b_last	d	u8 toggle B's state last copied; 0xff from the setup
+SYOW@0x801e5028	syow_neon_row_last	d	u8[4] the pattern rows' states last copied; 0xff from the setup
+SYOW@0x801e5ce4	syow_beats	d	s32 beat edges seen
+SYOW@0x801e5cf2	syow_neon_step	d	u16 the pattern's step
+KERY@0x801e182c	kery_tim_swap	f	TIM 1 shows source n (descriptor n + 2): 0x40 x 0xc0 and 0x20 x 0x40 halfwords of image and CLUT rows 0..13 copied over TIM 1's, unless shown (0x801e3aa0)
+KERY@0x801e2298	kery_frame	f	frame function: the spin rate from tier 2, kery_tim_swap(rate >= 0x80), the spin, the floor, the bottle, the retargets, light_anim_update
+KERY@0x801e35c0	kery_setup	f	setup: the lights, the spin angle and rate 0, kery_swap_shown = 0xff, the bottle's state
+KERY@0x801e3aa0	kery_swap_shown	d	u8 the swap's source last copied; 0xff from the setup
+KERY@0x801e3aa2	kery_spin_angle	d	u16 the spin's accumulated turn
+KERY@0x801e3aa4	kery_spin_rate	d	u16 the spin's rate: +1 a frame at tier 2 or above, to 0x800
+GAS@0x801e1880	gas_panel_show	f	the panel shows picture k: TIM 2's 10 x 52 halfwords at its image + pictures[k] (0x801e54b4) onto TIM 0's (0x35, 0x74), TIM 2's row rows[k] (0x801e54c0) over TIM 0's row 3, unless shown (0x801e55d6)
+GAS@0x801e1f90	gas_row4_show	f	TIM 1's row row4_rows[i] (0x801e5554) over its row 4, i = (game_ticks >> 6) % 5, unless shown (0x801e55d1)
+GAS@0x801e2034	gas_row5_show	f	TIM 1's row row5_rows[i] (0x801e555c) over its row 5, i = (game_ticks >> 6) & 1, unless shown (0x801e55d3)
+GAS@0x801e2340	gas_frame	f	frame function: light_anim_update, the panel by the beat count, the beams, the container show (tier 2), the floor, TIM 1's rows, the steam
+GAS@0x801e54b4	gas_pictures	d	u8 x, y a panel picture, five: halfwords from TIM 2's image origin
+GAS@0x801e54c0	gas_picture_rows	d	u8[5] TIM 2's CLUT row a picture
+GAS@0x801e5554	gas_row4_rows	d	u8[5] TIM 1's rows shown in its row 4
+GAS@0x801e555c	gas_row5_rows	d	u8[2] TIM 1's rows shown in its row 5
+GAS@0x801e55d4	gas_panel_count	d	u8 the panel's picture; 0 from the setup
+GAS@0x801e55d6	gas_panel_shown	d	u8 the picture last copied; 0xff from the setup
+HAM@0x801e1f30	ham_digits_show	f	each changed digit: TIM 1's 2 x 10 halfword glyph at (0x1a + 2 d, 0x10) to (0x1c + 2 column + 0xc row, 3) of its image
+HAM@0x801e2058	ham_lamps_show	f	each changed lamp row i: TIM 6's row i (lit) or TIM 0's row 11 + i (dim) over TIM 0's row 7 + i
+HAM@0x801e21dc	ham_frame	f	frame function: the figure, the counter's digits, the arms, the stand's billboards, the lamps, the floor, the sky bands, the stack at tier 2, light_anim_update
+HAM@0x801e3bb0	ham_setup	f	setup: the digits and lamps wanted and shown 0, the stack direction 0, the figure's node 0 hidden for dancer 13 in costume A
+HAM@0x801e3f90	ham_digit_patterns	d	u8[4][4] the counter's fixed patterns
+HAM@0x801e3fa0	ham_digit_fixed	d	s32 1 once the fixed window's patterns are drawn
+HAM@0x801e46dc	ham_digit_want	d	u8[2][4] the digits wanted
+HAM@0x801e46e4	ham_digit_shown	d	u8[2][4] the digits in the texture
+HAM@0x801e46ec	ham_lamp_want	d	u8[4] lamp row i lit
+HAM@0x801e46f0	ham_lamp_shown	d	u8[4] lamp row i as copied

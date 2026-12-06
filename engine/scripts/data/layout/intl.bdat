@@ -1,0 +1,643 @@
+# The screens' coordinates (app/layout.h, .claude/docs/engine/LAYOUT.md): `key = [anchor] numbers`, in console units, the numbers
+# of the console's 512 x 256 frame. The anchor (a word before the numbers) says where a position stays in a frame that is
+# wider (16:9: 683 units) or, narrower than 4:3, taller: c the centred 512 composition (the default), l / r the frame's
+# left / right edge; t / b the visible top / bottom (y; none: the centred 256 lines). `key@NTSC-U` (or @PAL, @JA) is that
+# edition's value. layout/ja.bdat gives the Japanese art set's differences; a key it lacks is read here. A mod's copy wins.
+# Windows of a sheet are `x y u v w h` (a screen position, then the texels); several windows on one key follow each other.
+# The sources (the original's functions and packets) are in the comments; the C names the field, the file its numbers.
+
+[logo]
+# the publisher logos (M_LOGO.BPE): the two 256-wide halves' x
+half_x = 0 256
+
+[credits]
+# the credits' portrait (mode 26 0x8009deb0): x y w h
+picture = 0 8 152 240
+
+[title]
+# ADVER.DBI 0x800ad0f0 / 0x800ad2bc, the real game's packets: the two halves' x
+half_x = 0 256
+# the copyright strip (TITLE.DFS entry 2; 0x800ad2cc: NTSC-U 0xdb on its 240 lines, x 16/15 = PAL's 233): three windows
+legal = 281 233 16 8 116 8   130 233 16 0 151 8   114 233 0 0 16 9
+# PUSH START BUTTON (the EXE's 0x80055810[language]), centred on x at y 0xa0; on NTSC-U's 240-line title, which fills the
+# frame (x 16/15), 171
+push = 256 160
+push@NTSC-U = 256 171
+# the attract battle's DEMONSTRATION (mode7_run: the EXE's 0x800555c0[language], font 2), centred on x at y
+demo = 256 128
+
+[tpl_title]
+# the template title (no title art): the engine's name (its centre x, its top y and its size: units to the em, the Display
+# face), PUSH START's y below the title's
+name = 256 76 48
+push_dy = -4
+
+[menu]
+# the main menu (ADVER.DBI): the rows' end y (their origin's settle point), the first row's y, the rows' pitch, the header's
+# y offset (the band is drawn at header y - 8). NTSC-U draws 0xc0, 72, 30 and 16 on its 240 lines; the engine keeps PAL's
+rows_end = 208
+row0_y = 64
+row_pitch = 36
+header_dy = 0
+# the header words per language (ADVER.DBI 0x8009efcc / 0x8009f8a4, run in the MIPS emulator with 0x80061498 = language:
+# tools/overlay/adver_menu_layout.py), windows of the language's sheet (MODESEL.DFS entry 4 + language) at the header's origin
+head_e = 137 6 128 36 112 18   253 6 124 0 122 18
+head_f = 104 1 0 0 188 23   296 6 0 59 112 18
+head_g = 136 6 0 113 236 18
+head_i = 69 6 0 0 190 18   263 1 0 36 180 23
+head_s = 129 6 0 0 124 18   257 6 128 0 126 18
+# row i's windows `x dy u v w h` (the row at y = row0_y + row_pitch i; BUST_FE_ITEM_*: 1 PLAYER, 2 PLAYER, PRACTICE,
+# OPTIONS, DANCE VIEW)
+row_e0 = 147 0 208 72 14 17   161 0 0 72 204 17
+row_e1 = 143 0 224 72 22 17   165 0 0 72 204 17
+row_e2 = 188 0 0 89 136 17
+row_e3 = 187 0 0 184 137 17
+row_e4 = 167 0 0 106 178 17
+row_f0 = 187 0 0 100 102 17   291 0 104 100 34 17
+row_f1 = 183 0 0 100 102 17   287 0 144 100 42 17
+row_f2 = 191 0 0 117 130 17
+row_f3 = 196 0 0 151 120 17
+row_f4 = 161 0 0 134 190 17
+row_g0 = 191 0 0 131 130 17
+row_g1 = 187 0 136 131 22 17   211 0 16 131 114 17
+row_g2 = 184 0 0 148 144 17
+row_g3 = 195 0 0 165 122 17
+row_g4 = 136 -1 0 182 240 18
+row_i0 = 86 0 0 113 144 17   232 0 144 113 16 17   250 0 0 130 176 17
+row_i1 = 86 0 0 113 144 17   232 0 168 113 22 17   256 0 0 130 158 17   414 0 192 113 12 17
+row_i2 = 148 0 0 147 216 17
+row_i3 = 191 0 0 181 130 17
+row_i4 = 172 0 0 164 168 17
+row_s0 = 174 0 0 113 164 17
+row_s1 = 154 0 0 130 204 17
+row_s2 = 187 -5 0 147 138 22
+row_s3 = 178 -5 0 186 121 22   299 0 160 169 34 17
+row_s4 = 177 0 0 169 158 17
+# the cursor row's gold frame (the real menu's LineF3 pairs: (138, 59)..(374, 86) and (139, 60)..(373, 85) on row 0): its
+# bars this far outside the row's art, from this far above the row, this high
+frame = 10 5 28
+# a longer list closes up to end by this y; the rows shown at most; under the bar the least pitch, past which a longer list
+# shows fewer rows and scrolls
+rows_last = 230
+rows_max = 9
+pitch_min = 24
+
+[header]
+# a header's label, bottom-aligned at the band's origin + 0x20 - h on PAL (+ 0x23 - h on NTSC-U: 9): with the 18-high words
+# this far below the header's y (ADVER 0x8009f1f8, SELECT 0x800a0044, SELECT2P 0x8009f83c)
+label_dy = 6
+# a list's own title in the menus' font, on the band: x, y, alignment (0 centred on x, 1 from x)
+title = 256 8 0
+# the gap between the label art's words
+word_gap = 4
+
+[title_word]
+# the header words the label sheets hold (palette row 1, 18 high): sheet (0 MODESEL.DFS entry 4, 1 OPTION.DFS entry 4),
+# u, v, w, the added palette row (1: OPTIONS, whose fill and stroke are swapped on the disc; 17 high)
+MODE = 0 128 36 112 0
+SELECT = 0 124 0 122 0
+OPTION = 1 0 18 144 0
+OPTIONS = 1 0 184 137 1
+SOUND = 1 0 36 126 0
+GAME = 1 144 18 108 0
+
+[help]
+# the help's button from its band's corner (the band slides: the button with it)
+button = 6 5
+
+[select]
+# the 1P select's body (.claude/docs/decomp/ntsc.md): its top y (the band's height), the noise's height from there to the frame's
+# bottom, the curtains' travel and the art's rows under them. NTSC-U: 0x29 + 8, 0xc7 + 8, 0xc7
+body_top = 33
+fill_h = 223
+body_h = 223
+# the name list: its row pitch (NTSC-U 18, its rows without PAL's 3-line separator, 0x800a1dd8) and the rows in view
+row_pitch = 21
+rows_shown = 10
+# The select (SELECT.DBI; the overlay's own packets, from its draw functions run on a RAM dump of the real game's idle
+# select: tools/overlay/select_offsets.py, .claude/docs/decomp/overlay_select.md "The layout"). Three columns, each with its view
+# origin, idle: the left one (0x801ca81c/1e) player 1's side, the right one (0x801ca820/22) the second side's picture, the
+# centre one (0x801ca824/26) the name list; every x / y below is from its column's origin at these idle values
+origin = 0 33   326 33   184 33
+# the header's origin offset (0x801ca81a: -8 PAL, 0 NTSC-U (0x800a55ae) + 8 centred: 16 on NTSC-U's frame)
+header_dy = 0
+# the side mode's frames (0x800a0864; the real select's packets: two LineF3 boxes inside two LineF2 verticals per side):
+# their top below the column origin (NTSC-U 0x1c -> 0xc, 16 up: 43) and height; the yellow side's verticals and box
+# (x0 x1), the red side's verticals (four) and box
+frame = 59 166
+frame_p1 = 30 162   31 161
+frame_p2 = 481 347 480 348   349 479
+# the name list (0x800a1dd8, drawn bottom up): the first row's y, the pieces' x and width; the pieces' sheet windows
+# (u v h): the top piece (at the column's top), a row's piece (at the row's y + piece_dy), the separator under a row
+# (at its piece's end; the first row's at the column's top + 24), the bottom piece; NTSC-U's: each row's piece at the name - 5,
+# no separator, the bottom piece 13 high
+row0_y = 44
+list = 184 140
+piece_top = 0 73 24
+piece_row = 0 97 18
+piece_sep = 0 115 3
+piece_bottom = 0 115 9
+# the original's is -6: its rows from the second sat a line lower in their plates than the first in its cap (the cap's plate
+# 20 lines above the second row's, the others 21 apart); the port's -5 puts every name as the first one sits
+piece_dy = -5
+# a name's rows drawn (the list scrolls past them): from this y to this one
+list_clip = 9 262
+# the names' windows by the slot's art index (x u v w), 9 high; a name not in the sheet: centred on name_text (x) at most
+# name_text's width
+names = 222 0 36 66   216 68 36 78   210 148 36 90   217 0 45 76   215 76 45 80   204 0 54 102   222 102 54 66   214 168 54 82   216 156 45 78   205 0 63 100
+# French's sheet holds them 9 rows lower, the last at (144, 72) (read from the real game in each language; the other
+# languages' are English's)
+names_f = 222 0 45 66   216 68 45 78   210 148 45 90   217 0 54 76   215 76 54 80   204 0 63 102   222 102 63 66   214 168 63 82   216 156 54 78   205 144 72 100
+name_h = 9
+name_text = 255 102
+# the port's mark of a dancer who has cleared a run: a gold star at the list's right end,
+# centre x, centre's dy below the name's top, outer radius
+star = 317 4 4
+# the cursor's connector (rail x and width; its stub's x, width and y (to the portrait's frame); the stub from the rail to
+# the list (x, width); the right end of the free-play opponent's mirror (x' = 511 - x)); its brackets (from the name: the
+# right one's dx, the left one's dx, both from y - 3, 15 high); the rows the cursor's connector is drawn for (y from, to)
+rail = 173 4   160 17 129   173 12
+rail_fp = 335   335   327   327
+brackets = 4 -6 -3 15
+rail_rows = 33 250
+# the 1P tag (sheet palette 4): x y and its window (u v w h)
+tag = 126 63   100 63 32 9
+tag_f = 126 63   144 81 32 9
+# the portraits' centres (x, side 0 mirrored, and the free-play opponent's) and their centre's y below the body's top
+# (NTSC-U 0x5d, 0x800a36a0); the slide's panel width; the plate drawn for a dancer without portrait art (w h)
+portrait = 96 415 109
+portrait_panel = 185
+portrait_plate = 128 80
+# the curtains (0x800a4450): the left one's two halves (x of the mirrored half, width), the right column's picture width; the
+# emblems' x (left, right column) and size; the emblem's drop below its curtain's edge by slot (0x800a5850; NTSC-U 40,
+# its slot 4 32)
+curtain = 92 92 185
+emblem = 11 337 164 124
+emblem_dy = 48 48 48 48 48 48 48 48 48 48 48 48 48 48
+# the header's label words (x and the sheet window u v w h; a window bottom-aligned on the 18-high words), per language (the
+# real game with the language byte 0x80061498 set: .claude/docs/engine/LANGUAGES.md "The selects")
+head = 292 0 18 122 18   98 0 0 190 18
+head_f = 320 0 23 128 18   64 0 0 256 18
+head_g = 137 0 0 238 18
+head_i = 278 0 18 212 18   216 194 0 62 18   22 0 0 190 18
+head_s = 347 0 18 74 18   219 128 0 128 18   91 0 0 124 18
+# the port's header icons, right of the title (from the header origin): the mode icon (x, y for Free Play, y for Story),
+# its button (x0 y0 x1 y1: the pill's x0 and x1 and the hit box), the pill's centre y and height; the costume shirt (x y),
+# its button, its pill's centre y and height; the pills (the bottom bar's, its 16 rows stretched) centred on the words'
+# middle line (label_dy + 9); icon_pill: the pills' shade live and dimmed (128 the texels as they are)
+# where the icons go: 0 the header, 1 under the right column's picture (the Japanese band's right quarter is its logo)
+icon_place = 0
+icon_mode = 426 8 9   420 4 454 27   15 22
+icon_costume = 466 9   458 4 492 27   15 22
+icon_pill = 184 112
+
+[versus]
+# the versus select's idle origins (the init table 0x800a3290): the left and right name groups' x, their y, the stage
+# picture's x and y
+names_x = 22 355
+names_y = 139
+stage = 179 135
+# the cells: x of column 0 and the column pitch; the two rows' y (NTSC-U 51 + 8, 89 + 8)
+cell_x = 26 68
+cell_y = 49 91
+# a cell (x y from the above): w h, its frame's rows (y0 y1 from the cell's y), its hit box (x0 y0 x1 y1), a cell without
+# its portrait art: the dancer's name centred on x at y, at most this wide (font 1)
+cell = 52 32   -2 33
+cell_hit = -4 -4 56 36
+cell_text = 26 12 48
+# the name groups (0x800a0f60; the rows relative to their group's origin, 0x800a348c / 0x800a3494, y 0x800a348e): the black
+# panel (x y w h from the origin), its frame's rows (y0 y1), the rows' pitch, the names' windows by the cell's art index
+# (dx u v w, the left group's five then the right's), 9 high
+panel = -9 -5 152 83   -7 78
+name_pitch = 13
+names = 34 0 132 66   28 68 132 78   22 148 132 90   29 0 141 76   27 76 141 80   16 0 150 102   34 102 150 66   26 168 150 82   28 156 141 78   17 0 159 100
+name_h = 9
+# the port's sixth row of a group (a stage past the sheet's ten names): its text's centre x and its greatest width
+name_extra = 67 140
+# the frame round the name of the stage shown: its room at the sides, its rows (y0 y1 from the name's y)
+name_mark = 3 -2 10
+# the stage picture (0x800a0bd8): w h, its frame's rows; a stage without its picture: its name centred on x at y
+stage_pic = 154 64   -2 65
+stage_text = 77 24
+# the P1 / P2 tags (0x800a0178): dx for P1 and P2 and dy over the stage picker, over a cell, over a cell both cursors are on
+# (P2 one line lower); the tags' sheet windows (u for P1, u for P2, v, w h, P2's own v when it differs), per language (the
+# language's sheet, ST_SEL.BPE 16 + language)
+tag_stage = -4 134 -10
+tag_cell = -4 32 -10
+tag_same = -4 30 -10
+tag_win = 184 208 112 24 8
+tag_win_f = 176 200 152 24 8
+tag_win_g = 200 224 200 24 8
+tag_win_i = 232 232 0 24 8 8
+tag_win_s = 200 224 80 24 8
+# the header (0x8009f83c): its origin's y offset (NTSC-U: the band's y is the shake alone, 16 on its frame) and the label
+header_dy = 0
+head = 133 0 0 245 18
+head_f = 339 0 23 44 18   275 192 0 64 23   129 0 213 142 18
+head_g = 145 0 0 222 23
+head_i = 266 0 18 174 18   72 0 0 190 18
+head_s = 255 0 18 130 18   127 0 0 124 18
+
+[bar]
+# the menus' bottom bar (the port's): its height (anchored to the visible bottom; three lines of the help's text fit in its
+# middle), the icons' height
+h = 36
+icon_h = 11
+# the buttons: their margin from the drawing space's edges, the padding either side of the icon and label, the pill's
+# height, the least width; the gap between a button and the middle (the help's text or its HELP button); the leave tags'
+# gap before the right button and their dy from the bar's middle
+button = 16 10 16 64
+gap = 8
+tags = 6 -5
+# APPLY on the title band (a screen with staged changes): the height of its click and tap target from the frame's top
+apply_band = 32
+
+[tpl_menu]
+# the template main menu (no menu art): a row's width (centred), its pitch (a longer list: past rows_long rows, the short
+# pitch), the first row's y (the list centred under it), its least y, the row's frame inset (h = pitch - inset), the
+# text's widest
+row = 240
+pitch = 26 20 8
+top = 48 44
+inset = 4
+text_w = 228
+
+[tpl_select]
+# the template select (no disc art): the left card (x y w h; player 1's dancer), the 1P tag
+# (x y), the name and costume under the card (centre x, the name's y, the costume's y); the right card or frame, its texts'
+# centre x and the mode's, its hint's and the opponent's name's y; the name list as the game's (the names' centre x, the
+# first name's y, the pitch, a strip's height: SELECT's 44 + 21 k); the scroll mark's y above and NO DANCERS's y; the rail
+# (x y w, down to y: the game's 173, 33 .. 250); the names' widest
+left = 24 40 144 148
+tag = 30 45
+left_text = 96 194 210
+right = 344 40 144 148
+right_text = 416 196 210 172
+list = 256 44 21 11
+marks = 36 120
+rail = 173 33 4 250
+text_w = 140
+
+[tpl_versus]
+# the template versus select (the art set's own grid, not the disc's: it is drawn without art): the cells' x (column 0, the
+# pitch) and the two rows' y; the page mark (x y), the players' frames (x of each, y, w h), their text's dx and y, the
+# stage's frame (x y w h), its label's, name's and hint's y (centred on the stage's middle); a cell's tags (dx P1, dx P2,
+# the tag's y, OK's y) and the frame both cursors share (its outset)
+cell_x = 26 68
+cell_y = 49 91
+pager = 256 127
+players = 24 344 140 144 64
+player_text = 72 164
+stage = 179 140 154 64
+stage_text = 146 164 190
+stage_name_w = 142
+cell_tags = 3 38 3 22
+cell_both = 2
+
+[pause]
+# the pause (pause_menu 0x80025af4): the window's y and its tile's extra (x - 8, w + 16), its height for the two rows, the
+# rows' pitch and first text y, the cursor bar's y and h (x - 4, w + 8), a row's hit box from the bar (y0 dy, y1 dy)
+window = 78 8 50
+rows = 20 88
+cursor = 85 15 4
+hit = 83 103
+# with no digital pad connected (pause_menu's other branch): the window's height, the cursor's x and w and the window's x and
+# w in English and Italian (the other languages keep theirs), the picture's top y (centred on x 256)
+no_pad = 80 171 171 166 180 130
+# the port's prompts: the box's height above its rows (h = base + pitch rows + title row)
+prompt = 10
+# the Japanese pause (its packets: .claude/docs/decomp/japan.md "The pause"): the tile's x and w, the cursor's x and w, the rows' x
+ja = 181 150 186 140 211
+
+[picture]
+# a full-frame picture (a movie frame): x, its width
+frame = 0 512
+
+[help_box]
+# the help's box (the port's) on a screen without the bar: its width (centred), its padding, its gap above the bottom; in the
+# bar the text takes the bar's middle, this many lines at most (past three the lines close up to the font's 8)
+box = 488 5 3
+bar_lines = 4
+
+[list]
+# the list screens (the PC settings, the saves: .claude/docs/engine/MENUS.md "Titles and the list's look"): the rows between x0
+# and x1 of the 512 frame, kept this far inside a narrower drawing space; the first row's y (a short frame: h / 4, at
+# least the second); the gap above the bar and the help box, a row's frame below its y (a stacked value adds the last);
+# the least pitch (plain, stacked), the most rows, the pitch (plain, stacked)
+x = 32 480 12
+top = 46 40
+bottom = 3 23 18
+pitch_min = 20 36
+rows_max = 9
+pitch = 36 44
+# a value's gap after its label, a wrapped label's line pitch, a stacked value's dy; the title's y, its widest on the
+# Japanese band (x 12 to the logo quarter at 384)
+value_gap = 16
+line = 18
+title = 8 364
+# a heading's plate: its padding round the title and its rows above the title
+heading = 32 2
+# a row's slider (the port's, after the original SOUND page's): the track's width, the value's column right of it, the thumb's
+# w h, the pointer's reach round it
+slider = 127 72 4 8 9
+# a list with more rows than fit: the chevron's width and height at that edge, its target's half width and height, how much
+# the edge darkens (0..255) and the gradient's height
+scroll = 14 5 40 14 112 24
+# the first line the rows are drawn on (under the title's band); the tabs' bar's own below
+view = 33
+
+# a page's tabs: the names' y and height, the room the bar takes above the rows, the padding round a name, the bar's y and
+# height (the bottom bar's background, its line at the bottom)
+tabs = 36 20 20 10 33 25
+
+# Looks (app/look.h): a page's `look = NAME` reads [look_NAME] for what it changes of [list]. `original`: the original SOUND
+# page's plates (its packets: 240 x 16 plates from x 15 to 497, rows 18 apart from y 52, the values and their places as there)
+[look_original]
+x = 15 497 12
+top = 52 46
+bottom = 3 16 0
+pitch = 18 18
+pitch_min = 18 18
+rows_max = 12
+# the margins above and below a section's heading
+heading_gap = 12 4
+# rows on plates; a drawing space with less than this between the rows' ends has the plain list instead
+plates = 440
+# a plate: the sheet's texels and palette (art option_page's copies), u v w h, its rounded ends' width, the palette row, the cursor's
+plate = 0 0 0 240 240 16 12 14 11
+badge_plate = 1 1 136 240 76 16 12 14 11
+pick_plate = 1 0 0 240 132 16 12 14 11
+# the gap between plates; the badge's plate to the next; a button's width; the most choices with a plate each
+plate_gap = 2 78 240 3
+# the badge's picture: texels palette, the palette row, the cursor's, its dy
+badge_art = 0 0 13 10 4
+# the texts: from the plate's left, down; font 2's palettes (a row's, the cursor's and the value in force, unavailable)
+text = 8 4 7 6 4
+# a slider: the track's left from the rows' right end, its width, the line's dy and height, the thumb's dx dy, the
+# number's right end before the track, the pointer's reach round it
+slide = 178 127 7 2 0 4 8 4
+# the track's pieces (texels palette row, then dx dy w h u0 v0 u1 v1 each) and the thumb (the same, its u v w h)
+track = 0 0 5   -3 4 41 8 91 217 51 225   38 4 38 8 50 217 88 225   76 4 14 8 50 217 64 225   90 4 41 8 50 217 91 225
+thumb = 0 0 5 44 217 4 8
+# a pick's value: centred between its plate and the rows' right end: the text's font, palette and dy; its sprites' own x centre
+# and y on their page (the packets' 361 and 114), their texels palette
+pick = 3 0 2 361 114 0 0
+# a legend's two parts: each one's x from the rows' left end, the text's dx from it, its palette, the lit part's
+legend = 69 311 21 2 0
+
+[band]
+# the header band (the menus', the selects', the lists'): a quarter's w h and its y from the header's origin; the four
+# quarters of the 512 from its left (v, mirrored), and whether that pattern runs on outward (1) or the first quarter
+# repeats (0)
+quarter = 128 41 -8
+pattern = 0 0   41 0   41 1   0 1
+repeat = 1
+
+[plate]
+# the GAME page's section plate (Option.tim, palette row 14: a section without the cursor): u v w h, its rounded ends' width
+# (the flat middle stretched), the palette row
+pill = 0 240 240 16 12 14
+
+[hud]
+# the text HUD's who's-winning bar (no HUD art): its y, half width and height
+lead_bar = 26 64 5
+# the battle HUD without its sheet (app/hud.c; the sheet's: app/hud_art.c). The name plates (hud_plate_p0 / _p1): player
+# 0's x, the plates' y (NTSC-U 0xd5), player 1's x after its name_x
+plate = 76 223 290
+# the 240-line editions' own (NTSC-U's and the Japanese HUD at their heights, centred +8; the real
+# Japanese round's names at y 205: .claude/docs/decomp/japan.md "The round")
+plate@NTSC-U = 76 213 290
+plate@JA = 76 213 290
+# MISS (font 1) at miss_x + p * pitch, y
+miss = 256 194
+# the intro's banners' y, the WINS / CONTINUE label's y, the countdown digit's y (the built-in font's text is centred on
+# its 12-line cell above)
+banner_y = 128 108 138 12
+# the attack-stock boxes (hud_stock_icons 0x80023e88): player 0's x, player 1's offset, y (NTSC-U 30), w h; past x 0xff a
+# side's boxes grow leftward past two
+stock = 25 414 10 22 13 255
+# NTSC-U's and the Japanese icons at y 22 (+ 8): the real Japanese round's
+stock@NTSC-U = 25 414 30 22 13 255
+stock@JA = 25 414 30 22 13 255
+# the combo burst (combo_popup): x y for player 0, the players' pitch; the text's dx and dy
+combo = 128 178 256 -21 -12
+# the prompts (hud_prompt_row / hud_beat_markers 0x80023744 / 0x80023c28): the two rows' y, the slots' x and pitch (six,
+# right-aligned), the markers' x, dy, w h, the players' pitch, a step's glyph from its slot (dx dy)
+prompt = 110 131 50 31 47 -2 31 17 256 8 2
+# the port's score display: its score (l: right end x, y), the SCORE word (l), the opponent's (r: right end x), the
+# gauge's dy from the visible bottom and height (b)
+score = l 200 4
+score_word = l 4 4
+score_p2 = r 508 4
+gauge = b 246 8
+
+[hud_art]
+# the battle HUD from its sheet (app/hud_art.c; the sheet windows of the words and digits are the EXE's tables). The
+# level plates (hud_plate_p0 / _p1: x for each player, y (NTSC-U 0xc5 + 8), the window: u, v for each player, w h)
+level = 12 324 215   0 144 176 176 27
+# NTSC-U's and the Japanese plates at 0xc5 (+ 8): the real Japanese round's
+level@NTSC-U = 12 324 205   0 144 176 176 27
+level@JA = 12 324 205   0 144 176 176 27
+# the attack-stock icons (kyotu12 page): u per frame, v, w h, frame 1's h
+stock = 24 240 22 13 16
+# a prompt's glyphs (kyotu12 page, 22 x 13): circle (u v), cross (u v), the arrows' u by direction bit (1 2 4 8) and their v
+glyph = 22 13
+buttons = 216 64   128 77
+arrows = 172 128 194 150 64
+# the six beat markers' windows (u v each) and size
+markers = 150 77   136 112   136 112   136 112   168 112   150 77   31 17
+# the combo popup (combo_popup 0x800261d0): the suffix's window (u v w h) and the glyphs' rise above the popup's y
+combo = 184 40 64 24 12
+# the banners' words: a space's width, the letters' overlap, their height; the WINS word's gap after the name (NTSC-U 8);
+# the round banner's label-digit gap (NTSC-U 8) and its digits' y below the label's top (+ the label's height)
+words = 12 2 17
+wins_gap = 12
+round = 12 111
+# the finale's flash (hud_banner_flash 0x80026660): its centre (x y) and window (u v w h)
+flash = 256 128   0 72 192 34
+
+[touch]
+# the port's touch buttons (app/touch_overlay.c), pinned to the frame's corners: the margin from the edges, a face
+# button's disc and its centre's distance from the diamond's, the d-pad's square, how far outside a button a finger still
+# presses it; the battle's PAUSE (w h). The menus' CONFIRM / BACK are the bottom bar's ([bar]). The widths scale by the
+# picture's shape (a unit shows wider on a wider screen); the heights do not
+edge = 10
+face = 26 28
+dpad = 84
+slop = 4
+pause = 60 20
+
+[name_entry]
+# the SAVES screen's RENAME (frontend_draw.c bust_fe_draw_name_entry), in the 256-line frame: the name's y, a letter place's
+# width and its underline's dy; the grid's y, a cell's width and height; the SPACE / EXIT / FINISH row's y, a button's width
+# and the gap between them
+name = 56 24 17
+grid = 86 30 21
+buttons = 174 108 8
+
+[plain_list]
+# the list screens without the menus' font (the saves, an option page): the line pitch and the cursor mark's dx; the
+# title's x and y as fractions of the visible frame (1 / n), the values' x (n / 8 of the width)
+line = 14 -12
+slots = 8 6
+page = 8 10 5
+
+[settings]
+# the PC settings without the menus' font (app/option_page.c, the HUD's 6-pixel font): the line pitch (a frame at least
+# the third tall, else the second), the margin (a frame at least the third wide, else the second), the cursor mark's room,
+# the font's cell, the footer's height above the bottom margin, a heading's dx
+line = 14 10 220
+margin = 16 6 320
+mark = 12
+cell = 6
+footer = 7
+heading_dx = -6
+
+[dview]
+# the Dance View's menu (app/dance_view.c; its x positions are the extracted view tables): the labels' and values' y (ROUTE,
+# its number, SPEED, its value, CAMERA, its number, MOVE, CAMERA 2)
+labels = 48 62 88 102 128 142 168 182
+# the step list (x, the first row's y, the pitch; NTSC-U 0x1b + 8 and 12, 0x8009d348) and its rows' hit boxes (x0, the rise,
+# the right edge's distance before the labels' x)
+steps = 32 22 13
+step_hit = 16 -2 -20
+# the four value rows (preset, speed, camera, free camera): their y, the hit box (dx before the labels' x, the rise, the
+# right edge's distance before 512, height)
+value_rows = 48 88 128 168
+value_hit = -16 -2 -8 28
+# the cursor arrow: on a step (x, the first row's y, the pitch; NTSC-U 0x1a + 8 and 12), on a value row (dx before the
+# labels' x, then the four rows' y)
+arrow = 16 21 13
+arrow_values = -16 54 94 134 174
+# the bottom row: the icons' y, the texts' y, the ON / OFF plate's y, a text's dx after its icon; free camera: the move and
+# zoom texts' dx, their dy
+bottom = 228 230 227 24
+free_text = 27 30 2
+# the sheet's windows (DAN_VIEW.DFS entry 1; u w h, v 0): the arrow, TRIANGLE, ON / OFF, CROSS, the d-pad, R1, R2; SQUARE and
+# CIRCLE, which the Dance View does not draw (the manual's and the Tutorial's buttons under the console's icon set)
+win_arrow = 216 14 11
+win_triangle = 48 18 13
+win_onoff = 184 25 16
+win_cross = 24 18 13
+win_dpad = 0 21 13
+win_r1 = 120 24 13
+win_r2 = 152 24 13
+win_square = 72 18 13
+win_circle = 96 18 13
+
+[loading]
+# the template page (no page art): the tops of the three lines (player 1's name, "vs.", player
+# 2's), the sizes (the names', "vs."'s: units to the em, the Display face) and the names' margin from the frame's edges
+# (player 1's left-aligned, player 2's right-aligned)
+tpl = 56 108 140 36 22 40
+# the loading page (app/loading_page.c): the plain NOW LOADING's x y; the letterbox tiles' y and h (three, 512 wide)
+plain = 16 232
+tiles = 0 30   110 20   210 30
+# the bottom label (x y w h) and the centre label (centre x y, w h)
+label_bottom = 30 224 198 9
+label_centre = 256 128 48 18
+# the gradients (POLY_G4: x of its four corners, then y): player 2's, player 1's
+grad2 = 385 0 293 -92   138 138 218 218
+grad1 = 128 512 220 604   38 38 118 118
+# the art and gradients' and the names' y offsets (the Japanese page: up, filling the gaps between the tiles)
+dy = 0 0
+# the names' y (player 1, player 2) and their centres without the dancer's loading_name_x; player 2's art's right edge and
+# y (mirrored), player 1's art's x y
+name_y = 69 169
+name_x = 384 128
+art2 = 502 138
+art1 = 10 38
+# STAGE and the round's number (font 2): the word's x, the number's x, y
+stage = 342 456 16
+
+[calibrate]
+# the bar's y above the visible bottom, its green's width
+bar = 76 20
+
+[practice]
+# the practice (app/practice_screen.c; the words' x are the EXE's tables). Without the tables: PRACTICE's, SELECT START
+# LEVEL's, RESULT's, RETRY's and QUIT's x (QUIT's from 256), the choice tile's width; LEVEL UP!'s x (each player), MAX
+# LEVEL!'s, GREAT!!!'s (each player), the messages' (MISS, DANCIN!, INPUT MISS)
+words_x = 176 88 196 78 88 94
+play_x = 46 302 36 54 310 108 96 78
+# The level select: PRACTICE's and SELECT's y,
+# the level's number (x y); the arrows (level_arrow: right x, left x, y; the HUD page's windows: right u, left u, v); their
+# hit boxes and the number's (x0 x1 each, then y0 y1)
+level_rows = 58 88   248 108
+level_arrows = 276 214 106   128 150 64
+level_hits = 272 304   210 240   240 272   102 123
+# the result: the title's y, the four rows' y, the labels' x, the values' x; the choice's tile (y h, the right half's x and
+# width it centres in), the choices' text y and RETRY's dx; the hit boxes' y0 y1; the RETRY tile's x from RETRY's x
+result_rows = 48   83 103 123 163   50 384
+result_choice = 200 16 256 240 203 7 196 220   -1
+# the beat bar (its x from player 0's, the players' pitch, y, w h), the confirm window's line (x, h), the frame's (w, the
+# bottom y)
+bar = 50 256 128 170 15
+bar_marks = 220 17 172 143
+# LEVEL, POINTS, REST BEATS on the other side: the side's pitch, the labels' dx, the values' dx; the rows' y (label, value
+# each)
+stats = 250 20 60   58 73 98 113 138 153
+# hud_status's message (font 1) y; LEVEL UP!'s y, MAX LEVEL!'s, GREAT!!!'s
+msg_y = 194
+banners = 152 68 88
+
+[menu_intro]
+# the main menu's intro and leave (ADVER 0x8009d96c..; their speeds are the original's code): the header's start and leave
+# x, the rows' start y (0x801a44ce: NTSC-U -0x10 + 8, 0x8009d6f4), the rows' leave threshold and stop, the sway's amplitude
+header = 512 -512
+rows = -24 -29 -30
+amp = 16
+
+[select_intro]
+# the 1P select's intro and confirm (SELECT 0x8009d4ec..): the band's start x; the columns' start origins (left, right,
+# centre: NTSC-U's -167, -167, 248); the sway's amplitude; the side columns' width, the right column's noise x and the
+# list's width in the confirm, the centre's noise width in the intro; the collapse's y origin (NTSC-U 0) and the line's y
+# (NTSC-U 127)
+band = 512
+start = 0 -184   326 -184   184 256
+amp = 16
+noise = 185 325 140 142
+tube = -8 119
+
+[vs_intro]
+# the versus select's intro and leave (SELECT2P 0x8009d6e8..; the start on the real game, the dump at its first frames):
+# the header's start x, the name groups' start x (left, right), the stage group's start y, the top and bottom rows' cells'
+# start x; the sway's amplitude; the left group's x past which the intro snaps home
+start = 512 -136 513 293 -56 516
+amp = 18
+snap = 21
+# the leave: the left group's threshold and stop, the right group's stop, the stage group's stop (NTSC-U 0x104 + 8); a
+# top cell's threshold and stop, its mirror's stop
+leave = -157 -168 526 276
+cells_leave = -55 -56 516
+
+[credits_scroll]
+# the credits' text (ending_text_draw(table, 0xa2, 0x100 - t)): the lines' start y (NTSC-U 0xf0 - t, its bottom edge on 240
+# lines, centred: 248)
+from = 256
+
+[pause_defaults]
+# the pause's rows without the EXE's per-language tables (the Japanese disc): RETRY's x, QUIT's x, the window's width;
+# the Dance View's pause (CANCEL / QUIT)
+battle = 206 216 112
+view = 194 216 124
+
+[template]
+# the template screens (no disc art): the backdrop's bands (the first's y, the pitch, the height, kept this far above the
+# bottom); the header plate (y h), its gold line (y h), its title's y and side margin
+bands = 40 32 16 16
+header = 8 26 34 2 14 8
+
+[notice]
+# the port's notices (a missing file's): the box's padding (x, y), the line pitch, the text's dy, the box's gap above the
+# visible bottom; the HUD font's cell width
+box = 24 16 12 9 28 6
+# NOT AVAILABLE YET on the front end: its left x from the frame's middle, y
+unavailable = -90 200
+# SHOW FPS: the text's right end, y (the visible top right); the debug keys' state: centred, y (the visible top)
+fps = rt 508 14
+debug_keys = t 256 2
+
+[manual]
+# the in-game manual (app/manual_screen.c): its page's first line, under the tabs' bar
+top = 64

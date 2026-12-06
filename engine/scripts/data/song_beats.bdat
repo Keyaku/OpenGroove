@@ -1,0 +1,12 @@
+# The songs' beat, for what the menus time to the music (the name entry's blinking place: lit a beat, dark the next): a song
+# number of the song table (as data/song_files.bdat: 0x1e + 2 * language the main menu's), its tempo in beats a minute and
+# the time of its first beat in seconds. Measured from the songs (tools/formats/xa_tempo.py; the five European languages'
+# and NTSC-U's menu songs share it). A song with no row keeps the fixed rate. A mod that brings its own song file brings its
+# own copy of this table (mods/<name>/data/song_beats.bdat).
+
+[beats: song bpm first]
+30  94.239  0.028
+32  94.239  0.028
+34  94.239  0.028
+36  94.239  0.028
+38  94.239  0.028

@@ -1,0 +1,28 @@
+# Story mode's STAGE ORDER = WEIGHTED (GAME options, the port's; .claude/docs/mechanics/Runs.md "The stage order"): each run sorts
+# the stages by `place` plus a uniform random offset in [-spread, +spread]; a lower place tends to come earlier. The
+# original's last stage (ROBO) stays last. The defaults are each stage's mean place in the original's four lists, so
+# WEIGHTED keeps the original's tendencies (KAPO about 6th, STRI late, KERY / PINK / GAS early) without its four fixed
+# orders. spread 0: always the same order (by place); larger: more mixing. The order is over the dancers of the content's
+# ladder rows (data/ladder.bdat when a mod gives one), at most 12 rounds; a dancer not listed below keeps its mean place.
+#
+# Custom stages (custom_stages.lua's new slots) play in Story under WEIGHTED only: every round but the last draws its
+# stage from its own and the custom stages, without replacement, a custom stage weighing custom_weight against an own
+# stage's 1; a custom stage drawn takes the round of an own stage left out (its home dancer's when it can). 0: none.
+
+[order]
+spread = 3
+custom_weight = 3
+
+[place: dancer place]
+HEAT 6.75
+STRI 10.25
+FRIE 6.0
+HAM  7.0
+KERY 4.0
+SYOW 7.0
+PINK 4.0
+KITY 5.75
+HIRO 5.0
+GAS  4.25
+KAPO 6.0
+ROBO 12

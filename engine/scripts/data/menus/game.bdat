@@ -1,0 +1,88 @@
+# The GAME page (OPTIONS > GAME): the gameplay settings, in the port's list (the original's GAME page drew DIFFICULTY and
+# PROMPTS on plates; `look = original` is its neighbour's look).
+#   difficulty, prompts, intro_poses, press_early, dancer_roam, fever_skip, loss_countdown, announce: the shared settings (prompts 0 = ON; intro_poses AUTO the disc's edition (the default), EARLY (PAL's), LATE (NTSC's): app/settings.h); the rest the save slot's (game/mods.h).
+
+[menu]
+title = GAME
+
+[tab]
+label = STORY
+
+[row]
+label = DIFFICULTY
+option = difficulty
+choices = EASY NORMAL HARD
+
+[row]
+label = "STAGE ORDER"
+option = stage_order
+choices = LINEAR WEIGHTED
+
+[tab]
+label = "FREE PLAY"
+
+[row]
+label = "CPU CURVE"
+option = free_play_curve
+choices = OFF RISING "PAST SCORES"
+
+[row]
+label = "INTRO POSES"
+option = intro_poses
+choices = AUTO EARLY LATE
+
+[tab]
+label = BATTLE
+
+# announce (app/settings.h): the loading page with the announcer before a battle (0 ON)
+[row]
+label = "ANNOUNCE BATTLERS"
+option = announce
+choices = ON OFF
+
+# fever_skip (app/settings.h): no finale: a win at level 6 ends as any other, the winner's animation then the round's end
+[row]
+label = "FEVER TIME"
+option = fever_skip
+choices = PLAY SKIP
+
+# loss_countdown (app/settings.h): what a lost Story round shows: the port's RETRY / QUIT prompt, or the original's CONTINUE?
+# countdown (with its two buttons named)
+[row]
+label = "ON LOSS"
+option = loss_countdown
+choices = PROMPT COUNTDOWN
+
+# dancer_roam (app/settings.h): how far the dancers stray from their spots before they are steered back (480, 240, 120 units)
+[row]
+label = "DANCER WANDERING"
+option = dancer_roam
+choices = ORIGINAL LESS MINIMAL
+
+[tab]
+label = INPUT
+
+# press_early (app/settings.h): the confirm's press window moved earlier by 0..5 ticks (20 ms each on PAL, 17 on NTSC); its
+# value's words are rows/press_timing.lua's
+[row]
+label = "PRESS TIMING"
+option = press_early
+range = 0 5 1
+script = rows.press_timing
+
+[header]
+label = DISPLAY
+
+[row]
+label = PROMPTS
+option = prompts
+choices = ON OFF
+
+# under every tab
+[tab]
+
+[row]
+label = settings.reset
+action = reset
+gap = 8
+confirm = "ARE YOU SURE?"

@@ -1,0 +1,30 @@
+# STRI's traits
+
+[dancer]
+ending = STRI_END      # the ending movie (ADVER's table 0x800ae2bc)
+# the hand commands every clip start issues after 1 and 4 (dancer_ctrl_tick 0x800319c8): the guns put away (0x44d / 0x44f;
+# 0x457 / 0x459 unread)
+clip_start = 0x44d 0x44f 0x457 0x459
+result_shot.clip = 0x4f
+result_shot.swap = far
+
+[effect]
+script = effects.lightning
+hands = 27 26
+cue = 0x1208
+
+# the hook (0x801db648): 0x45a / 0x45b turn node 17, 0x45c / 0x45d node 21, about x from their rest rotation by an angle
+# gaining 0xc4 a tick, node 17 the other way (0x801db470 / 0x801db4b4, per frame 0x801db9b8)
+# the hook's 0x456..0x459 (0x801db4f8 / 0x801db5a0): MoveImage of one 16-colour row of the body texture's CLUT, the row
+# from the table 0x801dbd0c {0x0b, 0x0a} / 0x801dbd10 {0x0c, 0x0a} by the command's flag, over row 8 / 9: the holstered
+# guns' palettes, blanked (row 10 is all zeros) as a gun is drawn and put back (rows 11 / 12 hold copies of 8 / 9) by
+# every clip start's 0x457 / 0x459
+[palette_swap: cmd source target]
+0x456 10 8
+0x457 11 8
+0x458 10 9
+0x459 12 9
+
+[spin: on off node rate]
+0x45a 0x45b 17 -0xc4
+0x45c 0x45d 21 0xc4

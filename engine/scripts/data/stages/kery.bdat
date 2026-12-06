@@ -1,0 +1,29 @@
+# KERY's behaviours
+
+# the lights' and the ring of six's spin from tier 2 (0x801e2298), and TIM 3 swapped over TIM 1 (image and CLUT) once the
+# spin's rate reaches 0x80 (f_801e182c; the descriptors 0x8005853c + 0x30 (2 + n): TIMs 2 and 3, literals)
+[behaviour]
+script = stages.light_spin
+slots = 1 2 3 4 5 6
+tier = @imm(0x801e22bc)
+max = @imm(0x801e22d4)
+min_nodes = 6
+swap_tim = 1
+swap_src = 2
+swap_at = @imm(0x801e22f4)
+swap_w = @imm(0x801e1884)
+swap_h = @imm(0x801e1890)
+swap_w2 = @imm(0x801e18c0)
+swap_rows = @imm(0x801e18f8)
+
+# the bottle (f_801e27b4): node 13's points (0xddc), the bottle node 1 (0x108..0x110), the milk segments 3..6 (0x308..);
+# the drops' cell (descriptor 0x8005856c = TIM 2: u, v 0xff - 0x3a, CLUT row 0x380 >> 6)
+[behaviour]
+script = stages.bottle
+points = 13
+bottle = 1
+first = 3
+drop.tim = 2
+drop.row = 14
+drop.u = 0xc5
+drop.v = 0xc5

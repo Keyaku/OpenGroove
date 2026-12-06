@@ -1,0 +1,12 @@
+# The selects' orders, by code (the dancers' and stages' ids may differ)
+#   slots          the 1P select's slots, top to bottom (the SELECT overlay's table 0x800a5628)
+#   versus_cells   the versus select's grid, row by row (two rows of seven)
+#   versus_stages  the versus select's stage picker (the custom stages follow)
+#   versus_same    dancers the versus select counts as one for the costume rule, in pairs (SELECT2P's per-cell words
+#                  0x800a3450: all distinct but the two cells of this pair; .claude/docs/decomp/overlay_select.md)
+
+[select]
+slots = HEAT FRIE STRI HAM KERY SYOW HIRO PINK GAS KITY KAPO ROBO PET SHOP
+versus_cells = KAPO HEAT FRIE STRI HAM KERY ROBO PET SYOW HIRO PINK GAS KITY SHOP
+versus_stages = HEAT FRIE STRI HAM KERY SYOW HIRO PINK GAS KITY KAPO ROBO
+versus_same = PET SYOW
