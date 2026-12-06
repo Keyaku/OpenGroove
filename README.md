@@ -109,7 +109,7 @@ Download your system's file from the [latest release](https://github.com/Keyaku/
 | Windows | `…-windows-x86_64.zip` | Unpack, run `bin\bust_a_groove.exe` |
 | macOS | `…-macos-arm64.zip` or `…-macos-x86_64.zip` | Move `OpenGroove.app` to Applications |
 | Android | `…-android.apk` | Install it, or follow it in [Obtainium](https://obtainium.imranr.dev/) |
-| iOS | `…-ios.ipa` | Sideload it (AltStore Classic, SideStore, TrollStore) |
+| iOS | `…-ios.ipa` | Sideload it (AltStore Classic, SideStore, TrollStore), or add the [AltStore source](https://github.com/Keyaku/OpenGroove/releases/latest/download/altstore-source.json) to get its updates |
 
 The Windows, macOS and iOS builds are unsigned, so their system warns on the first start. [Installing](docs/manual/installing.md) has the steps for each system, how to open an unsigned build, and how to make a ready-to-play package of your own disc for another device.
 

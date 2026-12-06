@@ -12,6 +12,7 @@ How the engine is released (archives per platform, Steam considerations), and ho
 | Linux Flatpak | `OpenGroove-<tag>-linux-x86_64.flatpak` (a single-file bundle: `flatpak install --user <file>`) | Built with `flatpak-builder` from `packaging/flatpak/io.github.Keyaku.OpenGroove.yml`; the release job runs it in Flathub's builder image. Below. |
 | Android (arm64-v8a, armeabi-v7a, x86, x86-64) | `OpenGroove-<tag>-android.apk` | Built in CI and signed with the release key when its secrets are set (`ANDROID.md` "Releases"); the game data stays out of it. |
 | iOS (arm64) | `OpenGroove-<tag>-ios.ipa` | Built in CI on Linux, ad-hoc signed: a sideloading tool signs it again on install (`IOS.md`). |
+| AltStore / SideStore source | `altstore-source.json` | Written by the publish job when the `.ipa` is there (`.github/scripts/altstore_source.py`); its stable URL is `releases/latest/download/altstore-source.json`. |
 
 The program finds its files from its own directory (SDL's base path, `paths.h` `bust_exe_dir`, whatever path or launcher started it): `../scripts` and `fonts/` beside it (the archives, the Flatpak's `/app`), or `../Resources/scripts` and `../Resources/fonts` (a macOS bundle). A player's start with no disc named and none remembered opens the disc window ("The first start").
 

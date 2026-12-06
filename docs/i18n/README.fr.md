@@ -109,7 +109,7 @@ Vous l'avez essayé ailleurs que dans cette liste ? Envoyez un [rapport de compa
 | Windows | `…-windows-x86_64.zip` | Décompressez-le, lancez `bin\bust_a_groove.exe` |
 | macOS | `…-macos-arm64.zip` ou `…-macos-x86_64.zip` | Placez `OpenGroove.app` dans Applications |
 | Android | `…-android.apk` | Installez-le, ou suivez-le dans [Obtainium](https://obtainium.imranr.dev/) |
-| iOS | `…-ios.ipa` | Installez-le par sideloading (AltStore Classic, SideStore, TrollStore) |
+| iOS | `…-ios.ipa` | Installez-le par sideloading (AltStore Classic, SideStore, TrollStore), ou ajoutez la [source AltStore](https://github.com/Keyaku/OpenGroove/releases/latest/download/altstore-source.json) pour recevoir ses mises à jour |
 
 Les versions Windows, macOS et iOS ne sont pas signées : leur système avertit donc au premier lancement. [Installation](../manual/installing.md) donne les étapes pour chaque système, la façon d'ouvrir une version non signée et celle de créer, à partir de votre disque, un paquet prêt à jouer pour un autre appareil.
 

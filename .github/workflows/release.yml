@@ -232,6 +232,13 @@ jobs:
           merge-multiple: true
       - name: Notes
         run: .github/scripts/release_notes.sh "${VER}" > notes.md
+      - name: AltStore source
+        # the iOS app as an AltStore / SideStore source, at releases/latest/download/altstore-source.json
+        run: |
+          ipa="artifacts/OpenGroove-${VER}-ios.ipa"
+          if [ -f "$ipa" ]; then
+            python3 .github/scripts/altstore_source.py "${VER}" "$ipa" "${GITHUB_REPOSITORY}" > artifacts/altstore-source.json
+          fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

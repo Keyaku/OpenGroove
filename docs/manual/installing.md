@@ -12,7 +12,7 @@ Every release carries the engine alone, ready to take a disc image; the game's d
 | Windows (x86-64) | `OpenGroove-<version>-windows-x86_64.zip` | Unpack and run `bin\bust_a_groove.exe`. |
 | macOS (Apple silicon or Intel) | `OpenGroove-<version>-macos-arm64.zip` or `-macos-x86_64.zip` | Unpack and move `OpenGroove.app` to Applications. |
 | Android 5.0 or later | `OpenGroove-<version>-android.apk` | Install it directly, or add OpenGroove to [Obtainium](https://obtainium.imranr.dev/) to get its updates. |
-| iOS 11 or later | `OpenGroove-<version>-ios.ipa` | Install it with AltStore Classic or SideStore, which sign it with your Apple ID (with a free account the app must be refreshed every 7 days), or with TrollStore on the iOS versions it supports. AltStore PAL cannot install it: that store only carries apps notarised by Apple. |
+| iOS 11 or later | `OpenGroove-<version>-ios.ipa` | Install it with AltStore Classic or SideStore, which sign it with your Apple ID (with a free account the app must be refreshed every 7 days), or with TrollStore on the iOS versions it supports. In AltStore or SideStore, adding the source `https://github.com/Keyaku/OpenGroove/releases/latest/download/altstore-source.json` (Browse, Sources, +) lists OpenGroove there and offers each new release as an update. AltStore PAL cannot install it: that store only carries apps notarised by Apple. |
 
 ## Unsigned builds
 

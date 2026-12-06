@@ -109,7 +109,7 @@ OpenGroove は、オリジナルを解析した結果をもとに書き起こし
 | Windows | `…-windows-x86_64.zip` | 展開して `bin\bust_a_groove.exe` を実行します |
 | macOS | `…-macos-arm64.zip` または `…-macos-x86_64.zip` | `OpenGroove.app` を「アプリケーション」フォルダに移動します |
 | Android | `…-android.apk` | インストールするか、[Obtainium](https://obtainium.imranr.dev/) で更新を追跡します |
-| iOS | `…-ios.ipa` | サイドロードでインストールします（AltStore Classic、SideStore、TrollStore） |
+| iOS | `…-ios.ipa` | サイドロードでインストールします（AltStore Classic、SideStore、TrollStore）。[AltStore ソース](https://github.com/Keyaku/OpenGroove/releases/latest/download/altstore-source.json)を追加すると更新も受け取れます |
 
 Windows 版、macOS 版、iOS 版は署名されていないため、初回起動時にシステムが警告を表示します。各システムでの手順、署名のないアプリの開き方、お手持ちのディスクから別の端末向けにすぐ遊べるパッケージを作る方法は、「[インストール](../manual/installing.md)」をご覧ください。
 

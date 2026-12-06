@@ -16,7 +16,7 @@ ios/build.sh                                       # build/ios/OpenGroove.ipa
 build/bustpack pack --disc "<dump>.cue" --out game.bustpak   # the game data (~290 MB), the user's own disc
 ```
 
-The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sideloading tool such as SideStore or AltStore with a free Apple ID (the app then expires after 7 days). `game.bustpak` is copied into the app's folder (Files, On My iPhone, OpenGroove). The release workflow's `ios` job builds the same `.ipa` on Ubuntu's LLVM (`VERSION` the tag's numbers) and attaches it as `OpenGroove-<tag>-ios.ipa`.
+The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sideloading tool such as SideStore or AltStore with a free Apple ID (the app then expires after 7 days). `game.bustpak` is copied into the app's folder (Files, On My iPhone, OpenGroove). The release workflow's `ios` job builds the same `.ipa` on Ubuntu's LLVM (`VERSION` the tag's numbers) and attaches it as `OpenGroove-<tag>-ios.ipa`, with `altstore-source.json` beside it (`.github/scripts/altstore_source.py`: an AltStore / SideStore source listing that `.ipa`, its version the tag's numbers, its size, iOS 11 at least), so `releases/latest/download/altstore-source.json` always lists the latest release.
 
 ## Files
 
