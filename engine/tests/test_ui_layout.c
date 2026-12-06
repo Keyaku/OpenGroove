@@ -257,12 +257,13 @@ static int scrolled(bust_assets *const a, bust_mods *const m, bust_records *cons
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(512, 128);
 	bust_fe_art_load(&art, a, r);
-	int drawn = 0, moved = 0;
+	int drawn = 0, moved = 0, styled = 0;
 	u32 ticks = 0;
 	for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
 		if (!bust_option_page_open(&pg, pages[p], m, rec)) {
 			continue;
 		}
+		styled += pg.look.style[0] != 0;   /* the looks come with the disc's content: without it the plain list */
 		int last_y[64];   /* each row's first whole text, the draw before */
 		memset(last_y, -1, sizeof last_y);
 		for (int step = 0; step < 2 * pg.count; step++) {
@@ -290,7 +291,7 @@ static int scrolled(bust_assets *const a, bust_mods *const m, bust_records *cons
 		}
 		bust_option_page_abandon(&pg);
 	}
-	CHECK(moved > 0, "a styled list scrolls in a low frame");
+	CHECK(!styled || moved > 0, "a styled list scrolls in a low frame");
 	bust_fe_art_free(&art, r);
 	bust_gfx_destroy(r);
 	return drawn;
@@ -306,7 +307,11 @@ static int pulsing(bust_assets *const a, bust_mods *const m, bust_records *const
 	bust_renderer *const r = bust_gfx_create(512, 256);
 	bust_fe_art_load(&art, a, r);
 	int drawn = 0;
-	if (bust_option_page_open(&pg, "sound", m, rec)) {
+	/* SOUND's look (and its style) comes with the disc's content: without it the plain list, no legend */
+	bool const opened = bust_option_page_open(&pg, "sound", m, rec);
+	if (opened && !pg.look.style[0]) {
+		bust_option_page_abandon(&pg);
+	} else if (opened) {
 		for (int i = 0; i < pg.count; i++) {
 			if (pg.rows[i].pick) {
 				pg.cursor = i;
