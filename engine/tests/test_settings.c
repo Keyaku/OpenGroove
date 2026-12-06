@@ -610,5 +610,34 @@ int main(void)
 		bust_settings_destroy(o);
 	}
 
+	/* DITHERING follows the graphics type: off on a fresh file (CUSTOM) and under PERFORMANCE and ENHANCED, on under the PS1
+	 * types; CUSTOM keeps what it had; a reset gives the type's; a phone the same. */
+	{
+		bust_settings *d = bust_settings_create();
+		CHECK(bust_settings_preset(d) == BUST_PRESET_CUSTOM && !bust_settings_dither(d), "a fresh file: CUSTOM, no dither");
+		int const order[] = { BUST_PRESET_ORIGINAL, BUST_PRESET_PERFORMANCE, BUST_PRESET_PS1_CUSTOM, BUST_PRESET_ENHANCED, BUST_PRESET_ORIGINAL };
+		int const want[] = { 1, 0, 1, 0, 1 };
+		for (int i = 0; i < 5; i++) {
+			bust_settings_set_preset(d, order[i]);
+			CHECK(bust_settings_dither(d) == want[i], "type %d: dither %d (want %d)", order[i], bust_settings_dither(d), want[i]);
+		}
+		bust_settings_set_preset(d, BUST_PRESET_CUSTOM);
+		CHECK(bust_settings_dither(d) == 1, "CUSTOM keeps the dither it had");
+		bust_settings_set_preset(d, BUST_PRESET_PERFORMANCE);
+		bust_settings_set_dither(d, 1);
+		CHECK(bust_settings_preset(d) == BUST_PRESET_PERFORMANCE && bust_settings_dither(d) == 1, "the row stays free: PERFORMANCE with the dither turned on");
+		bust_settings *r = bust_settings_defaults(d);
+		CHECK(r && !bust_settings_dither(r), "a reset under PERFORMANCE: no dither");
+		bust_settings_destroy(r);
+		bust_settings_destroy(d);
+		bust_settings *ph = bust_settings_create();
+		bust_settings_set_device(ph, BUST_OS_ANDROID, false);
+		CHECK(bust_settings_dither(ph) == (bust_settings_preset(ph) == BUST_PRESET_ORIGINAL), "a phone's fresh file: type %d, dither %d",
+			bust_settings_preset(ph), bust_settings_dither(ph));
+		bust_settings_set_preset(ph, BUST_PRESET_ORIGINAL);
+		CHECK(bust_settings_dither(ph) == 1, "a phone under PS1 ORIGINAL: dithered");
+		bust_settings_destroy(ph);
+	}
+
 	return failures ? 1 : 0;
 }

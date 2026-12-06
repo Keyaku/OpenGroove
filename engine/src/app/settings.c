@@ -520,7 +520,7 @@ bust_settings *bust_settings_create(void)
 	s->display.announce = 1;
 	s->display.show_score = 0;
 	s->display.show_hud = 1;
-	s->display.dither = 1;
+	s->display.dither = 0;   /* the console's dither comes with the PS1 types (bust_settings_set_preset) */
 	s->display.show_prompt = 1;
 	s->display.intro_poses = -1;
 	s->display.debug_tools = -1;
@@ -1364,6 +1364,7 @@ void bust_settings_set_device(bust_settings *const s, int const mobile, bool con
 	for (int p = 0; bust_settings_phone(s) && s->display.preset == BUST_PRESET_CUSTOM && p < BUST_PRESET_COUNT; p++) {
 		if (named_preset(p) && matches_preset(s, p)) {
 			s->display.preset = p;
+			s->display.dither = p == BUST_PRESET_ORIGINAL;   /* as bust_settings_set_preset gives it */
 		}
 	}
 	if (bust_settings_phone(s) != was_phone) {
@@ -2298,6 +2299,11 @@ void bust_settings_set_preset(bust_settings *s, int const preset)
 	s->applying_preset = 0;
 	bool const ps1_was = ps1_preset(s->display.preset), ps1_now = ps1_preset(preset);
 	s->display.preset = preset;
+	/* the console's dither with the PS1 types, none with PERFORMANCE and ENHANCED; CUSTOM keeps what it had (the row stays
+	 * free under each) */
+	if (preset != BUST_PRESET_CUSTOM) {
+		s->display.dither = ps1_now;
+	}
 	/* the PS1 types bring the disc's own button icons with them (the row stays free); leaving them gives back the icons
 	 * they replaced */
 	if (ps1_now && !ps1_was) {
@@ -2530,6 +2536,7 @@ bust_settings *bust_settings_defaults(bust_settings const *const like)
 			*(int *)((char *)d + file_fields[i].at) = *(int const *)((char const *)fresh + file_fields[i].at);
 		}
 		bust_settings_copy_system(d, fresh);
+		d->display.dither = ps1_preset(d->display.preset);   /* the default the type gives */
 		if (bust_settings_mobile(like)) {
 			d->mobile_renderer = fresh->mobile_renderer;
 		}

@@ -290,7 +290,7 @@ The graphics types (presets) set the rows below together; CUSTOM keeps any combi
 | RENDER RESOLUTION | the framebuffer's size | 1X | MATCH | MATCH |
 | RENDER ASPECT | 4:3 or the window's shape | 4:3 | 4:3 | widescreen |
 | COLOUR DEPTH | `bust_gfx_set_ps1_colour` | 15-bit | 15-bit | 24-bit |
-| DITHERING | `bust_gfx_set_dither` | its own row | its own row | its own row |
+| DITHERING | `bust_gfx_set_dither` | on | off | off |
 | UPSCALE FILTER | the present's filter | nearest | nearest | nearest |
 | VERTEX PRECISION | the projection | integer | integer | float |
 | TEXTURE CORRECTION | `bust_scene.persp_texture` | affine | affine | perspective |
@@ -299,7 +299,7 @@ The graphics types (presets) set the rows below together; CUSTOM keeps any combi
 | DEPTH FOG | `bust_scene.fog_enabled` | original | original | off |
 | (motion) | drawing between ticks, GPU meshes | off | on | on |
 
-- **Colour depth.** The console's colour reduces every fragment to 5 bits a channel (expanded back by bit replication), after the GPU's 4 x 4 ordered dither for the shaded polygons (textured, or with corner colours that differ); a flat untextured polygon is not dithered. The dither is keyed to the framebuffer's pixel, so it is the console's pattern at 512 x 256. DITHERING off truncates each channel to 5 bits.
+- **Colour depth.** The console's colour reduces every fragment to 5 bits a channel (expanded back by bit replication), after the GPU's 4 x 4 ordered dither for the shaded polygons (textured, or with corner colours that differ); a flat untextured polygon is not dithered. The dither is keyed to the framebuffer's pixel, so it is the console's pattern at 512 x 256. DITHERING off truncates each channel to 5 bits. A graphics type gives the row its value (on under the PS1 types, off otherwise; CUSTOM keeps it) without locking it.
 - **Texture correction** needs the float projection's distances: it is perspective-correct only under PRECISE.
 - **The filter.** The PS1 types draw a low-resolution frame that the present stretches to the window, nearest or linear; the other types draw at the window's resolution and present it nearest.
 - **The PS1 types' motion.** A battle's picture changes once a game frame as on the console, nothing drawn between ticks, and the mesh pass stays on the CPU; under PS1 (ORIGINAL) the GRAPHICS rows are locked.
