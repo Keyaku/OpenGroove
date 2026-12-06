@@ -7124,7 +7124,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				if (a->dview.active && a->dview.menu && !a->dview.free_cam && hi >= 0 && hi <= 18) {
 					a->dview.row = hi;   /* pointed at or clicked: the row is chosen */
 					if (click && hi == 18) {
-						a->pad_mask |= BUST_PAD_CROSS;   /* the camera row's own press: the free camera */
+						a->dview_latch |= BUST_PAD_CROSS;   /* the camera row's own press: the free camera */
 					}
 				}
 				confirm = false;
@@ -8125,7 +8125,12 @@ static bool dance_view_input(app *const a, pass_input const *const in)
 		if (a->view_dlg.cue) {
 			bust_cue const c = { BUST_CUE_ANY_SLOT, a->view_dlg.cue, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 }; bust_cue_play(&c); a->view_dlg.cue = 0;
 		}
-		a->dview_pad = a->view_dlg.active || a->dview_quit ? 0 : a->pad_held & ~(u32)(BUST_PAD_START | BUST_PHYS_EXTRA_MASK);   /* the Dance View finds its own edges and repeats */
+		{
+			/* the Dance View finds its own edges and repeats. Its Cross is the menus' confirm: a controller's Cross and
+			 * Circle follow the CONFIRM BUTTON setting, as in the menus (the keyboard's keys are its bindings') */
+			u32 const kb = bust_input_map_pad(in->map, a->plat.keys_down, false), held = a->pad_held & ~(u32)(BUST_PAD_START | BUST_PHYS_EXTRA_MASK);
+			a->dview_pad = a->view_dlg.active || a->dview_quit ? 0 : (held & kb) | bust_settings_menu_buttons(a->settings, held & ~kb);
+		}
 		if (!a->view_dlg.active && (bust_input_map_action(in->map, a->plat.keys_down, BUST_ACTION_L1) || (a->pad_held & ~bust_input_map_pad(in->map, a->plat.keys_down, false) & BUST_PHYS_R1))) {
 			a->dview_pad |= BUST_DVIEW_R1;
 		}
@@ -8133,12 +8138,10 @@ static bool dance_view_input(app *const a, pass_input const *const in)
 			a->dview_pad |= BUST_DVIEW_R2;
 		}
 		if (!a->view_dlg.active && !a->dview_quit) {
-			/* on its menu the slot's menu bindings move it too, beside the battle's (MENU UP / DOWN / LEFT / RIGHT, CONFIRM),
-			 * and a pointer's presses of this pass (a click, the wheel) reach the next game frame */
+			/* on its menu the slot's menu bindings move it too, beside the battle's (MENU UP / DOWN / LEFT / RIGHT, CONFIRM) */
 			if (a->dview.menu && !a->dview.free_cam) {
 				a->dview_pad |= bust_input_map_pad(in->map, a->plat.keys_down, true) & (BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT | BUST_PAD_CROSS);
 			}
-			a->dview_latch |= a->pad_mask & (BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT | BUST_PAD_CROSS | BUST_PAD_TRIANGLE);
 		}
 		a->dview_latch |= a->dview_pad;
 		a->pad_mask = 0;

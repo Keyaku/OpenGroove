@@ -1,5 +1,6 @@
 /* dance_view.c — see dance_view.h. */
 #include "dance_view.h"
+#include "frontend_draw.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -414,8 +415,28 @@ static void own_button(bust_dance_view const *const v, bust_renderer *const r, i
 static void win(bust_dance_view const *const v, bust_renderer *const r, int const ox, int const oy, int const x, int const y, int const which, int const row)
 {
 	s16 const *const w = bust_layv(WIN_NAME[which]);
-	if (v->ui) {
+	bust_icons_scheme const *const sc = bust_padicons_scheme();
+	bool const button = which != W_ARROW && which != W_ONOFF;
+	/* the sheet's own pictures: the cursor and ON / OFF always; a button's under the console's icon set alone, and not the
+	 * confirm's (Cross or Circle by the CONFIRM BUTTON setting: the front end's icon draws the one in force) */
+	if (v->ui && (!button || (sc->kind == BUST_ICONS_ORIGINAL && which != W_CROSS))) {
 		sprite(v, r, ox, oy, x, y, w[0], w[1], w[2], row); return;
+	}
+	if (v->ui && button) {
+		/* the icon set in force, as the menus' bar draws it (a pad's pictures, the keys bound), ending where the sheet's
+		 * picture would */
+		bool const keys = sc->kind == BUST_ICONS_KEYBOARD;
+		int const icon = which == W_CROSS ? BUST_FE_ICON_CONFIRM : which == W_TRIANGLE ? BUST_FE_ICON_STOP
+			: which == W_R1 && keys ? BUST_FE_ICON_L1 : which == W_R2 && keys ? BUST_FE_ICON_R1 : -1;   /* the keyboard's zoom keys are L1 / R1's */
+		int const btn = which == W_R1 ? BUST_BTN_R1 : which == W_R2 ? BUST_BTN_R2 : BUST_BTN_DLEFT;
+		int const bw = icon >= 0 ? bust_fe_named_action(r, 0, 0, icon, false) : bust_fe_named_button(r, 0, 0, btn, false);
+		int const bx = ox + x + w[1] - bw, by = oy + y + 1;
+		if (icon >= 0) {
+			bust_fe_named_action(r, bx, by, icon, true);
+		} else {
+			bust_fe_named_button(r, bx, by, btn, true);
+		}
+		return;
 	}
 	switch (which) {
 	case W_ARROW: bust_ascifont_draw(&v->font, r, ox, oy, x, y, ">", 2, 2); break;
