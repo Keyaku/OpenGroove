@@ -86,7 +86,7 @@ An app started with no game data runs the content-less engine, says NO GAME DATA
 | The pack | the newest `main.<N>.*.obb` in `Android/obb/<package>/`, else `files/game.pack` |
 | The content scripts | `files/scripts`, unpacked from the pack |
 | The engine's own scripts | packed as APK assets and copied to `files/engine-scripts` on every start |
-| The log | logcat, tag `bust`; a development build also writes `/sdcard/Android/data/io.opengroove.engine/files/log.txt` (`stdout.txt` beside it) |
+| The log | `/sdcard/Android/data/io.opengroove.engine/files/log.txt` and logcat, tag `bust`; a development build's `log.txt` holds all of stderr (`stdout.txt` beside it) |
 
 The app takes no command line from a shortcut. `android/run.sh --battle --gl` restarts it with arguments, and `env.txt` in the app's files directory (`KEY=VALUE` lines, loaded into the environment before the engine starts) sets `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_AUTO`, `BUST_TOUCH_LOG`, `BUST_STRICT_DATA` and the like. `android/set-env.sh KEY=VALUE ...` writes it owned by the app.
 
@@ -114,7 +114,7 @@ build/bustpack pack --disc "<dump>.cue" --out game.bustpak    # the game data, f
 ### Game data and paths
 
 - Copy `game.bustpak` into the app's folder in the Files app (Documents). The engine takes `Documents/game.pack`, else the first `*.bustpak` or `*.obb` there; an unpacked tree in `Documents/disc/` also works.
-- Settings and saves are in `Library/Application Support/{config,data,state}`, not shown in Files. A development build's `Documents/log.txt` and `stdout.txt` are visible in Files; a release build (`RELEASE=1 ios/build.sh`) writes neither.
+- Settings and saves are in `Library/Application Support/{config,data,state}`, not shown in Files. `Documents/log.txt` is visible in Files: a release's holds the engine's messages, a development build's all of stderr, with `stdout.txt` beside it.
 - The app takes no command line. `Documents/env.txt` holds `KEY=VALUE` lines that override the environment, as on Android. `BUST_CONSOLE=7777` there opens the debug console as a loopback TCP listener, which makes it the way to drive the app from the device itself.
 
 ### Differences
@@ -161,8 +161,7 @@ On a device with a touch screen, or on the desktop under `--touch-sim`, the menu
 | Command line | full | an intent extra (`android/run.sh`), `env.txt` | none; `env.txt` |
 | Game data | `--disc`, a pack, the first-start window | an OBB, the import, or `files/game.pack` | a pack or tree in Documents |
 | Config path | `$XDG_CONFIG_HOME/bust_a_groove/`, Windows `%APPDATA%\bust_a_groove\` | `files/config/` in the app's storage | `Library/Application Support/config/` |
-| Log, release build | stderr | logcat | the device's console |
-| Log, development build | also `<state dir>/last_run.log` | also `log.txt` in the external files directory | `Documents/log.txt` |
+| Log | stderr and `<state dir>/last_run.log` | logcat and `log.txt` in the external files directory | the device's console and `Documents/log.txt` |
 | Audio | SDL3's default device | the output's own rate and burst, low-latency mode, game usage | CoreAudio, `playback` category |
 | Debug socket | Unix socket or TCP, POSIX builds | none | TCP via `env.txt` |
 | Input | keyboard, mouse, pads | touch, pads, volume keys, back | touch, pads, pointer |

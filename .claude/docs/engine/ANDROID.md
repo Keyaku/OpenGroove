@@ -70,7 +70,7 @@ The engine runs on a 32 MiB thread because `main`'s frame is about 2.2 MiB and S
 | `BUST_PACK` | the newest `main.<N>.*.obb` in `Android/obb/<package>/`, else `files/game.pack` (internal, then external) |
 | `BUST_SCRIPTS` | `files/scripts` (the content: unpacked from the pack's `content/`, else extracted from the disc on the first run) |
 | `BUST_ENGINE_SCRIPTS` | `files/engine-scripts`: `engine/scripts/` is packed as APK assets (`assets/scripts/`, listed in `assets/scripts.list`) and copied out on every start |
-| stderr / stdout | development build: `/sdcard/Android/data/io.opengroove.engine/files/log.txt` / `stdout.txt`; a release build writes neither. The engine's messages are in logcat (tag `bust`) in both |
+| stderr / stdout | development build: `/sdcard/Android/data/io.opengroove.engine/files/log.txt` / `stdout.txt`; a release build: the engine's messages alone in the same `log.txt` (`bust_log_to_file`, at most 1 MB a run), no `stdout.txt`. The messages are in logcat (tag `bust`) in both |
 
 Variables already set are not overridden. Command-line arguments: `adb shell "am start -n io.opengroove.engine/.BustActivity -e args '--battle --gl'"` (`android/run.sh` does this).
 

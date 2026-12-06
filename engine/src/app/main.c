@@ -8452,13 +8452,11 @@ int main(int const argc, char **const argv)
 		bust_script_prof_set(true);
 		atexit(script_prof_at_exit);
 	}
-#ifndef BUST_RELEASE
-	if (bust_make_dirs(bust_state_dir())) {   /* the run's log beside stderr: <state dir>/last_run.log */
+	if (!bust_log_has_file() && bust_make_dirs(bust_state_dir())) {   /* the run's log beside stderr: <state dir>/last_run.log */
 		char lp[1200];
 		snprintf(lp, sizeof lp, "%slast_run.log", bust_state_dir());
 		bust_log_to_file(lp);
 	}
-#endif
 	bust_log("OpenGroove %s", bust_version);
 	if (a->headless && !a->frames) {
 		a->frames = 1;   /* no input ends a windowless run: one frame unless --frames says more */

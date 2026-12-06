@@ -59,9 +59,10 @@ void bust_ios_setup(void)
 	snprintf(own, sizeof own, "%s/Library/Application Support", home);
 	bust_make_dirs(docs);
 	bust_make_dirs(own);
-#ifndef BUST_RELEASE
-	/* stdout and stderr go to the device's console only: a development build's are files the Files app shows */
+	/* stdout and stderr go to the device's console only. A development build's are files the Files app shows; a
+	 * release's log is the engine's own messages in the same log.txt (util/bust_a_groove.c, at most 1 MB a run). */
 	snprintf(buf, sizeof buf, "%s/log.txt", docs);
+#ifndef BUST_RELEASE
 	if (freopen(buf, "w", stderr)) {
 		setvbuf(stderr, NULL, _IONBF, 0);
 	}
@@ -69,6 +70,8 @@ void bust_ios_setup(void)
 	if (freopen(buf, "w", stdout)) {
 		setvbuf(stdout, NULL, _IOLBF, 0);
 	}
+#else
+	bust_log_to_file(buf);
 #endif
 	snprintf(buf, sizeof buf, "%s/config", own);
 	setenv("XDG_CONFIG_HOME", buf, 0);

@@ -688,10 +688,11 @@ void bust_android_setup(void)
 		own = ext;
 	}
 	char buf[1024];
-#ifndef BUST_RELEASE
-	/* stdout and stderr go nowhere on Android: a development build's are files beside the data (adb pull them); the
-	 * engine's messages are in the system's log too (util/bust_a_groove.c), a release build's only there */
+	/* stdout and stderr go nowhere on Android. A development build's are files beside the data (adb pull them); a
+	 * release's log is the engine's own messages in the same log.txt (util/bust_a_groove.c, at most 1 MB a run), for a
+	 * player to share. The messages are in the system's log too. */
 	snprintf(buf, sizeof buf, "%s/log.txt", ext);
+#ifndef BUST_RELEASE
 	if (freopen(buf, "w", stderr)) {
 		setvbuf(stderr, NULL, _IONBF, 0);
 	}
@@ -699,6 +700,8 @@ void bust_android_setup(void)
 	if (freopen(buf, "w", stdout)) {
 		setvbuf(stdout, NULL, _IOLBF, 0);
 	}
+#else
+	bust_log_to_file(buf);
 #endif
 	setenv("HOME", own, 0);
 	snprintf(buf, sizeof buf, "%s/config", own);

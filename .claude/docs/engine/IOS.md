@@ -38,7 +38,7 @@ The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sid
 | `BUST_PACK` | `Documents/game.pack`, else the first `*.bustpak` or `*.obb` in `Documents/` by name |
 | `BUST_SCRIPTS` | `Library/Application Support/scripts` (the content: from the pack, else extracted from the disc on the first run) |
 | `BUST_ENGINE_SCRIPTS` | `<bundle>/scripts`, read in place (`SDL_GetBasePath()`) |
-| stderr / stdout | development build: `Documents/log.txt` / `stdout.txt` (visible in Files); `RELEASE=1 ios/build.sh` (`BUST_RELEASE`: no debug tools, no log files): the device's console |
+| stderr / stdout | development build: `Documents/log.txt` / `stdout.txt` (visible in Files); `RELEASE=1 ios/build.sh` (`BUST_RELEASE`: no debug tools): the engine's messages alone in `Documents/log.txt` (`bust_log_to_file`, at most 1 MB a run), stderr and stdout on the device's console |
 | working directory | `Documents/` |
 
 Variables already set are not overridden. Debug environment: `Documents/env.txt` holds `KEY=VALUE` lines (`#` comments) that override the environment, as on Android (`BUST_AUTO`, `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_BATTLE`, `BUST_RENDERER`, `BUST_CONSOLE`, ...). The app takes no command line, so `env.txt` is how it is configured.

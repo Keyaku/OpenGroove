@@ -54,7 +54,7 @@ The engine follows the XDG base directories: the configuration directory holds w
 | Asset packs | `<data>/packs/<boot file>.bustpak`, or `$BUST_PACKS_DIR` |
 | The remembered disc | `<data>/last_disc` |
 | Mods delivered as `.zip` | unpacked under `<data>/mods/<name>/` |
-| The run's log | `<state>/last_run.log`, written a line at a time beside stderr, at most 1 MB a run; a release build writes none |
+| The run's log | `<state>/last_run.log`, written a line at a time beside stderr, at most 1 MB a run, in every build |
 
 The content root follows the disc: a tree inside a directory named `disc` or `discs` has its content in the sibling `scripts/<tree name>/`, any other tree in `<tree>/../scripts/`, and a pack with no tree in `<data>/scripts/<the edition's boot file>/`. `$BUST_SCRIPTS` names the root outright. The engine's own scripts (menus, layouts, translations, stage and effect scripts) are `scripts/` beside the program's build directory, or the directory `$BUST_ENGINE_SCRIPTS` names.
 

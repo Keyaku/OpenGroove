@@ -42,7 +42,7 @@ The import offers two kinds of pack: SMALLER PACK (about 205 MB) and QUICKER SET
 | Android | the app's internal storage | `Android/obb/io.opengroove.engine/` |
 | iOS | the app's own storage | the app's Documents (`game.pack`, or the first `*.bustpak`) |
 
-A release writes no log file: its messages go to the terminal it was started from (on Android to logcat, on iOS to the device's console). A build of your own also writes `last_run.log` in `~/.local/state/bust_a_groove/` ([Running](running.md)).
+Every run keeps its log, to attach to a problem report: `last_run.log` in `~/.local/state/bust_a_groove/` on Linux (`~/.var/app/io.github.Keyaku.OpenGroove/.local/state/bust_a_groove/` for the Flatpak), `log.txt` in `Android/data/io.opengroove.engine/files/` on Android and in the app's folder in Files on iOS. It is written over at each start and holds at most 1 MB ([Running](running.md)).
 
 The `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` variables move them on every desktop system. `bust_a_groove --version` prints the version to quote in a report.
 

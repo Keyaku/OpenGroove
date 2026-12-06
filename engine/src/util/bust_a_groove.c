@@ -66,11 +66,8 @@ static void log_keep(int const level, char const *text)
 	atomic_flag_clear(&g_log.lock);
 }
 
-/* A release build writes no log file: its messages go to stderr alone (Android: the system's log). */
-#ifdef BUST_RELEASE
-void bust_log_to_file(char const *const path) { (void)path; }
-static void log_file_text(char const *const text) { (void)text; }
-#else
+/* The run's log file, in every build: written over at each start, a line written and flushed as it comes (a run that
+ * hangs or crashes keeps its last lines; a normal run writes a few KB), at most LOG_FILE_MAX bytes. */
 enum { LOG_FILE_MAX = 1 << 20 };   /* bytes a run's log may take: a message repeated every frame cannot fill the disk */
 
 static FILE *g_log_file;
@@ -85,6 +82,8 @@ void bust_log_to_file(char const *const path)
 	atomic_store(&g_log_written, 0);
 }
 
+bool bust_log_has_file(void) { return g_log_file != NULL; }
+
 /* flushed a call at a time: a hung run keeps its last lines */
 static void log_file_text(char const *const text)
 {
@@ -98,7 +97,6 @@ static void log_file_text(char const *const text)
 	fputs(before + n > LOG_FILE_MAX ? "(the log's size limit: nothing more is written here)\n" : text, g_log_file);
 	fflush(g_log_file);
 }
-#endif
 
 /* a message where the system keeps the program's output */
 static void log_out(int const level, char const *const text)

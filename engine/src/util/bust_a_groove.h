@@ -35,9 +35,11 @@ typedef struct { f32 m[4][4]; } mat4;
 
 BUST_PRINTF(1, 2)
 void bust_log(char const *fmt, ...);   /* an information line (a newline added) */
-/* Every log line from now on also to PATH (truncated; NULL stops): a run started without a terminal (a launcher, Steam)
- * leaves its log there. At most 1 MB a run; a release build (BUST_RELEASE) never writes one. */
+/* Every log line from now on also to PATH (truncated; NULL stops): a run started without a terminal (a launcher, Steam, a
+ * phone) leaves its log there for a player to share. Every build writes it; at most 1 MB a run. */
 void bust_log_to_file(char const *path);
+/* Whether a log file is open (a platform opened its own before the desktop's default). */
+bool bust_log_has_file(void);
 
 /* The engine's messages, each at a level its caller states. bust_log_at prints to stderr as fprintf does (no newline
  * added) and keeps each finished line: the last BUST_LOG_LINES, each at the heaviest level of the calls that wrote it. The
