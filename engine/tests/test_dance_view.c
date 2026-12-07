@@ -1,4 +1,4 @@
-/* test_dance_view.c — the Dance View's menu logic (app/dance_view.h): rows, values, presets, the route, the free camera, the idle's place. Needs the disc for the content scripts (the tables). */
+/* test_dance_view.c — the Dance View's menu logic (app/dance_view.h): rows, values, presets, the route, the free camera, the idle's place. Needs the content scripts (the tables); the idle's place needs the disc tree (a round's data). */
 #include <stdio.h>
 #include <string.h>
 
@@ -127,7 +127,9 @@ int main(int const argc, char **const argv)
 	CHECK(!v.free_cam, "Cross returns to the menu");
 	CHECK(bust_dview_tick(&v, BUST_PAD_START, &b, &s) && !v.active, "Start leaves");
 	printf("test: the idle's place\n");
-	{
+	if (argc < 2 || !argv[1][0]) {
+		printf("  no disc tree; skipped (the round's data)\n");
+	} else {
 		/* FRIE's idle on her stage for a minute: its root ends a little off its start, so a dancer rebased where she stands
 		 * walks off (54 units in a minute); the Dance View rebases its idle at home, at every DANCER WANDERING, and only the
 		 * idle's own sway is left */
