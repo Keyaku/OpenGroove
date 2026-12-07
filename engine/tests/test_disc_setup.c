@@ -1,6 +1,6 @@
 /* test_disc_setup.c — the packs' directory of the disc window (app/disc_setup.h) on synthetic packs: no game data. Each
  * pack holds an edition's boot file entry (empty) and a content version, as an imported pack does. Given a disc tree:
- * the sizes the first start shows for its edition against packs made from it, and a pack made twice the same. */
+ * its packs made, the smaller the smaller, and a pack made twice the same. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,22 +73,20 @@ static bool same_file(char const *const a, char const *const b)
 	return same;
 }
 
-/* The disc's packs, smaller and quick, against the sizes shown before the choice; the quick one made twice. */
-static void check_pack_sizes(char const *const disc)
+/* The disc's packs: the import's (the smaller way) made, the quick one (bustpack --quick) made twice the same. */
+static void check_packs(char const *const disc)
 {
 	int const region = bust_disc_tree_region(disc);
 	if (region >= BUST_REGION_COUNT) {
-		printf("  (no disc tree: the pack sizes are not checked)\n"); return;
+		printf("  (no disc tree: the packs are not made)\n"); return;
 	}
 	char out[2][300];
 	for (int q = 0; q < 2; q++) {
 		snprintf(out[q], sizeof out[q], "/tmp/bust_test_size_%d_%d.bustpak", (int)getpid(), q);
 		int const rc = bust_disc_pack(disc, out[q], q ? BUST_DISC_PACK_QUICK : 0, NULL, NULL);
-		long long const got = file_size(out[q]), want = (long long)bust_disc_pack_bytes(region, q);
-		CHECK(rc == 0, "the %s pack of edition %d is made", q ? "quick" : "smaller", region);
-		CHECK(got == want, "the %s pack of edition %d is %lld bytes, as the first start shows (%lld): update pack_bytes "
-			"in app/disc_setup.c", q ? "quick" : "smaller", region, got, want);
+		CHECK(rc == 0 && file_size(out[q]) > 0, "the %s pack of edition %d is made", q ? "quick" : "smaller", region);
 	}
+	CHECK(file_size(out[0]) < file_size(out[1]), "the smaller pack is the smaller (%lld, %lld)", file_size(out[0]), file_size(out[1]));
 	char again[300];
 	snprintf(again, sizeof again, "/tmp/bust_test_size_%d_again.bustpak", (int)getpid());
 	CHECK(bust_disc_pack(disc, again, BUST_DISC_PACK_QUICK, NULL, NULL) == 0 && same_file(out[1], again),
@@ -160,7 +158,7 @@ int main(int const argc, char **const argv)
 		printf("  (the scratch directory %s stays)\n", dir);
 	}
 	if (argc > 1 && argv[1][0]) {
-		check_pack_sizes(argv[1]);
+		check_packs(argv[1]);
 	}
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;

@@ -31,6 +31,9 @@ void bust_tpl_text(bust_renderer *r, int x, int y, char const *text, int scale, 
 int bust_tpl_text_width(char const *text, int scale);
 /* Text centred on cx, narrowed to scale 1 when it is wider than `room` (0: no limit). */
 void bust_tpl_text_centred(bust_renderer *r, int cx, int y, char const *text, int scale, u32 rgb, int room);
+/* A filled rectangle of the template screens: a flat polygon at depth 0 while the frame is open (over the backdrop, in the
+ * order drawn, the layer's polygons among them), a rectangle after its end (gfx.h bust_gfx_draw_rect, over the frame). */
+void bust_tpl_rect(bust_renderer *r, int x, int y, int w, int h, u32 rgb);
 /* A rectangle with a fill and a stroke `thick` px wide inside it (thick 0: none). */
 void bust_tpl_frame(bust_renderer *r, int x, int y, int w, int h, u32 fill, u32 stroke, int thick);
 /* The screen's back: generated TV static (four frames of grey noise, a texel a console unit, a new one every second pass). */

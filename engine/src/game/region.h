@@ -48,6 +48,9 @@ bust_region bust_region_by_name(char const *name);
 bool bust_region_is_ntsc(void);
 char const *bust_region_name(bust_region r);          /* "PAL", "NTSC-U", "JA" */
 char const *bust_region_exe_name(bust_region r);      /* the boot file: "SCES_013.13", "SCUS_942.63", "SLPS_012.32" */
+/* The edition a disc's SYSTEM.CNF boots (`n` bytes of it): its BOOT line naming one edition's boot file exactly,
+ * `cdrom:\NAME;1` or `cdrom:NAME;1` (the serial's case and digits as they are); BUST_REGION_COUNT for any other. */
+bust_region bust_region_from_system_cnf(char const *cnf, size_t n);
 
 /* Whether the edition carries language `lang` (format/lang.h: 0 E .. 4 S): all five on PAL and NTSC-U (NTSC-U's language
  * menu, mode 30, offers ENGLISH and ESPAN{OL only, but its disc and EXE carry all five: .claude/docs/decomp/ntsc.md "Spanish and the

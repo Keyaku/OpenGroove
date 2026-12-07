@@ -30,7 +30,7 @@ Signing for Windows, macOS and iOS needs paid certificates, which the project do
 | Android | The system's file picker opens: pick the disc's `.bin` (not the `.cue`, since the picker hands over one file). A pack made on a computer is taken too. |
 | iOS | Import the disc once with the desktop version, then copy the pack it makes (`packs/` in its data folder, below) into OpenGroove's folder with the Files app. |
 
-The import offers two kinds of pack: SMALLER PACK (about 205 MB) and QUICKER SETUP (about 260 MB, made in half the time). Each edition is imported the same way; OPTIONS > SYSTEM > DISC switches between them. A disc can also be named on the command line: `bust_a_groove "/path/to/Bust a Groove.cue"`. [Running](running.md) has the command line and the packs in full.
+The import asks nothing but the disc: the game takes the system's language (OPTIONS > SYSTEM > LANGUAGE changes it) and makes a pack of about 205 MB, in under a minute on a recent phone. Each edition is imported the same way; OPTIONS > SYSTEM > DISC switches between them. A disc can also be named on the command line: `bust_a_groove "/path/to/Bust a Groove.cue"`. [Running](running.md) has the command line and the packs in full.
 
 ## Where things are kept
 

@@ -274,6 +274,8 @@ bust_fe_sel_zone bust_fe_sel_zone_at(bust_renderer *r, int x, int y);
  * disc's PUSH START BUTTON. */
 /* The title's line on a touch screen: 0 PUSH START BUTTON, 1 TOUCH SCREEN, 2 TOUCH SCREEN OR PRESS START (the controller shown). */
 void bust_fe_set_touch_title(int mode);
+/* False while a prompt is up over the title: its PUSH START words are left out (they would sit in the prompt's window). */
+void bust_fe_set_title_push(bool on);
 /* The box drawn without a bar sits `px` lower (its slide in and out on a toggle; 0 at rest). */
 void bust_fe_set_help_slide(int px);
 int bust_fe_help_reserve(void);

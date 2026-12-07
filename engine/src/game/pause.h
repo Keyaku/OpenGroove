@@ -46,7 +46,10 @@ typedef struct {
 	bool ask;         /* the port's quit dialog (Esc): REALLY QUIT? over YES / NO (choice 0 / 1), NO first; Circle is NO */
 	bool end;         /* the port's round end prompt (Esc after a song ended): CONTINUE / RETRY / QUIT, or CONTINUE / SKIP / QUIT
 	                   * over the Fever Time finale; no lock, BACK (Esc again) is CONTINUE */
-	char exit[24], title[24];
+	char exit[24], title[48];
+	/* the port's ask prompts: lines above the title that explain it (font 1, the dimmer palette), info_count of them */
+	char info[5][80];
+	int info_count;
 	bool skip;           /* the end prompt's second row skips the Fever Time finale (not RETRY) */
 	bool two;            /* the port's Tutorial end prompt: the prompt's window with two rows, RESTART TUTORIAL / QUIT */
 } bust_pause;

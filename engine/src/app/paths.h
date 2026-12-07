@@ -30,6 +30,10 @@
  * Windows path, a macOS bundle), else ARGV0 up to its last '/', else "./".
  * Cached after the first call. */
 char const *bust_exe_dir(char const *argv0);
+/* The engine's own directories beside the program (argv0's): its committed scripts (content.h
+ * bust_content_set_engine_scripts; $BUST_ENGINE_SCRIPTS still wins) and the open fonts (font_text.h). The game and
+ * bustpack both call it, so a pack holds the same content wherever it is made from. */
+void bust_engine_dirs_init(char const *argv0);
 
 /* The configuration directory, with a trailing slash. The caller should not
  * free it; the value is cached. */

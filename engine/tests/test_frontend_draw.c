@@ -129,8 +129,8 @@ int main(int const argc, char **const argv)
 	}
 	bust_gfx_begin(r, 0);
 	bust_fe_draw(&f, &art, r);
-	bust_gfx_end(r);
 	bust_fe_draw_text(&f, r, false);
+	bust_gfx_end(r);
 	CHECK(lit_percent(r) > 80, "the title fills the screen (%d%%)", lit_percent(r));
 	{
 		/* PUSH START BUTTON in the EXE's font at y 0xa0 (the blink on against off), the copyright strip lit at y 233 */
@@ -176,8 +176,8 @@ int main(int const argc, char **const argv)
 	}
 	bust_gfx_begin(r, 0);
 	bust_fe_draw(&f, &art, r);
-	bust_gfx_end(r);
 	bust_fe_draw_text(&f, r, bust_fe_menu_art(&art));
+	bust_gfx_end(r);
 	CHECK(f.screen == BUST_FE_MENU && lit_percent(r) > 50, "the menu draws on the panel (%d%%)", lit_percent(r));
 	{
 		/* the real game's idle menu (one pad, nothing cleared: versus and the Dance View unavailable): the gold frame's left bar
@@ -394,8 +394,8 @@ int main(int const argc, char **const argv)
 	}
 	bust_gfx_begin(r, 0);
 	bust_fe_draw(&f, &art, r);
-	bust_gfx_end(r);
 	bust_fe_draw_text(&f, r, bust_fe_screen_art(&f, &art));
+	bust_gfx_end(r);
 	CHECK(f.screen == BUST_FE_SELECT && lit_percent(r) > 50, "the select draws (%d%%)", lit_percent(r));
 	CHECK(bust_fe_screen_art(&f, &art), "the select's own art loaded (kind %d)", (int)f.kind);
 	if (bust_fe_screen_art(&f, &art)) {
@@ -424,8 +424,8 @@ int main(int const argc, char **const argv)
 		CHECK(lit > 80, "a wide frame's sides are filled on the select (%d%%)", lit);
 		bust_gfx_begin(r, 0);
 		bust_fe_draw(&f, &art, r);
-		bust_gfx_end(r);
 		bust_fe_draw_text(&f, r, bust_fe_screen_art(&f, &art));
+		bust_gfx_end(r);
 	}
 	if (bust_fe_screen_art(&f, &art)) {
 		/* the real game's layout (.claude/docs/decomp/overlay_select.md "The layout"): slot 0's bracket at x 216..217, y 41..55, in the
@@ -669,8 +669,8 @@ int main(int const argc, char **const argv)
 		}
 		bust_gfx_begin(r, 0);
 		bust_fe_draw(&f, &art, r);
-		bust_gfx_end(r);
 		bust_fe_draw_text(&f, r, true);
+		bust_gfx_end(r);
 		/* the star of a dancer who has cleared a run (select.star): gold pixels at the list's right end, none before */
 		if (f.records) {
 			bust_records cl = *f.records;
@@ -717,8 +717,8 @@ int main(int const argc, char **const argv)
 		v.v_cursor[1] = 2;
 		bust_gfx_begin(r, 0);
 		bust_fe_draw(&v, &art, r);
-		bust_gfx_end(r);
 		bust_fe_draw_text(&v, r, bust_fe_screen_art(&v, &art));
+		bust_gfx_end(r);
 		CHECK(bust_fe_screen_art(&v, &art), "the versus select's own art loaded");
 		u32 const *px = bust_gfx_pixels(r);
 		int const pw = bust_gfx_pixel_width(r), ox = (bust_gfx_width(r) - 512) / 2;
@@ -885,7 +885,6 @@ int main(int const argc, char **const argv)
 	bust_fe_draw(&f, &art, r);
 	bust_pause_draw(&pause, r, &pfont);
 	bust_gfx_end(r);
-	bust_ascifont_free(&pfont, r);
 	u32 const *const px = bust_gfx_pixels(r);
 	{   /* pause_menu's bar is ABR 0 (tile_draw 0x800377f8, mode 0): half the scene, half the blue */
 		u32 const c = px[0x56 * bust_gfx_pixel_width(r) + 0xd0] & 0x00ffffffu;
@@ -893,6 +892,44 @@ int main(int const argc, char **const argv)
 			"the highlight bar on RETRY is blue half over the scene (got %06x)", c);
 	}
 	shot(r, "pause");
+	{   /* an ask prompt over black: the lines of words drawn (bands of lit rows), and none at the screen's edges. The
+	     * failed import's TRY AGAIN? has five lines over its title (pause.h info), the longest the path to the import */
+		bust_pause ask;
+		int bands[2] = { 0, 0 }, edge = 0;
+		for (int k = 0; k < 2; k++) {
+			bust_pause_init_ask(&ask, NULL);
+			if (k) {
+				snprintf(ask.title, sizeof ask.title, "TRY AGAIN?");
+				snprintf(ask.info[0], sizeof ask.info[0], "NOT IMPORTED");
+				snprintf(ask.info[1], sizeof ask.info[1], "NOT THE GAME'S DISC");
+				snprintf(ask.info[2], sizeof ask.info[2], "YOU CAN ALWAYS TRY AGAIN IN");
+				snprintf(ask.info[3], sizeof ask.info[3], "OPTIONS > SYSTEM > GAME DATA >");
+				snprintf(ask.info[4], sizeof ask.info[4], "IMPORT GAME DATA");
+				ask.info_count = 5;
+			}
+			bust_pause_open(&ask);
+			bust_gfx_begin(r, 0);
+			bust_pause_draw(&ask, r, &pfont);
+			bust_gfx_end(r);
+			u32 const *const ap = bust_gfx_pixels(r);
+			int const pw = bust_gfx_pixel_width(r), ph = bust_gfx_pixel_height(r);
+			bool was = false;
+			for (int y = 0; y < ph; y++) {
+				bool lit = false;
+				for (int x = 0; x < pw; x++) {
+					u32 const c = ap[y * pw + x];
+					bool const word = (c & 0xff) > 0x60 || ((c >> 8) & 0xff) > 0x60 || ((c >> 16) & 0xff) > 0x60;
+					lit |= word;
+					edge += word && (x < 4 || x >= pw - 4);
+				}
+				bands[k] += lit && !was;
+				was = lit;
+			}
+		}
+		CHECK(bands[0] == 3 && bands[1] == 8, "the ask prompt's lines: 3 plain, 8 with the five info lines (%d %d)", bands[0], bands[1]);
+		CHECK(edge == 0, "no word at the screen's edges (%d pixels)", edge);
+	}
+	bust_ascifont_free(&pfont, r);
 
 	/* The wheel: two notches down move a long list's view two rows, the cursor unchanged (row 0 is
 	 * still the cursor: it is off the view); the targets follow the view once it has eased there. */

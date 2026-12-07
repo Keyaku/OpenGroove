@@ -337,7 +337,8 @@ static bool walk(walk_ctx *w, u32 const lba, u32 const size, char const *out_dir
 	return true;
 }
 
-bool bust_discimg_has_root_file(bust_discimg *d, char const *const name)
+/* A regular file of the root directory by its exact ISO 9660 name (the ";1" left out): its extent and size. */
+static bool find_root_file(bust_discimg *const d, char const *const name, u32 *const ext, u32 *const size)
 {
 	if (!d || !name) {
 		return false;
@@ -365,11 +366,39 @@ bool bust_discimg_has_root_file(bust_discimg *d, char const *const name)
 				*semi = 0;
 			}
 			if (!(r[25] & 2) && !strcmp(rec, name)) {
+				*ext = rd32(r + 2);
+				*size = rd32(r + 10);
 				return true;
 			}
 		}
 	}
 	return false;
+}
+
+bool bust_discimg_has_root_file(bust_discimg *d, char const *const name)
+{
+	u32 ext, size;
+	return find_root_file(d, name, &ext, &size);
+}
+
+u32 bust_discimg_read_root_file(bust_discimg *const d, char const *const name, u8 *const buf, u32 const cap)
+{
+	u32 ext, size;
+	if (!buf || !find_root_file(d, name, &ext, &size)) {
+		return 0;
+	}
+	u32 got = 0;
+	u8 s[RAW_SECTOR];
+	for (u32 lba = ext; got < size && got < cap; lba++) {
+		if (!read_sector(d, lba, s)) {
+			return 0;
+		}
+		u32 n = size - got < USER_SECTOR ? size - got : USER_SECTOR;
+		n = n < cap - got ? n : cap - got;
+		memcpy(buf + got, user_data(d, s), n);
+		got += n;
+	}
+	return got;
 }
 
 bool bust_discimg_extract(bust_discimg *d, char const *out_dir, FILE *log, bust_discimg_file_fn const cb, void *const user,

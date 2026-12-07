@@ -2,8 +2,8 @@
  * "The first start"). Imported packs live in one directory, one per edition (<data dir>/packs/<boot file>.bustpak); the one
  * played is remembered as a named disc is. The window: a disc image dropped on it or picked with BROWSE (the system's file
  * dialog), or a pack already imported picked from its list; an import extracts the image, names its edition, asks before
- * replacing that edition's pack, and packs it with a progress bar. A first start is three steps: the disc, the language
- * (the system's offered first), and how the pack is made (smaller, or sooner). */
+ * replacing that edition's pack, and packs it (the smaller way, disc_pack.h) with a progress bar. A first start takes the
+ * system's language (bust_system_language); nothing is asked but the disc. */
 #ifndef BUST_APP_DISC_SETUP_H
 #define BUST_APP_DISC_SETUP_H
 
@@ -29,22 +29,20 @@ bool bust_pack_info_read(char const *path, bust_pack_info *out);
 int bust_packs_scan(bust_pack_info *out, int max);
 /* The edition a disc tree is (its boot file at the root), BUST_REGION_COUNT when none. */
 int bust_disc_tree_region(char const *tree);
-/* An edition's pack as this version makes it, in bytes: the smaller one, or the quick one (BUST_DISC_PACK_QUICK); 0 for
- * no edition. The first start shows it before the choice. */
-u64 bust_disc_pack_bytes(int region, bool quick);
+/* The system's language as the game's (format/lang.h bust_lang_choose's numbering), English when the game has not it:
+ * a first start's language, with no settings file yet. */
+int bust_system_language(void);
 
-/* The import's questions and progress, all optional. `replace`: an edition already imported (`existing`); true packs it
- * again, false keeps the existing one (its path is the result). `options`: asked once a pack is going to be made, for
- * the disc's edition (`region`), for its flags (disc_pack.h BUST_DISC_PACK_*; none without the question); false gives
- * the import up. `progress`: the step's text and how far (done of total, 0 of 0 while unknown). */
+/* The import's question and progress, both optional. `replace`: an edition already imported (`existing`); true packs it
+ * again, false keeps the existing one (its path is the result). `progress`: the step's text and how far (done of total,
+ * 0 of 0 while unknown). */
 typedef struct {
 	bool (*replace)(void *user, bust_pack_info const *existing);
 	void (*progress)(void *user, char const *step, int done, int total);
-	bool (*options)(void *user, int region, unsigned *flags);
 	void *user;
 } bust_import_ui;
 
-typedef enum { BUST_IMPORT_PACKED, BUST_IMPORT_KEPT, BUST_IMPORT_FAILED, BUST_IMPORT_CANCELLED } bust_import_result;
+typedef enum { BUST_IMPORT_PACKED, BUST_IMPORT_KEPT, BUST_IMPORT_FAILED } bust_import_result;
 
 /* Makes the pack of a disc image (a .cue, raw .bin or cooked .iso) or tree: extracted to a scratch tree in the packs'
  * directory, its edition read, packed to that edition's path (written aside and renamed over, so a failure keeps the old

@@ -47,6 +47,54 @@ static char const *const EXE[BUST_REGION_COUNT] = { "SCES_013.13", "SCUS_942.63"
 char const *bust_region_name(bust_region r) { return NAME[(r >= 0 && r < BUST_REGION_COUNT) ? r : 0]; }
 char const *bust_region_exe_name(bust_region r) { return EXE[(r >= 0 && r < BUST_REGION_COUNT) ? r : 0]; }
 
+bust_region bust_region_from_system_cnf(char const *const cnf, size_t const n)
+{
+	if (!cnf) {
+		return BUST_REGION_COUNT;
+	}
+	size_t i = 0;
+	while (i < n) {
+		size_t e = i;
+		while (e < n && cnf[e] != '\n' && cnf[e] != '\r') {
+			e++;
+		}
+		/* KEY = VALUE, blanks around the '=' */
+		size_t k = i;
+		while (k < e && (cnf[k] == ' ' || cnf[k] == '\t')) {
+			k++;
+		}
+		if (e - k >= 4 && !memcmp(cnf + k, "BOOT", 4)) {
+			size_t v = k + 4;
+			while (v < e && (cnf[v] == ' ' || cnf[v] == '\t')) {
+				v++;
+			}
+			if (v < e && cnf[v] == '=') {
+				v++;
+				while (v < e && (cnf[v] == ' ' || cnf[v] == '\t')) {
+					v++;
+				}
+				size_t end = e;
+				while (end > v && (cnf[end - 1] == ' ' || cnf[end - 1] == '\t')) {
+					end--;
+				}
+				if (end - v > 6 && !memcmp(cnf + v, "cdrom:", 6)) {
+					v += 6;
+					v += v < end && cnf[v] == '\\';
+					for (int r = 0; r < BUST_REGION_COUNT; r++) {
+						size_t const l = strlen(EXE[r]);
+						if (end - v == l + 2 && !memcmp(cnf + v, EXE[r], l) && !memcmp(cnf + v + l, ";1", 2)) {
+							return (bust_region)r;
+						}
+					}
+				}
+				return BUST_REGION_COUNT;   /* the BOOT line names no edition */
+			}
+		}
+		i = e + 1;
+	}
+	return BUST_REGION_COUNT;
+}
+
 static bool has_file(struct bust_assets *a, char const *name)
 {
 	char semi[32];

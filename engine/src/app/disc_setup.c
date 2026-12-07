@@ -136,19 +136,12 @@ bust_import_result bust_disc_import(char const *image, bust_import_ui const *ui,
 	}
 	/* an image's edition from its root directory, so an edition already imported is asked about before the extraction */
 	int region = BUST_REGION_COUNT;
-	unsigned flags = 0;
 	{
 		char e[256];
 		bust_discimg *const d = bust_discimg_open(image, e, sizeof e);
-		for (int r = 0; r < BUST_REGION_COUNT; r++) {
-			if (!d || region != BUST_REGION_COUNT) {
-				break;
-			}
-			if (bust_discimg_has_root_file(d, bust_region_exe_name((bust_region)r))) {
-				region = r;
-			}
-		}
 		if (d) {
+			int const r = bust_disc_identify(d);   /* the serial (SYSTEM.CNF's BOOT line) */
+			region = r >= 0 ? r : BUST_REGION_COUNT;
 			bust_discimg_close(d);
 		}
 	}
@@ -157,12 +150,6 @@ bust_import_result bust_disc_import(char const *image, bust_import_ui const *ui,
 		bust_pack_path_for(region, out, n);
 		if (bust_pack_info_read(out, &existing) && ui && ui->replace && !ui->replace(ui->user, &existing)) {
 			return BUST_IMPORT_KEPT;
-		}
-		if (ui && ui->options && !ui->options(ui->user, region, &flags)) {
-			return BUST_IMPORT_CANCELLED;
-		}
-		if (ui && ui->progress) {
-			ui->progress(ui->user, "Reading the disc", 0, 0);
 		}
 	}
 	bool const asked = region < BUST_REGION_COUNT;
@@ -186,14 +173,10 @@ bust_import_result bust_disc_import(char const *image, bust_import_ui const *ui,
 		bust_disc_tree_remove(t);
 		return BUST_IMPORT_KEPT;
 	}
-	if (!asked && ui && ui->options && !ui->options(ui->user, region, &flags)) {
-		bust_disc_tree_remove(t);
-		return BUST_IMPORT_CANCELLED;
-	}
 	char part[1300];
 	snprintf(part, sizeof part, "%s.part", out);
 	pack_progress pp = { ui };
-	int const rc = bust_disc_pack(tree, part, flags, on_pack, &pp);
+	int const rc = bust_disc_pack(tree, part, 0, on_pack, &pp);
 	bust_disc_tree_remove(t);
 	if (rc != 0) {
 		remove(part);
@@ -207,6 +190,20 @@ bust_import_result bust_disc_import(char const *image, bust_import_ui const *ui,
 	}
 	bust_infof("pack: %s made from %s\n", out, image);
 	return BUST_IMPORT_PACKED;
+}
+
+int bust_system_language(void)
+{
+	static char const *const code[BUST_LANG_CHOICES] = { "en", "fr", "de", "it", "es", "ja" };
+	char sys[3];
+	if (bust_platform_system_language(sys)) {
+		for (int i = 0; i < BUST_LANG_CHOICES; i++) {
+			if (!strcmp(sys, code[i])) {
+				return i;
+			}
+		}
+	}
+	return 0;
 }
 
 /* ── the window ─────────────────────────────────────────────────────────────── */
@@ -237,7 +234,7 @@ typedef struct {
 	bust_platform plat;
 	bust_renderer *r;
 	bool change;
-	bool first;            /* a first start: no settings yet, so the three steps are counted and the language is asked */
+	bool first;            /* a first start: no settings yet, so the system's language is taken */
 	bool automated;        /* the disc came from BUST_SETUP_DROP: no question without its answer in the environment */
 	bool fonts;
 	bust_pack_info packs[BUST_PACKS_MAX];
@@ -291,15 +288,10 @@ static void frame_end(setup *const s)
 	bust_platform_present(&s->plat, bust_gfx_pixels(s->r));
 }
 
-/* Under the title: what the window is for, and on a first start the step it is at (1 to 3; 0 none). */
-static void subtitle(setup *const s, int const step)
+/* Under the title: what the window is for. */
+static void subtitle(setup *const s)
 {
-	static char const *const steps[3] = { "Step 1 of 3: your disc", "Step 2 of 3: the language", "Step 3 of 3: the game's pack" };
-	bool const counted = s->first && step >= 1 && step <= 3;
-	text_c(s, SW / 2, counted ? 44 : 50, s->change ? tr("Change disc") : tr("Plays Bust a Groove from your own disc"), C_DIM);
-	if (counted) {
-		text_c(s, SW / 2, 56, tr(steps[step - 1]), C_HI);
-	}
+	text_c(s, SW / 2, 50, s->change ? tr("Change disc") : tr("Plays Bust a Groove from your own disc"), C_DIM);
 }
 
 static void button(setup *const s, box const b, char const *const label, bool sel)
@@ -350,7 +342,7 @@ static void draw_language(setup *const s)
 static void draw_main(setup *const s)
 {
 	frame_begin(s);
-	subtitle(s, 1);
+	subtitle(s);
 	panel(s, (box){ 40, 66, SW - 80, 74 }, C_PANEL, C_EDGE, D_BACK - 1);
 	text_c(s, SW / 2, 76, tr("Drop your disc's .cue or .bin on this window"), C_TEXT);
 	text_c(s, SW / 2, 90, tr("(a .cue / .bin dump keeps the music and movies)"), C_DIM);
@@ -417,7 +409,7 @@ static void on_progress(void *const user, char const *const step, int done, int 
 	setup *const s = user;
 	pump(s);
 	frame_begin(s);
-	subtitle(s, 0);
+	subtitle(s);
 	text_c(s, SW / 2, 110, tr(step), C_TEXT);
 	box const bar = { 60, 128, SW - 120, 14 };
 	panel(s, bar, C_PANEL, C_EDGE, D_FILL);
@@ -425,6 +417,7 @@ static void on_progress(void *const user, char const *const step, int done, int 
 		rect(s, (box){ bar.x + 2, bar.y + 2, (bar.w - 4) * (done > total ? total : done) / total, bar.h - 4 }, C_HI, D_MARK);
 	}
 	text_c(s, SW / 2, 156, total > 0 ? tr("Once for every disc") : tr("A few seconds"), C_DIM);
+	text_c(s, SW / 2, 184, tr("The language can be changed in the options at any time"), C_DIM);
 	frame_end(s);
 }
 
@@ -465,7 +458,7 @@ static bool on_replace(void *const user, bust_pack_info const *const existing)
 			}
 		}
 		frame_begin(s);
-		subtitle(s, 0);
+		subtitle(s);
 		text_c(s, SW / 2, 90, tr("Already imported:"), C_TEXT);
 		text_c(s, SW / 2, 102, region_label(existing->region), C_HI);
 		text_c(s, SW / 2, 118, existing->current ? tr("Its pack is up to date. Make it again anyway?")
@@ -477,239 +470,11 @@ static bool on_replace(void *const user, bust_pack_info const *const existing)
 	}
 }
 
-/* A step's CONFIRM: a choice is only selected by a click or the keys, and the step goes on from this button or Enter
- * (the pointer crossing another choice on its way here changes nothing). */
-static box confirm_box(int const y) { return (box){ SW / 2 - 60, y, 120, 20 }; }
-
-static bool confirm_clicked(setup const *const s, box const b) { return (s->plat.mouse_released & BUST_MOUSE_LEFT) && inside(s, b); }
-
-static void draw_confirm(setup *s, box const b) { button(s, b, tr("Confirm"), inside(s, b)); }
-
-/* Step 2 of a first start: the game's language, the system's (or the one picked on the first screen) offered. False:
- * Esc, back to the disc. */
-static box choice_row(int i) { return (box){ SW / 2 - 80, 92 + 17 * i, 160, 15 }; }
-
-static bool ask_language(setup *s, bool const once)
-{
-	int sel = bust_lang_text() >= 0 && bust_lang_text() < LANGS ? bust_lang_text() : 0;
-	box const ok = confirm_box(222);
-	for (;;) {
-		pump(s);
-		if (s->closed) {
-			return false;
-		}
-		if (key(s, BUST_KEY_DOWN) || key(s, BUST_KEY_TAB)) {
-			sel = (sel + 1) % LANGS;
-		}
-		if (key(s, BUST_KEY_UP)) {
-			sel = (sel + LANGS - 1) % LANGS;
-		}
-		if (s->plat.mouse_released & BUST_MOUSE_LEFT) {
-			for (int i = 0; i < LANGS; i++) {
-				if (inside(s, choice_row(i))) {
-					sel = i;
-				}
-			}
-		}
-		if (key(s, BUST_KEY_ENTER) || key(s, BUST_KEY_SPACE) || confirm_clicked(s, ok)) {
-			set_language(s, sel); s->lang_changed = true; return true;
-		}
-		if (key(s, BUST_KEY_ESCAPE)) {
-			return false;
-		}
-		frame_begin(s);
-		subtitle(s, 2);
-		text_c(s, SW / 2, 74, tr("Choose the game's language"), C_TEXT);
-		for (int i = 0; i < LANGS; i++) {
-			box const b = choice_row(i);
-			panel(s, b, i == sel ? C_SEL : C_PANEL, i == sel ? C_HI : C_EDGE, D_FILL);
-			text_c(s, b.x + b.w / 2, b.y + 4, lang_name[i], i == sel ? C_HI : C_TEXT);
-		}
-		text_c(s, SW / 2, 202, tr("You can change it later in the options"), C_DIM);
-		draw_confirm(s, ok);
-		text_c(s, SW / 2, SH - 16, tr("Up / Down: choose    Enter: confirm    Esc: back"), C_DIM);
-		frame_end(s);
-		if (once) {
-			return true;
-		}
-		bust_platform_delay(15);
-	}
-}
-
-/* ── the pack's size and setup time, shown before the choice ─────────────────── */
-
-/* Each edition's pack, smaller and quicker, in bytes, as this version makes it (tests/test_disc_setup.c checks them
- * against a pack made from the disc it is given). */
-static u64 const pack_bytes[BUST_REGION_COUNT][2] = {
-	{ 203998463u, 256716031u },   /* PAL */
-	{ 204960637u, 257680741u },   /* NTSC-U */
-	{ 164563952u, 210952704u },   /* Japanese */
-};
-
-u64 bust_disc_pack_bytes(int const region, bool const quick)
-{
-	return region >= 0 && region < BUST_REGION_COUNT ? pack_bytes[region][quick ? 1 : 0] : 0;
-}
-
-/* A PAL pack's time on the reference machine, in seconds: a part that one processor does and a part shared out over
- * the processors (fitted to runs on 1, 2, 4 and 8 of its cores: within 0.4 s of each), smaller and quicker. The other
- * editions' packs are as long within a few percent. */
-static double const pack_fixed_s[2] = { 3.4, 1.6 }, pack_shared_s[2] = { 36.3, 15.5 };
-/* The image's extraction before it (read once from the disc image; a cold read from an SSD). */
-#define EXTRACT_S 1.0
-/* calibrate()'s time on the reference machine, in microseconds */
-#define CALIBRATE_REF_US 40000.0
-
-/* The machine's speed against the reference machine: one processor's time for a fixed deflate (the archives' and
- * the movies' work), the best of three. */
-static double calibrate(void)
-{
-	enum { N = 1 << 20 };
-	u8 *buf = bust_alloc(N);
-	if (!buf) {
-		return 1.0;
-	}
-	u32 x = 0x12345678u;
-	for (int i = 0; i < N; i++) {   /* runs and repeats a deflate finds, as in the game's data */
-		x = x * 1664525u + 1013904223u;
-		buf[i] = (x >> 28) < 6 && i >= 64 ? buf[i - 1 - (int)((x >> 8) & 63)] : (u8)(x >> 24);
-	}
-	u64 best = 0;
-	for (int r = 0; r < 3; r++) {
-		u64 const t0 = bust_platform_ticks_us();
-		size_t n = 0;
-		u8 *out = bust_deflate(buf, N, &n);
-		u64 const t = bust_platform_ticks_us() - t0;
-		bust_free(out);
-		if (!best || t < best) {
-			best = t;
-		}
-	}
-	bust_free(buf);
-	if (getenv("BUST_SETUP_CALIBRATE")) {
-		bust_infof("setup: calibrate %llu us\n", (unsigned long long)best);
-	}
-	return CALIBRATE_REF_US > 0.0 && best ? (double)best / CALIBRATE_REF_US : 1.0;
-}
-
-/* The setup's seconds for a pack (0 smaller, 1 quicker) on this machine. Inferred: the logical processors past four
- * count half (two threads of a core share it; the reference machine's 16 gave what 10 cores would). */
-static double setup_seconds(int const quick, double const speed)
-{
-	int const p = bust_pool_processors();
-	double const cores = p <= 4 ? (p > 0 ? p : 1) : 4.0 + (p - 4) * 0.5;
-	return EXTRACT_S + speed * (pack_fixed_s[quick] + pack_shared_s[quick] / cores);
-}
-
-/* "about 10 s", "about 2 min" */
-static void format_seconds(double const t, char *const out, size_t const n)
-{
-	if (t < 57.5) {
-		int s = (int)(t / 5.0 + 0.5) * 5;
-		snprintf(out, n, "%s %d s", tr("about"), s < 5 ? 5 : s);
-	} else {
-		snprintf(out, n, "%s %d min", tr("about"), (int)(t / 60.0 + 0.5));
-	}
-}
-
-/* The last step: the pack made smaller, or sooner, for the edition `region`. 0 smaller, 1 sooner, -1 Esc. The one
- * offered first: smaller on a machine of four processors or more, where the coders' work is spread out. A choice is
- * selected by a click or the keys, and made with CONFIRM or Enter. */
-static int ask_pack(setup *s, int const region, bool const once)
-{
-	int choice = bust_pool_processors() >= 4 ? 0 : 1;
-	box const b[2] = { { 30, 84, 205, 74 }, { SW - 235, 84, 205, 74 } };
-	box const ok = confirm_box(206);
-	static char const *const title[2] = { "Smaller pack", "Quicker setup" };
-	int const ed = region >= 0 && region < BUST_REGION_COUNT ? region : BUST_REGION_PAL;
-	double const speed = calibrate();
-	char size[2][32], time[2][32];
-	for (int i = 0; i < 2; i++) {
-		snprintf(size[i], sizeof size[i], "%u %s", (unsigned)(pack_bytes[ed][i] >> 20), tr("MB"));
-		format_seconds(setup_seconds(i, speed), time[i], sizeof time[i]);
-	}
-	for (;;) {
-		pump(s);
-		if (s->closed) {
-			return -1;
-		}
-		if (key(s, BUST_KEY_LEFT) || key(s, BUST_KEY_RIGHT) || key(s, BUST_KEY_TAB)) {
-			choice ^= 1;
-		}
-		if (s->plat.mouse_released & BUST_MOUSE_LEFT) {
-			for (int i = 0; i < 2; i++) {
-				if (inside(s, b[i])) {
-					choice = i;
-				}
-			}
-		}
-		if (key(s, BUST_KEY_ENTER) || key(s, BUST_KEY_SPACE) || confirm_clicked(s, ok)) {
-			return choice;
-		}
-		if (key(s, BUST_KEY_ESCAPE)) {
-			return -1;
-		}
-		frame_begin(s);
-		subtitle(s, 3);
-		text_c(s, SW / 2, 70, tr("How should the game's pack be made?"), C_TEXT);
-		for (int i = 0; i < 2; i++) {
-			bool const sel = choice == i;
-			u32 const label = sel ? C_TEXT : C_DIM, value = sel ? C_HI : C_TEXT;
-			int const l = b[i].x + 14, r = b[i].x + b[i].w - 14;
-			panel(s, b[i], sel ? C_SEL : C_PANEL, sel ? C_HI : C_EDGE, D_FILL);
-			text_c(s, b[i].x + b[i].w / 2, b[i].y + 12, tr(title[i]), sel ? C_HI : C_TEXT);
-			text(s, l, b[i].y + 34, tr("Pack size"), label);
-			text(s, r - bust_ui_text_width(size[i]), b[i].y + 34, size[i], value);
-			text(s, l, b[i].y + 50, tr("Setup time"), label);
-			text(s, r - bust_ui_text_width(time[i]), b[i].y + 50, time[i], value);
-		}
-		text_c(s, SW / 2, 170, tr("The game plays the same either way."), C_TEXT);
-		text_c(s, SW / 2, 184, tr("Only the setup's time and the disk space differ."), C_DIM);
-		draw_confirm(s, ok);
-		text_c(s, SW / 2, SH - 16, tr("Left / Right: choose    Enter: confirm    Esc: back"), C_DIM);
-		frame_end(s);
-		if (once) {
-			return choice;
-		}
-		bust_platform_delay(15);
-	}
-}
-
-/* The questions before a pack is made: on a first start the language, then how the pack is made. */
-static bool on_options(void *const user, int const region, unsigned *const flags)
-{
-	setup *s = user;
-	char const *const quick = getenv("BUST_SETUP_QUICK");   /* automation: yes / no */
-	if (quick && *quick) {
-		if (quick[0] == 'y') {
-			*flags |= BUST_DISC_PACK_QUICK;
-		}
-		return true;
-	}
-	if (s->automated) {
-		return true;
-	}
-	if (s->first && !ask_language(s, false)) {
-		return false;
-	}
-	int const c = ask_pack(s, region, false);
-	if (c < 0) {
-		return false;
-	}
-	if (c == 1) {
-		*flags |= BUST_DISC_PACK_QUICK;
-	}
-	return true;
-}
-
 static bool import(setup *s, char const *image, char *const out, size_t const n, bool *const packed)
 {
-	bust_import_ui const ui = { on_replace, on_progress, on_options, s };
+	bust_import_ui const ui = { on_replace, on_progress, s };
 	char err[256];
 	bust_import_result const r = bust_disc_import(image, &ui, out, n, err, sizeof err);
-	if (r == BUST_IMPORT_CANCELLED) {
-		return false;
-	}
 	if (r == BUST_IMPORT_FAILED) {
 		snprintf(s->message, sizeof s->message, "%s", err);
 		return false;
@@ -776,14 +541,8 @@ bust_setup_result bust_disc_setup_run(char const *const exe_dir, char const *con
 	bool const had_settings = set && settings_path && bust_settings_load(set, settings_path);
 	int lang = had_settings ? bust_settings_language(set) : 0;
 	s.first = !had_settings && !change;
-	char sys[3];
-	if (s.first && bust_platform_system_language(sys)) {   /* a first start: the system's language, where the game has it */
-		static char const *const code[LANGS] = { "en", "fr", "de", "it", "es", "ja" };
-		for (int i = 0; i < LANGS; i++) {
-			if (!strcmp(sys, code[i])) {
-				lang = i;
-			}
-		}
+	if (s.first) {
+		lang = bust_system_language();
 	}
 	bust_lang_choose(lang);
 	s.lang_changed = s.first && lang != 0;   /* the system's language is the game's unless another is picked */
@@ -884,16 +643,7 @@ bust_setup_result bust_disc_setup_run(char const *const exe_dir, char const *con
 			s.npacks = bust_packs_scan(s.packs, BUST_PACKS_MAX);
 			continue;
 		}
-		{   /* automation: BUST_SETUP_SCREEN=language|pack draws that step once, for BUST_SETUP_SHOT */
-			char const *const screen = getenv("BUST_SETUP_SCREEN");
-			if (screen && !strcmp(screen, "language")) {
-				ask_language(&s, true);
-			} else if (screen && !strcmp(screen, "pack")) {
-				ask_pack(&s, BUST_REGION_PAL, true);
-			} else {
-				draw_main(&s);
-			}
-		}
+		draw_main(&s);
 		if (shot(&s)) {
 			break;
 		}

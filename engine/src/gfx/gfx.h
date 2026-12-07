@@ -379,6 +379,11 @@ void bust_gfx_set_view_y0(bust_renderer *r, int y0);
  * window. The render resolution, the render aspect, the fit, the console's colour and the filter do not touch it (the
  * touch buttons, app/touch_overlay.c). Begin is false, and nothing changes, without the GL back end. */
 bool bust_gfx_screen_layer(bust_renderer const *r);
+/* bust_gfx_end ran for this frame: a polygon submitted now is dropped at the next begin, a rectangle still drawn (over). */
+bool bust_gfx_ended(bust_renderer const *r);
+/* How many polygons were submitted after a frame's end in this renderer's life (each dropped; the first is logged): 0 when
+ * every drawing came in its frame. */
+u32 bust_gfx_late_polys(bust_renderer const *r);
 bool bust_gfx_screen_begin(bust_renderer *r, int w, int h);
 void bust_gfx_screen_end(bust_renderer *r);
 /* The flat layer: the picture's 2D parts (the HUD, the menus) at the output's resolution, whatever the frame's. The app

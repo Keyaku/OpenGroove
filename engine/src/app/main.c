@@ -1525,17 +1525,21 @@ static void touch_bar(bust_renderer *r)
 
 /* A notice: a framed box of up to three lines over whatever screen is up, for a few seconds: what could not be loaded
  * (.claude/docs/engine/CONTENT.md "Fallbacks"). Drawn with the built-in font, so it needs no disc art. */
-static char g_notice[3][72];
+static char g_notice[4][72];
 static u64 g_notice_until;
 
-static void notice_set(char const *const a, char const *const b, char const *const c)
+/* Up to four lines: a title and three below it (NULL none). */
+static void notice_set4(char const *const a, char const *const b, char const *const c, char const *const d)
 {
 	snprintf(g_notice[0], sizeof g_notice[0], "%.71s", a ? a : "");
 	snprintf(g_notice[1], sizeof g_notice[1], "%.71s", b ? b : "");
 	snprintf(g_notice[2], sizeof g_notice[2], "%.71s", c ? c : "");
+	snprintf(g_notice[3], sizeof g_notice[3], "%.71s", d ? d : "");
 	g_notice_until = bust_platform_micros() + 7000000u;
-	bust_infof("notice: %s%s%s%s%s\n", g_notice[0], b ? " / " : "", g_notice[1], c ? " / " : "", g_notice[2]);
+	bust_infof("notice: %s%s%s%s%s%s%s\n", g_notice[0], b ? " / " : "", g_notice[1], c ? " / " : "", g_notice[2], d ? " / " : "", g_notice[3]);
 }
+
+static void notice_set(char const *const a, char const *const b, char const *const c) { notice_set4(a, b, c, NULL); }
 
 static void notice_draw(bust_renderer *r)
 {
@@ -1546,7 +1550,7 @@ static void notice_draw(bust_renderer *r)
 		g_notice_until = 0; return;
 	}
 	int lines = 0, wide = 0;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		if (g_notice[i][0]) {
 			lines = i + 1; int n = (int)strlen(g_notice[i]);
 			if (n > wide) {
@@ -1680,6 +1684,9 @@ static void end_frame(bust_renderer *r)
 		bust_console_draw(&g_con, r, g_con_w, g_con_h);
 	}
 	bust_fe_frame_end(r);
+	if (bust_gfx_poly_dump) {   /* the dump holds the frame's closing 2D too (the prompts, the notices, the bar) */
+		fclose((FILE *)bust_gfx_poly_dump); bust_gfx_poly_dump = NULL;
+	}
 	bust_gfx_end(r);
 	if (controller) {
 		/* EXTEND: the picture stays in the main target for the external display; the phone's touch controller is a frame
@@ -2226,6 +2233,7 @@ typedef struct app {
 	char const *settings_path;
 	char const *tr_dump;   /* --tr-dump FILE: the port strings asked for without a translation, written at exit (a template) */
 	int lang_arg;   /* --lang N: the disc's language (0 E, 1 F, 2 G, 3 I, 4 S) over the settings' */
+	int lang_first; /* no settings file yet: the system's language (bust_system_language) for the settings; -1 otherwise */
 	char const *depth_mode;
 	char const *lighting_mode;
 	int music_song;
@@ -2362,6 +2370,7 @@ typedef struct app {
 	bool tut_wait;    /* a first-part lesson is over and the round waits for its place in the music (tutorial_hold) */
 	double tut_wait_at, tut_wait_shift;   /* the heard position it goes on at, and the bars (in seconds) the song has gone on by then */
 	bust_pause quit_dlg;
+	bust_pause import_dlg;   /* an import that failed (Android): TRY AGAIN? over why and where to import later */
 	bust_pause end_retry;
 	bust_pause end_fever;
 	bust_pause end_dlg;
@@ -2411,6 +2420,7 @@ static void app_defaults(app *const a)
 	a->settings_path = NULL;
 	a->tr_dump = NULL;
 	a->lang_arg = -1;
+	a->lang_first = -1;
 	a->lang_loaded = -1;
 	a->lang_reload = 0;
 	a->depth_mode = NULL;
@@ -2756,8 +2766,12 @@ static int boot_assets(app *const a)
 		char sp[1200];
 		settings_file(a, sp, sizeof sp);
 		bust_settings *const ls = bust_settings_create();
+		a->lang_first = -1;
 		if (ls && bust_settings_load(ls, sp)) {
 			bust_lang_choose(bust_settings_language(ls));
+		} else {
+			a->lang_first = bust_system_language();   /* a first start: the system's language, no question */
+			bust_lang_choose(a->lang_first);
 		}
 		bust_settings_destroy(ls);
 		if (a->lang_arg >= 0) {
@@ -2783,45 +2797,6 @@ static int boot_assets(app *const a)
 }
 
 /* The content scripts (extracted on a build's first run), the mods' files, the translations, the automation. */
-/* The engine's own directories beside the program: its content scripts and the open fonts. Before the disc: the disc
- * window's import packs the content scripts, which reads the engine's. */
-static void boot_engine_dirs(char **argv)
-{
-	/* The content scripts (CONTENT.md): extracted from the disc on the first run, then read from the scripts; the
-	 * committed scripts sit beside the build directory (engine/scripts for engine/build/bust_a_groove). */
-	{
-		/* beside the program: bin/../scripts (the archives, the Flatpak's /app), or a macOS bundle's
-		 * Contents/MacOS/../Resources/scripts */
-		char const *const exe = bust_exe_dir(argv[0]);
-		static char const *const script_dirs[] = { "../scripts", "../Resources/scripts" };
-		static char const *const font_dirs[] = { "fonts", "../Resources/fonts" };
-		char sd[1100], fd[1100];
-		int found = -1;
-		for (int i = 0; i < 2; i++) {
-			if (found >= 0) {
-				break;
-			}
-			char probe[1200];
-			snprintf(sd, sizeof sd, "%s%s", exe, script_dirs[i]);
-			snprintf(probe, sizeof probe, "%s/data/menus/main.bdat", sd);
-			FILE *const pf = fopen(probe, "r");
-			if (pf) {
-				fclose(pf); found = i;
-			}
-		}
-		if (found < 0) {
-			snprintf(sd, sizeof sd, "%s%s", exe, script_dirs[0]);
-#ifdef BUST_ENGINE_SCRIPTS_SOURCE
-			snprintf(sd, sizeof sd, "%s", BUST_ENGINE_SCRIPTS_SOURCE);   /* a binary copied out of the tree (dist/) */
-#endif
-		}
-		bust_content_set_engine_scripts(sd);
-		/* the open fonts fetched at build time sit beside the program (tools/fetch_fonts.sh: build/fonts) */
-		snprintf(fd, sizeof fd, "%s%s", exe, font_dirs[found == 1 ? 1 : 0]);
-		bust_font_text_set_dir(fd);
-	}
-}
-
 static int boot_scripts(app *const a, char **argv)
 {
 	(void)argv;
@@ -2867,7 +2842,7 @@ static int boot_content(app *const a, char **argv)
 		a->disc = a->disc_arg;
 	}
 	int rc = boot_selftest(a);
-	boot_engine_dirs(argv);
+	bust_engine_dirs_init(argv[0]);   /* before the disc: the disc window's import packs the content scripts, which reads the engine's */
 	if (rc < 0) {
 		rc = boot_disc(a);
 	}
@@ -2936,6 +2911,9 @@ static int boot_slots(app *const a)
 	}
 	a->settings = a->slots->settings;
 	g_bg_settings = a->settings;
+	if (a->lang_first > 0) {
+		bust_settings_set_language(a->settings, a->lang_first);
+	}
 	if (a->preset) {
 		if (!strcmp(a->preset, "original")) {
 			bust_settings_set_preset(a->settings, BUST_PRESET_ORIGINAL);
@@ -3427,7 +3405,7 @@ static int open_pads_and_movies(app *a)
 	 * the five publisher logos (modes 1/2) come first. */
 	if (a->fe_active && !a->headless) {
 		/* the menus' font from the logos on: an upright phone's controller under them writes START and HELP with it */
-		if (!g_quit_font && a->fe_art.font.tex) {
+		if (!g_quit_font && bust_ascifont_ready(&a->fe_art.font)) {   /* the disc's, or the open fonts standing in without it */
 			g_quit_font = &a->fe_art.font;
 		}
 		bust_input_map const *const omap = a->slot ? &a->slot->input : bust_settings_input_map(a->settings);
@@ -3493,6 +3471,7 @@ static void init_words(app *a)
 	bust_pause_init_versus(&a->vs_prompt, have ? &exe : NULL);
 	bust_pause_init_loss(&a->loss_prompt, have ? &exe : NULL);
 	bust_pause_init_ask(&a->quit_dlg, have ? &exe : NULL);
+	bust_pause_init_ask(&a->import_dlg, have ? &exe : NULL);
 	bust_pause_init_end(&a->end_retry, have ? &exe : NULL, false);
 	bust_pause_init_end(&a->end_fever, have ? &exe : NULL, true);
 	a->end_dlg = a->end_retry;
@@ -4076,7 +4055,7 @@ static void freecam_mouse_look(app *const a)
  * of what is under them stop. */
 static bool menus_prompt_up(app const *const a)
 {
-	return a->quit_dlg.active || a->end_dlg.active;
+	return a->quit_dlg.active || a->end_dlg.active || a->import_dlg.active;
 }
 
 /* The title or the top menu, no screen over it: where BACK has nowhere to go back to. */
@@ -4972,13 +4951,20 @@ static void draw_frontend(app *a, int elapsed)
 	}
 	/* the touch screen's bar under the top menu and the 1P select too: they end above it */
 	bust_fe_set_touch_title(bust_platform_mobile() && a->plat.has_touch ? (g_title_controller ? 2 : 1) : 0);
+	bust_fe_set_title_push(!menus_prompt_up(a));
 	g_bar_no_back = fe_at_root(a) && !menus_prompt_up(a);
 	bust_fe_set_bar_hold(a->fe.screen == BUST_FE_VERSUS ? a->fe.v_exit_hold * 1000 / BUST_VS_EXIT_HOLD : 0);
 	bust_fe_set_bar_room(touch_bar_on());
 	bust_fe_set_sel_shown(&a->fe, bust_fe_sel_rows_above_bar(a->r));
 	a->fe.sel_end_gap = bust_fe_sel_end_gap(a->r);
+	bool const page_up = a->slot_screen.open || a->opage.open || a->manual.open || a->calib.open;
 	if (!((a->slot_screen.open || a->opage.open || a->manual.open) && bust_ascifont_ready(&a->fe_art.font))) {
 		bust_fe_draw(&a->fe, &a->fe_art, a->r);
+		/* the template screens' plates and words (no disc art), in the frame over the static: a page opened over the menu
+		 * (SAVES, an option page, the manual, CALIBRATE) covers them, so they are left out, as the art's menu is */
+		if (!page_up) {
+			bust_fe_draw_text(&a->fe, a->r, bust_fe_screen_art(&a->fe, &a->fe_art));
+		}
 	}
 	bust_slot_screen_draw_art(&a->slot_screen, a->r, &a->fe_art, ui_ticks);
 	if (a->manual.open && bust_ascifont_ready(&a->fe_art.font)) {
@@ -5008,16 +4994,11 @@ static void draw_frontend(app *a, int elapsed)
 		}
 		bust_fe_set_help_slide(0);
 	}
-	if (bust_gfx_poly_dump) {
-		fclose((FILE *)bust_gfx_poly_dump); bust_gfx_poly_dump = NULL;
-	}
 	end_frame(a->r);
-	/* the template screens' words and the plain lists are written after the frame's polygons: under a prompt they are left
-	 * out, or they would cover it */
+	/* the plain lists are written after the frame's polygons: under a prompt they are left out, or they would cover it */
 	if (menus_prompt_up(a)) {
 		return;
 	}
-	bust_fe_draw_text(&a->fe, a->r, bust_fe_screen_art(&a->fe, &a->fe_art));
 	if (a->fe_notice > 0) {
 		a->fe_notice--;
 		bust_hud_text(a->r, bust_gfx_width(a->r) / 2 + bust_lay_i("notice.unavailable", 0), bust_lay_i("notice.unavailable", 1), bust_tr_text("notice.not_available_yet"), 0x0000a0ffu);
@@ -5706,9 +5687,6 @@ static void battle_picture(app *a, bool const in_pause, bool const held)
 			bust_gfx_submit(a->r, &p);
 		}
 	}
-	if (bust_gfx_poly_dump) {
-		fclose((FILE *)bust_gfx_poly_dump); bust_gfx_poly_dump = NULL;
-	}
 	end_frame(a->r);
 	if ((!in_pause || held) && !g_con.hide_hud && fade == 0 && !a->dview.active) {
 		bust_hud_draw(a->r, &a->battle, a->settings);   /* the HUD goes with the fade */
@@ -5902,10 +5880,33 @@ static bool battle_frame(app *a, int elapsed)
  * pack is in place the app starts again on it. Without game data at the start the picker is offered once. True while the
  * pass is the import's. */
 static bool g_importing;
+/* An import that failed: TRY AGAIN? (YES first: the picker again; NO: the menus), over NOT IMPORTED, why (a text key,
+ * or NULL), and where an import is made later. BUST_IMPORT_FAIL=<key> opens it at the first front-end pass, as a failed
+ * import with that reason would (the prompt's check off Android). */
+static void import_failed(app *const a, char const *const reason)
+{
+	bust_pause *const d = &a->import_dlg;
+	snprintf(d->title, sizeof d->title, "%s", bust_text("import.try_again"));
+	snprintf(d->info[0], sizeof d->info[0], "%s", bust_text("import.failed"));
+	snprintf(d->info[1], sizeof d->info[1], "%s", reason ? bust_text(reason) : "");
+	snprintf(d->info[2], sizeof d->info[2], "%s", bust_text("import.later"));
+	snprintf(d->info[3], sizeof d->info[3], "%s", bust_text("import.where"));
+	snprintf(d->info[4], sizeof d->info[4], "%s", bust_text("settings.import_game_data"));
+	d->info_count = 5;
+	bust_pause_open(d);
+	d->choice = 0;
+}
 static bool import_pass(app *a)
 {
-	static bool offered;
+	static bool offered, fail_env;
 	static u64 done_at;
+	if (!fail_env && a->fe_active) {
+		fail_env = true;
+		char const *const e = getenv("BUST_IMPORT_FAIL");
+		if (e && *e) {
+			import_failed(a, e);
+		}
+	}
 	if (!offered && !a->headless && bust_platform_mobile() && !bust_region_detected() && a->fe_active) {
 		offered = true;
 		char dest[1100], work[1100], src[1100];
@@ -5945,7 +5946,7 @@ static bool import_pass(app *a)
 	}
 	if (ph == BUST_IMPORT_PHASE_FAILED) {
 		bust_errorf("import: %s\n", reason ? bust_text(reason) : "failed");
-		notice_set(bust_tr_text("import.failed"), reason ? bust_tr_text(reason) : NULL, NULL);
+		import_failed(a, reason);
 		bust_import_reset();
 		g_importing = false;
 		return false;
@@ -5960,7 +5961,7 @@ static bool import_pass(app *a)
 		snprintf(line, sizeof line, "%s", bust_tr_text(ph == BUST_IMPORT_PHASE_DONE ? "import.done" : ph == BUST_IMPORT_PHASE_EXTRACTING ? "import.reading" : "import.checking"));
 	}
 	if (strcmp(g_notice[1], line) || !g_notice_until) {
-		notice_set(bust_tr_text("import.title"), line, bust_tr_text("import.wait"));
+		notice_set4(bust_tr_text("import.title"), line, bust_tr_text("import.wait"), bust_tr_text("import.language"));
 	} else {
 		g_notice_until = bust_platform_micros() + 7000000u;   /* the same words: kept up, not logged again */
 	}
@@ -6235,6 +6236,9 @@ static void touch_to_draw(app const *a, int const tx, int const ty, int *const d
  * pointer. */
 static bust_pause *prompt_up(app *a)
 {
+	if (a->import_dlg.active) {
+		return &a->import_dlg;
+	}
 	if (a->quit_dlg.active) {
 		return &a->quit_dlg;
 	}
@@ -6270,7 +6274,7 @@ static void prompts_draw(bust_renderer *r)
 	if (!p || g_con.hide_hud) {
 		return;
 	}
-	bool const menus_font = p == &a->quit_dlg || p == &a->end_dlg;
+	bool const menus_font = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg;
 	if (menus_font && !g_quit_font) {
 		return;
 	}
@@ -6485,7 +6489,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	}
 	a->pad2_mask = map_pad2(a->plat.keys_pressed, bust_platform_controller_buttons_of(&a->plat, slot2));
 	a->pad2_held = map_pad2(a->plat.keys_down, bust_platform_controller_held_of(&a->plat, slot2));
-	in->scr = a->quit_dlg.active ? "quit" : a->end_dlg.active ? "end_prompt" : a->free_state == 2 ? "free_prompt" : a->versus_state == 2 ? "versus_prompt" : a->loss_prompt.active && !a->fe_active ? "loss_prompt" : a->credits_active ? "credits" : a->dview.active ? "dance_view" : a->slot_screen.open ? "saves" : a->manual.open ? "manual" : a->opage.open ? (a->opage.lists ? "options" : "page")
+	in->scr = a->import_dlg.active ? "import_prompt" : a->quit_dlg.active ? "quit" : a->end_dlg.active ? "end_prompt" : a->free_state == 2 ? "free_prompt" : a->versus_state == 2 ? "versus_prompt" : a->loss_prompt.active && !a->fe_active ? "loss_prompt" : a->credits_active ? "credits" : a->dview.active ? "dance_view" : a->slot_screen.open ? "saves" : a->manual.open ? "manual" : a->opage.open ? (a->opage.lists ? "options" : "page")
 		: a->fe_active ? (a->fe.screen == BUST_FE_TITLE ? "title" : a->fe.screen == BUST_FE_MENU ? "menu"
 			: a->fe.screen == BUST_FE_SELECT ? "select" : "versus")
 		: loading_page.active ? "loading" : a->pause.active ? "pause" : a->prac_state == 3 ? "practice_result" : "battle";
@@ -7268,7 +7272,7 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 	if (round_prompt && (a->fe_active || a->credits_active || a->dview.active || a->prac_state == 3 || a->slot_screen.open)) {
 		return 0;
 	}
-	bool const esc_backs = p == &a->quit_dlg || p == &a->end_dlg;
+	bool const esc_backs = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg;
 	bust_pause_result r = BUST_PAUSE_NONE;
 	if (!g_con.hide_hud) {
 		/* a versus round's pause and its end prompt read their owner's buttons alone: the other player neither moves nor
@@ -7287,6 +7291,17 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 	a->pad_held = a->pad2_held = 0;
 	if (p == &a->quit_dlg) {
 		return r == BUST_PAUSE_YES ? -1 : 1;
+	}
+	if (p == &a->import_dlg) {
+		if (r == BUST_PAUSE_YES || r == BUST_PAUSE_NO) {
+			bust_infof("import: %s\n", r == BUST_PAUSE_YES ? "trying again" : "not trying again");
+		}
+		if (r == BUST_PAUSE_YES) {
+			a->want_import = true;   /* the picker again (import_pass) */
+		} else if (r == BUST_PAUSE_NO && a->fe_active && a->fe.screen == BUST_FE_TITLE) {
+			bust_fe_open_menu(&a->fe);   /* NO: on to the main menu (the first start's picker opens over the title) */
+		}
+		return 1;
 	}
 	if (p == &a->view_dlg) {
 		if (r == BUST_PAUSE_QUIT) {
@@ -7356,7 +7371,7 @@ static bool input_escape(app *const a, pass_input const *const in)
 				kb_esc = true;
 			}
 		}
-		if (phone && fe_root && !a->quit_dlg.active && (kb_esc || kb_back || a->plat.back_pressed)) {
+		if (phone && fe_root && !a->quit_dlg.active && !a->import_dlg.active && (kb_esc || kb_back || a->plat.back_pressed)) {
 			bust_platform_send_to_back(&a->plat);
 			kb_esc = kb_back = false;
 			a->pad_mask &= ~BUST_PAD_BACK;
@@ -7879,7 +7894,7 @@ static void console_battle(app *const a)
 	/* whatever is up goes: the freeze, the console, the screens and the dialogs */
 	a->paused = false; a->frozen = false; a->con_resume = false; g_con.open = false;
 	bust_platform_set_audio_paused(&a->plat, false);
-	a->pause.active = false; a->quit_dlg.active = false; a->end_dlg.active = false; a->view_dlg.active = false;
+	a->pause.active = false; a->quit_dlg.active = false; a->end_dlg.active = false; a->view_dlg.active = false; a->import_dlg.active = false;
 	a->slot_screen.open = false;
 	a->manual.open = false;
 	bust_option_page_abandon(&a->opage);
@@ -8034,6 +8049,9 @@ static bool input_frontend(app *const a, int const elapsed)
 		}
 	}
 	if (a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open) {
+		if (menus_prompt_up(a) && a->fe.screen == BUST_FE_TITLE) {
+			a->fe.ticks = 0;   /* a question over the title: it waits for the answer, no idling out to the demo */
+		}
 		bust_fe_set_held(&a->fe, a->pad_held);
 		bust_fe_set_held2(&a->fe, a->pad2_held);
 		a->fe.sel_quick = !bust_settings_ps1_look(a->settings);   /* the console's swap under the PS1 look */

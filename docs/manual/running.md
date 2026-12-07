@@ -35,7 +35,7 @@ An interactive run records the disc (the tree, or the pack) in `<data>/last_disc
 
 A desktop start with no disc named and none remembered opens a small window (`--choose-disc` opens it on purpose, and OPTIONS > SYSTEM > DISC does the same after a question). The disc is dropped on the window, or chosen with BROWSE (the system's file dialog). It takes a `.cue`, a `.bin`, an `.iso` or a pack. A list of the discs already imported shows each one's edition and size and whether its data is up to date. A language list at the top right sets the window's and the game's language; on a first start it opens in the system's language where the game has it.
 
-A first start is three steps, counted under the title: the disc, the language, and how the pack is made. SMALLER PACK puts the songs and movies through the engine's coders; QUICKER SETUP leaves them out, for a larger pack made sooner. Each choice shows its pack's size for the disc's edition and an estimate of the setup's time on this computer (PAL: 195 and 245 MB). A click or the arrow keys select a language or a pack choice, and CONFIRM (or Enter) goes on. The game plays the same from either pack. Later imports ask only the last question.
+Nothing is asked but the disc. A first start plays in the system's language where the game has it (English otherwise), on every platform; OPTIONS > SYSTEM > LANGUAGE changes it at any time, as the import's progress screen says. The import always makes the smaller pack (the songs and movies through the engine's coders, about 195 MB for PAL); `bustpack --quick` makes a larger one sooner.
 
 The import extracts the image to a temporary tree, packs it into `<data>/packs/<boot file>.bustpak` with a progress bar over the whole work that names its step, removes the tree and starts the program again on the new pack. An edition that is already imported asks first whether to keep the pack or make it again. The window is skipped when a disc or pack is named, with `--headless`, `--auto` and `--shot`, and when `BUST_NO_PICKER` is set. Esc closes it; with `--choose-disc` Esc goes back to the disc played before.
 
@@ -284,6 +284,7 @@ A pack is selected with `--pack FILE` or `$BUST_PACK`, or recorded in `last_disc
 | `BUST_ENGINE_SCRIPTS` | The engine's own scripts directory. |
 | `BUST_MODS` | The mods directory, over `<config>/mods/`. |
 | `BUST_NO_PICKER` | Never opens the disc window. |
+| `BUST_IMPORT_FAIL` | A text key (`import.not_a_disc`): opens the failed import's TRY AGAIN? prompt with that reason at the first front-end frame, on any platform (a test's). |
 | `BUST_RENDERER` | `gl`, `software` or `vulkan` for this run, over the saved setting. |
 | `BUST_VK_DEVICE` | The index of the Vulkan device to draw on. Without it: a discrete GPU first, then an integrated one. |
 | `BUST_GL_GPU` | `0`: the OpenGL renderer keeps the system's default GPU. Without it, on a Linux machine with more than one GPU, the engine asks the driver for the discrete one (Mesa's `DRI_PRIME`, NVIDIA's render offload); a `DRI_PRIME` you set yourself is kept. |

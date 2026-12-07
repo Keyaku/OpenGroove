@@ -123,6 +123,7 @@ struct bust_renderer {
 	bool flat_frame;          /* this frame has a layer */
 	bool flat_baked;          /* and it is in the frame as well (a read-back, flat_bake) */
 	bool ended;               /* bust_gfx_end ran: a rectangle now goes over the layer's polygons */
+	u32 late_polys;           /* polygons submitted after bust_gfx_end (dropped: bust_gfx_late_polys) */
 	bust_poly *flat_polys;    /* the layer's polygons in draw order, in the drawing space, kept until the next begin */
 	u32 flat_count, flat_cap;
 	struct flat_rect { int x, y, w, h; u32 color; } *flat_rects;   /* its rectangles: flat_pre of them under the polygons */
@@ -1857,6 +1858,10 @@ void bust_gfx_screen_end(bust_renderer *const r)
 
 bool bust_gfx_screen_layer(bust_renderer const *const r) { return r && gpu(r); }
 
+bool bust_gfx_ended(bust_renderer const *const r) { return r && r->ended; }
+
+u32 bust_gfx_late_polys(bust_renderer const *const r) { return r ? r->late_polys : 0; }
+
 /* A polygon's screen bounds over its vertices. */
 static void poly_bounds(bust_poly const *const p, f32 *const minx, f32 *const maxx, f32 *const miny, f32 *const maxy)
 {
@@ -2070,6 +2075,13 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 	}
 	if (r->flat_on && p->texture == BUST_GFX_FRAME_TEXTURE) {
 		return;   /* the layer has no last frame of its own */
+	}
+	if (r->ended) {
+		/* the frame is drawn: a polygon now would only be discarded by the next begin (a rectangle still goes over) */
+		if (!r->late_polys++) {
+			bust_warnf("gfx: a polygon submitted after the frame's end is dropped (bust_gfx_late_polys)\n");
+		}
+		return;
 	}
 	if (bust_gfx_poly_dump) {
 		FILE *f = (FILE *)bust_gfx_poly_dump;

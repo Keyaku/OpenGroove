@@ -1,5 +1,7 @@
 /* paths.c — where the game keeps its files. */
 #include "paths.h"
+#include "font_text.h"
+#include "../script/content.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,4 +206,34 @@ char const *bust_default_settings_path(void)
 	static char cache[1200];
 	snprintf(cache, sizeof(cache), "%ssettings.txt", bust_config_dir());
 	return cache;
+}
+
+void bust_engine_dirs_init(char const *const argv0)
+{
+	/* beside the program: bin/../scripts (the build tree's engine/build/.., the archives, the Flatpak's /app), or a macOS
+	 * bundle's Contents/MacOS/../Resources/scripts; else the tree the binary was built from (a binary copied out of it) */
+	char const *const exe = bust_exe_dir(argv0);
+	static char const *const script_dirs[] = { "../scripts", "../Resources/scripts" };
+	static char const *const font_dirs[] = { "fonts", "../Resources/fonts" };
+	char sd[1100], fd[1100];
+	int found = -1;
+	for (int i = 0; i < 2 && found < 0; i++) {
+		char probe[1200];
+		snprintf(sd, sizeof sd, "%s%s", exe, script_dirs[i]);
+		snprintf(probe, sizeof probe, "%s/data/menus/main.bdat", sd);
+		FILE *const pf = fopen(probe, "r");
+		if (pf) {
+			fclose(pf); found = i;
+		}
+	}
+	if (found < 0) {
+		snprintf(sd, sizeof sd, "%s%s", exe, script_dirs[0]);
+#ifdef BUST_ENGINE_SCRIPTS_SOURCE
+		snprintf(sd, sizeof sd, "%s", BUST_ENGINE_SCRIPTS_SOURCE);
+#endif
+	}
+	bust_content_set_engine_scripts(sd);
+	/* the open fonts fetched at build time sit beside the program (tools/fetch_fonts.sh: build/fonts) */
+	snprintf(fd, sizeof fd, "%s%s", exe, font_dirs[found == 1 ? 1 : 0]);
+	bust_font_text_set_dir(fd);
 }

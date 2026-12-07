@@ -35,7 +35,12 @@ int bust_disc_pack(char const *disc, char const *out, unsigned flags, bust_disc_
 
 /* An image's files extracted to a tree of their own, removed exactly by bust_disc_tree_remove. */
 typedef struct bust_disc_tree bust_disc_tree;
-/* Extracts an image into `out` (t, when given, records the files written). */
+/* The edition an open image is (game/region.h bust_region), by its serial: SYSTEM.CNF's BOOT line naming exactly one edition's
+ * executable (bust_region_from_system_cnf), which the root holds; -1 for any other disc. */
+struct bust_discimg;
+int bust_disc_identify(struct bust_discimg *d);
+/* Extracts an image into `out` (t, when given, records the files written); an image bust_disc_identify refuses is not
+ * extracted. */
 bool bust_disc_extract(char const *image, char const *out, bust_disc_tree *t);
 /* `disc` as a tree: a directory as it is (*t NULL), an image extracted to `out`.tree (*t records it); NULL on failure. */
 char const *bust_disc_resolve(char const *disc, char const *out, bust_disc_tree **t);

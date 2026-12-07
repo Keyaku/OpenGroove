@@ -2318,8 +2318,12 @@ void bust_vk_end(bust_vk *const v)
 	memcpy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
 	memcpy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
 	if (ordered) {
-		memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count, v->gpu.f.cut.idx, (size_t)v->gpu.f.cut.idx_count * sizeof(u32));
-		memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count + v->gpu.f.cut.idx_count, v->gpu.f.blended.idx, (size_t)v->gpu.f.blended.idx_count * sizeof(u32));
+		if (v->gpu.f.cut.idx_count) {   /* a list never filled has no memory yet */
+			memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count, v->gpu.f.cut.idx, (size_t)v->gpu.f.cut.idx_count * sizeof(u32));
+		}
+		if (v->gpu.f.blended.idx_count) {
+			memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count + v->gpu.f.cut.idx_count, v->gpu.f.blended.idx, (size_t)v->gpu.f.blended.idx_count * sizeof(u32));
+		}
 	}
 	if (bake) {
 		memcpy((u8 *)v->vbuf.map + voff, v->bake_st.vtx, (size_t)bake_v);

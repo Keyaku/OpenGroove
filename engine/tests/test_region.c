@@ -196,6 +196,31 @@ int main(int const argc, char **const argv)
 		CHECK(bust_xa_song_of(39) && bust_xa_song_of(1)->duration == 130, "the built-in songs again");
 	}
 
+	/* The serial a disc boots (bust_region_from_system_cnf): only a BOOT line naming one edition's executable exactly */
+	{
+		static struct { char const *cnf; int want; } const cases[] = {
+			{ "BOOT = cdrom:\\SCES_013.13;1\r\nTCB = 4\r\n", BUST_REGION_PAL },
+			{ "BOOT=cdrom:SCUS_942.63;1\n", BUST_REGION_NTSC_U },
+			{ "TCB = 4\nBOOT\t=\tcdrom:\\SLPS_012.32;1  \n", BUST_REGION_JA },
+			{ "BOOT = cdrom:\\SCES_013.14;1\n", BUST_REGION_COUNT },     /* another serial */
+			{ "BOOT = cdrom:\\sces_013.13;1\n", BUST_REGION_COUNT },     /* not as the disc writes it */
+			{ "BOOT = cdrom:\\SCES_013.13\n", BUST_REGION_COUNT },       /* no version */
+			{ "BOOT = cdrom:\\SCES_013.13;1X\n", BUST_REGION_COUNT },
+			{ "BOOT = cdrom:\\XSCES_013.13;1\n", BUST_REGION_COUNT },
+			{ "BOOT2 = cdrom:\\SCES_013.13;1\n", BUST_REGION_COUNT },    /* another key */
+			{ "BOOT = host:\\SCES_013.13;1\n", BUST_REGION_COUNT },
+			{ "SCES_013.13\n", BUST_REGION_COUNT },
+			{ "", BUST_REGION_COUNT },
+		};
+		for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+			int const got = (int)bust_region_from_system_cnf(cases[i].cnf, strlen(cases[i].cnf));
+			CHECK(got == cases[i].want, "SYSTEM.CNF case %zu: edition %d, expected %d", i, got, cases[i].want);
+		}
+		CHECK(bust_region_from_system_cnf(NULL, 0) == BUST_REGION_COUNT, "no SYSTEM.CNF: no edition");
+		static char const cut[] = "BOOT = cdrom:\\SCES_013.13;1";
+		CHECK(bust_region_from_system_cnf(cut, sizeof cut - 3) == BUST_REGION_COUNT, "a BOOT line cut short: no edition");
+	}
+
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;
 	}

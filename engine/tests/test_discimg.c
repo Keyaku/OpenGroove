@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/app/disc_pack.h"
 #include "../src/format/discimg.h"
 
 static int failures, compared;
@@ -50,6 +51,14 @@ int main(int const argc, char **const argv)
 	bust_discimg *const d = bust_discimg_open(image, err, sizeof err);
 	if (!d) {
 		printf("FAIL: %s\n", err); return 1;
+	}
+	/* the serial: SYSTEM.CNF boots one edition's executable, which the root holds (app/disc_pack.h bust_disc_identify) */
+	int const edition = bust_disc_identify(d);
+	if (edition < 0) {
+		printf("FAIL: the image is not identified by its SYSTEM.CNF\n"); failures++;
+	}
+	if (bust_discimg_read_root_file(d, "SYSTEM.CNF", (u8 *)err, 4) != 4 || bust_discimg_read_root_file(d, "NO_SUCH.FIL", (u8 *)err, 4) != 0) {
+		printf("FAIL: a root file's bytes: SYSTEM.CNF read, a missing name not\n"); failures++;
 	}
 	bust_discimg_stats st;
 	FILE *const quiet = fopen("/dev/null", "w");

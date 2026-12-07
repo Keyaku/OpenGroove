@@ -391,6 +391,7 @@ int main(int const argc, char **const argv)
 	if (argc < 3) {
 		usage(); return 2;
 	}
+	bust_engine_dirs_init(argv[0]);   /* the engine's scripts beside the program, whatever the working directory */
 	if (!strcmp(argv[1], "bundle")) {
 		return bustpack_bundle(argc, argv);
 	}

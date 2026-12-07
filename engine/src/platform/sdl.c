@@ -174,27 +174,45 @@ static bool lifecycle_watch(void *const user, SDL_Event *const ev)
 }
 #endif
 
-/* The windows' icon (bust_platform_set_icon), given to every window made after it is set. */
-static SDL_Surface *g_icon;
+/* The windows' icon (bust_platform_set_icon), given to every window made after it is set: its pixels, kept by the
+ * engine. A surface is made for each window and freed at once (SDL_SetWindowIcon keeps its own copy): an SDL surface
+ * does not outlive SDL_Quit (bust_platform_close), which frees the pixel formats it points to, and the boot opens and
+ * closes a window before the game's (boot_scripts' progress window). */
+static u8 *g_icon_rgba;
+static int g_icon_w, g_icon_h;
+
+static void apply_icon(SDL_Window *const win)
+{
+	if (!win || !g_icon_rgba) {
+		return;
+	}
+	SDL_Surface *const icon = SDL_CreateSurface(g_icon_w, g_icon_h, SDL_PIXELFORMAT_RGBA32);
+	if (!icon) {
+		return;
+	}
+	for (int y = 0; y < g_icon_h; y++) {
+		memcpy((u8 *)icon->pixels + (size_t)y * (size_t)icon->pitch, g_icon_rgba + (size_t)y * (size_t)g_icon_w * 4, (size_t)g_icon_w * 4);
+	}
+	SDL_SetWindowIcon(win, icon);
+	SDL_DestroySurface(icon);
+}
 
 void bust_platform_set_icon(bust_platform *const p, u8 const *const rgba, int w, int h)
 {
 	if (!rgba || w <= 0 || h <= 0) {
 		return;
 	}
-	SDL_Surface *const icon = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
-	if (!icon) {
+	u8 *const px = malloc((size_t)w * (size_t)h * 4);
+	if (!px) {
 		return;
 	}
-	for (int y = 0; y < h; y++) {
-		memcpy((u8 *)icon->pixels + (size_t)y * (size_t)icon->pitch, rgba + (size_t)y * (size_t)w * 4, (size_t)w * 4);
-	}
-	if (g_icon) {
-		SDL_DestroySurface(g_icon);
-	}
-	g_icon = icon;
+	memcpy(px, rgba, (size_t)w * (size_t)h * 4);
+	free(g_icon_rgba);
+	g_icon_rgba = px;
+	g_icon_w = w;
+	g_icon_h = h;
 	if (p && p->window) {
-		SDL_SetWindowIcon(p->window, g_icon);
+		apply_icon(p->window);
 	}
 }
 
@@ -248,9 +266,7 @@ static SDL_Window *make_window(char const *const title, int w, int h, SDL_Window
 	SDL_SetNumberProperty(pr, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)(flags | BUST_SDL_WINDOW_EXTRA));
 	SDL_Window *const win = SDL_CreateWindowWithProperties(pr);
 	SDL_DestroyProperties(pr);
-	if (win && g_icon) {
-		SDL_SetWindowIcon(win, g_icon);
-	}
+	apply_icon(win);
 #if !BUST_MOBILE
 	if (win) {
 		SDL_StartTextInput(win);   /* typed text (the console, the slot names); SDL2 had it on by default on the desktop */

@@ -59,9 +59,25 @@ int bust_tpl_text_width(char const *text, int const scale)
 	return n * 6 * scale;
 }
 
+void bust_tpl_rect(bust_renderer *const r, int const x, int const y, int const w, int const h, u32 const rgb)
+{
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+	if (bust_gfx_ended(r)) {
+		bust_gfx_draw_rect(r, x, y, w, h, rgb); return;
+	}
+	bust_poly p;
+	bust_poly_quad(&p, (f32)x, (f32)y, (f32)(x + w), (f32)(y + h));
+	bust_poly_flat(&p, (u8)(rgb >> 16), (u8)(rgb >> 8), (u8)rgb, 0);
+	bust_gfx_submit(r, &p);
+}
+
 void bust_tpl_text(bust_renderer *const r, int x, int const y, char const *text, int scale, u32 const rgb)
 {
-	if (bust_font_text_available(BUST_TF_PIXEL)) {   /* the open pixel font (FONTS.md), monospaced at the same 6-unit cell a scale */
+	/* the open pixel font (FONTS.md), monospaced at the same 6-unit cell a scale: a textured polygon, so only in a frame
+	 * still open (after its end, the built-in font's rectangles) */
+	if (!bust_gfx_ended(r) && bust_font_text_available(BUST_TF_PIXEL)) {
 		char plain[128];
 		size_t n = 0;
 		for (char const *t = text; *t; t++) {
@@ -82,9 +98,7 @@ void bust_tpl_text(bust_renderer *const r, int x, int const y, char const *text,
 		if (accent(*text)) {
 			continue;
 		}
-		if (scale <= 1) {
-			char const one[2] = { *text, 0 }; bust_hud_text(r, x, y, one, rgb); x += 6; continue;
-		}
+		scale = scale > 0 ? scale : 1;
 		u8 const *const g = bust_hud_glyph5x7(*text);
 		for (int col = 0; col < 5; col++) {
 			int row = 0;
@@ -97,7 +111,7 @@ void bust_tpl_text(bust_renderer *const r, int x, int const y, char const *text,
 				while (row + run < 7 && (g[col] & (1 << (row + run)))) {
 					run++;
 				}
-				bust_gfx_draw_rect(r, x + col * scale, y + row * scale, scale, run * scale, rgb);
+				bust_tpl_rect(r, x + col * scale, y + row * scale, scale, run * scale, rgb);
 				row += run;
 			}
 		}
@@ -119,12 +133,12 @@ void bust_tpl_frame(bust_renderer *const r, int x, int y, int const w, int const
 		return;
 	}
 	if (thick > 0) {
-		bust_gfx_draw_rect(r, x, y, w, h, stroke);
+		bust_tpl_rect(r, x, y, w, h, stroke);
 		if (w > 2 * thick && h > 2 * thick) {
-			bust_gfx_draw_rect(r, x + thick, y + thick, w - 2 * thick, h - 2 * thick, fill);
+			bust_tpl_rect(r, x + thick, y + thick, w - 2 * thick, h - 2 * thick, fill);
 		}
 	} else {
-		bust_gfx_draw_rect(r, x, y, w, h, fill);
+		bust_tpl_rect(r, x, y, w, h, fill);
 	}
 }
 
@@ -231,8 +245,8 @@ void bust_tpl_header_at(bust_renderer *const r, int const w, int const dx, char 
 	if (dx >= w || dx <= -w) {
 		return;
 	}
-	bust_gfx_draw_rect(r, dx, hd[0], w, hd[1], BUST_TPL_PLATE);
-	bust_gfx_draw_rect(r, dx, hd[2], w, hd[3], BUST_TPL_GOLD);
+	bust_tpl_rect(r, dx, hd[0], w, hd[1], BUST_TPL_PLATE);
+	bust_tpl_rect(r, dx, hd[2], w, hd[3], BUST_TPL_GOLD);
 	bust_tpl_text_centred(r, dx + w / 2, hd[4], title, 2, BUST_TPL_GOLD, w - 2 * hd[5]);
 }
 
@@ -274,25 +288,25 @@ void bust_tpl_card(bust_renderer *const r, int const x, int y, int const w, int 
 	if (dim) {
 		col = mix(col, BUST_TPL_PLATE, 3, 4);
 	}
-	bust_gfx_draw_rect(r, x, y, w, h, stroke);
+	bust_tpl_rect(r, x, y, w, h, stroke);
 	int const bands = 16, ih = h - 4;
 	for (int k = 0; k < bands; k++) {
 		int const y0 = y + 2 + ih * k / bands, y1 = y + 2 + ih * (k + 1) / bands;
-		bust_gfx_draw_rect(r, x + 2, y0, w - 4, y1 - y0, mix(col, BUST_TPL_PLATE, k, bands - 1));
+		bust_tpl_rect(r, x + 2, y0, w - 4, y1 - y0, mix(col, BUST_TPL_PLATE, k, bands - 1));
 	}
 	u32 const sil = mix(BUST_TPL_BACK, col, 1, 4);
 	int const cx = x + w / 2, head_r = w / 8, hy = y + h / 4;
 	for (int j = -head_r; j <= head_r; j++) {
 		int const hw = (int)lroundf(sqrtf((f32)(head_r * head_r - j * j)));
-		bust_gfx_draw_rect(r, cx - hw, hy + j, 2 * hw + 1, 1, sil);
+		bust_tpl_rect(r, cx - hw, hy + j, 2 * hw + 1, 1, sil);
 	}
 	int const neck = head_r / 2, top = hy + head_r;
-	bust_gfx_draw_rect(r, cx - neck, top, 2 * neck + 1, head_r / 2, sil);
+	bust_tpl_rect(r, cx - neck, top, 2 * neck + 1, head_r / 2, sil);
 	for (int yy = top + head_r / 2, k = 0; yy < y + h - 2; yy++, k++) {
 		int hw = head_r + k * 3 / 2 + (k < head_r ? k : head_r);
 		if (hw > w / 2 - 6) {
 			hw = w / 2 - 6;
 		}
-		bust_gfx_draw_rect(r, cx - hw, yy, 2 * hw + 1, 1, sil);
+		bust_tpl_rect(r, cx - hw, yy, 2 * hw + 1, 1, sil);
 	}
 }

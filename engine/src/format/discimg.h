@@ -35,6 +35,9 @@ typedef struct {
 
 /* Whether the image's root directory holds a file of that name (its ISO 9660 name without the ";1"). */
 bool bust_discimg_has_root_file(bust_discimg *d, char const *name);
+/* A root directory file's bytes (exact name, the ";1" left out), at most `cap`: how many were read, 0 when there is no such file
+ * or a read failed. */
+u32 bust_discimg_read_root_file(bust_discimg *d, char const *name, u8 *buf, u32 cap);
 
 /* Writes the disc's files under OUT_DIR, keeping the disc's directory names (the ";1" version suffix dropped).
  * Every language's trees are written (E F G I S); DUMMY.BIN (padding) is skipped. Returns false on a read or write error (the reason on log). */

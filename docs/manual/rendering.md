@@ -361,7 +361,7 @@ The scripts also reach the renderer in two other ways: the pose operations on th
 
 ## Debugging the picture
 
-- `BUST_POLY_DUMP=FILE` writes every polygon of the `--shot` frame as a text line (texture, row, blend, corners, depth, whether the frame culls it, the mesh node, face slot and shade records, the sort key), with the HUD's and the overlays' polygons after marker lines.
+- `BUST_POLY_DUMP=FILE` writes every polygon of the `--shot` frame as a text line (texture, row, blend, corners, depth, whether the frame culls it, the mesh node, face slot and shade records, the sort key), with the HUD's and the overlays' polygons after marker lines; a front-end frame's dump runs to the frame's end, its closing 2D (the prompts, the notices, the bar) included.
 - The draw groups' boxes (`bust_gfx_measured`) give each part's screen extent and centroid for the automation scripts.
 - `BUST_TIMING_LOG=1` prints the GPU back ends' draw calls and vertices, and the mesh faces drawn on the GPU.
 - The debug console hides the stage, a dancer, the shadows, the light or the fog for a look at one part.

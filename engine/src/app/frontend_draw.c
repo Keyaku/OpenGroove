@@ -574,6 +574,8 @@ static void sprite_uvs_th(bust_renderer *r, u32 tex, int row, int x, int y, int 
 static int g_touch_title;   /* a phone or tablet with a touch screen: TOUCH SCREEN (1), or with the controller shown TOUCH
                              * SCREEN OR PRESS START (2), for PUSH START BUTTON */
 void bust_fe_set_touch_title(int const mode) { g_touch_title = mode; }
+static bool g_title_push_off;   /* a prompt over the title: its PUSH START words are left out */
+void bust_fe_set_title_push(bool const on) { g_title_push_off = !on; }
 
 static void draw_title(bust_frontend const *const f, bust_fe_art const *const art, bust_renderer *const r, int const w)
 {
@@ -581,7 +583,7 @@ static void draw_title(bust_frontend const *const f, bust_fe_art const *const ar
 	s16 const *const hx = bust_layv("title.half_x"), *const ps = bust_layv("title.push");
 	int nl;
 	s16 const *lg = bust_lay("title.legal", &nl);
-	bool const push_on = art->font.tex && f->fade >= BUST_FE_FADE_FULL && f->blink_on;
+	bool const push_on = art->font.tex && f->fade >= BUST_FE_FADE_FULL && f->blink_on && !g_title_push_off;
 	char const *const push = !push_on ? "" : g_touch_title ? bust_tr_text(g_touch_title == 2 ? "title.touch_or_start" : "title.touch_screen")
 		: art->push_text[0] ? art->push_text : bust_label_raw("title.push_start");
 	/* the screen's boxes: the frame; the 512 composition centred in it (C's halving); the picture's halves, the copyright
@@ -644,7 +646,7 @@ static void text_title(bust_frontend const *const f, bust_renderer *const r, int
 	if (!bust_font_text_available(BUST_TF_DISPLAY)) {   /* the font's name is drawn with the static (bust_fe_draw) */
 		bust_tpl_text_centred(r, ox + nm[0], nm[1] + nm[2] / 4, name, 3, BUST_TPL_GOLD, w - 16);
 	}
-	if (f->fade >= BUST_FE_FADE_FULL && f->blink_on) {
+	if (f->fade >= BUST_FE_FADE_FULL && f->blink_on && !g_title_push_off) {
 		bust_tpl_text_centred(r, ox + nm[0], bust_lay_i("title.push", 1) + bust_lay_i("tpl_title.push_dy", 0),
 			g_touch_title ? bust_tr_text(g_touch_title == 2 ? "title.touch_or_start" : "title.touch_screen") : bust_label("title.push_start"), 2,
 			BUST_TPL_TEXT, w - 16);
@@ -2586,9 +2588,9 @@ static void text_select(bust_frontend const *f, bust_renderer *const r, int cons
 	}
 	if (si->curtain[0] > 0) {   /* the confirm's curtain closing over the picture, as over the art's portrait */
 		int const ch = si->curtain[0] >= BUST_SEL_BODY_H ? lf[3] : si->curtain[0] * lf[3] / BUST_SEL_BODY_H;
-		bust_gfx_draw_rect(r, lx + lf[0], ly + lf[1], lf[2], ch, BUST_TPL_PLATE);
+		bust_tpl_rect(r, lx + lf[0], ly + lf[1], lf[2], ch, BUST_TPL_PLATE);
 		if (ch > 1 && ch < lf[3]) {
-			bust_gfx_draw_rect(r, lx + lf[0], ly + lf[1] + ch - 2, lf[2], 2, BUST_TPL_GOLD);
+			bust_tpl_rect(r, lx + lf[0], ly + lf[1] + ch - 2, lf[2], 2, BUST_TPL_GOLD);
 		}
 	}
 	if (has && si->curtain[0] <= 0) {
@@ -2624,7 +2626,7 @@ static void text_select(bust_frontend const *f, bust_renderer *const r, int cons
 	s16 const *const rl = bust_layv("tpl_select.rail");
 	u32 const hl = fp_pick ? BUST_TPL_RED : BUST_TPL_GOLD;
 	if (has) {
-		bust_gfx_draw_rect(r, cx + rl[0], cy + rl[1], rl[2], rl[3] - rl[1], hl);   /* the rail from the card to the list */
+		bust_tpl_rect(r, cx + rl[0], cy + rl[1], rl[2], rl[3] - rl[1], hl);   /* the rail from the card to the list */
 	}
 	for (int i = f->sel_top, k = 0, row = box[names].child; i < nrows && k < bust_fe_sel_shown(f); i++, k++, row = box[row].next) {
 		int const sl = rows[i];
@@ -2632,18 +2634,18 @@ static void text_select(bust_frontend const *f, bust_renderer *const r, int cons
 		char const *const nm = open ? dancer_text(bust_fe_slot_dancer(sl)) : "?????";
 		bust_ui_box const *const strip = &box[box[row].child], *const name = &box[strip->child], *const hit = &box[strip->child + 1];
 		int const nw = name->w, nx = name->x, y = name->y;
-		bust_gfx_draw_rect(r, strip->x, strip->y, strip->w, strip->h, BUST_TPL_PLATE);
+		bust_tpl_rect(r, strip->x, strip->y, strip->w, strip->h, BUST_TPL_PLATE);
 		bust_tpl_text(r, nx, y, nm, 1, !open ? BUST_TPL_DIM : on ? hl : BUST_TPL_TEXT);
 		if (on) {   /* the brackets beside the name and the two boxes between them (frontend_draw.c's art select, the game's) */
 			int const l = nx + bk[1], rr = nx + nw + bk[0], by = y + bk[2], bh = bk[3];
-			bust_gfx_draw_rect(r, l, by, 2, bh, hl);
-			bust_gfx_draw_rect(r, rr, by, 2, bh, hl);
+			bust_tpl_rect(r, l, by, 2, bh, hl);
+			bust_tpl_rect(r, rr, by, 2, bh, hl);
 			for (int in = 2; in <= 3; in++) {
 				int const x0 = l + in, x1 = rr - (in - 1), y0 = by + (in - 2), y1 = by + bh - 1 - (in - 2);
-				bust_gfx_draw_rect(r, x0, y0, x1 - x0 + 1, 1, hl); bust_gfx_draw_rect(r, x0, y1, x1 - x0 + 1, 1, hl);
-				bust_gfx_draw_rect(r, x0, y0, 1, y1 - y0 + 1, hl); bust_gfx_draw_rect(r, x1, y0, 1, y1 - y0 + 1, hl);
+				bust_tpl_rect(r, x0, y0, x1 - x0 + 1, 1, hl); bust_tpl_rect(r, x0, y1, x1 - x0 + 1, 1, hl);
+				bust_tpl_rect(r, x0, y0, 1, y1 - y0 + 1, hl); bust_tpl_rect(r, x1, y0, 1, y1 - y0 + 1, hl);
 			}
-			bust_gfx_draw_rect(r, cx + rl[0], y + 3, l - (cx + rl[0]), 2, hl);   /* the rail's stub to the cursor's row */
+			bust_tpl_rect(r, cx + rl[0], y + 3, l - (cx + rl[0]), 2, hl);   /* the rail's stub to the cursor's row */
 		}
 		bust_hit_add(BUST_HIT_SELECT, sl, hit->x, hit->y, hit->x + hit->w, hit->y + hit->h);
 	}
@@ -2852,6 +2854,7 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 	 * centred in the composition, each half rounded down) */
 	char const *row[3] = { p->retry, p->quit, NULL };
 	char const *title = NULL;
+	int info = 0;   /* the ask prompt's lines above its title */
 	bool const centred = p->prompt || p->ask;   /* the window and the cursor centred in the composition (MIDDLE) */
 	int n = 2, wx = 0, ww, wh = wn[2], cx = 0, cw, tx[3] = { -1, -1, -1 }, hx = -1, hw = 0;   /* hx: the rows' targets' x (-1: the cursor's) */
 	if (centred) {
@@ -2862,7 +2865,11 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 		row[2] = p->ask || p->two ? NULL : bust_tr(p->quit);
 		n = p->ask || p->two ? 2 : 3;
 		title = p->ask ? bust_tr(p->title) : NULL;
+		info = p->ask ? (p->info_count < 5 ? p->info_count : 5) : 0;
 		int wd = p->width;
+		for (int k = 0; k < info; k++) {
+			wd = bust_ascifont_width(bust_tr(p->info[k]), 1) + 8 > wd ? bust_ascifont_width(bust_tr(p->info[k]), 1) + 8 : wd;
+		}
 		for (int k = 0; k < n; k++) {
 			wd = bust_ascifont_width(row[k], 2) + 8 > wd ? bust_ascifont_width(row[k], 2) + 8 : wd;
 		}
@@ -2870,7 +2877,7 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 			wd = bust_ascifont_width(title, 2) + 8;
 		}
 		ww = wd + 2 * wn[1];
-		wh = bust_lay_i("pause.prompt", 0) + pr[0] * (n + (title ? 1 : 0));
+		wh = bust_lay_i("pause.prompt", 0) + pr[0] * (n + (title ? 1 : 0) + info);
 		cw = wd + 2 * cu[2];
 	} else if (bust_art_ja() && !p->view) {
 		/* the Japanese pause (its packets: .claude/docs/decomp/japan.md "The pause"): the tile at x 181, 150 wide; the cursor 140 wide at
@@ -2891,12 +2898,12 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 	}
 	/* the composition at the frame's origin; the window and the cursor floating in it (centred: MIDDLE), the rows a column
 	 * a row's pitch apart from pr[1] (the title the first), each row's words centred or at their x */
-	int const top = title ? pr[0] : 0, lines = n + (title ? 1 : 0);
-	enum { PAUSE_BOXES = 4 + 2 * 4 };
+	int const head = info + (title ? 1 : 0), top = head * pr[0], lines = n + head;
+	enum { PAUSE_BOXES = 4 + 2 * 8 };
 	bust_ui_box box[PAUSE_BOXES];
 	bust_ui_tree t;
 	bust_ui_tree_begin(&t, box, PAUSE_BOXES);
-	int win = -1, cur = -1, line[4] = { -1, -1, -1, -1 };
+	int win = -1, cur = -1, line[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 	BUST_UI_BOX(&t, { .role = "pause" }) {
 		win = bust_ui_leaf(&t, (bust_ui_box){ .size = BUST_UI_SIZE(BUST_UI_FIXED, BUST_UI_FIXED), .min_w = (s16)ww, .min_h = (s16)wh, .floating = BUST_UI_ON_PARENT,
 			.anchor = (u8)BUST_UI_ANCHOR(centred, 0), .fx = (s16)wx, .fy = wn[0], .role = "pause.window" });
@@ -2904,11 +2911,11 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 			.anchor = (u8)BUST_UI_ANCHOR(centred, 0), .fx = (s16)cx, .fy = (s16)(top + p->choice * pr[0] + cu[0]), .role = "pause.cursor" });
 		BUST_UI_BOX(&t, { .size = BUST_UI_SIZE(BUST_UI_FILL, BUST_UI_CONTENT), .dir = BUST_UI_COLUMN, .floating = BUST_UI_ON_PARENT, .fy = pr[1], .role = "pause.rows" }) {
 			for (int k = 0; k < lines; k++) {
-				char const *const s = title && k == 0 ? title : row[k - (title ? 1 : 0)];
-				int const x = title && k == 0 ? -1 : tx[k - (title ? 1 : 0)];
+				char const *const s = k < info ? bust_tr(p->info[k]) : k < head ? title : row[k - head];
+				int const x = k < head ? -1 : tx[k - head], fnt = k < info ? 1 : 2;
 				BUST_UI_BOX(&t, { .size = BUST_UI_SIZE(BUST_UI_FILL, BUST_UI_FIXED), .min_h = pr[0], .align_x = x < 0 ? BUST_UI_MIDDLE : BUST_UI_START, .pad = { (s16)(x < 0 ? 0 : x), 0, 0, 0 },
 					.role = "pause.row" }) {
-					line[k] = bust_ui_leaf(&t, (bust_ui_box){ .size = BUST_UI_SIZE(BUST_UI_FIXED, BUST_UI_FIXED), .min_w = (s16)bust_ascifont_width(s, 2), .min_h = (s16)bust_ascifont_cell(2),
+					line[k] = bust_ui_leaf(&t, (bust_ui_box){ .size = BUST_UI_SIZE(BUST_UI_FIXED, BUST_UI_FIXED), .min_w = (s16)bust_ascifont_width(s, fnt), .min_h = (s16)bust_ascifont_cell(fnt),
 						.role = "pause.words" });
 				}
 			}
@@ -2920,8 +2927,8 @@ void bust_pause_draw(bust_pause const *p, bust_renderer *const r, bust_ascifont 
 		pause_tile(r, box[cur].x, box[cur].y, cw, cu[1], 0, 0, 0xff, BUST_BLEND_AVG);
 	}
 	for (int k = 0; k < lines; k++) {
-		char const *const s = title && k == 0 ? title : row[k - (title ? 1 : 0)];
-		bust_ascifont_draw(font, r, 0, 0, box[line[k]].x, box[line[k]].y, s, 2, 0);
+		char const *const s = k < info ? bust_tr(p->info[k]) : k < head ? title : row[k - head];
+		bust_ascifont_draw(font, r, 0, 0, box[line[k]].x, box[line[k]].y, s, k < info ? 1 : 2, k < info ? 1 : 0);
 	}
 	/* a row's target: the cursor's width (the standard pause's: from its rows' words), at the row's lines */
 	int const h0 = hx < 0 ? box[cur].x : ox + hx, h1 = h0 + (hx < 0 ? cw : hw);

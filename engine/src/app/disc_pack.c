@@ -654,12 +654,29 @@ static void tree_add(void *const user, char const *const rel)
 	t->rel[t->count++] = c;
 }
 
+int bust_disc_identify(bust_discimg *const d)
+{
+	char cnf[2048];
+	u32 const n = bust_discimg_read_root_file(d, "SYSTEM.CNF", (u8 *)cnf, sizeof cnf);
+	bust_region const r = bust_region_from_system_cnf(cnf, n);
+	if (r == BUST_REGION_COUNT || !bust_discimg_has_root_file(d, bust_region_exe_name(r))) {
+		return -1;
+	}
+	return (int)r;
+}
+
 bool bust_disc_extract(char const *const image, char const *const out, bust_disc_tree *const t)
 {
 	char err[512];
 	bust_discimg *const d = bust_discimg_open(image, err, sizeof err);
 	if (!d) {
 		bust_errorf("pack: %s\n", err); return false;
+	}
+	if (bust_disc_identify(d) < 0) {
+		bust_errorf("pack: %s is not the game's disc: its SYSTEM.CNF boots no edition's executable (%s, %s or %s) that the disc holds\n",
+			image, bust_region_exe_name(BUST_REGION_PAL), bust_region_exe_name(BUST_REGION_NTSC_U), bust_region_exe_name(BUST_REGION_JA));
+		bust_discimg_close(d);
+		return false;
 	}
 	if (!bust_discimg_is_raw(d)) {
 		bust_warnf("pack: %s is a cooked (2048-byte) image: the music and the movies' audio need the .bin / .cue\n", image);
