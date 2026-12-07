@@ -6,7 +6,8 @@
 #   android/build.sh          (install with android/install.sh; it needs ANDROID_SERIAL)
 #
 # Environment: ANDROID_HOME (default ~/.local/share/android/sdk), NDK (default: the newest under $ANDROID_HOME/ndk),
-# VERSION_CODE and VERSION_NAME (the package's version over the manifest's 1 and 0.1; an update needs a higher code),
+# VERSION_CODE (the package's version code over the manifest's 1; an update needs a higher code), VERSION_NAME (default:
+# the VERSION file beside the Makefile, else `git describe`, as the engine's own --version; a leading "v" dropped),
 # ABIS (default "arm64-v8a"), SDL_VERSION (default 3.4.18; fetched into build/android-deps once), ICONS (the icons tree
 # `bustpack icons --disc DIR --out ICONS` writes, .claude/docs/engine/DISTRIBUTION.md; default build/android/icons, the
 # engine's own icon, made anew at each build).
@@ -20,6 +21,8 @@ set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ENGINE=$(cd "$HERE/.." && pwd)
+VERSION_NAME=${VERSION_NAME:-$(cat "$ENGINE/VERSION" 2>/dev/null || git -C "$ENGINE" describe --tags --always --dirty 2>/dev/null || true)}
+VERSION_NAME=${VERSION_NAME#v}
 SDK=${ANDROID_HOME:-$HOME/.local/share/android/sdk}
 NDK=${NDK:-$(ls -d "$SDK"/ndk/* | sort -V | tail -1)}
 BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)

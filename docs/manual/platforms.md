@@ -48,7 +48,7 @@ There is no Gradle. `engine/android/build.sh` drives the NDK, `javac`, R8, `aapt
 
 - **Requirements:** the Android SDK (`$ANDROID_HOME`) with a platform, build-tools 35 or later, the SDK's CMake and an NDK (`$NDK` or the newest installed); a JDK; `curl` and `zip`. SDL3's source tree and Jetpack WindowManager with its runtime dependencies are fetched once, each checked against a SHA-256 in the script.
 - **Debug build:** `android/build.sh` writes `build/android/bust_a_groove.apk`, signed with the debug key.
-- **Release build:** `RELEASE=1 KEYSTORE=<key store> android/build.sh` signs with your own key (its password from `KEYSTORE_PASS` or the file `KEYSTORE_PASS_FILE`, never an argument), leaves the debug tools, the log files and the debuggable flag out and writes `bust_a_groove-release.apk`. `VERSION_CODE` and `VERSION_NAME` set the package's version; an update installs only over a lower version code signed by the same key. The repository holds no key.
+- **Release build:** `RELEASE=1 KEYSTORE=<key store> android/build.sh` signs with your own key (its password from `KEYSTORE_PASS` or the file `KEYSTORE_PASS_FILE`, never an argument), leaves the debug tools, the log files and the debuggable flag out and writes `bust_a_groove-release.apk`. `VERSION_CODE` and `VERSION_NAME` set the package's version (the name defaults to the engine's own: the `VERSION` file, else `git describe`); an update installs only over a lower version code signed by the same key. The repository holds no key.
 - `ABIS="arm64-v8a armeabi-v7a x86 x86_64"` builds several ABIs.
 - The device scripts (`install.sh`, `push-obb.sh`, `run.sh`, `deploy.sh`) refuse to run unless `ANDROID_SERIAL` names an attached device, so several connected devices cannot be confused.
 
