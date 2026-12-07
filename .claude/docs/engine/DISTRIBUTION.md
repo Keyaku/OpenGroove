@@ -18,7 +18,7 @@ The program finds its files from its own directory (SDL's base path, `paths.h` `
 
 The release notes say which platforms are untested (`.github/scripts/release_notes.sh`).
 
-The Linux job gates `publish`; a failed job of another platform leaves its file out. `publish` runs `gh release create`, which fails when the release exists: a job rerun after the release is out has its file attached with `gh release upload <tag> <file>` (the run's artifact, `gh run download <run> -n <name>`).
+The Linux job gates `publish`; a failed job of another platform leaves its file out. `publish` creates the release (`gh release create`, title and notes from `release_notes.sh`); when it exists already (a job rerun after the release is out, `gh run rerun <run> --failed`, which runs `publish` again) it attaches every file the run built with `gh release upload --clobber` and leaves the title and notes as they are.
 
 ## Cross-compiling from Linux
 

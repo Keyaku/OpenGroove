@@ -242,7 +242,13 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+        # A rerun after the release exists (a job that failed the first time, a runner that never came) attaches every file
+        # built, the same names replaced; the release's title and notes stay as they are.
         run: |
+          if gh release view "${VER}" > /dev/null 2>&1; then
+            gh release upload "${VER}" artifacts/* --clobber
+            exit 0
+          fi
           flags=""
           case "${VER}" in *-*) flags="--prerelease" ;; esac
           gh release create "${VER}" artifacts/* \
