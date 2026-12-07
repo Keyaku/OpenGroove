@@ -333,6 +333,7 @@ static void free_screens(bust_fe_art *const art, bust_renderer *const r)
 	memset(art->logo, 0, sizeof art->logo); memset(art->credit_pic, 0, sizeof art->credit_pic);
 	memset(art->credit_emblem, 0, sizeof art->credit_emblem);
 	art->screens = false;
+	art->portraits = false;
 }
 
 void bust_fe_art_release_screens(bust_fe_art *const art, bust_renderer *const r)
@@ -342,11 +343,39 @@ void bust_fe_art_release_screens(bust_fe_art *const art, bust_renderer *const r)
 	}
 }
 
+void bust_fe_art_ensure_portraits(bust_fe_art *const art, bust_renderer *const r)
+{
+	if (!art || art->screens || art->portraits || !art->assets) {
+		return;
+	}
+	int const mark = bust_assets_mark(art->assets);
+	for (int i = 0; i < 14; i++) {
+		art->sel_portrait[i] = bust_upload_art(r, art->assets, "sel_portrait", i, &art->sel_portrait_w[i], &art->sel_portrait_h[i]);
+	}
+	bust_assets_release_since(art->assets, mark);
+	art->portraits = true;
+}
+
+void bust_fe_art_release_portraits(bust_fe_art *const art, bust_renderer *const r)
+{
+	if (!art || !art->portraits) {
+		return;
+	}
+	for (int i = 0; i < 14; i++) {
+		if (art->sel_portrait[i]) {
+			bust_gfx_free_texture(r, art->sel_portrait[i]);
+		}
+	}
+	memset(art->sel_portrait, 0, sizeof art->sel_portrait);
+	art->portraits = false;
+}
+
 void bust_fe_art_ensure_screens(bust_fe_art *const art, bust_renderer *const r)
 {
 	if (!art || art->screens || !art->assets) {
 		return;
 	}
+	bust_fe_art_release_portraits(art, r);   /* the screens' load has its own */
 	int const mark = bust_assets_mark(art->assets);   /* the textures are copies: the archives go back at once */
 	load_screens(art, art->assets, r);
 	bust_assets_release_since(art->assets, mark);
@@ -3111,7 +3140,9 @@ static char const *button_name(int const btn)
 	return t[0] ? t : btn >= 0 && btn < BUST_BTN_COUNT ? plain[btn] : "?";
 }
 
-/* Once for each button and icon set kind: the set has no picture for a button a text names. */
+/* Once for each button and icon set kind: the set has no picture for a button a text names. An info line, not a warning:
+ * the cap is the designed stand-in (the console's set has no L1 / R1, a touch screen's bar no action icons), and the
+ * debug tools' error line shows warnings. */
 static void warn_no_picture(int const btn)
 {
 	static u32 warned[3];
@@ -3120,7 +3151,7 @@ static void warn_no_picture(int const btn)
 		return;
 	}
 	warned[kind] |= 1u << btn;
-	bust_warnf("icons: no picture for the %s button in this icon set (%s); its name is drawn on a cap\n", button_name(btn),
+	bust_infof("icons: no picture for the %s button in this icon set (%s); its name is drawn on a cap\n", button_name(btn),
 		kind == BUST_ICONS_ORIGINAL ? "original" : kind == BUST_ICONS_KEYBOARD ? "keyboard" : bust_padicons_layout_key(bust_padicons_scheme()->layout));
 }
 
@@ -3285,7 +3316,7 @@ static void bar_button(bust_fe_art const *const art, bust_renderer *const r, bus
 		}
 	}
 	if (!g_button_off) {
-		bust_hit_add(BUST_HIT_PAD, (int)bits, p->x, hy0, p->x + p->w, hy1);
+		bust_hit_add_bar((int)bits, p->x, hy0, p->x + p->w, hy1);
 	}
 }
 
@@ -3398,7 +3429,7 @@ void bust_fe_draw_bar_ex(bust_fe_art const *const art, bust_renderer *const r, c
 		bar_button(art, r, box, help, hl, BUST_FE_ICON_HELP, 0x80, false, y0, y0 + H, BUST_PAD_SELECT, true);
 		g_bar_btn[2] = (bust_fe_bar_button){ "help", box[help].x, y0, box[help].w, H };
 	} else if (g_help_button > 0 && g_bar_mid.x1 > g_bar_mid.x0 && !g_bar_busy) {
-		bust_hit_add(BUST_HIT_PAD, BUST_PAD_SELECT, g_bar_mid.x0, y0, g_bar_mid.x1, y0 + H);
+		bust_hit_add_bar(BUST_PAD_SELECT, g_bar_mid.x0, y0, g_bar_mid.x1, y0 + H);
 		g_bar_btn[2] = (bust_fe_bar_button){ "help", g_bar_mid.x0, y0, g_bar_mid.x1 - g_bar_mid.x0, H };
 	}
 	g_bar_drawn = true;

@@ -105,6 +105,7 @@ The slot and its autosave copy each hold progress the other lacks. YES takes the
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=セーブスロット：決定でロード、開始、名前の変更、消去。％は進み具合です。
 Start this stage again.=このステージをやり直します。
 Leave the battle.=バトルをやめます。
+Read the manual. The round waits until you close it.=マニュアルを読みます。閉じるまでラウンドは止まったままです。
 Leave this stage and pick another opponent.=このステージをやめて別の相手を選びます。
 Close this and carry on.=これを閉じて続けます。
 Yes.=はい。
@@ -251,6 +252,8 @@ manual.dancer.locked=このダンサーにはまだ出会っていません。
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=選択：負けた時にリトライか終了かを選びます。カウントダウン：オリジナルのコンティニュー？のカウント（ボタン表示付き）。
 hud.count.retry=リトライ
 hud.count.faster=早送り
+# Practice's hint at the bottom (by id), after the pause's button
+hud.practice.pause=リトライ／マニュアルを読む
 # the GAME page's ENTERED STEPS row (help)
 ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=オリジナル：コマンドの列をオリジナル通りに表示します。暗く表示：入力済みのステップを暗くし、残りを目立たせます。
 # the GAME page's ATTACK BUTTON row (help)

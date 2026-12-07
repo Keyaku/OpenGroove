@@ -1491,7 +1491,7 @@ static void play_ui_cue(bust_sfx *const sel_sfx, int const cue)
 static void prompts_draw(bust_renderer *r);   /* the prompt up, the one place every prompt is drawn (after the app) */
 static bust_ascifont const *g_quit_font;
 static bust_fe_art const *g_bar_art;   /* the bar's art, for the touch screen's bar (touch_bar) */
-static bool g_bar_no_back;             /* the title or the top menu: that bar has no BACK, which goes nowhere there */
+static bool g_bar_no_back;             /* the title, the top menu, the pause: that bar has no BACK, which goes nowhere there */
 static bust_touch_overlay g_touch;
 static bust_touch_edit g_touch_edit;     /* the touch layout's editor (CONTROLS > TOUCH LAYOUT): open over the settings */
 static bool g_touch_upright;             /* the editor's layout is the upright screen's */
@@ -5561,6 +5561,28 @@ static void countdown_labels(app *const a)
 	bust_hit_add(BUST_HIT_PAD, BUST_PAD_CROSS, x1 - SEP / 2, y - 2, x + fw + 8, y + PLATE_H + 2);
 }
 
+/* Practice's hint (the port's), centred along the bottom under the level plates: the pause's button, then what its pause
+ * offers (RETRY, the MANUAL). Above the score display's gauge when that is on. A target: a tap is Start. */
+static void practice_hint(app *const a)
+{
+	bust_renderer *const r = a->r;
+	char const *const text = bust_tr_id("hud.practice.pause", "Retry or read the manual");
+	enum { GAP = 4, PLATE_H = 13 };
+	int const sw = bust_fe_named_action(r, 0, 0, BUST_FE_ICON_APPLY, false), tw = bust_ui_text_width(text);
+	int const total = sw + GAP + tw;
+	int y = bust_gfx_view_bottom(r) - PLATE_H - 1;
+	if (bust_settings_show_score(a->settings)) {
+		y -= bust_lay_i("hud.gauge", 1) + 2;
+	}
+	int x = bust_gfx_width(r) / 2 - total / 2;
+	int const x0 = x;
+	bust_gfx_tile(r, x - 6, y, total + 12, PLATE_H, 0xa0a0a0u, 0, BUST_BLEND_SUBTRACTIVE);
+	bust_fe_named_action(r, x, y + 1, BUST_FE_ICON_APPLY, true);
+	x += sw + GAP;
+	bust_ui_text(r, x, y + 3, text, 0xffffffu);
+	bust_hit_add(BUST_HIT_PAD, BUST_PAD_START, x0 - 6, y - 2, x + tw + 6, y + PLATE_H + 2);
+}
+
 /* What a battle draws over the scene and its HUD: the effects or the pause menu, the prompts, practice's panels, the demo's word, the help. */
 static void battle_overlays(app *a, bool const in_pause)
 {
@@ -5576,6 +5598,9 @@ static void battle_overlays(app *a, bool const in_pause)
 	}
 	if (a->prac_state == 2 && bust_ascifont_ready(&a->fe_art.font) && !a->battle.practice_select && !in_pause) {   /* hidden with the HUD */
 		bust_practice_screen_draw_play(&a->prac_screen, a->r, &a->fe_art.font, &a->battle);
+		if (a->battle.phase == BUST_PHASE_PLAY && !g_con.hide_hud && bust_settings_show_hud(a->settings)) {
+			practice_hint(a);
+		}
 	}
 	if (tutorial_live(a) && !in_pause && !g_con.hide_hud) {
 		/* the Tutorial: practice's beat bar a prompt row lower (the second row comes up in its place), and the lesson */
@@ -5608,12 +5633,23 @@ static void battle_overlays(app *a, bool const in_pause)
 		int const dox = bust_gfx_origin_x(a->r), doy = bust_gfx_origin_y(a->r);
 		bust_ascifont_draw(&a->fe_art.font, a->r, dox, doy, bust_lay_i("title.demo", 0) - bust_ascifont_width(demo_text, 2) / 2, bust_lay_i("title.demo", 1), demo_text, 2, 0);
 	}
+	/* Practice's MANUAL: the manual over the held round (its list frame covers the stage) */
+	bool const manual = a->manual.open && !a->fe_active && bust_ascifont_ready(&a->fe_art.font);
+	if (manual) {
+		bust_manual_draw(&a->manual, a->r, &a->fe_art, &a->hud_art, &a->fe, ui_ticks);
+	}
 	{
-		char const *hk, *const hs = help_target(&a->fe, false, &a->opage, &a->slot_screen,
+		char const *hk, *hs = help_target(&a->fe, false, &a->opage, &a->slot_screen,
 			help_prompt(a, in_pause), &hk);
+		if (manual) {
+			hs = NULL;   /* the manual has no rows to describe */
+		}
 		bust_fe_set_help_reserve(hs && bust_settings_menu_help(a->settings) ? bust_fe_help_box_height() + 3 : 0);
 		bust_fe_set_help_button(hs ? bust_settings_menu_help(a->settings) != 0 : -1);
-		g_bar_no_back = false;
+		/* the pause and the round's own prompts take no BACK (bust_pause_tick: only REALLY QUIT? and the round end's do), nor
+		 * does Practice's result (practice_input: RETRY / QUIT), so their bar has none; the manual over Practice's pause has its BACK */
+		bust_pause const *const up = prompt_up(a);
+		g_bar_no_back = !manual && (up ? !up->ask && !up->end : a->prac_state == 3);
 		touch_bar(a->r);
 		bool const bar = bust_fe_bar_drawn();
 		/* a screen over the stage with no band of its own (the pause, the Free Play prompt): the button in the corner */
@@ -5987,6 +6023,13 @@ static void loop_draw(app *a, int const elapsed)
 	}
 	a->held = false;
 	g_touch_bar_off = tutorial_live(a) && a->tut.frozen && !prompt_up(a);
+	/* the manual over a round (Practice's MANUAL): its dancer cards' portraits, which the round's release took, while it is up
+	 * (before the frame: an upload or a free inside one is not every back end's) */
+	if (a->manual.open && !a->fe_active) {
+		bust_fe_art_ensure_portraits(&a->fe_art, a->r);
+	} else {
+		bust_fe_art_release_portraits(&a->fe_art, a->r);
+	}
 	if (!a->fe_active) {
 		a->fe_song = -2; a->fe_faded_song = -3; a->fe_fading = false;
 	}
@@ -6257,7 +6300,7 @@ static bust_pause *prompt_up(app *a)
 	if (a->loss_prompt.active && !a->fe_active) {
 		return &a->loss_prompt;
 	}
-	if (a->pause.active) {
+	if (a->pause.active && !a->manual.open) {   /* Practice's MANUAL: the manual over it takes the input, the round held */
 		return &a->pause;
 	}
 	return NULL;
@@ -6532,8 +6575,8 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 			}
 			for (int i = 0; i < nb && i < BUST_ARRAY_LEN(av.touch); i++) {
 				u32 const bt = tb[i].bits;
-				av.touch[i].name = bt == BUST_TOUCH_DPAD ? "dpad" : bt == BUST_TOUCH_PAUSE ? "pause" : bt == BUST_PAD_SELECT ? "select" : g_touch.ctx == BUST_TOUCH_CTX_MENU
-					? (bt == BUST_PAD_CROSS ? "confirm" : "back") : bt == BUST_PAD_TRIANGLE ? "triangle" : bt == BUST_PAD_SQUARE ? "square"
+				av.touch[i].name = bt == BUST_TOUCH_DPAD ? "dpad" : bt == BUST_TOUCH_PAUSE ? "pause" : bt == BUST_PAD_SELECT ? "select" : g_touch.ctx == BUST_TOUCH_CTX_PICK
+					? "confirm" : g_touch.ctx == BUST_TOUCH_CTX_MENU ? (bt == BUST_PAD_CROSS ? "confirm" : "back") : bt == BUST_PAD_TRIANGLE ? "triangle" : bt == BUST_PAD_SQUARE ? "square"
 					: bt == BUST_PAD_CIRCLE ? "circle" : "cross";
 				int x0, y0, x1, y1;   /* the drawing space's (a screen layer's buttons may lie outside the picture) */
 				touch_to_draw(a, tb[i].x, tb[i].y, &x0, &y0);
@@ -6686,8 +6729,11 @@ static bool touch_buttons(app *a, pass_input *const in)
 		bool other = a->pad_mask != 0 || a->pad_held != 0;
 		/* the title has no buttons: its PUSH START is the message, a tap anywhere starts (menu_mouse) */
 		bool const title = a->fe_active && a->fe.screen == BUST_FE_TITLE && !a->quit_dlg.active;
-		int tctx = title ? BUST_TOUCH_CTX_NONE : in->menu_ctx ? BUST_TOUCH_CTX_MENU
+		/* Practice's level select over the play: the battle's buttons it reads (LEFT / RIGHT, confirm, PAUSE), not the bar */
+		bool const pick = a->prac_state == 2 && bust_practice_select_shown(&a->battle) && !prompt_up(a) && !a->manual.open;
+		int tctx = title ? BUST_TOUCH_CTX_NONE : pick ? BUST_TOUCH_CTX_PICK : in->menu_ctx ? BUST_TOUCH_CTX_MENU
 			: !a->fe_active && !a->credits_active && !loading_page.active ? BUST_TOUCH_CTX_BATTLE : BUST_TOUCH_CTX_NONE;
+		bust_touch_overlay_set_confirm(bust_settings_menu_buttons(a->settings, BUST_PAD_CROSS));
 		g_touch_settings = a->settings;
 		g_touch_first = a->plat.touch_first;
 		int tmode = bust_settings_touch_buttons(a->settings);
@@ -6798,7 +6844,7 @@ static bool touch_buttons(app *a, pass_input *const in)
 			editing || in->can_pause_now || as_controller, tw, th);   /* the editor shows START too */
 		{   /* the shown battle buttons, in the window's pixels: the system's edge swipes leave them alone */
 			int ex[BUST_TOUCH_BUTTONS_MAX][4], ne = 0;
-			if (tctx == BUST_TOUCH_CTX_BATTLE && bust_touch_overlay_visible(&g_touch, tmode)) {
+			if ((tctx == BUST_TOUCH_CTX_BATTLE || tctx == BUST_TOUCH_CTX_PICK) && bust_touch_overlay_visible(&g_touch, tmode)) {
 				bust_touch_button b[BUST_TOUCH_BUTTONS_MAX];
 				int const nb = bust_touch_overlay_layout_xs(tctx, in->can_pause_now || g_extend, tw, th, g_touch.xs > 0 ? g_touch.xs : 1.0f, b);
 				/* the buttons' space over the window's pixels: the whole output on the screen layer, else the picture */
@@ -6819,8 +6865,8 @@ static bool touch_buttons(app *a, pass_input *const in)
 				tp |= BUST_PAD_START;
 			}
 			a->pad_mask |= tp;
-		} else if (tctx == BUST_TOUCH_CTX_BATTLE) {
-			/* the controller's buttons on a menu (upright, EXTEND): the confirm button as the settings have it, as a pad's */
+		} else if (tctx == BUST_TOUCH_CTX_BATTLE || tctx == BUST_TOUCH_CTX_PICK) {
+			/* the controller's buttons on a menu (upright, EXTEND) and a pick's: the confirm button as the settings have it, as a pad's */
 			bool const menu = in->menu_ctx && !editing;
 			a->pad_mask |= menu ? bust_settings_menu_buttons(a->settings, tp) : tp;
 			a->pad_held |= menu ? bust_settings_menu_buttons(a->settings, bust_touch_overlay_held(&g_touch)) : bust_touch_overlay_held(&g_touch);
@@ -7303,6 +7349,16 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 		}
 		return 1;
 	}
+	if (p == &a->pause && r == BUST_PAUSE_MANUAL) {
+		/* Practice's MANUAL: the manual over the held round; the pause stays up under it, back when it closes */
+		a->pause.active = true;
+		if (bust_ascifont_ready(&a->fe_art.font)) {
+			bust_manual_open(&a->manual);
+		}
+		bust_cue const c = { BUST_CUE_ANY_SLOT, a->manual.open ? BUST_PAUSE_CUE_SELECT : BUST_PAUSE_CUE_BACK, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 };
+		bust_cue_play(&c);
+		return 1;
+	}
 	if (p == &a->view_dlg) {
 		if (r == BUST_PAUSE_QUIT) {
 			a->dview_quit = true;
@@ -7404,6 +7460,8 @@ static bool input_escape(app *const a, pass_input const *const in)
 				!round_menu;
 			if (round_menu && !a->fe_active) {
 				/* a round's own prompt after it (Free Play's, practice's result): still the round, its QUIT is the way out */
+			} else if (kb_esc && a->manual.open && !a->fe_active) {
+				a->pad_mask |= BUST_PAD_BACK;   /* the manual over Practice's pause: Esc closes it, back to the pause */
 			} else if (kb_esc && cd == 1) {
 				if (!esc_from_background) {
 					a->pad_mask |= BUST_PAD_CROSS;
@@ -8344,6 +8402,7 @@ static bool input_pause(app *const a)
 			/* the port's: in versus either player's Start opens it, and the pause is then that player's (player 1's when
 			 * both press on one frame, or its pad is gone) */
 			a->pause_owner = versus_round(a) && !(a->pad_mask & BUST_PAD_START) && !(pad_lost && !pad_lost_was) ? 1 : 0;
+			bust_pause_set_manual(&a->pause, a->prac_state == 1 || a->prac_state == 2);   /* Practice's: RETRY / MANUAL / QUIT */
 			bust_pause_open(&a->pause);
 			bust_music_fade_start(&music_fade, 0x3c);
 			bust_platform_stop_voices(&a->plat);

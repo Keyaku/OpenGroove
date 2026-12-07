@@ -277,7 +277,10 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 				for (int k = 0; k < 3; k++) {
 					d += (f64)(q->eye[k] - s.camdir.eye[k]) * (q->eye[k] - s.camdir.eye[k]);
 				}
-				bool const cut = cam0.mode != s.camdir.mode || cam0.section != s.camdir.section;
+				/* a new section, or the same one started again (a turn's draw can land on the section playing: its phase
+				 * starts over, play_kapo's tick 5100) */
+				bool const cut = cam0.mode != s.camdir.mode || cam0.section != s.camdir.section
+					|| (s.camdir.mode == BUST_CAM_PATH && s.camdir.phase < cam0.phase);
 				f64 best = d;
 				if (cut && getenv("BUST_PLAY_CAMERA")) {
 					printf("    tick %d: the camera's mode %d > %d, the eye %.1f from the real one\n", t, (int)cam0.mode, (int)s.camdir.mode, sqrt(d));
@@ -492,9 +495,7 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 		printf("  camera: %d of %d ticks within 24 units of the real eye and target (the first apart at tick %d); in the free sections past tick 600 the eye is within %.1f\n",
 			near, cmp, first_far, worst_duel);
 		/* the intro path starts with the load (the camera's lead on the music clock is the CD's seek, 8 to 12 ticks) */
-		/* play_kapo's real camera cuts again at tick 5100, in the middle of a turn's cut the engine holds to its end (218
-		 * ticks apart; not explained) */
-		CHECK(late_cmp > 4000 && late_far * 25 < late_cmp, "past the intro the camera is the real one's (%d of %d ticks apart)", late_far, late_cmp);
+		CHECK(late_cmp > 4000 && late_far == 0, "past the intro the camera is the real one's (%d of %d ticks apart)", late_far, late_cmp);
 		CHECK(worst_duel < 8, "the duel camera follows the scores on the real game's frame (within %.1f)", worst_duel);
 	}
 	bust_setup_free(&s);

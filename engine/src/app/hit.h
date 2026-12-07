@@ -29,6 +29,9 @@ void bust_hit_begin(void);
 /* The targets this frame registered so far are dropped (a picture the pointer cannot reach: an external display's). */
 void bust_hit_drop(void);
 void bust_hit_add(bust_hit_kind kind, int index, int x0, int y0, int x1, int y1);
+/* A button of the bottom bar (bust_fe_draw_bar): a BUST_HIT_PAD target that a prompt does not shut out, the bar being the
+ * prompt's CONFIRM, BACK and HELP on a touch screen. */
+void bust_hit_add_bar(int bits, int x0, int y0, int x1, int y1);
 /* The last target (the frontmost: added last) of the finished set at (x, y); false over none. */
 bool bust_hit_find(int x, int y, bust_hit_kind *kind, int *index);
 
@@ -45,7 +48,8 @@ bool bust_hit_cursor_hidden(void);
 void bust_hit_set_pointer_owns(bool owns);
 bool bust_hit_pointer_owns(void);
 /* A prompt (REALLY QUIT?, the round end's) is up over the screen: the screens under it draw no row as the cursor's, and
- * the pointer reaches only the prompt's rows (BUST_HIT_PAUSE): no pointing, drag or wheel moves the screen under it. */
+ * the pointer reaches only the prompt's rows (BUST_HIT_PAUSE) and the bottom bar (bust_hit_add_bar): no pointing, drag or
+ * wheel moves the screen under it. */
 void bust_hit_set_under_prompt(bool on);
 bool bust_hit_under_prompt(void);
 

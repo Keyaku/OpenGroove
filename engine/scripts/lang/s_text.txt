@@ -105,6 +105,7 @@ The slot and its autosave copy each hold progress the other lacks. YES takes the
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=Ranuras: confirma para cargar, empezar, renombrar o borrar. El porcentaje indica el progreso.
 Start this stage again.=Empezar de nuevo esta escena.
 Leave the battle.=Salir del duelo.
+Read the manual. The round waits until you close it.=Leer el manual. La ronda espera hasta que lo cierres.
 Leave this stage and pick another opponent.=Salir de esta escena y elegir otro rival.
 Close this and carry on.=Cerrar esto y seguir.
 Yes.=Sí.
@@ -251,6 +252,8 @@ manual.dancer.locked=Todavía no has conocido a este bailarín.
 PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CONTINUE? count, with its buttons named.=PREGUNTA: reintentar o salir tras una derrota. CUENTA ATRÁS: el ¿CONTINUAR? original, con sus botones.
 hud.count.retry=Reintentar
 hud.count.faster=Acelerar
+# Practice's hint at the bottom (by id), after the pause's button
+hud.practice.pause=Reintentar o leer el manual
 # the GAME page's ENTERED STEPS row (help)
 ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=ORIGINAL: las filas de órdenes como en el original. ATENUADOS: los pasos ya introducidos se atenúan y destacan los que faltan.
 # the GAME page's ATTACK BUTTON row (help)

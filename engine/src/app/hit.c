@@ -7,7 +7,7 @@
 
 enum { HIT_MAX = 64 };
 
-typedef struct { u8 kind; s16 index; s16 x0, y0, x1, y1; } hit;
+typedef struct { u8 kind; bool bar; s16 index; s16 x0, y0, x1, y1; } hit;   /* bar: bust_hit_add_bar's */
 static hit g_set[2][HIT_MAX];
 static int g_count[2], g_draw;
 static bool g_hidden;
@@ -40,11 +40,20 @@ void bust_hit_add(bust_hit_kind const kind, int const index, int const x0, int c
 	if (g_count[g_draw] >= HIT_MAX || bottom <= top) {
 		return;
 	}
-	g_set[g_draw][g_count[g_draw]++] = (hit){ (u8)kind, (s16)index, (s16)x0, (s16)top, (s16)x1, (s16)bottom };
+	g_set[g_draw][g_count[g_draw]++] = (hit){ (u8)kind, false, (s16)index, (s16)x0, (s16)top, (s16)x1, (s16)bottom };
 	static char const *const role[] = { "hit.none", "hit.menu", "hit.select", "hit.versus", "hit.list", "hit.option", "hit.pause", "hit.pad",
 		"hit.choice", "hit.dview", "hit.slider", "hit.stage", "hit.swipe", "hit.scroll", "hit.tab", "hit.costume" };
 	_Static_assert(BUST_ARRAY_LEN(role) == BUST_HIT_COSTUME + 1, "a role a hit kind");
 	bust_ui_add(BUST_UI_TARGET, (unsigned)kind < BUST_ARRAY_LEN(role) ? role[kind] : "hit", -1, x0, top, x1, bottom, (int)kind, index, NULL);
+}
+
+void bust_hit_add_bar(int const bits, int const x0, int const y0, int const x1, int const y1)
+{
+	int const n = g_count[g_draw];
+	bust_hit_add(BUST_HIT_PAD, bits, x0, y0, x1, y1);
+	if (g_count[g_draw] == n + 1) {
+		g_set[g_draw][n].bar = true;
+	}
 }
 
 int bust_hit_mark(void) { return g_count[g_draw]; }
@@ -65,8 +74,8 @@ bool bust_hit_find(int const x, int const y, bust_hit_kind *const kind, int *con
 	int const done = g_draw ^ 1;
 	for (int i = g_count[done] - 1; i >= 0; i--) {
 		hit const *const h = &g_set[done][i];
-		if (g_under_prompt && h->kind != BUST_HIT_PAUSE) {
-			continue;   /* a prompt is modal: the screen under it takes no pointer */
+		if (g_under_prompt && h->kind != BUST_HIT_PAUSE && !h->bar) {
+			continue;   /* a prompt is modal: the screen under it takes no pointer (the bottom bar is the prompt's too) */
 		}
 		if (x >= h->x0 && x < h->x1 && y >= h->y0 && y < h->y1) {
 			*kind = (bust_hit_kind)h->kind; *index = h->index; return true;

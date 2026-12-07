@@ -32,7 +32,7 @@ Budgets for the engine with the original assets (no mods, no custom shaders). Pa
 
 - **CPU:** the GPU does the rendering work. Keep on the CPU only what must be there or what it does better than the GPU; move per-vertex, per-face and per-pixel work off it.
 - **GPU:** the game is low-poly 1998 content. At its native settings (the PS1 preset) a frame should cost about what the console's did, plus what the port adds (Lua); a higher resolution or colour depth should run as fast as the hardware allows. A frame bound by the CPU on a GPU back end is a finding.
-- **Memory (RAM + VRAM):** under 100 MB for what the engine itself holds; over 50 MB is already suspect. The graphics driver's own share (its mapped libraries, its heap) is not counted, unless the engine's calls are what inflate it.
+- **Memory (RAM + VRAM):** under 100 MB for what the engine itself holds while it plays the original game, at any resolution; packing a disc and mods are outside this budget. Over 50 MB is already suspect. The graphics driver's own share (its mapped libraries, its heap) is not counted, unless the engine's calls are what inflate it.
 - **Storage:** a load takes under 1 s (a CD was far slower than any SD card). Read an asset, or a round's group of them, in one sequential read off the main thread, not in many small reads (each read has a fixed cost); stream only what is too large to hold (a song). Write only settings, saves and graphics caches, and seldom. A pack of the original assets stays under 500 MB.
 
 A benchmark reports all four beside the resolution: CPU use, GPU use, memory (RAM and VRAM) and storage reads and writes. Identical pixels before and after, unless the change is meant to alter them.

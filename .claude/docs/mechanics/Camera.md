@@ -44,9 +44,9 @@ From the replay and the EXE:
 `engine/tests/test_play_oracle.c` (`mechanics/Placement.md` "A played round") also compares the camera when a capture has the eye and target among its regions (`0x80061470:0x10`, `0x800613f0:0x10`): the engine's own round, given the capture's pad and rand words, against the real eye and target on every tick. A turn's cut is a section drawn at random, so where a cut's first step leaves the real eye the step is run again at other draws until it is the real shot.
 
 - HIRO as player 1 on FRIE's stage (`play_p1hiro_frie_cam`, a played round with both dancers' turns): past the intro every tick is within 24 units of the real eye and target (6800 of 7065 ticks; the 265 apart are the intro), the duel camera exact on every tick, both turn cuts the real shots for their whole length. The aim heights (`+0x43dc`) are the real ones: HIRO 950, FRIE 782.
-- FRIE against KAPO (`play_kapo_attack`, `_miss`, `_idle`) and HEAT against STRI (`play_messy_stri`): the same, 5 to 7 cuts each.
+- HEAT against STRI (`play_messy_stri`): the same, 5 to 7 cuts.
 - The intro is 4 ticks early in the HIRO capture: its real lead on the music clock is 8 ticks, where KAPO's stage measured 12 ("the lead is the CD's seek").
-- `play_kapo`: the real camera starts another section at tick 5100, in the middle of a turn's cut that the engine holds to its end (218 ticks apart). The trigger is not known.
+- FRIE against KAPO, the four captures: past the intro every tick is the real eye and target, turn cuts included. `play_kapo`'s tick 5100 is a turn handed straight from player 2 to player 1 (gate `0x008` to `0x025`, an 8-beat turn): a level change, so a new section for player 1, as rule 4 says. A turn's draw can land on the section already playing, which then starts over: `test_play_oracle.c` counts a path section whose phase starts over as a cut, as it counts a change of mode or section, and checks that no tick past the intro is apart.
 
 ## Engine
 

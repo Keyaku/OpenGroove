@@ -105,6 +105,7 @@ The slot and its autosave copy each hold progress the other lacks. YES takes the
 Save slots: confirm to load, start, rename or erase one. The percentage is how complete it is.=
 Start this stage again.=
 Leave the battle.=
+Read the manual. The round waits until you close it.=
 Leave this stage and pick another opponent.=
 Close this and carry on.=
 Yes.=
@@ -332,6 +333,9 @@ PROMPT: a lost round asks whether to retry or quit. COUNTDOWN: the original's CO
 hud.count.retry=
 # Speed up
 hud.count.faster=
+# Practice's hint at the bottom (by id), after the pause's button
+# Retry or read the manual
+hud.practice.pause=
 # the GAME page's ENTERED STEPS row (help)
 ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=
 # the GAME page's ATTACK BUTTON row (help)

@@ -109,7 +109,7 @@ Under PS1 (ORIGINAL) and PS1 (CUSTOM) a battle shows 30 even pictures a second, 
 
 ### The pause and the hold
 
-The pause runs the original's pause substate: the camera and the stage go on, the beat, the turn handlers, the dancers and the HUD stand. Its tick advances the clock for the camera and the stage only, drawn between ticks as play is. The end-of-round prompt freezes the game under it (no tick runs). A retry from the pause, Free Play or practice resets the round in place over the stage and dancers in memory (`bust_setup_reset_round`): the textures as uploaded, the stage's cycling, the scripts' state, each dancer's live state, then the load's own tail. Nothing is read from the disc for it.
+The pause runs the original's pause substate: the camera and the stage go on, the beat, the turn handlers, the dancers and the HUD stand. Its tick advances the clock for the camera and the stage only, drawn between ticks as play is. Practice's pause has a third row, MANUAL, which opens the in-game manual over the held round and returns to the pause when it closes; a hint along the bottom of Practice's play names the pause's button and what it offers. The end-of-round prompt freezes the game under it (no tick runs). A retry from the pause, Free Play or practice resets the round in place over the stage and dancers in memory (`bust_setup_reset_round`): the textures as uploaded, the stage's cycling, the scripts' state, each dancer's live state, then the load's own tail. Nothing is read from the disc for it.
 
 ### The front end and its screens
 

@@ -1,4 +1,4 @@
-/* test_dance_view.c — the Dance View's menu logic (app/dance_view.h): rows, values, presets, the route, the free camera. Needs the disc for the content scripts (the tables). */
+/* test_dance_view.c — the Dance View's menu logic (app/dance_view.h): rows, values, presets, the route, the free camera, the idle's place. Needs the disc for the content scripts (the tables). */
 #include <stdio.h>
 #include <string.h>
 
@@ -126,6 +126,49 @@ int main(int const argc, char **const argv)
 	press(BUST_PAD_CROSS);
 	CHECK(!v.free_cam, "Cross returns to the menu");
 	CHECK(bust_dview_tick(&v, BUST_PAD_START, &b, &s) && !v.active, "Start leaves");
+	printf("test: the idle's place\n");
+	{
+		/* FRIE's idle on her stage for a minute: its root ends a little off its start, so a dancer rebased where she stands
+		 * walks off (54 units in a minute); the Dance View rebases its idle at home, at every DANCER WANDERING, and only the
+		 * idle's own sway is left */
+		bust_assets *const a = bust_assets_open(argc > 1 ? argv[1] : ".");
+		bust_renderer *const r = bust_gfx_create(512, 256);
+		static bust_scene rsc;
+		static bust_battle_setup rs;
+		static bust_battle_state rb;
+		bust_scene_init(&rsc);
+		bust_setup_init(&rs, a, r, &rsc);
+		s32 off[4] = { 0, 0, 0, 0 };
+		for (int k = 0; k < 4; k++) {
+			bool const pin = k > 0;   /* 0: a move rebased where the dancer stands; 1..3: the idle at each DANCER WANDERING */
+			bust_battle_free(&rb);
+			bust_battle_start(&rb, a, 7, 0, 1, 0);
+			bust_battle_set_dview(&rb);
+			if (!bust_setup_load_round(&rs, &rb)) {
+				CHECK(false, "FRIE's round loads");
+				break;
+			}
+			bust_battle_dview_place(&rb);
+			rb.roam = pin ? k - 1 : 0;
+			bust_battle_dview_move(&rb, 0, 0x6a, 0, pin);
+			for (int t = 0; t < 3000; t++) {
+				bust_battle_dview_step(&rb, 1);
+				if (rb.dancer[0].finished) {
+					bust_battle_dview_move(&rb, 0, 0x6a, 0, pin);
+				}
+				if (t >= 2500) {
+					s32 const dx = rb.dancer[0].pos[0] - rb.dancer[0].home[0], dz = rb.dancer[0].pos[2] - rb.dancer[0].home[2];
+					s32 const d = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+					off[k] = d > off[k] ? d : off[k];
+				}
+			}
+		}
+		printf("  furthest from home in the last 500 ticks: unpinned %d; ORIGINAL %d, LESS %d, MINIMAL %d\n", (int)off[0], (int)off[1], (int)off[2], (int)off[3]);
+		CHECK(off[0] > 30, "unpinned, the idle walks off (%d)", (int)off[0]);
+		CHECK(off[1] <= 8 && off[2] <= 8 && off[3] <= 8, "the Dance View's idle stays on its spot (%d, %d, %d)", (int)off[1], (int)off[2], (int)off[3]);
+		bust_battle_free(&rb);
+		bust_gfx_destroy(r);
+	}
 	printf("%s\n", failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;
 }

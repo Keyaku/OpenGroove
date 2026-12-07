@@ -29,7 +29,8 @@ typedef enum {
 	BUST_PAUSE_YES,        /* the port's quit dialog */
 	BUST_PAUSE_NO,
 	BUST_PAUSE_CONTINUE,   /* the port's round end prompt: carry on */
-	BUST_PAUSE_SKIP        /* its Fever Time form: the finale skipped */
+	BUST_PAUSE_SKIP,       /* its Fever Time form: the finale skipped */
+	BUST_PAUSE_MANUAL      /* Practice's pause: the manual over the held round */
 } bust_pause_result;
 
 typedef struct {
@@ -52,6 +53,7 @@ typedef struct {
 	int info_count;
 	bool skip;           /* the end prompt's second row skips the Fever Time finale (not RETRY) */
 	bool two;            /* the port's Tutorial end prompt: the prompt's window with two rows, RESTART TUTORIAL / QUIT */
+	bool manual;         /* Practice's pause (the port's): the prompt's three rows, RETRY / MANUAL / QUIT */
 } bust_pause;
 
 /* Reads the layout and the strings (English). False without the executable;
@@ -83,6 +85,9 @@ void bust_pause_init_tutorial(bust_pause *p, bust_exe const *exe);
 void bust_pause_init_versus(bust_pause *p, bust_exe const *exe);
 /* The port's loss prompt (ON LOSS PROMPT): the same two rows with the pause's own words, RETRY / QUIT. */
 void bust_pause_init_loss(bust_pause *p, bust_exe const *exe);
+/* Practice's pause (`on`, the port's) or the battle's own: Practice's has a third row between RETRY and QUIT, MANUAL
+ * (BUST_PAUSE_MANUAL), in the Free Play prompt's window. Set before each opening: the battles share the one pause. */
+void bust_pause_set_manual(bust_pause *p, bool on);
 /* Opens the menu (pause_check). */
 void bust_pause_open(bust_pause *p);
 

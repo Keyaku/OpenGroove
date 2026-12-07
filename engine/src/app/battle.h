@@ -77,6 +77,7 @@ typedef struct {
 	u32 root_start;      /* the start tick and keyframe the last rebase saw */
 	int root_kf;
 	bool placed;
+	bool pin_home;       /* the Dance View's idle (the port's): each start and loop rebases at home */
 	u32 links;           /* the ids 0xa0 / 0xa1 played (dancer_cmd: SYOW's companion is put beside her) */
 	bool flag5;          /* CharStruct + 5: the CPU opponent's slot (scene_start 0x8003a8ac; none in versus) */
 	/* The giant (bust_battle_giant_rule): the dancer standing at a marker stage's origin at its full size. giant_slot is
@@ -425,8 +426,9 @@ void bust_battle_dancer_pose_ahead(bust_battle_state const *b, int player, u32 t
 /* The clip and keyframe a dancer shows at the clock's tick. */
 /* The Dance View (app/dance_view): plays move `anim` on a dancer outside a round, stretched over `length` ticks (0 = its natural
  * length), and advances the dancers' clip state `dt` ticks (the queued second clip of a two-part move, the crossfade, the
- * `finished` flag of the dancer, which `bust_battle_dview_move` clears). */
-void bust_battle_dview_move(bust_battle_state *b, int player, int anim, u32 length);
+ * `finished` flag of the dancer, which `bust_battle_dview_move` clears). `idle`: the move is the idle, kept at home (the
+ * port's). */
+void bust_battle_dview_move(bust_battle_state *b, int player, int anim, u32 length, bool idle);
 /* The Dance View's start position (scene kind 4). */
 void bust_battle_dview_place(bust_battle_state *b);
 void bust_battle_dview_step(bust_battle_state *b, int dt);

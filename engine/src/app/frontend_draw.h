@@ -51,6 +51,7 @@ typedef struct {
 	u32 credit_emblem[5]; /* the credits' extra codes 0xb1..0xb5 (ENDING.BPE entries 4..8: small logo pictures) */
 	int credit_emblem_w[5], credit_emblem_h[5];
 	bool screens;         /* the screens' art (title, logos, selects, versus, credits) is loaded */
+	bool portraits;       /* only the select's portraits are (bust_fe_art_ensure_portraits: the manual over a round) */
 	bust_assets *assets;  /* where bust_fe_art_ensure_screens loads it from */
 } bust_fe_art;
 
@@ -61,6 +62,10 @@ void bust_fe_art_load(bust_fe_art *art, bust_assets *assets, bust_renderer *r);
  * pieces stay (the in-battle menus use them). */
 void bust_fe_art_release_screens(bust_fe_art *art, bust_renderer *r);
 void bust_fe_art_ensure_screens(bust_fe_art *art, bust_renderer *r);
+/* The manual over a round (Practice's MANUAL): its dancer cards need the select's portraits, which the round's release
+ * took. Loaded alone while it is up, freed when it closes; a no-op while the screens' art is loaded. */
+void bust_fe_art_ensure_portraits(bust_fe_art *art, bust_renderer *r);
+void bust_fe_art_release_portraits(bust_fe_art *art, bust_renderer *r);
 /* The credits' picture for the tick `ticks` of the scroll (mode 26): page = ticks / 0x226, a 152 x 240 sprite at
  * (0, 8) in the console frame, brightness 128 * t / 50 for the first 50 ticks of a page and 128 * (0x226 - t) / 50
  * after t >= 500 (NTSC-U: 0x294-tick pages, 60-tick fades from 600). Call between bust_gfx_begin and bust_gfx_end. */
@@ -215,7 +220,7 @@ int bust_fe_keycap_at(bust_renderer *r, int x, int y, char const *text, u16 dept
  * never nothing: the pad button at position `btn` as bust_fe_button_icon draws it, else its short name on a cap; an
  * action's icon (BUST_FE_ICON_*) as the bar draws it, the touch screen included (the action's pad button), else its
  * button's name on a cap. Each returns its width; `draw` false measures. A button that came out as its name's cap because
- * the icon set has no picture for it is logged once as a warning. */
+ * the icon set has no picture for it is logged once (an info line). */
 int bust_fe_named_button(bust_renderer *r, int x, int y, int btn, bool draw);
 /* The same, the disc's picture at `shade` (0x80 full; the other looks as they are). */
 int bust_fe_named_button_shaded(bust_renderer *r, int x, int y, int btn, int shade, bool draw);

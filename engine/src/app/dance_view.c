@@ -322,11 +322,11 @@ static bool dview_frame(bust_dance_view *const v, u32 const held, bust_battle_st
 			}
 		}
 		if (v->first) {
-			bust_battle_dview_move(b, 0, IDLE_MOVE, 0);
+			bust_battle_dview_move(b, 0, IDLE_MOVE, 0, true);
 			v->first = false;
 		} else if (started) {
 			u32 const length = beats == 0 ? 0 : (u32)(beats * v->speed * 5 / 6);
-			bust_battle_dview_move(b, 0, move, length);
+			bust_battle_dview_move(b, 0, move, length, move == IDLE_MOVE);
 		}
 	}
 	return false;

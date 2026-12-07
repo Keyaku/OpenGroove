@@ -79,7 +79,7 @@ Un `.iso` brut ne contient ni la musique ni les vidéos ; dans ce cas, le jeu to
 |---|---|
 | **Système** | Linux (x86-64), Windows 10 ou 11 (x86-64), macOS 11 (Apple silicon ou Intel), Android 5.0, iOS 11. |
 | **Graphismes** | Aucun pour le rendu logiciel. OpenGL 3.3, OpenGL ES 3.0 ou ES 2.0 (sans effets de shader en ES 2.0), ou Vulkan 1.3. |
-| **Mémoire** | ~150 Mo de RAM et 50-150 Mo de mémoire vidéo selon la résolution (testé en 8K, oui oui je te jure). |
+| **Mémoire** | ~150 Mo de RAM et 50-150 Mo de mémoire vidéo selon la résolution (testé en 8K, oui oui je te jure). L'import d'une image disque demande ~220 Mo de RAM pendant la création du pack : sur un appareil de moins de 512 Mo, crée le pack sur un ordinateur et importe le pack ([comment](../manual/platforms.md#android)). |
 | **Stockage** | ~15 Mo pour le programme ou l'application et ~200 Mo pour le jeu importé dans un pack ; 500 Mo libres pendant l'importation d'un disque. |
 | **Disque** | Votre propre copie d'un [disque pris en charge](#disques-pris-en-charge). |
 

@@ -101,6 +101,13 @@ void bust_pause_init_end(bust_pause *const p, bust_exe const *const exe, bool co
 	}
 }
 
+void bust_pause_set_manual(bust_pause *const p, bool const on)
+{
+	p->manual = on;
+	p->prompt = on;
+	snprintf(p->exit, sizeof p->exit, "%s", on ? bust_text("pause.manual") : "");
+}
+
 void bust_pause_open(bust_pause *const p)
 {
 	p->active = true;
@@ -196,7 +203,7 @@ bust_pause_result bust_pause_tick(bust_pause *const p, unsigned const pressed)
 			return p->choice == 0 ? BUST_PAUSE_RETRY : BUST_PAUSE_QUIT;
 		}
 		if (p->prompt) {
-			return p->choice == 0 ? BUST_PAUSE_RETRY : p->choice == 1 ? BUST_PAUSE_EXIT : BUST_PAUSE_QUIT;
+			return p->choice == 0 ? BUST_PAUSE_RETRY : p->choice == 1 ? (p->manual ? BUST_PAUSE_MANUAL : BUST_PAUSE_EXIT) : BUST_PAUSE_QUIT;
 		}
 		return p->choice == 0 ? BUST_PAUSE_RETRY : BUST_PAUSE_QUIT;
 	}

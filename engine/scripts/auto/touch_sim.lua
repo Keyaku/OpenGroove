@@ -1,6 +1,6 @@
 -- The touch buttons through the touch simulation (the platform's own event path: a left button event per finger): a
--- battle's face buttons and d-pad (a press, a slide across the arms), PAUSE, and the pause's CONFIRM (the original's pause has
--- no BACK: CONFIRM takes the highlighted row, the first, after its lock).
+-- battle's face buttons and d-pad (a press, a slide across the arms), PAUSE, and the pause's bar: CONFIRM, which a prompt
+-- does not shut out, and no BACK (the original's pause takes none: CONFIRM takes the highlighted row, the first, after its lock).
 --   bust_a_groove --disc <disc> --battle --touch-sim --auto scripts/auto/touch_sim.lua
 local BIT = { square = 0x01, circle = 0x02, triangle = 0x04, cross = 0x100, up = 0x10, down = 0x20, left = 0x40, right = 0x80 }
 
@@ -46,7 +46,7 @@ if p then
 	expect(wait_until(function(s) return s.screen == "pause" end, 30), "PAUSE opens the pause")
 	wait(60)
 	local ok = button("confirm")
-	expect(ok ~= nil and button("back") ~= nil and state().touch.shown, "the pause shows the menu pair")
+	expect(ok ~= nil and button("back") == nil and state().touch.shown, "the pause's bar: CONFIRM, no BACK (the pause takes none)")
 	if ok then
 		touch(ok.x + ok.w // 2, ok.y + ok.h // 2) wait(2) lift()
 		expect(wait_until(function(s) return s.screen ~= "pause" end, 60), "CONFIRM leaves the pause")

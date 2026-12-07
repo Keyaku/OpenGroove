@@ -231,12 +231,15 @@ static void step_placement(bust_battle_state *const b, int p)
 	bust_clip const *const cl = b->anim[p] && d->clip >= 0 && d->clip < b->anim[p]->clip_count ? &b->anim[p]->clips[d->clip] : NULL;
 	bool const wrapped = !restart && bust_clip_wrapped(cl, (u32)d->root_kf, (u32)kf);
 	if (restart || wrapped) {
+		/* the port's: the Dance View's idle rebases at home. Its root ends a little off its start, so A_POS carried on loop
+		 * after loop would walk off (about 1.6 units a second, to the steering's 480) */
+		s32 const *const at = d->pin_home ? d->home : d->pos;
 		/* dancer_root_rebase 0x8003166c: z times scale z / scale x when they differ (a flattened dancer) */
-		s32 dz = d->pos[2] - rw[2];
+		s32 dz = at[2] - rw[2];
 		if (d->scale_z && d->scale_z != d->scale && d->scale) {
 			dz = dz * d->scale_z / d->scale;
 		}
-		d->xform_t[0] = d->pos[0] - rw[0];
+		d->xform_t[0] = at[0] - rw[0];
 		d->xform_t[2] = dz;
 	}
 	d->placed = true;
@@ -1069,8 +1072,9 @@ void bust_battle_dview_place(bust_battle_state *const b)
 	}
 }
 
-void bust_battle_dview_move(bust_battle_state *const b, int p, int const anim, u32 const length)
+void bust_battle_dview_move(bust_battle_state *const b, int p, int const anim, u32 const length, bool const idle)
 {
+	b->dancer[p].pin_home = idle;
 	set_dancer(b, p, anim, length, false);
 }
 

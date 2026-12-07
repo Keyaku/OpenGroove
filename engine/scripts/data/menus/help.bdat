@@ -131,6 +131,7 @@ saves * "Save slots: confirm to load, start, rename or erase one. The percentage
 pause RETRY "Start this stage again."
 pause QUIT "Leave the battle."
 pause "EXIT STAGE" "Leave this stage and pick another opponent."
+pause MANUAL "Read the manual. The round waits until you close it."
 pause CANCEL "Close this and carry on."
 pause YES "Yes."
 pause NO "No."

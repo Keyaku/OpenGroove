@@ -51,6 +51,22 @@ int main(int const argc, char **const argv)
 	bust_pause_tick(&fp, BUST_PAD_UP);
 	CHECK(bust_pause_tick(&fp, BUST_PAD_CROSS) == BUST_PAUSE_EXIT && !fp.active, "EXIT STAGE confirms");
 
+	/* Practice's pause (the port's): RETRY / MANUAL / QUIT, locked as the battle's; set back, the battle's two rows */
+	bust_pause pp;
+	bust_pause_init(&pp, NULL);
+	bust_pause_set_manual(&pp, true);
+	bust_pause_open(&pp);
+	CHECK(pp.prompt && pp.manual && !strcmp(pp.exit, "MANUAL") && pp.choice == 0, "Practice's pause: three rows, MANUAL in the middle");
+	bust_pause_tick(&pp, BUST_PAD_DOWN);
+	CHECK(bust_pause_tick(&pp, BUST_PAD_CROSS) == BUST_PAUSE_NONE && pp.active, "locked as the battle's pause");
+	pp.frames = BUST_PAUSE_LOCK_FRAMES;
+	CHECK(bust_pause_tick(&pp, BUST_PAD_CROSS) == BUST_PAUSE_MANUAL && !pp.active, "MANUAL confirms");
+	bust_pause_set_manual(&pp, false);
+	bust_pause_open(&pp);
+	pp.frames = BUST_PAUSE_LOCK_FRAMES;
+	bust_pause_tick(&pp, BUST_PAD_DOWN);
+	CHECK(!pp.prompt && !pp.manual && pp.choice == 1 && bust_pause_tick(&pp, BUST_PAD_CROSS) == BUST_PAUSE_QUIT, "set back: RETRY / QUIT");
+
 	/* the port's quit dialog: NO first, YES above it, Triangle is NO, no lock */
 	bust_pause q;
 	bust_pause_init_ask(&q, NULL);

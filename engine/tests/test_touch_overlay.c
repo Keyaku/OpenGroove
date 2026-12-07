@@ -37,6 +37,34 @@ int main(void)
 	CHECK(bust_touch_overlay_layout(BUST_TOUCH_CTX_BATTLE, false, 456, 256, b) == 5, "battle without PAUSE");
 	CHECK(bust_touch_overlay_layout(BUST_TOUCH_CTX_NONE, false, 456, 256, b) == 0, "none elsewhere");
 
+	/* A pick (Practice's level select): the battle's d-pad, LEFT and RIGHT only, the confirm face and PAUSE, in the battle's
+	 * places; the confirm face follows the swap. */
+	{
+		bust_touch_button bt[BUST_TOUCH_BUTTONS_MAX];
+		int const nbt = bust_touch_overlay_layout(BUST_TOUCH_CTX_BATTLE, true, 456, 256, bt);
+		bust_touch_overlay_set_confirm(BUST_PAD_CROSS);
+		int const np = bust_touch_overlay_layout(BUST_TOUCH_CTX_PICK, true, 456, 256, b);
+		CHECK(np == 3 && b[0].bits == BUST_TOUCH_DPAD && b[1].bits == BUST_PAD_CROSS && b[2].bits == BUST_TOUCH_PAUSE, "pick: d-pad, Cross, PAUSE (%d)", np);
+		CHECK(bust_touch_overlay_layout(BUST_TOUCH_CTX_PICK, false, 456, 256, b) == 2, "pick without PAUSE");
+		bust_touch_overlay_layout(BUST_TOUCH_CTX_PICK, true, 456, 256, b);
+		for (int i = 0; i < np; i++) {
+			bool same = false;
+			for (int j = 0; j < nbt; j++) {
+				same |= bt[j].bits == b[i].bits && bt[j].x == b[i].x && bt[j].y == b[i].y && bt[j].w == b[i].w && bt[j].h == b[i].h;
+			}
+			CHECK(same, "pick: button %d in its battle place", i);
+		}
+		bust_touch_button const *const pd = &b[0];
+		CHECK(pd->arms == (BUST_PAD_LEFT | BUST_PAD_RIGHT), "pick: the d-pad's arms LEFT and RIGHT");
+		int const px = pd->x + pd->w / 2, py = pd->y + pd->h / 2;
+		CHECK(bust_touch_button_bits(pd, px - 30, py) == BUST_PAD_LEFT && bust_touch_button_bits(pd, px + 30, py) == BUST_PAD_RIGHT, "pick: left and right");
+		CHECK(bust_touch_button_bits(pd, px - 5, py - 30) == BUST_PAD_LEFT && bust_touch_button_bits(pd, px + 5, py + 30) == BUST_PAD_RIGHT, "pick: up and down arms press the half's side");
+		CHECK(bust_touch_button_bits(pd, px, py) == 0, "pick: the centre presses nothing");
+		bust_touch_overlay_set_confirm(BUST_PAD_CIRCLE);
+		CHECK(bust_touch_overlay_layout(BUST_TOUCH_CTX_PICK, true, 456, 256, b) == 3 && b[1].bits == BUST_PAD_CIRCLE, "pick: Circle with the swap");
+		bust_touch_overlay_set_confirm(BUST_PAD_CROSS);
+	}
+
 	/* The d-pad's eight sectors and its dead centre. */
 	bust_touch_overlay_layout(BUST_TOUCH_CTX_BATTLE, false, 456, 256, b);
 	bust_touch_button const *const d = &b[0];

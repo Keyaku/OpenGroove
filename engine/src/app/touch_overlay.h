@@ -1,6 +1,8 @@
 /* touch_overlay.h — the port's on-screen buttons for a touch screen: in a
  * battle the d-pad, the four face buttons and PAUSE (shown only where a pause can open); a menu has none of its own, the
- * bottom bar is its CONFIRM / BACK (main.c touch_bar), but the context still decides the bar. The buttons press the pad bits the screens already read. Coordinates are the drawing space's
+ * bottom bar is its CONFIRM / BACK (main.c touch_bar), but the context still decides the bar; a pick over a battle
+ * (Practice's level select) has the battle's buttons it reads, in their places: the d-pad's LEFT and RIGHT, the confirm
+ * face and PAUSE. The buttons press the pad bits the screens already read. Coordinates are the drawing space's
  * (bust_gfx_width x bust_gfx_height), the same as the menus' mouse targets. */
 #ifndef BUST_APP_TOUCH_OVERLAY_H
 #define BUST_APP_TOUCH_OVERLAY_H
@@ -12,14 +14,15 @@
 /* The TOUCH BUTTONS setting: AUTO shows them on a touch and hides them on another device's input; SHOW and HIDE always. */
 typedef enum { BUST_TOUCH_AUTO = 0, BUST_TOUCH_SHOW, BUST_TOUCH_HIDE, BUST_TOUCH_MODE_COUNT } bust_touch_mode;
 
-/* The screen's kind: no buttons (movies, loading), a menu, a battle. */
-typedef enum { BUST_TOUCH_CTX_NONE = 0, BUST_TOUCH_CTX_MENU, BUST_TOUCH_CTX_BATTLE } bust_touch_ctx;
+/* The screen's kind: no buttons (movies, loading), a menu, a battle, a pick over a battle (LEFT / RIGHT and confirm). */
+typedef enum { BUST_TOUCH_CTX_NONE = 0, BUST_TOUCH_CTX_MENU, BUST_TOUCH_CTX_BATTLE, BUST_TOUCH_CTX_PICK } bust_touch_ctx;
 
 /* One button: the pad bits it holds (0 for PAUSE, BUST_TOUCH_DPAD for the d-pad, whose bits follow the finger's angle). */
 #define BUST_TOUCH_DPAD 0xffffffffu
 #define BUST_TOUCH_PAUSE 0u
 enum { BUST_TOUCH_BUTTONS_MAX = 8 };
-typedef struct { u32 bits; int x, y, w, h; int glyph; char const *label; } bust_touch_button;
+/* `arms`: the d-pad's arms shown and pressed (0: all four; LEFT | RIGHT: its left half presses LEFT, its right half RIGHT). */
+typedef struct { u32 bits; int x, y, w, h; int glyph; char const *label; u32 arms; } bust_touch_button;
 
 /* A finger in drawing-space coordinates: down now, or lifted this frame after going down (a tap inside one frame). */
 typedef struct { s64 id; int x, y; bool began; } bust_touch_finger;
@@ -56,6 +59,8 @@ enum { BUST_TOUCH_BLOCK_DPAD = 0, BUST_TOUCH_BLOCK_FACE, BUST_TOUCH_BLOCKS };
 /* START (PAUSE in a battle) is placed too, but not sized, and so is SELECT (HELP on a menu), which only the controller
  * has (an upright phone, EXTEND's): the items a layout places are the two blocks and these. */
 enum { BUST_TOUCH_BLOCK_START = BUST_TOUCH_BLOCKS, BUST_TOUCH_BLOCK_SELECT, BUST_TOUCH_ITEMS };
+/* The face a pick shows: the pad's button that confirms in the menus (Cross, or Circle with the confirm swapped). */
+void bust_touch_overlay_set_confirm(u32 face);
 /* Whether a menu is up (the controller's SELECT reads HELP there). */
 void bust_touch_overlay_set_on_menu(bool on);
 typedef struct { f32 cx, cy, size; } bust_touch_block;

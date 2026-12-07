@@ -149,6 +149,9 @@ void bust_touch_overlay_block_rect(int which, int w, int h, int *const x, int *c
 static bool g_on_menu;
 void bust_touch_overlay_set_on_menu(bool const on) { g_on_menu = on; }
 
+static u32 g_confirm = BUST_PAD_CROSS;   /* the face a pick shows (bust_touch_overlay_set_confirm) */
+void bust_touch_overlay_set_confirm(u32 const face) { g_confirm = face == BUST_PAD_CIRCLE ? BUST_PAD_CIRCLE : BUST_PAD_CROSS; }
+
 /* Whether an item is in the layout: SELECT only on the controller. */
 static bool item_active(int const which) { return which != BUST_TOUCH_BLOCK_SELECT || g_controller; }
 
@@ -190,6 +193,11 @@ int bust_touch_overlay_layout(int const ctx, bool const can_pause, int w, int h,
 int bust_touch_overlay_layout_xs(int ctx, bool can_pause, int w, int h, f32 xs, bust_touch_button *out)
 {
 	int n = 0;
+	/* a pick: the battle's layout, kept to the d-pad's LEFT and RIGHT, the confirm face and PAUSE */
+	bool const pick = ctx == BUST_TOUCH_CTX_PICK;
+	if (pick) {
+		ctx = BUST_TOUCH_CTX_BATTLE;
+	}
 #define X(v) ((int)((f32)(v) * xs + 0.5f))
 	/* a menu has none: the bottom bar is its CONFIRM / BACK (frontend_draw.h bust_fe_draw_bar; main.c touch_bar) */
 	if (ctx == BUST_TOUCH_CTX_BATTLE && (g_blocks || g_area_top > 0 || g_unit_pt > 0.0f)) {
@@ -197,41 +205,53 @@ int bust_touch_overlay_layout_xs(int ctx, bool can_pause, int w, int h, f32 xs, 
 		int const it = g_inset[1], ir = g_inset[2];
 		int x, y, s;
 		bust_touch_overlay_block_rect(BUST_TOUCH_BLOCK_DPAD, w, h, &x, &y, &s);
-		out[n++] = (bust_touch_button){ BUST_TOUCH_DPAD, x, y, s, s, G_DPAD, NULL };
+		out[n++] = (bust_touch_button){ BUST_TOUCH_DPAD, x, y, s, s, G_DPAD, NULL, 0 };
 		bust_touch_overlay_block_rect(BUST_TOUCH_BLOCK_FACE, w, h, &x, &y, &s);
 		/* the diamond in its square: a disc's size and its centre's distance scaled from the default's (FACE, FACE_GAP) */
 		f32 const k = (f32)s / (f32)(2 * FACE_GAP + FACE);
 		int const face = (int)((f32)FACE * k + 0.5f), gap = (int)((f32)FACE_GAP * k + 0.5f), cx = x + s / 2, cy = y + s / 2, r = face / 2;
-		out[n++] = (bust_touch_button){ BUST_PAD_TRIANGLE, cx - r, cy - gap - r, face, face, G_TRIANGLE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_SQUARE, cx - gap - r, cy - r, face, face, G_SQUARE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_CIRCLE, cx + gap - r, cy - r, face, face, G_CIRCLE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_CROSS, cx - r, cy + gap - r, face, face, G_CROSS, NULL };
+		out[n++] = (bust_touch_button){ BUST_PAD_TRIANGLE, cx - r, cy - gap - r, face, face, G_TRIANGLE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_SQUARE, cx - gap - r, cy - r, face, face, G_SQUARE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_CIRCLE, cx + gap - r, cy - r, face, face, G_CIRCLE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_CROSS, cx - r, cy + gap - r, face, face, G_CROSS, NULL, 0 };
 		if (can_pause || g_controller) {
 			int px, py, pw, ph;
 			bust_touch_overlay_item_rect(BUST_TOUCH_BLOCK_START, w, h, &px, &py, &pw, &ph);
-			out[n++] = (bust_touch_button){ BUST_TOUCH_PAUSE, px, py, pw, ph, G_LABEL, g_controller ? "START" : bust_text("touch.pause") };
+			out[n++] = (bust_touch_button){ BUST_TOUCH_PAUSE, px, py, pw, ph, G_LABEL, g_controller ? "START" : bust_text("touch.pause"), 0 };
 		}
 		if (g_controller) {   /* the controller's SELECT: HELP on a menu */
 			int px, py, pw, ph;
 			bust_touch_overlay_item_rect(BUST_TOUCH_BLOCK_SELECT, w, h, &px, &py, &pw, &ph);
-			out[n++] = (bust_touch_button){ BUST_PAD_SELECT, px, py, pw, ph, G_LABEL, g_on_menu ? bust_text("bar.help") : "SELECT" };
+			out[n++] = (bust_touch_button){ BUST_PAD_SELECT, px, py, pw, ph, G_LABEL, g_on_menu ? bust_text("bar.help") : "SELECT", 0 };
 		}
 		(void)it; (void)ir;
 	} else if (ctx == BUST_TOUCH_CTX_BATTLE) {
 		/* the buttons kept off the screen's unsafe margins (bust_touch_overlay_set_insets): the frame's edges move in */
 		int const il = g_inset[0], it = g_inset[1], ir = g_inset[2], ib = g_inset[3];
-		out[n++] = (bust_touch_button){ BUST_TOUCH_DPAD, il + X(EDGE), h - ib - EDGE - DPAD, X(DPAD), DPAD, G_DPAD, NULL };
+		out[n++] = (bust_touch_button){ BUST_TOUCH_DPAD, il + X(EDGE), h - ib - EDGE - DPAD, X(DPAD), DPAD, G_DPAD, NULL, 0 };
 		int cx = w - ir - X(EDGE + FACE_GAP + FACE / 2), cy = h - ib - EDGE - FACE_GAP - FACE / 2, r = FACE / 2, rx = X(FACE / 2), fw = X(FACE), gx = X(FACE_GAP);
-		out[n++] = (bust_touch_button){ BUST_PAD_TRIANGLE, cx - rx, cy - FACE_GAP - r, fw, FACE, G_TRIANGLE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_SQUARE, cx - gx - rx, cy - r, fw, FACE, G_SQUARE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_CIRCLE, cx + gx - rx, cy - r, fw, FACE, G_CIRCLE, NULL };
-		out[n++] = (bust_touch_button){ BUST_PAD_CROSS, cx - rx, cy + FACE_GAP - r, fw, FACE, G_CROSS, NULL };
+		out[n++] = (bust_touch_button){ BUST_PAD_TRIANGLE, cx - rx, cy - FACE_GAP - r, fw, FACE, G_TRIANGLE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_SQUARE, cx - gx - rx, cy - r, fw, FACE, G_SQUARE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_CIRCLE, cx + gx - rx, cy - r, fw, FACE, G_CIRCLE, NULL, 0 };
+		out[n++] = (bust_touch_button){ BUST_PAD_CROSS, cx - rx, cy + FACE_GAP - r, fw, FACE, G_CROSS, NULL, 0 };
 		if (can_pause || g_controller) {
 			out[n++] = (bust_touch_button){ BUST_TOUCH_PAUSE, w - ir - X(EDGE + PAUSE_W), it + EDGE, X(PAUSE_W), PAUSE_H, G_LABEL,
-				g_controller ? "START" : bust_text("touch.pause") };
+				g_controller ? "START" : bust_text("touch.pause"), 0 };
 		}
 	}
 #undef X
+	if (pick) {
+		int k = 0;
+		for (int i = 0; i < n; i++) {
+			if (out[i].bits == BUST_TOUCH_DPAD) {
+				out[i].arms = BUST_PAD_LEFT | BUST_PAD_RIGHT;
+			} else if (out[i].bits != BUST_TOUCH_PAUSE && out[i].bits != g_confirm) {
+				continue;
+			}
+			out[k++] = out[i];
+		}
+		n = k;
+	}
 	return n;
 }
 
@@ -249,6 +269,9 @@ u32 bust_touch_button_bits(bust_touch_button const *const b, int const x, int co
 	f32 const dy = ((f32)y - ((f32)b->y + (f32)b->h * 0.5f)) / (f32)(b->h > 0 ? b->h : 1);
 	if (dx * dx + dy * dy < 1.0f / 36.0f) {
 		return 0;
+	}
+	if (b->arms == (BUST_PAD_LEFT | BUST_PAD_RIGHT)) {
+		return dx < 0.0f ? BUST_PAD_LEFT : BUST_PAD_RIGHT;
 	}
 	f32 const a = atan2f(dy, dx);   /* 0 right, +pi/2 down */
 	int const s = (int)floorf((a + 3.14159265f / 8.0f) / (3.14159265f / 4.0f)) & 7;
@@ -816,6 +839,9 @@ void bust_touch_overlay_draw(bust_touch_overlay const *const ov, int const mode,
 			};
 			rect(r, k->x + cw, k->y + ch, cw, ch, 0x303030u, BUST_BLEND_AVG);
 			for (int a = 0; a < 4; a++) {
+				if (k->arms && !(k->arms & arm[a].bit)) {
+					continue;   /* an arm the screen does not read */
+				}
 				int const ax = k->x + arm[a].col * cw, ay = k->y + arm[a].row * ch;
 				rect(r, ax, ay, cw, ch, (ov->held & arm[a].bit) ? 0xa0a0a0u : 0x303030u, BUST_BLEND_AVG);
 				f32 const mx = (f32)ax + (f32)cw * 0.5f, my = (f32)ay + (f32)ch * 0.5f, sx = (f32)cw * 0.28f, sy = (f32)ch * 0.28f;
