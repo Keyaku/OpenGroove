@@ -41,6 +41,7 @@ OpenGroove is a new engine written from the study of the original. It reads the 
 - **The original look by default**: the console's resolution, sharp pixels and dithering. Settings for higher resolutions, widescreen, smoother projection and higher frame rates.
 - **Three renderers**: software, OpenGL and Vulkan, with optional shader effects (cel shading, a CRT television). Software renderer is hidden by default, as it is CPU intensive especially when scaling with resolution. Hardware renderers are programmed to leave as much work as possible to the GPUs.
 - **Any controls**: keyboard, mouse, touch and game controllers, with matching button icons and near-full remapping.
+- **Highlight as you press**: an option inspired by Bust a Groove 2 dims the steps you have already entered, so the ones left stand out.
 - **Six save slots**, with autosave.
 - **Mods**: custom dancers and stages, glTF models, translations and Lua scripts.
 

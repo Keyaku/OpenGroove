@@ -41,6 +41,7 @@ OpenGroove ist eine neue Engine, geschrieben nach der Untersuchung des Originals
 - **Standardmäßig der Originallook**: die Auflösung der Konsole, scharfe Pixel und Farb-Dithering. Einstellungen für höhere Auflösungen, Breitbild, eine ruhigere Projektion und höhere Bildraten.
 - **Drei Renderer**: Software, OpenGL und Vulkan, mit optionalen Shader-Effekten (Cel-Shading, ein Röhrenfernseher). Der Software-Renderer ist standardmäßig ausgeblendet, da er die CPU stark beansprucht, vor allem bei steigender Auflösung. Die Hardware-Renderer sind so programmiert, dass sie möglichst viel Arbeit der GPU überlassen.
 - **Jede Steuerung**: Tastatur, Maus, Touch und Controller, mit passenden Tastensymbolen und fast vollständig frei belegbar.
+- **Hervorhebung beim Drücken**: eine von Bust a Groove 2 inspirierte Option dimmt die bereits eingegebenen Schritte, damit die übrigen hervortreten.
 - **Sechs Speicherplätze**, mit automatischem Speichern.
 - **Mods**: eigene Tänzer und Bühnen, glTF-Modelle, Übersetzungen und Lua-Skripte.
 

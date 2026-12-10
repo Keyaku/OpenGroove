@@ -41,6 +41,7 @@ OpenGroove es un motor nuevo escrito a partir del estudio del original. Lee los 
 - **El aspecto original por defecto**: la resolución de la consola, píxeles nítidos y el tramado de color. Ajustes para resoluciones más altas, pantalla panorámica, una proyección más estable y más fotogramas por segundo.
 - **Tres renderizadores**: software, OpenGL y Vulkan, con efectos de shader opcionales (cel shading, un televisor de tubo). El renderizador por software está oculto por defecto, ya que consume mucha CPU, sobre todo al aumentar la resolución. Los renderizadores por hardware están programados para dejar todo el trabajo posible a la GPU.
 - **Cualquier control**: teclado, ratón, pantalla táctil y mandos, con los iconos de botones correspondientes y reasignación casi completa.
+- **Resaltado al pulsar**: una opción inspirada en Bust a Groove 2 atenúa los pasos ya introducidos, para que destaquen los que faltan.
 - **Seis ranuras de guardado**, con guardado automático.
 - **Mods**: bailarines y escenarios propios, modelos glTF, traducciones y scripts en Lua.
 

@@ -41,6 +41,7 @@ OpenGroove è un nuovo motore scritto a partire dallo studio dell'originale. Leg
 - **L'aspetto originale come impostazione predefinita**: la risoluzione della console, pixel nitidi e il dithering dei colori. Impostazioni per risoluzioni più alte, schermo panoramico, una proiezione più stabile e frequenze di aggiornamento più alte.
 - **Tre renderer**: software, OpenGL e Vulkan, con effetti shader facoltativi (cel shading, un televisore a tubo catodico). Il renderer software è nascosto per impostazione predefinita, perché impegna molto la CPU, soprattutto al crescere della risoluzione. I renderer hardware sono programmati per lasciare alla GPU più lavoro possibile.
 - **Qualsiasi comando**: tastiera, mouse, tocco e controller, con le icone dei tasti corrispondenti e la riassegnazione quasi completa.
+- **Evidenziazione mentre premi**: un'opzione ispirata a Bust a Groove 2 attenua i passi già inseriti, così risaltano quelli che restano.
 - **Sei slot di salvataggio**, con salvataggio automatico.
 - **Mod**: ballerini e scenari personalizzati, modelli glTF, traduzioni e script Lua.
 
