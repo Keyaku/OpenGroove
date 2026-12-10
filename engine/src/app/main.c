@@ -5347,6 +5347,7 @@ static void draw_frontend(app *a, int elapsed)
 	}
 	bust_slot_screen_draw(&a->slot_screen, a->r);
 	bust_option_page_draw(&a->opage, a->r);
+	bust_shader_test_draw(&a->stest, a->r);   /* the BENCHMARK's screen in plain text when the disc's art did not draw it */
 	notice_draw(a->r);   /* again over the template's words (they hid the notice: no dancers, the content-less build) */
 }
 

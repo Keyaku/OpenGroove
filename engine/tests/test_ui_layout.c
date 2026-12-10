@@ -452,6 +452,10 @@ static int benchmark_screen(bust_assets *const a, bust_settings *const s)
 				int const n = bust_ui_probe_shader_test(&t, r, &art, g_node, MAX, g_ink, &root);
 				char where[96], shown[600] = "";
 				snprintf(where, sizeof where, "%dx256%s %c the benchmark's screen, stage %d", size[z].w, size[z].touch ? " touch" : "", lang[l], stage);
+				if (!bust_ascifont_ready(&art.font)) {   /* no disc art: the plain text draws it (bust_shader_test_draw), not recorded */
+					CHECK(!t.drawn_art, "%s: without the disc's art the plain text draws it", where);
+					continue;
+				}
 				check_fonts(where, n);
 				check_plates(where, size[z].w, n);
 				check_title(where, size[z].w, n, bust_tr(bust_text("shader_test.title")));
@@ -525,6 +529,10 @@ static int benchmark_question(bust_assets *const a, bust_settings *const s, bust
 			int const n = bust_ui_probe_page(&pg, r, &art, g_node, MAX, g_ink, &root);
 			char where[96], shown[600] = "";
 			snprintf(where, sizeof where, "%dx256%s %c the benchmark's question", size[z].w, size[z].touch ? " touch" : "", lang[l]);
+			if (!bust_ascifont_ready(&art.font)) {   /* no disc art: the page's plain text asks it */
+				bust_option_page_abandon(&pg);
+				continue;
+			}
 			check_fonts(where, n);
 			check_plates(where, size[z].w, n);
 			check_title(where, size[z].w, n, bust_tr(bust_text("shader_test.title")));

@@ -26,6 +26,7 @@ typedef struct bust_shader_test {
 	int fps_with, fps_without;
 	bool slow;          /* renderer_bench.h bust_bench_shader_slow */
 	int cue;            /* the menus' sound of the last input, 0 none */
+	bool drawn_art;     /* this frame's drawing had the disc's art: the plain text stays off */
 } bust_shader_test;
 
 void bust_shader_test_open(bust_shader_test *t);
@@ -39,6 +40,9 @@ void bust_shader_test_fail(bust_shader_test *t);
 bool bust_shader_test_input(bust_shader_test *t, u32 buttons);
 /* A click or a tap on a row: true on the OK row (the confirm goes through). */
 bool bust_shader_test_point(bust_shader_test const *t, int row);
-void bust_shader_test_draw_art(bust_shader_test const *t, bust_renderer *r, bust_fe_art const *art, u32 ticks);
+/* The screen in the disc's art (the frame's list), else, after the frame, in the plain text of the settings pages
+ * without game data. */
+void bust_shader_test_draw_art(bust_shader_test *t, bust_renderer *r, bust_fe_art const *art, u32 ticks);
+void bust_shader_test_draw(bust_shader_test *t, bust_renderer *r);
 
 #endif
