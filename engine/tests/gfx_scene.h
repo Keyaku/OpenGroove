@@ -5,6 +5,7 @@
 #ifndef BUST_TESTS_GFX_SCENE_H
 #define BUST_TESTS_GFX_SCENE_H
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -347,6 +348,135 @@ static void scene_depth_check(bust_renderer *hw, char const *what)
 	CHECK((px[25 * W + 90] & 0xffffff) == 0xffffffu && (px[50 * W + 90] & 0xffffff) == 0xffffffu, "%s: a polygon outside the group is painted over them (%06x, %06x)", what,
 		px[25 * W + 90] & 0xffffff, px[50 * W + 90] & 0xffffff);
 	bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+}
+
+/* A shader effect's view of the scene (gfx.h bust_gfx_part, bust_poly.light), for test_gfx_gl.c and test_gfx_vk.c with a
+ * shade stage that returns (fx_part x 10, fx_light x 100 or 1 without a light, 0) and a post stage that returns
+ * (fx_part / 10, 0, 0): a lit dancer's quad (part 6, light 1.0) at 4..40 x 4..40, an unlit floor quad (part 2) at
+ * 60..100 x 4..40, a quad off the scene at 4..40 x 50..80, and an additive shadow (part 3) over the dancer's lower half. */
+static void parts_scene(bust_renderer *hw)
+{
+	bust_gfx_begin(hw, 0);
+	bust_poly dancer = quad(4, 4, 40, 40, 100), floor_q = quad(60, 4, 100, 40, 100), off = quad(4, 50, 40, 80, 100);
+	bust_poly shadow = quad(4, 24, 40, 40, 50);
+	shadow.blend = BUST_BLEND_ADDITIVE;
+	for (int i = 0; i < 4; i++) {
+		dancer.light[i] = 1 + 64;
+	}
+	bust_gfx_set_scene(hw, true);
+	bust_gfx_set_group(hw, BUST_GROUP_DANCER2);
+	bust_gfx_submit(hw, &dancer);
+	bust_gfx_set_group(hw, BUST_GROUP_FLOOR);
+	bust_gfx_submit(hw, &floor_q);
+	bust_gfx_set_group(hw, BUST_GROUP_SHADOW1);
+	bust_gfx_submit(hw, &shadow);
+	bust_gfx_set_group(hw, BUST_GROUP_NONE);
+	bust_gfx_set_scene(hw, false);
+	bust_gfx_submit(hw, &off);
+	bust_gfx_end(hw);
+}
+#define PARTS_SHADE "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(fx_part * 10.0, fx_light < 0.0 ? 1.0 : fx_light * 100.0, 0.0); }\n"
+#define PARTS_POST "vec3 fx_post(vec2 uv) { return vec3(fx_part(uv) * 0.1, fx_depth(uv) / 4000.0, 0.0); }\n"
+
+/* The frame parts_scene drew: each quad's shade (the read-back's alpha is 255: the parts in the alpha are the post
+ * stage's to check, parts_post_at). */
+static void parts_check(u32 const *px, char const *what)
+{
+	static struct { int x, y; u32 rgb; char const *name; } const want[4] = {
+		{ 20, 10, 0x3c6400u, "the lit dancer: part 6, light 1.0" },
+		{ 80, 10, 0x140100u, "the unlit floor: part 2, no light" },
+		{ 20, 30, 0x5a6500u, "the shadow over the dancer: its colour added" },
+		{ 20, 60, 0x808080u, "off the scene: untouched" },
+	};
+	for (int i = 0; i < 4; i++) {
+		u32 const p = px[want[i].y * W + want[i].x] & 0xffffff;
+		CHECK(p == want[i].rgb, "%s: %s (%06x, want %06x)", what, want[i].name, p, want[i].rgb);
+	}
+}
+/* PARTS_POST read from a 64 x 64 present of the whole frame: window x, y and the red fx_part(uv) x 0.1 gives there (the
+ * dancer's 6, the floor's 2, the dancer's 6 under the additive shadow, which leaves the alpha as it is, 0 off the scene) */
+static struct { int x, y; u32 red; } const parts_post_at[4] = { { 10, 8, 153 }, { 40, 8, 51 }, { 10, 22, 153 }, { 10, 40, 0 } };
+
+/* What a post stage's fx_depth reads: a dancer's quad of the scene's depth group 1000 units away and the floor beside it,
+ * under the depth mode given. PARTS_POST's green, fx_depth(uv) / 4000, at parts_post_at[0] (the quad) and [1] (the
+ * floor): 1000 / 4000 of 255 on the quad under the scene's depth (BUST_DEPTH_SCENE), 0 on the floor, which writes no
+ * depth, and 0 everywhere under any other mode. The mode goes back to the sort after. */
+/* A post stage's view of the depth (fx_view_pos, fx_normal): one quad of the scene's over most of the frame, (4, 4) to
+ * (124, 92), under the scene's depth and a projection of distance 100 centred at (64, 128) of the frame (x shift -192, the
+ * drawing space's y 0 at the top); 1000 away everywhere (facing the eye), or slanted, 1000 away on its left edge and 2000
+ * on its right. */
+static void view_scene(bust_renderer *hw, bool slant)
+{
+	bust_gfx_set_depth_mode(hw, BUST_DEPTH_SCENE);
+	bust_gfx_begin(hw, 0);
+	bust_poly q = quad(4, 4, 124, 92, 100);
+	for (int i = 0; i < 4; i++) {
+		q.zdist[i] = slant && q.x[i] > 4 ? 2000.0f : 1000.0f;
+	}
+	q.zgroup = true;
+	bust_gfx_set_scene(hw, true);
+	bust_gfx_set_scene_view(hw, 100, -192);
+	bust_gfx_set_group(hw, BUST_GROUP_STAGE);
+	bust_gfx_submit(hw, &q);
+	bust_gfx_set_group(hw, BUST_GROUP_NONE);
+	bust_gfx_set_scene(hw, false);
+	bust_gfx_end(hw);
+}
+
+/* view_scene's slanted quad's facing in the view, from its corners (x right, y down, z ahead; towards the eye) */
+static void view_slant_normal(f32 n[3])
+{
+	f32 const a[3] = { (4.0f - 64.0f) / 100.0f * 1000.0f, (4.0f - 128.0f) / 100.0f * 1000.0f, 1000.0f };
+	f32 const b[3] = { (124.0f - 64.0f) / 100.0f * 2000.0f, (4.0f - 128.0f) / 100.0f * 2000.0f, 2000.0f };
+	f32 const c[3] = { (4.0f - 64.0f) / 100.0f * 1000.0f, (92.0f - 128.0f) / 100.0f * 1000.0f, 1000.0f };
+	f32 const ex[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, ey[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+	f32 const x = ey[1] * ex[2] - ey[2] * ex[1], y = ey[2] * ex[0] - ey[0] * ex[2], z = ey[0] * ex[1] - ey[1] * ex[0];
+	f32 const k = sqrtf(x * x + y * y + z * z);
+	n[0] = x / k; n[1] = y / k; n[2] = z / k;
+}
+
+/* A post stage showing the view of the depth: at fx_mode 0 the facing, at 1 the view position. */
+#define VIEW_POST "vec3 fx_post(vec2 uv) {\n" \
+	"\tif (fx_mode > 0.5) { vec3 p = fx_view_pos(uv); return vec3(p.x / 4000.0 + 0.5, p.y / 4000.0 + 0.5, p.z / 4000.0); }\n" \
+	"\treturn fx_normal(uv) * 0.5 + 0.5;\n}\n"
+
+/* What VIEW_POST gives at the window's pixel (32, 32) of a 64 x 64 present of the 128 x 96
+ * frame (the frame's pixel 65, 48): at fx_mode 0 the facing (n x 0.5 + 0.5), at 1 the view position (x / 4000 + 0.5,
+ * y / 4000 + 0.5, z / 4000); 0..255. */
+static void view_want(bool slant, int mode, f32 out[3])
+{
+	if (mode == 1) {   /* the facing quad, 1000 away at the pixel's centre (65.5, 48.5) */
+		out[0] = ((65.5f - 64.0f) / 100.0f * 1000.0f / 4000.0f + 0.5f) * 255.0f;
+		out[1] = ((48.5f - 128.0f) / 100.0f * 1000.0f / 4000.0f + 0.5f) * 255.0f;
+		out[2] = 1000.0f / 4000.0f * 255.0f;
+		return;
+	}
+	f32 n[3] = { 0.0f, 0.0f, -1.0f };
+	if (slant) {
+		view_slant_normal(n);
+	}
+	for (int k = 0; k < 3; k++) {
+		out[k] = (n[k] * 0.5f + 0.5f) * 255.0f;
+	}
+}
+
+static void depth_scene(bust_renderer *hw, bust_depth_mode mode)
+{
+	bust_gfx_set_depth_mode(hw, mode);
+	bust_gfx_begin(hw, 0);
+	bust_poly dancer = quad(4, 4, 40, 40, 100), floor_q = quad(60, 4, 100, 40, 100);
+	for (int i = 0; i < 4; i++) {
+		dancer.zdist[i] = 1000.0f;
+	}
+	dancer.zgroup = true;
+	bust_gfx_set_scene(hw, true);
+	bust_gfx_set_group(hw, BUST_GROUP_DANCER2);
+	bust_gfx_submit(hw, &dancer);
+	bust_gfx_set_group(hw, BUST_GROUP_FLOOR);
+	bust_gfx_submit(hw, &floor_q);
+	bust_gfx_set_group(hw, BUST_GROUP_NONE);
+	bust_gfx_set_scene(hw, false);
+	bust_gfx_end(hw);
 }
 
 #endif

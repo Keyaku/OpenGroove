@@ -24,7 +24,7 @@ enum { BUST_CLIP_MAX = 8 };
 typedef struct {
 	vec3 p;        /* the view-space position; z is the distance forward */
 	f32 u, v;      /* texture coordinates */
-	f32 c[3];      /* colour */
+	f32 c[4];      /* colour, then the light (bust_poly.light) */
 } bust_clip_vtx;
 
 /* Clips `n` vertices (3 or more) against z >= near. Writes the result to

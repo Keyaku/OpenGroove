@@ -134,6 +134,16 @@ static u32 texture_of(bust_stage const *const st, u32 const res)
 	return 0;
 }
 
+void bust_stage_anim_keep(bust_stage_anim const *const a, bust_stage const *const st, bust_renderer *const r)
+{
+	for (int i = 0; a && st && r && i < a->texel_count; i++) {
+		u32 const tex = texture_of(st, a->texel[i].res);
+		if (tex) {
+			bust_gfx_texture_keep(r, tex);
+		}
+	}
+}
+
 void bust_stage_anim_frame(bust_stage_anim *const a, bust_stage const *const st, bust_renderer *const r, int const frame, int const tier)
 {
 	if ((!a->count && !a->texel_count) || frame < 0 || frame == a->last_frame) {

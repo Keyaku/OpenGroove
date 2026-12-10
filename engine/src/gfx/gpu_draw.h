@@ -25,14 +25,23 @@ typedef struct {
 	u8 r, g, b, a;
 	f32 w;
 	u16 tex[4];   /* aTex: x, y in the texture bound for it, w, h */
-	u16 pal[4];   /* aPal: the palette's first row, its rows, the mode, 0 */
+	u16 pal[4];   /* aPal: the palette's first row, its rows, the mode, the scene's part | the corner's light << 8 (gfx.h bust_poly.light) */
 } bust_gpu_vtx;
 _Static_assert(sizeof(bust_gpu_vtx) == 48, "the pipelines' attribute offsets assume 48 bytes");
+
+/* More of a batch's flags (bust_gpu_batch.blend). The last four are an ordered scene frame's (gpu_draw.c order_frame,
+ * order_state 3): WHOLE, both passes of a blended textured polygon are this batch's; SOLID, no texel it spans is
+ * transparent (the shader without the test); LATE, a tested polygon past the last wave, painted in its place as the
+ * painter's draw paints it; and its wave in the seven bits from BUST_GPU_WAVE_SHIFT. */
+enum { BUST_GPU_HULL = 0x1000, BUST_GPU_WHOLE = 0x2000, BUST_GPU_SOLID = 0x4000, BUST_GPU_LATE = 0x8000, BUST_GPU_WAVE_SHIFT = 16,
+	BUST_GPU_WAVE_LAST = 126 };
+static inline int bust_gpu_wave(int blend) { return (blend >> BUST_GPU_WAVE_SHIFT) & 0x7f; }
 
 /* A run of indices drawn with one texture binding and state. */
 typedef struct {
 	u32 tex;     /* the batch's key: BUST_GPU_ATLAS, BUST_GFX_FRAME_TEXTURE or a texture's id */
-	int blend;   /* bust_blend, | 0x100 the mask, | 0x200 a zgroup polygon, | 0x400 painted untested, | 0x800 a blended polygon's opaque texels */
+	int blend;   /* bust_blend, | 0x100 the mask, | 0x200 a zgroup polygon, | 0x400 painted untested, | 0x800 a blended polygon's opaque texels,
+	              * | BUST_GPU_HULL mesh faces drawn as an outline's hull (the meshes' hull shaders, no texture) */
 	int first, count;   /* in indices */
 	int mode;    /* the polygons' mode (one texture's batch), for the two passes */
 	int src;     /* 0 the frame's polygons (the stream vertices), 1 mesh faces (the meshes' own vertices) */
@@ -73,11 +82,11 @@ static inline bust_gpu_depth bust_gpu_batch_depth(int mode, int blend)
 
 /* The shader's passes for a batch of an ordered frame's list (0 solid, 1 cut, 2 blended), from first to last: 0 every texel
  * but the transparent, 1 the STP-clear ones, 2 the STP-set ones. A blended textured polygon's opaque texels are in `cut`
- * (0x800); a masked one (0x100) has both its passes among the blended. */
+ * (0x800); a masked one (0x100) has both its passes among the blended, and so has one marked BUST_GPU_WHOLE. */
 static inline void bust_gpu_order_passes(bust_gpu_batch const *b, int list, int *first, int *last)
 {
 	bool const two = list == 2 && b->mode && (b->blend & 0xff) != BUST_BLEND_OPAQUE;
-	*first = list == 1 ? (b->blend & 0x800 ? 1 : 0) : two ? (b->blend & 0x100 ? 1 : 2) : 0;
+	*first = list == 1 ? (b->blend & 0x800 ? 1 : 0) : two ? (b->blend & (0x100 | BUST_GPU_WHOLE) ? 1 : 2) : 0;
 	*last = two ? 2 : *first;
 }
 
@@ -231,7 +240,7 @@ typedef struct {
 	int depth_buffer;            /* gfx.h BUST_DEPTH_* */
 	u32 clear_color;
 	bool ended;
-	bool poly_scene;             /* the next polygons are the 3D scene's (a shader effect's shade stage is theirs alone) */
+	u8 poly_scene;               /* the next polygons' scene part (gfx.h bust_gfx_part; 0 not the scene's: a shader effect's shade stage is theirs alone) */
 	bool frame_up;               /* the last frame's copy has its rows upwards (OpenGL) */
 	bust_gpu_stream st;
 	/* the screen layer, in a space su_w x su_h over the window, and the flat layer, in the drawing space fu_w x fu_h over
@@ -247,7 +256,10 @@ typedef struct {
 	bool mesh_whole;             /* they are all on whole pixels (w 1: nothing for the GPU to cut) */
 	bool order_on;               /* the painter's order through the depth buffer is allowed */
 	bool order_barred;           /* a shader effect's shade stage has no solid variant (OpenGL) */
-	int order_state;             /* this frame: 0 not decided yet, 1 ordered, 2 not */
+	bool order_scene_on;         /* and the scene's depth drawn the tested faces first (order_state 3) */
+	int order_state;             /* this frame: 0 not decided yet, 1 ordered, 2 not, 3 the scene's depth ordered */
+	int wave;                    /* order_state 3: the wave being painted (gpu_draw.c wave_writer) */
+	bool wave_writer;            /* and whether a tested face was painted in it */
 	bool in_layer;               /* a layer's polygon is being added: never ordered */
 	u32 order_next;              /* the next polygon's place */
 	u32 rank_next;               /* BUST_DEPTH_SCENE: the next zgroup polygon's place among the frame's (bust_gfx_rank_bias) */

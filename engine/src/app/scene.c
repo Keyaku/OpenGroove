@@ -893,6 +893,10 @@ static void emit_view_poly(bust_renderer *const r, bust_projection const *const 
 					p[j].b[k] = q;
 				}
 			}
+			if (tmpl->light[0]) {   /* a lit face's (emit_face): every corner has one, the cut's between them */
+				f32 const lv = c->c[3] + 0.5f;
+				p[j].light[k] = lv < 1.0f ? 1 : lv > 255.0f ? 255 : (u8)lv;
+			}
 		}
 		bust_gfx_submit(r, &p[j]);
 	}
@@ -1016,7 +1020,7 @@ typedef struct mesh_cache {
 	u32 stamp;   /* the pass its entries are compared with */
 	struct { u32 stamp; int node; bust_projected pr; } *proj;
 	u32 proj_cap;
-	struct { u32 stamp; int node; u8 rgb[3]; } *lit;
+	struct { u32 stamp; int node; u8 rgb[3], light; } *lit;
 	u32 lit_cap;
 	/* each node's matrix in the projection's integers (bust_projection.matrix), made at its first vertex of the pass */
 	s32 node_im[BUST_MAX_NODES][3][4];
@@ -1194,14 +1198,22 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 					p.r[k] = mc->lit[sk].rgb[0];
 					p.g[k] = mc->lit[sk].rgb[1];
 					p.b[k] = mc->lit[sk].rgb[2];
+					p.light[k] = mc->lit[sk].light;
 					continue;
 				}
 				bust_mesh_shade_raw(c->m, f->col[k], nrm);
+				/* the light alone (bust_poly.light): the same pass on a grey base of 128, its brightest channel */
+				u8 const grey[3] = { 128, 128, 128 };
+				u8 alone[3];
 				if (g_light_model == 1) {
 					bust_light_ncd_soft(c->llm[ln], c->light, nrm[0], nrm[1], nrm[2], bust_mesh_shade_sqr(c->m, f->col[k]), base, lit);
+					bust_light_ncd_soft(c->llm[ln], c->light, nrm[0], nrm[1], nrm[2], bust_mesh_shade_sqr(c->m, f->col[k]), grey, alone);
 				} else {
 					bust_light_ncd_sqr(c->llm[ln], c->light, nrm[0], nrm[1], nrm[2], bust_mesh_shade_sqr(c->m, f->col[k]), base, lit);
+					bust_light_ncd_sqr(c->llm[ln], c->light, nrm[0], nrm[1], nrm[2], bust_mesh_shade_sqr(c->m, f->col[k]), grey, alone);
 				}
+				u8 const top = alone[0] > alone[1] ? (alone[0] > alone[2] ? alone[0] : alone[2]) : (alone[1] > alone[2] ? alone[1] : alone[2]);
+				p.light[k] = (u8)(1 + (top + 1) / 2);   /* 1 + strength x 64: top / 128 x 64, rounded */
 				if (c->fog_ir0) {
 					/* NCDT depth cue towards a black far colour: the record's owner's IR0, as its light (the light pass runs per
 					 * node with the IR0 its vertex transform left; a seam corner keeps its owner's, or the seam shows a step) */
@@ -1214,7 +1226,7 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 				p.g[k] = lit[1];
 				p.b[k] = lit[2];
 				if (sk < mc->lit_cap) {
-					mc->lit[sk].stamp = mc->stamp; mc->lit[sk].node = ln; memcpy(mc->lit[sk].rgb, lit, 3);
+					mc->lit[sk].stamp = mc->stamp; mc->lit[sk].node = ln; memcpy(mc->lit[sk].rgb, lit, 3); mc->lit[sk].light = p.light[k];
 				}
 			}
 		}
@@ -1253,6 +1265,7 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 			cv[k].c[0] = p.r[k];
 			cv[k].c[1] = p.g[k];
 			cv[k].c[2] = p.b[k];
+			cv[k].c[3] = p.light[k];
 		}
 		depth_bias = bias;
 		s32 const keep = depth_override;
@@ -1463,6 +1476,81 @@ static bool gpu_same_texmap(gpu_mesh const *const g, bust_face_texmap const *con
 
 static bool fits_s16(f32 const v) { return v >= -32768.0f && v <= 32767.0f && v == (f32)(s32)v; }
 
+/* The records' outline normals (gfx.h bust_mesh_rec.onrm, BUST_MVTX_HULL): at each point of a node, the mean of the
+ * normals of the single-sided faces that have a corner there, each weighted by its angle at the corner, so that the
+ * faces around a point are pushed out one way and an outline's hull stays closed along their edges whatever their own
+ * shading normals are (a flat-shaded box, an unlit set). A face counts where its corners share the corner's node (the
+ * normal is the node's model space's). A face whose corners all got one is marked. */
+static void outline_normals(bust_mesh_rec *const v, int const n)
+{
+	typedef struct { s16 node, p[3]; bool used; f32 sum[3]; } slot;
+	u32 cap = 64;
+	while (cap < (u32)n * 8u) {
+		cap *= 2;
+	}
+	slot *const tab = bust_calloc(cap, sizeof *tab);
+	if (!tab) {
+		return;
+	}
+#define SLOT_OF(out, c) do { \
+		u32 h = (u32)(u16)(c)[3] * 0x9e3779b1u ^ (u32)(u16)(c)[0] * 0x85ebca6bu ^ (u32)(u16)(c)[1] * 0xc2b2ae35u ^ (u32)(u16)(c)[2] * 0x27d4eb2fu; \
+		h ^= h >> 15; \
+		for (h &= cap - 1;; h = (h + 1) & (cap - 1)) { \
+			slot *const at_ = &tab[h]; \
+			if (!at_->used) { \
+				at_->used = true; at_->node = (c)[3]; at_->p[0] = (c)[0]; at_->p[1] = (c)[1]; at_->p[2] = (c)[2]; \
+			} \
+			if (at_->node == (c)[3] && at_->p[0] == (c)[0] && at_->p[1] == (c)[1] && at_->p[2] == (c)[2]) { \
+				(out) = at_; break; \
+			} \
+		} \
+	} while (0)
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < n; i++) {
+			bust_mesh_rec *const c = &v[i];
+			int const nv = c->nverts == 3 ? 3 : 4;
+			bool whole = !(c->flags & BUST_MVTX_DOUBLE);
+			for (int k = 0; k < nv && (pass == 0 ? !(c->flags & BUST_MVTX_DOUBLE) : whole); k++) {
+				s16 const *const a = c->pos[k], *const b = c->pos[(k + 1) % nv], *const d = c->pos[(k + nv - 1) % nv];
+				slot *e = NULL;
+				SLOT_OF(e, a);
+				if (pass == 1) {
+					f32 const l = sqrtf(e->sum[0] * e->sum[0] + e->sum[1] * e->sum[1] + e->sum[2] * e->sum[2]);
+					if (l < 1e-6f) {
+						whole = false; break;
+					}
+					f32 const u[3] = { e->sum[0] / l, e->sum[1] / l, e->sum[2] / l };
+					bust_gfx_oct_encode(u, c->onrm[k]);
+					continue;
+				}
+				if (b[3] != a[3] || d[3] != a[3]) {
+					continue;
+				}
+				f32 const e1[3] = { (f32)(b[0] - a[0]), (f32)(b[1] - a[1]), (f32)(b[2] - a[2]) };
+				f32 const e2[3] = { (f32)(d[0] - a[0]), (f32)(d[1] - a[1]), (f32)(d[2] - a[2]) };
+				f32 const x[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+				f32 const lx = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+				f32 const l1 = sqrtf(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]), l2 = sqrtf(e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]);
+				if (lx < 1e-6f || l1 < 1e-6f || l2 < 1e-6f) {
+					continue;
+				}
+				f32 cs = (e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2]) / (l1 * l2);
+				cs = cs < -1.0f ? -1.0f : cs > 1.0f ? 1.0f : cs;
+				f32 const w = acosf(cs) / lx;
+				e->sum[0] += x[0] * w; e->sum[1] += x[1] * w; e->sum[2] += x[2] * w;
+			}
+			if (pass == 1 && whole) {
+				if (nv == 3) {
+					c->onrm[3][0] = c->onrm[0][0]; c->onrm[3][1] = c->onrm[0][1];
+				}
+				c->flags |= BUST_MVTX_HULL;
+			}
+		}
+	}
+#undef SLOT_OF
+	bust_free(tab);
+}
+
 /* The mesh's faces as the GPU's records, in emit_faces' order (the last face first, a pair's underlay before its decal);
  * false when a value does not fit (the mesh stays on the CPU). */
 static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const *m, face_list const *const fl, bool const stage)
@@ -1601,6 +1689,9 @@ static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const
 	}
 	g->faces = out;
 	g->nodes = m->node_count;
+	if (ok) {
+		outline_normals(v, out);
+	}
 	g->handle = ok ? bust_gfx_mesh_create(r, v, gf, out, g->nodes) : 0;
 	bust_free(v);
 	bust_free(gf);
@@ -3139,6 +3230,7 @@ void bust_scene_render(bust_scene *const s, bust_renderer *const r)
 	g_gpu_mesh = s->gpu_mesh;
 	g_measure_meshes = s->measure_meshes;
 	bust_gfx_set_scene(r, true);
+	bust_gfx_set_scene_view(r, s->projection.h > 0 ? s->projection.h : BUST_PROJ_H, s->projection.x_shift);
 	bust_gfx_set_group(r, BUST_GROUP_STAGE);
 
 	/* The sky is the backdrop: it is drawn first, in screen space, and its

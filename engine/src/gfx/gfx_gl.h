@@ -112,6 +112,9 @@ void bust_gl_use_aux(bust_gl *g, bool on);
  * from the top: the platform's fit, sdl.h) and black around it; rw or rh <= 0 fills the window. */
 void bust_gl_present(bust_gl *g, int win_w, int win_h, bool linear,
 	int rx, int ry, int rw, int rh);
+/* The same into a target of win_w x win_h the back end keeps, filling it, in place of the window: a present's work with
+ * no window (a shader effect's cost, main.c shader_cost). False when the target cannot be made. */
+bool bust_gl_present_offscreen(bust_gl *g, int win_w, int win_h, bool linear);
 
 /* Reads the finished frame back as 0xAARRGGBB, top row first. `out` holds
  * width*height words. */
@@ -128,7 +131,14 @@ void bust_gl_release_readback(bust_gl *g);
 
 /* ── Shader effects (.claude/docs/engine/SHADERS.md) ──────────────────────────────── */
 
-enum { BUST_GL_FX_PARAMS = 8 };
+enum { BUST_GL_FX_PARAMS = 8, BUST_GL_FX_BUFFERS = 4 };
+/* The game's state every stage is given (the library's fx_beat, fx_round, ...: src/gfx/vk/fx_lib.glsl), as floats in this
+ * order: the beat (the song's beats passed, the way to the next as the fraction), in a round (1), Fever Time (1), who leads
+ * (-1..1, player 1 ahead over 0), the chart's section (1 the first; 0 off a round), the turn (0 free, 1 / 2 a player's), the
+ * seconds since each player's last scored move (two), since each one's last miss (two). OpenGL's uniform float fx_state_[],
+ * Vulkan's push constants (gfx_vk.c push_consts.fx_state). */
+enum { BUST_FX_BEAT, BUST_FX_ROUND, BUST_FX_FEVER, BUST_FX_LEAD, BUST_FX_SECTION, BUST_FX_TURN, BUST_FX_HIT1, BUST_FX_HIT2,
+	BUST_FX_MISS1, BUST_FX_MISS2, BUST_GL_FX_STATE };
 
 /* A shader effect: GLSL (3.30 core / ES 3.00, the context's) for one or both stages, and its parameters as uniforms
  * `float fx_<name>` beside `float fx_time` (seconds, bust_gl_set_time).
@@ -147,11 +157,36 @@ typedef struct {
 	char const *param_name[BUST_GL_FX_PARAMS];   /* letters, digits and _ */
 	f32 param[BUST_GL_FX_PARAMS];
 	char const *screen;          /* a screen effect's stage (bust_gl_set_screen_effect) */
+	/* Buffers: passes run in order before the post stage (bust_gl_set_effect) or the screen stage
+	 * (bust_gl_set_screen_effect), each `buf_code` defining `vec3 fx_buffer(vec2 uv)`, drawn into its own target of
+	 * buf_scale x the stage's source (the frame; the composed picture). Every pass and the stage read buffer k as
+	 * `vec3 fx_<buf_id[k]>(vec2 uv)`: an earlier buffer this frame's result, itself or a later one the last frame's. */
+	int buffers;
+	char const *buf_id[BUST_GL_FX_BUFFERS];
+	char const *buf_code[BUST_GL_FX_BUFFERS];
+	f32 buf_scale[BUST_GL_FX_BUFFERS];
+	int buf_when[BUST_GL_FX_BUFFERS];   /* 1 + the parameter whose value 0 leaves the pass out (its target keeps what it held); 0: always run */
+	/* a scene shader's vertex stage, `vec4 fx_vertex(inout vec3 shade)`: once a corner of the scene's polygons, ahead of
+	 * the shade stage, which reads what it returns as fx_v (interpolated); and its outline's own code, `vec4
+	 * fx_outline(vec4 line)`, once a corner of the hull (gfx.h bust_gfx_set_outline). NULL: none */
+	char const *vertex, *outline;
 } bust_gl_effect;
 
 /* Compiles and switches to the effect (NULL: none, the plain shaders). False with err set when its GLSL does not compile or
  * link: the plain shaders stay in force. */
 bool bust_gl_set_effect(bust_gl *g, bust_gl_effect const *fx, char *err, size_t err_size);
+/* The effects' library (src/gfx/vk/fx_lib.glsl): GLSL put in front of every stage's code, after its uniforms, with
+ * FX_IN_SHADE, FX_IN_POST or FX_IN_SCREEN defined; the same text the Vulkan back end builds its stages with (vk_fx.h). */
+char const *bust_gl_fx_lib(void);
+/* The meshes' vertex shader (src/gfx/vk/mesh.vert, its version line left out): the text both GPU back ends compile. */
+char const *bust_gl_mesh_glsl(void);
+void bust_gl_set_fx_state(bust_gl *g, f32 const *st);   /* BUST_GL_FX_STATE floats */
+/* The frame's projection a post stage turns the depth into view positions with (the library's fx_view_pos, fx_normal): the
+ * focal lengths x, y and the centre x, y in the frame's pixels (gfx.c fx_view; all 0 without a scene). */
+void bust_gl_set_fx_view(bust_gl *g, f32 const *v);
+/* Whether a post stage's code reads the scene's depth (names fx_depth or a library helper that reads it): the back ends
+ * keep the depth for it then. */
+bool bust_gl_fx_uses_depth(char const *post);
 void bust_gl_set_effect_params(bust_gl *g, f32 const *v, int n);
 /* The screen effect, beside the scene effect above and with its own parameters: `screen` defines `vec3 fx_screen(vec2 uv)`,
  * run per pixel of the whole picture on the window, the flat layer's HUD and menus in it (the frame, a scene effect's
@@ -162,6 +197,9 @@ bool bust_gl_set_screen_effect(bust_gl *g, bust_gl_effect const *fx, char *err, 
 void bust_gl_set_screen_effect_params(bust_gl *g, f32 const *v, int n);
 bool bust_gl_screen_effect_on(bust_gl const *g);
 void bust_gl_set_time(bust_gl *g, f32 seconds);
+/* Whether outlines are drawn (gfx.h bust_gfx_set_outline): their hull's program is then made at once, not at the first
+ * frame that draws one. */
+void bust_gl_set_outline(bust_gl *g, bool on);
 bool bust_gl_effect_on(bust_gl const *g);
 
 /* ── GPU meshes (gfx.h; gfx.c keeps the meshes and calls these) ───────────── */
@@ -174,7 +212,7 @@ int bust_gl_max_frame(bust_gl const *g);
 void bust_gl_mesh_records(bust_gl *g, bust_mesh_rec const *v, int first, int count, int total);
 /* The frame's nodes and meshes (gfx.c mesh_pool's blocks, whole), before the frame's faces and polygons; whole_pixels:
  * every face is on whole pixels (the original's projection: nothing for the GPU to cut). */
-void bust_gl_mesh_frame(bust_gl *g, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[2][4],
+void bust_gl_mesh_frame(bust_gl *g, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[3][4],
 	bool whole_pixels);
 /* Whether the last frame was drawn in the painter's order through the depth buffer (gfx_gl.c draw_ordered). */
 bool bust_gl_frame_ordered(bust_gl const *g);

@@ -2,44 +2,62 @@
 #include "shaders.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <dirent.h>
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
+#include <pthread.h>
 
 #include "lua.h"
 
+#include "../gfx/gfx.h"
 #include "../script/content.h"
 #include "../script/mod_files.h"
 #include "../script/script.h"
 #ifdef BUST_VULKAN
 #include "../gfx/gfx_vk.h"
+#include "../gfx/vk_fx.h"
 #endif
+#include "options.h"
 #include "paths.h"
+#include "settings_console.h"
+#include "translate.h"
+
+_Static_assert(BUST_SHADER_PARTS == BUST_PART_EFFECTS + 1, "the outline's widths are by gfx.h bust_gfx_part");
 
 static bust_shader_def g_def[BUST_SHADERS_MAX];
 static int g_count;
 static int g_current[BUST_SHADER_KINDS] = { -1, -1 };   /* each kind's chosen effect */
-static int g_param[BUST_SHADER_KINDS][BUST_GL_FX_PARAMS];
+static int g_param[BUST_SHADER_KINDS][BUST_GL_FX_PARAMS];   /* the chosen effects' parameters (an index into each one's values) */
+/* every effect's parameters as the player left them, by definition: kept while it is off and across runs (shaders.txt),
+ * a parameter never set its default; g_set: set by the player, so saved */
+static int g_keep[BUST_SHADERS_MAX][BUST_GL_FX_PARAMS];
+static bool g_set[BUST_SHADERS_MAX][BUST_GL_FX_PARAMS];
 static unsigned g_gen = 1;            /* bumped by every change of the choice */
 static unsigned g_applied_gen;
 static void const *g_applied_gl;   /* the back end the effects were applied to: a bust_gl or a bust_vk */
-static bool g_vulkan;              /* the last sync's back end was Vulkan */
 static int g_compiled[BUST_SHADER_KINDS] = { -2, -2 };   /* the effect each kind's programs were made for */
 static bool g_available;
 static bool g_es2;                 /* the last sync's back end was OpenGL ES 2.0 */
+static bool g_ps1;                 /* the PS1 graphics types are in force (bust_shaders_enforce): no effect runs */
+static bool g_wait;                /* a kind's Vulkan builds are being made on their thread: the next sync looks again */
+static bool g_blocking;            /* bust_shaders_set_blocking: the next sync that sets the effects waits for them */
+static unsigned g_scan;            /* bumped by every reading of the files: a build of an older text is not this choice's */
+static bust_gl *g_state_gl;        /* the last sync's back end, which bust_shaders_set_state hands the state to */
+static struct bust_vk *g_state_vk;
+static f32 g_state[BUST_GL_FX_STATE];
 
 static void def_free(bust_shader_def *const d)
 {
 	bust_free(d->shade);
 	bust_free(d->post);
 	bust_free(d->screen);
-	for (int k = 0; k < 3; k++) {
-		bust_free(d->spv[k]);
+	bust_free(d->vertex);
+	bust_free(d->outline.code);
+	for (int k = 0; k < BUST_GL_FX_BUFFERS; k++) {
+		bust_free(d->buf[k].code);
 	}
 	memset(d, 0, sizeof *d);
 }
@@ -104,81 +122,87 @@ static bool ident(char const *s)
 	return true;
 }
 
+/* Whether fx_<id> is a name the engine gives every stage: a built-in (gfx_gl.c's and the Vulkan shaders' declarations) or
+ * one of the library's (gfx_gl.h bust_gl_fx_lib), as a whole word. A parameter of that id would not compile. */
+static bool engine_name(char const *const id)
+{
+	static char const *const builtin[] = { "time", "state_", "part", "light", "src", "scene", "depth", "src_size", "out_size",
+		"shade", "post", "screen", "view_" };
+	for (size_t k = 0; k < sizeof builtin / sizeof builtin[0]; k++) {
+		if (!strcmp(id, builtin[k])) {
+			return true;
+		}
+	}
+	char want[40];
+	snprintf(want, sizeof want, "fx_%s", id);
+	size_t const n = strlen(want);
+	for (char const *at = strstr(bust_gl_fx_lib(), want); at; at = strstr(at + 1, want)) {
+		char const c = at[n];
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* An effect's `outline` table (shaders.h bust_shader_def.outline): the parts' widths by name (stage, dancers, companions,
+ * figures: both), each a number or a parameter's id; `colour = { r, g, b }` (0..1; black without); `code`, GLSL of its
+ * own. False, reported, when a key or a value is not one of those. */
+static bool load_outline(lua_State *const L, int const t, char const *const dir, char const *const stem, bust_shader_def *const d)
+{
+	static struct { char const *name; int first, last; } const part[] = {
+		{ "stage", BUST_PART_STAGE, BUST_PART_STAGE }, { "dancers", BUST_PART_DANCER1, BUST_PART_DANCER2 },
+		{ "companions", BUST_PART_COMPANION1, BUST_PART_COMPANION2 }, { "figures", BUST_PART_DANCER1, BUST_PART_COMPANION2 },
+	};
+	for (int i = 0; i < BUST_SHADER_PARTS; i++) {
+		d->outline.param[i] = -1;
+	}
+	bool ok = true;
+	for (size_t k = 0; k < sizeof part / sizeof part[0]; k++) {
+		lua_getfield(L, t, part[k].name);
+		int param = -1;
+		f32 width = 0.0f;
+		bool given = !lua_isnil(L, -1);
+		if (lua_type(L, -1) == LUA_TNUMBER) {
+			width = (f32)lua_tonumber(L, -1);
+		} else if (lua_type(L, -1) == LUA_TSTRING) {
+			for (int j = 0; j < d->params; j++) {
+				if (!strcmp(d->param[j].id, lua_tostring(L, -1))) {
+					param = j;
+				}
+			}
+			if (param < 0) {
+				bust_errorf("shaders: %s/%s.lua: outline: %s = \"%s\" names no parameter\n", dir, stem, part[k].name, lua_tostring(L, -1));
+				ok = false;
+			}
+		} else if (given) {
+			bust_errorf("shaders: %s/%s.lua: outline: %s is a width (a number) or a parameter's id\n", dir, stem, part[k].name);
+			ok = false;
+		}
+		lua_pop(L, 1);
+		for (int p = part[k].first; given && ok && p <= part[k].last; p++) {
+			d->outline.width[p] = width; d->outline.param[p] = param;
+			d->outline.on = true;
+		}
+	}
+	lua_getfield(L, t, "colour");
+	for (int i = 0; i < 3 && lua_istable(L, -1); i++) {
+		lua_rawgeti(L, -1, i + 1);
+		f32 const c = lua_isnumber(L, -1) ? (f32)lua_tonumber(L, -1) : 0.0f;
+		d->outline.rgb[i] = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+	d->outline.code = field_glsl(L, t, "code", dir);
+	if (ok && !d->outline.on) {
+		bust_errorf("shaders: %s/%s.lua: outline: no part given a width (stage, dancers, companions, figures)\n", dir, stem);
+		ok = false;
+	}
+	return ok;
+}
+
 /* One definition from `<dir>/<stem>.lua`: a table { name, description, params = { { id, label, values, labels, default } },
  * shade / shade_file, post / post_file }. */
-static u32 text_hash(char const *const t)
-{
-	u32 h = 0x811c9dc5u;   /* FNV-1a, as tools/vk_effect.py's; carriage returns left out (a checkout's line endings) */
-	for (u8 const *p = (u8 const *)t; *p; p++) {
-		if (*p != '\r') {
-			h = (h ^ *p) * 0x01000193u;
-		}
-	}
-	return h;
-}
-
-/* The definition's Vulkan build, <stem>.spv (tools/vk_effect.py: 'BGFX', the format's version, the parameters' count, the
- * stages' count; 32 bytes a parameter id; per stage its kind, its GLSL's hash, its word count and the words). The version
- * counts the changes of what the scene's vertex shaders hand a shade stage (src/gfx/vk/scene.frag's inputs): a build
- * made for other inputs is not taken. Taken only when it is this definition's: the same parameter ids in order and each
- * stage's GLSL hash. */
-enum { SPV_VERSION = 2 };
-static void load_spv(char const *const dir, char const *const stem, bust_shader_def *d)
-{
-	char path[1400];
-	snprintf(path, sizeof path, "%.1200s/%.100s.spv", dir, stem);
-	blob file;
-	if (!blob_read_file(&file, path)) {
-		return;
-	}
-	long const n = (long)file.size;
-	u8 *const b = file.data;
-	bool const got = n >= 16 && n < 1 << 22;
-	char const *const text[3] = { d->shade, d->post, d->screen };
-	bool ok = got && rd32(b) == 0x58464742u && rd32(b + 4) == SPV_VERSION && (int)rd32(b + 8) == d->params && rd32(b + 12) <= 3;
-	size_t at = 16;
-	for (int k = 0; ok && k < d->params; k++, at += 32) {
-		ok = at + 32 <= (size_t)n && !strncmp((char const *)b + at, d->param[k].id, 32);
-	}
-	for (u32 st = 0; st < rd32(b + 12); st++) {
-		if (!ok) {
-			break;
-		}
-		if (at + 12 > (size_t)n) {
-			ok = false; break;
-		}
-		u32 const kind = rd32(b + at), hash = rd32(b + at + 4), words = rd32(b + at + 8);
-		at += 12;
-		if (kind > 2 || !text[kind] || hash != text_hash(text[kind]) || words > ((size_t)n - at) / 4 || d->spv[kind]) {
-			ok = false; break;
-		}
-		d->spv[kind] = bust_alloc((size_t)words * sizeof(u32));
-		if (!d->spv[kind]) {
-			ok = false; break;
-		}
-		for (u32 w = 0; w < words; w++) {
-			d->spv[kind][w] = rd32(b + at + 4 * (size_t)w);
-		}
-		d->spv_words[kind] = words;
-		at += 4 * (size_t)words;
-	}
-	for (int k = 0; k < 3; k++) {
-		if (!ok) {
-			break;
-		}
-		if (text[k] && !d->spv[k]) {
-			ok = false;   /* every stage, or none */
-		}
-	}
-	if (!ok) {
-		for (int k = 0; k < 3; k++) {
-			bust_free(d->spv[k]); d->spv[k] = NULL; d->spv_words[k] = 0;
-		}
-		bust_errorf("shaders: %s is not %s.lua's build: run tools/vk_effect.py on it (the effect is OpenGL's alone until then)\n", path, stem);
-	}
-	bust_free(b);
-}
-
 static bool load_def(char const *const dir, char const *const stem, bust_shader_def *const d)
 {
 	memset(d, 0, sizeof *d);
@@ -248,32 +272,118 @@ static bool load_def(char const *const dir, char const *const stem, bust_shader_
 					bust_errorf("shaders: %s/%s.lua: parameter %d needs an id (letters, digits, _) and values\n", dir, stem, k);
 					continue;
 				}
+				if (engine_name(p->id)) {
+					bust_errorf("shaders: %s/%s.lua: parameter %d: fx_%s is the engine's; give it another id\n", dir, stem, k, p->id);
+					continue;
+				}
 				d->params++;
+			}
+		}
+		lua_pop(L, 1);
+		lua_getfield(L, t, "requires");
+		if (lua_istable(L, -1)) {
+			int const rt = lua_gettop(L);
+			lua_pushnil(L);
+			while (lua_next(L, rt)) {
+				char const *const name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+				char const *const value = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+				int const row = name ? bust_option_find(name) : -1;
+				if (row < 0 || !value || d->reqs >= BUST_SHADER_REQS) {
+					bust_errorf("shaders: %s/%s.lua: requires: '%s' is no SYSTEM row with a value (or past %d)\n", dir, stem, name ? name : "?",
+						BUST_SHADER_REQS);
+				} else {
+					int k = d->reqs++;   /* in the rows' order */
+					for (; k > 0 && d->req[k - 1].row > row; k--) {
+						d->req[k] = d->req[k - 1];
+					}
+					d->req[k].row = row;
+					snprintf(d->req[k].value, sizeof d->req[k].value, "%s", value);
+				}
+				lua_pop(L, 1);
 			}
 		}
 		lua_pop(L, 1);
 		d->shade = field_glsl(L, t, "shade", dir);
 		d->post = field_glsl(L, t, "post", dir);
 		d->screen = field_glsl(L, t, "screen", dir);
-		if (!d->shade && !d->post && !d->screen) {
-			bust_errorf("shaders: %s/%s.lua: no stage (shade, post or screen)\n", dir, stem); ok = false;
-		} else if (d->screen && (d->shade || d->post)) {
-			bust_errorf("shaders: %s/%s.lua: a screen shader has the screen stage alone (shade and post are a scene shader's)\n", dir, stem);
+		d->vertex = field_glsl(L, t, "vertex", dir);
+		lua_getfield(L, t, "outline");
+		if (lua_istable(L, -1)) {
+			ok = load_outline(L, lua_gettop(L), dir, stem, d);
+		}
+		lua_pop(L, 1);
+		lua_getfield(L, t, "buffers");
+		if (lua_istable(L, -1)) {
+			int const bt = lua_gettop(L);
+			for (int k = 1; k <= BUST_GL_FX_BUFFERS + 1; k++) {   /* one past the most: refused below */
+				if (!ok) {
+					break;
+				}
+				lua_rawgeti(L, bt, k);
+				if (!lua_istable(L, -1)) {
+					lua_pop(L, 1); break;
+				}
+				int const e = lua_gettop(L);
+				char id[24] = "";
+				field_text(L, e, "id", id, sizeof id);
+				lua_getfield(L, e, "scale");
+				f32 const scale = lua_isnumber(L, -1) ? (f32)lua_tonumber(L, -1) : 1.0f;
+				lua_pop(L, 1);
+				char *const code = field_glsl(L, e, "code", dir);
+				char when[24] = "";
+				field_text(L, e, "when", when, sizeof when);
+				int when_k = -1;
+				for (int j = 0; j < d->params; j++) {
+					if (when[0] && !strcmp(d->param[j].id, when)) {
+						when_k = j;
+					}
+				}
+				if (when[0] && when_k < 0) {
+					bust_errorf("shaders: %s/%s.lua: buffer %d: when = \"%s\" names no parameter (the pass always runs)\n", dir, stem, k, when);
+				}
+				lua_pop(L, 1);
+				bool clash = engine_name(id);
+				for (int j = 0; j < d->params; j++) {
+					clash = clash || !strcmp(d->param[j].id, id);
+				}
+				for (int j = 0; j < d->buffers; j++) {
+					clash = clash || !strcmp(d->buf[j].id, id);
+				}
+				if (d->buffers >= BUST_GL_FX_BUFFERS || !ident(id) || clash || !code || !(scale > 0.0f && scale <= 1.0f)) {
+					bust_errorf("shaders: %s/%s.lua: buffer %d needs an id of its own (letters, digits, _; not a parameter's or the engine's), code "
+						"and a scale over 0 up to 1 (%d at most)\n", dir, stem, k, BUST_GL_FX_BUFFERS);
+					bust_free(code);
+					ok = false;
+					break;
+				}
+				snprintf(d->buf[d->buffers].id, sizeof d->buf[0].id, "%s", id);
+				d->buf[d->buffers].scale = scale;
+				d->buf[d->buffers].code = code;
+				d->buf[d->buffers].when = when_k;
+				d->buffers++;
+			}
+		}
+		lua_pop(L, 1);
+		if (ok && d->buffers && !d->post && !d->screen) {
+			bust_errorf("shaders: %s/%s.lua: buffers need a post or a screen stage to read them\n", dir, stem); ok = false;
+		}
+		if (ok && !d->shade && !d->post && !d->screen && !d->vertex && !d->outline.on) {
+			bust_errorf("shaders: %s/%s.lua: no stage (vertex, shade, post, an outline, or screen)\n", dir, stem); ok = false;
+		} else if (ok && d->screen && (d->shade || d->post || d->vertex || d->outline.on)) {
+			bust_errorf("shaders: %s/%s.lua: a screen shader has the screen stage alone (the others are a scene shader's)\n", dir, stem);
 			ok = false;
 		}
 	}
 	bust_script_destroy(s);
 	if (!ok) {
 		def_free(d);
-	} else {
-		load_spv(dir, stem, d);
 	}
 	return ok;
 }
 
 static int name_cmp(void const *const a, void const *const b) { return strcmp((char const *)a, (char const *)b); }
 
-static void scan_dir(char const *const dir)
+static void scan_dir(char const *const dir, int const root)
 {
 	DIR *const dd = opendir(dir);
 	if (!dd) {
@@ -298,6 +408,7 @@ static void scan_dir(char const *const dir)
 		if (!load_def(dir, names[i], &d)) {
 			continue;
 		}
+		d.root = root;
 		int const at = bust_shaders_find(d.id);
 		if (at >= 0) {
 			def_free(&g_def[at]); g_def[at] = d; continue;
@@ -322,30 +433,40 @@ static void save_choice(void)
 	if (!f) {
 		return;
 	}
-	fprintf(f, "# shader effects (EXTRA > SHADERS): the scene shader, the screen shader\n");
+	fprintf(f, "# shader effects (EXTRA > SHADERS): the scene shader, the screen shader, then every effect's parameters as set\n");
 	for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
-		if (g_current[kind] < 0) {
-			continue;
+		if (g_current[kind] >= 0) {
+			fprintf(f, "%s %s\n", kind == BUST_SHADER_SCREEN ? "screen" : "effect", g_def[g_current[kind]].id);
 		}
-		bust_shader_def const *const d = &g_def[g_current[kind]];
-		fprintf(f, "%s %s\n", kind == BUST_SHADER_SCREEN ? "screen" : "effect", d->id);
+	}
+	for (int i = 0; i < g_count; i++) {
+		bust_shader_def const *const d = &g_def[i];
 		for (int k = 0; k < d->params; k++) {
-			fprintf(f, "param %s %s %g\n", d->id, d->param[k].id, (double)d->param[k].value[g_param[kind][k]]);
+			if (g_set[i][k]) {
+				fprintf(f, "param %s %s %g\n", d->id, d->param[k].id, (double)d->param[k].value[g_keep[i][k]]);
+			}
 		}
 	}
 	fclose(f);
 }
 
+/* A kind's parameters from its chosen effect's, as the player left them. */
 static void reset_params(int kind)
 {
 	for (int k = 0; k < BUST_GL_FX_PARAMS; k++) {
-		g_param[kind][k] = g_current[kind] >= 0 && k < g_def[g_current[kind]].params ? g_def[g_current[kind]].param[k].def : 0;
+		g_param[kind][k] = g_current[kind] >= 0 && k < g_def[g_current[kind]].params ? g_keep[g_current[kind]][k] : 0;
 	}
 }
 
 static void load_choice(void)
 {
 	g_current[0] = g_current[1] = -1;
+	for (int i = 0; i < g_count; i++) {
+		for (int k = 0; k < BUST_GL_FX_PARAMS; k++) {
+			g_keep[i][k] = k < g_def[i].params ? g_def[i].param[k].def : 0;
+			g_set[i][k] = false;
+		}
+	}
 	reset_params(0);
 	reset_params(1);
 	char path[1200], line[256];
@@ -361,30 +482,29 @@ static void load_choice(void)
 			/* the effect's own kind decides its place (an older file's `effect crt` is the screen shader now) */
 			int const i = bust_shaders_find(a);
 			if (i >= 0) {
-				int const kind = bust_shader_kind_of(&g_def[i]); g_current[kind] = i; reset_params(kind);
+				g_current[bust_shader_kind_of(&g_def[i])] = i;
 			}
-		} else if (sscanf(line, "param %63s %63s %lf", a, b, &v) == 3) {
-			for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
-				if (g_current[kind] < 0 || strcmp(a, g_def[g_current[kind]].id)) {
+		} else if (sscanf(line, "param %63s %63s %lf", a, b, &v) == 3) {   /* any effect's, chosen or not */
+			int const i = bust_shaders_find(a);
+			bust_shader_def const *const d = i >= 0 ? &g_def[i] : NULL;
+			for (int k = 0; d && k < d->params; k++) {
+				if (strcmp(d->param[k].id, b)) {
 					continue;
 				}
-				bust_shader_def const *const d = &g_def[g_current[kind]];
-				for (int k = 0; k < d->params; k++) {
-					if (strcmp(d->param[k].id, b)) {
-						continue;
+				int best = 0;
+				for (int c = 1; c < d->param[k].count; c++) {
+					if (fabs(d->param[k].value[c] - v) < fabs(d->param[k].value[best] - v)) {
+						best = c;
 					}
-					int best = 0;
-					for (int i = 1; i < d->param[k].count; i++) {
-						if (fabs(d->param[k].value[i] - v) < fabs(d->param[k].value[best] - v)) {
-							best = i;
-						}
-					}
-					g_param[kind][k] = best;
 				}
+				g_keep[i][k] = best;
+				g_set[i][k] = true;
 			}
 		}
 	}
 	fclose(f);
+	reset_params(0);
+	reset_params(1);
 }
 
 int bust_shaders_scan(void)
@@ -395,13 +515,14 @@ int bust_shaders_scan(void)
 	g_count = 0;
 	char dir[1200];
 	snprintf(dir, sizeof dir, "%s/shaders", bust_content_engine_scripts());
-	scan_dir(dir);
+	scan_dir(dir, -1);
 	for (int i = 0; i < bust_modfiles_count(); i++) {
 		snprintf(dir, sizeof dir, "%s/shaders", bust_modfiles_dir(i));
-		scan_dir(dir);
+		scan_dir(dir, i);
 	}
 	load_choice();
 	g_gen++;
+	g_scan++;
 	return g_count;
 }
 
@@ -441,6 +562,165 @@ void bust_shaders_choose(int const i)
 	}
 }
 
+/* ── What an effect needs ─────────────────────────────────────────────────────────────────────────────────────────── */
+
+static char g_notice[4][72];
+static bool g_notice_on;
+
+static void notice(char const *const a, char const *const b, char const *const c, char const *const d)
+{
+	snprintf(g_notice[0], sizeof g_notice[0], "%s", a ? a : "");
+	snprintf(g_notice[1], sizeof g_notice[1], "%s", b ? b : "");
+	snprintf(g_notice[2], sizeof g_notice[2], "%s", c ? c : "");
+	snprintf(g_notice[3], sizeof g_notice[3], "%s", d ? d : "");
+	g_notice_on = true;
+}
+
+bool bust_shaders_take_notice(char lines[4][72])
+{
+	if (!g_notice_on) {
+		return false;
+	}
+	memcpy(lines, g_notice, sizeof g_notice);
+	g_notice_on = false;
+	return true;
+}
+
+/* "DEPTH: REFINED" in the language: the row's label and the value as written, in capitals. */
+static void req_text(bust_shader_def const *const d, int const k, char *const out, size_t const n)
+{
+	char v[32];
+	char const *const value = d->req[k].value;
+	size_t j = 0;
+	for (; value[j] && j + 1 < sizeof v; j++) {
+		v[j] = value[j] >= 'a' && value[j] <= 'z' ? (char)(value[j] - 'a' + 'A') : value[j];
+	}
+	v[j] = 0;
+	char label[64];
+	snprintf(label, sizeof label, "%s", bust_tr(bust_option_label(d->req[k].row)));
+	snprintf(out, n, "%s: %s", label, bust_tr(v));
+}
+
+/* The requirements `which` (a bit each; all of them: ~0u) as a list, "DEPTH: REFINED, VERTEX PRECISION: PRECISE". */
+static void req_list(bust_shader_def const *const d, unsigned const which, char *const out, size_t const n)
+{
+	size_t k = 0;
+	out[0] = 0;
+	for (int r = 0; r < d->reqs; r++) {
+		if (!(which & (1u << r))) {
+			continue;
+		}
+		char t[96];
+		req_text(d, r, t, sizeof t);
+		int const w = snprintf(out + k, k < n ? n - k : 0, "%s%s", k ? ", " : "", t);
+		if (w > 0) {
+			k += (size_t)w;
+		}
+	}
+}
+
+bool bust_shaders_pick(struct bust_settings *const s, int const i)
+{
+	if (i < 0 || i >= g_count) {
+		bust_shaders_choose(i);
+		return true;
+	}
+	bust_shader_def const *const d = &g_def[i];
+	unsigned locked = 0, changed = 0;
+	for (int r = 0; r < d->reqs; r++) {
+		if (!bust_settings_row_is(s, d->req[r].row, d->req[r].value) && bust_settings_row_locked(s, d->req[r].row)) {
+			locked |= 1u << r;
+		}
+	}
+	char list[200];
+	if (locked) {   /* none set: the effect stays off */
+		req_list(d, locked, list, sizeof list);
+		notice(d->name, bust_tr_text("shaders.cannot"), list, bust_tr_text("shaders.locked"));
+		return false;
+	}
+	for (int r = 0; r < d->reqs; r++) {
+		int const got = bust_settings_row_set(s, d->req[r].row, d->req[r].value);
+		if (got > 0) {
+			changed |= 1u << r;
+		} else if (got < 0) {
+			bust_errorf("shaders: %s: the SYSTEM row %s has no value '%s'\n", d->id, bust_option_name(d->req[r].row), d->req[r].value);
+		}
+	}
+	bust_shaders_choose(i);
+	if (changed) {
+		req_list(d, changed, list, sizeof list);
+		notice(d->name, bust_tr_text("shaders.set_for_it"), list, NULL);
+	}
+	return true;
+}
+
+void bust_shaders_enforce(struct bust_settings const *const s)
+{
+	/* the console had no programmable shading: under its types the choice stays and nothing runs, nothing is checked */
+	g_ps1 = s && bust_settings_ps1_look(s);
+	if (g_ps1) {
+		return;
+	}
+	for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
+		int const i = g_current[kind];
+		if (i < 0 || !s) {
+			continue;
+		}
+		bust_shader_def const *const d = &g_def[i];
+		unsigned unmet = 0;
+		for (int r = 0; r < d->reqs; r++) {
+			if (!bust_settings_row_is(s, d->req[r].row, d->req[r].value)) {
+				unmet |= 1u << r;
+			}
+		}
+		if (unmet) {
+			char list[200];
+			req_list(d, unmet, list, sizeof list);
+			bust_infof("shaders: %s turned off: it needs %s\n", d->id, list);
+			notice(d->name, bust_tr_text("shaders.turned_off"), list, NULL);
+			choose(kind, -1);
+		}
+	}
+}
+
+char const *bust_shaders_needing(int const row)
+{
+	for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
+		int const i = g_current[kind];
+		for (int r = 0; i >= 0 && r < g_def[i].reqs; r++) {
+			if (g_def[i].req[r].row == row) {
+				return g_def[i].name;
+			}
+		}
+	}
+	return NULL;
+}
+
+int bust_shaders_by_name(char const *const label)
+{
+	for (int i = 0; label && i < g_count; i++) {
+		if (!strcmp(g_def[i].name, label)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void bust_shaders_help(int const i, char *const out, size_t const n)
+{
+	if (n) {
+		out[0] = 0;
+	}
+	if (i < 0 || i >= g_count) {
+		return;
+	}
+	bust_shader_def const *const d = &g_def[i];
+	char list[200];
+	req_list(d, ~0u, list, sizeof list);
+	snprintf(out, n, "%s%s%s%s%s", bust_tr_sentence(d->description), d->description[0] && d->reqs ? "\n" : "", d->reqs ? bust_tr_text("shaders.needs") : "",
+		d->reqs ? " " : "", list);
+}
+
 void bust_shaders_choose_off(bust_shader_kind kind)
 {
 	if (kind >= 0 && kind < BUST_SHADER_KINDS) {
@@ -466,6 +746,8 @@ void bust_shaders_set_param_of(bust_shader_kind kind, int k, int v)
 		return;
 	}
 	g_param[kind][k] = v;
+	g_keep[g_current[kind]][k] = v;
+	g_set[g_current[kind]][k] = true;
 	save_choice();
 	g_gen++;
 }
@@ -510,6 +792,27 @@ static void be_params(bust_gl *const gl, struct bust_vk *vk, bool screen, f32 co
 	(void)vk;
 }
 
+#ifdef BUST_VULKAN
+/* An effect as the Vulkan back end takes it: the same stages and names as OpenGL's (gfx_vk.h bust_vk_effect). */
+static void vk_effect_of(bust_shader_def const *const d, bust_gl_effect const *const fx, bust_vk_effect *const vfx)
+{
+	memset(vfx, 0, sizeof *vfx);
+	vfx->shade = fx->shade; vfx->post = fx->post; vfx->screen = fx->screen;
+	vfx->vertex = fx->vertex; vfx->outline = fx->outline;
+	vfx->depth = bust_gl_fx_uses_depth(d->post);
+	vfx->buffers = fx->buffers;
+	for (int k = 0; k < fx->buffers && k < BUST_VK_FX_BUFFERS; k++) {
+		vfx->buf_id[k] = fx->buf_id[k]; vfx->buf_code[k] = fx->buf_code[k];
+		vfx->buf_when[k] = fx->buf_when[k]; vfx->buf_scale[k] = fx->buf_scale[k];
+		vfx->depth = vfx->depth || (d->post && bust_gl_fx_uses_depth(d->buf[k].code));
+	}
+	vfx->params = fx->params;
+	for (int k = 0; k < fx->params && k < BUST_VK_FX_PARAMS; k++) {
+		vfx->param_name[k] = fx->param_name[k]; vfx->param[k] = fx->param[k];
+	}
+}
+#endif
+
 static bool be_set(bust_gl *gl, struct bust_vk *vk, bool screen, bust_shader_def const *const d, bust_gl_effect const *fx, char *err, size_t n)
 {
 	if (gl) {
@@ -518,15 +821,8 @@ static bool be_set(bust_gl *gl, struct bust_vk *vk, bool screen, bust_shader_def
 #ifdef BUST_VULKAN
 	if (vk) {
 		bust_vk_effect vfx;
-		memset(&vfx, 0, sizeof vfx);
 		if (d && fx) {
-			vfx.shade = d->spv[0]; vfx.shade_words = d->spv_words[0];
-			vfx.post = d->spv[1]; vfx.post_words = d->spv_words[1];
-			vfx.screen = d->spv[2]; vfx.screen_words = d->spv_words[2];
-			vfx.params = fx->params;
-			for (int k = 0; k < fx->params && k < BUST_VK_FX_PARAMS; k++) {
-				vfx.param[k] = fx->param[k];
-			}
+			vk_effect_of(d, fx, &vfx);
 		}
 		bust_vk_effect const *const use = d && fx ? &vfx : NULL;
 		return screen ? bust_vk_set_screen_effect(vk, use, err, n) : bust_vk_set_effect(vk, use, err, n);
@@ -536,19 +832,176 @@ static bool be_set(bust_gl *gl, struct bust_vk *vk, bool screen, bust_shader_def
 	return true;
 }
 
-void bust_shaders_forget_backend(void) { g_applied_gl = NULL; }
+/* ── A Vulkan effect's builds, made on a thread ──
+ * Compiling an effect's GLSL takes the compiler from a tenth of a second (a desktop) to most of a second (a handheld's
+ * small cores) the first time on a machine (shc.h), so the builds are made on a thread and the effect is set when they
+ * are ready (bust_shaders_sync looks each pass; a round's loading page waits: bust_shaders_busy). Later the builds come
+ * from the disk cache (vk_fx.h), on the same thread. */
+enum { SET_FAILED, SET_OK, SET_PENDING };
 
-bool bust_shaders_runs(int i)
+#ifdef BUST_VULKAN
+enum { JOB_STRINGS = 5 + 2 * BUST_VK_FX_BUFFERS + BUST_VK_FX_PARAMS };
+typedef struct {
+	bool running;              /* the thread was started and is not joined yet */
+	int def;                   /* which effect, of which reading of the files */
+	unsigned scan;
+	bool screen;
+	bust_vk_effect fx;         /* the effect, its text the job's own copy (a reload frees the definitions') */
+	char *own[JOB_STRINGS];
+	int owned;
+	bust_vk_fx_built built;
+	bool ok;
+	char err[600];
+	atomic_bool done;
+	pthread_t thread;
+} fx_job;
+static fx_job g_job[BUST_SHADER_KINDS];
+
+static char const *job_keep(fx_job *const j, char const *const text)
 {
-	if (i < 0 || i >= g_count || !g_available) {
+	if (!text || j->owned == JOB_STRINGS) {
+		return NULL;
+	}
+	size_t const n = strlen(text) + 1;
+	char *const copy = bust_alloc(n);
+	if (copy) {
+		memcpy(copy, text, n);
+		j->own[j->owned++] = copy;
+	}
+	return copy;
+}
+
+static void *job_run(void *const arg)
+{
+	fx_job *const j = arg;
+	j->ok = bust_vk_fx_build_all(&j->fx, j->screen, &j->built, j->err, sizeof j->err);
+	atomic_store(&j->done, true);
+	return NULL;
+}
+
+/* What a job held, once its thread is joined (or was never started). */
+static void job_free(fx_job *const j)
+{
+	bust_vk_fx_built_free(&j->built);
+	for (int k = 0; k < j->owned; k++) {
+		bust_free(j->own[k]);
+	}
+	memset(j, 0, sizeof *j);
+}
+
+/* The thread joined (waited for when it is still at it) and the job freed. */
+static void job_end(fx_job *const j)
+{
+	if (j->running) {
+		pthread_join(j->thread, NULL);
+		job_free(j);
+	}
+}
+
+static bool job_begin(fx_job *const j, int const kind, bust_shader_def const *const d, bust_gl_effect const *const fx)
+{
+	memset(j, 0, sizeof *j);
+	j->def = g_current[kind];
+	j->scan = g_scan;
+	j->screen = kind == BUST_SHADER_SCREEN;
+	vk_effect_of(d, fx, &j->fx);
+	bust_vk_effect *const e = &j->fx;
+	e->shade = job_keep(j, e->shade); e->post = job_keep(j, e->post); e->screen = job_keep(j, e->screen);
+	e->vertex = job_keep(j, e->vertex); e->outline = job_keep(j, e->outline);
+	for (int k = 0; k < e->buffers; k++) {
+		e->buf_id[k] = job_keep(j, e->buf_id[k]);
+		e->buf_code[k] = job_keep(j, e->buf_code[k]);
+	}
+	for (int k = 0; k < e->params; k++) {
+		e->param_name[k] = job_keep(j, e->param_name[k]);
+	}
+	atomic_store(&j->done, false);
+	if (pthread_create(&j->thread, NULL, job_run, j) != 0) {
+		job_free(j);
 		return false;
 	}
-	if (!g_vulkan) {
-		return true;
-	}
-	bust_shader_def const *d = &g_def[i];
-	return d->spv[0] || d->spv[1] || d->spv[2];
+	j->running = true;
+	return true;
 }
+
+/* A kind's chosen effect set on the Vulkan back end from builds made on its thread: SET_PENDING while they are being
+ * made (the back end keeps what it had), then whether the effect is set. */
+static int vk_set_built(struct bust_vk *const vk, int const kind, bust_shader_def const *const d, bust_gl_effect const *const fx,
+	char *const err, size_t const n)
+{
+	fx_job *const j = &g_job[kind];
+	bool const screen = kind == BUST_SHADER_SCREEN;
+	if (j->running && (j->def != g_current[kind] || j->scan != g_scan)) {   /* another choice's: let it end, one thread a kind */
+		if (!atomic_load(&j->done) && !g_blocking) {
+			return SET_PENDING;
+		}
+		job_end(j);
+	}
+	if (!j->running && !job_begin(j, kind, d, fx)) {
+		return be_set(NULL, vk, screen, d, fx, err, n) ? SET_OK : SET_FAILED;   /* no thread: compiled here */
+	}
+	if (!atomic_load(&j->done) && !g_blocking) {
+		return SET_PENDING;
+	}
+	/* a scene shader is not set while a load's thread makes the meshes' pipelines: that would wait for it */
+	if (!screen && !g_blocking && !bust_vk_effect_settable(vk)) {
+		return SET_PENDING;
+	}
+	pthread_join(j->thread, NULL);
+	bool ok = j->ok;
+	if (!ok) {
+		snprintf(err, n, "%s", j->err);
+	} else {
+		for (int k = 0; k < fx->params && k < BUST_VK_FX_PARAMS; k++) {   /* the parameters as they are now */
+			j->fx.param[k] = fx->param[k];
+		}
+		ok = bust_vk_set_effect_built(vk, &j->fx, screen, &j->built, err, n);
+	}
+	job_free(j);
+	return ok ? SET_OK : SET_FAILED;
+}
+#endif
+
+bool bust_shaders_busy(void) { return g_wait; }
+void bust_shaders_set_blocking(bool const on) { g_blocking = on; }
+
+void bust_shaders_shutdown(void)
+{
+#ifdef BUST_VULKAN
+	for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
+		job_end(&g_job[kind]);
+	}
+#endif
+	g_wait = false;
+}
+
+/* A kind's chosen effect as the OpenGL back end takes it, with its parameters' values: the definition, NULL none. */
+static bust_shader_def const *fill_fx(int const kind, bust_gl_effect *const fx)
+{
+	memset(fx, 0, sizeof *fx);
+	bust_shader_def const *const d = g_current[kind] >= 0 ? &g_def[g_current[kind]] : NULL;
+	if (d) {
+		fx->shade = d->shade;
+		fx->post = d->post;
+		fx->screen = d->screen;
+		fx->vertex = d->vertex;
+		fx->outline = d->outline.code;
+		fx->params = d->params;
+		fx->buffers = d->buffers;
+		for (int k = 0; k < d->buffers; k++) {
+			fx->buf_id[k] = d->buf[k].id; fx->buf_code[k] = d->buf[k].code; fx->buf_scale[k] = d->buf[k].scale;
+			fx->buf_when[k] = d->buf[k].when + 1;
+		}
+		for (int k = 0; k < d->params; k++) {
+			fx->param_name[k] = d->param[k].id; fx->param[k] = d->param[k].value[g_param[kind][k]];
+		}
+	}
+	return d;
+}
+
+void bust_shaders_forget_backend(void) { g_applied_gl = NULL; g_state_gl = NULL; g_state_vk = NULL; }
+
+bool bust_shaders_runs(int i) { return i >= 0 && i < g_count && g_available; }
 
 void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 {
@@ -560,40 +1013,48 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 	}
 	void const *be = gl ? (void const *)gl : (void const *)vk;
 	g_es2 = gl && bust_gl_is_es2(gl);   /* OpenGL ES 2.0 runs no effect (its shading language is the older one) */
-	if (g_es2) {
+	if (g_es2 || g_ps1) {
 		be = NULL;
 	}
 	g_available = be != NULL;
-	g_vulkan = vk != NULL;
 	if (!be) {
-		g_applied_gl = NULL; return;
+		g_applied_gl = NULL; g_state_gl = NULL; g_state_vk = NULL; return;
 	}
-	if (be != g_applied_gl || g_gen != g_applied_gen) {
+	if (be != g_applied_gl || g_gen != g_applied_gen || g_wait) {
 		bool const same_gl = be == g_applied_gl;
 		g_applied_gl = be;
 		g_applied_gen = g_gen;
+		g_wait = false;
 		for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
 			bool const screen = kind == BUST_SHADER_SCREEN;
-			bust_gl_effect fx = { 0 };
-			bust_shader_def const *d = g_current[kind] >= 0 ? &g_def[g_current[kind]] : NULL;
-			/* under Vulkan an effect without its build stays the choice and is off */
+			bust_gl_effect fx;
+			bust_shader_def const *const d = fill_fx(kind, &fx);
 			bool const runs = d && bust_shaders_runs(g_current[kind]);
-			if (d) {
-				fx.shade = d->shade;
-				fx.post = d->post;
-				fx.screen = d->screen;
-				fx.params = d->params;
-				for (int k = 0; k < d->params; k++) {
-					fx.param_name[k] = d->param[k].id; fx.param[k] = d->param[k].value[g_param[kind][k]];
-				}
-			}
 			/* a parameter's change alone: the uniforms, no compile (the effect stays the one compiled for this choice) */
 			if (same_gl && runs && be_on(gl, vk, screen) && g_compiled[kind] == g_current[kind]) {
 				be_params(gl, vk, screen, fx.param, fx.params);
 				continue;
 			}
+			/* nothing chosen and nothing on: nothing to take off (a pass that only waits for the other kind's builds) */
+			if (same_gl && !runs && !be_on(gl, vk, screen) && g_compiled[kind] == -1) {
+				continue;
+			}
 			char err[600] = "";
-			if (!be_set(gl, vk, screen, runs ? d : NULL, runs ? &fx : NULL, err, sizeof err)) {
+			int set = SET_FAILED;
+			bool const threaded = vk && runs;   /* Vulkan's builds on a thread; OpenGL, and taking an effect off, here */
+#ifdef BUST_VULKAN
+			if (threaded) {
+				set = vk_set_built(vk, kind, d, &fx, err, sizeof err);
+			}
+#endif
+			if (!threaded) {
+				set = be_set(gl, vk, screen, runs ? d : NULL, runs ? &fx : NULL, err, sizeof err) ? SET_OK : SET_FAILED;
+			}
+			if (set == SET_PENDING) {
+				g_wait = true;
+				continue;
+			}
+			if (set == SET_FAILED) {
 				bust_errorf("shaders: %s: %s\n", g_def[g_current[kind]].id, err);
 				g_current[kind] = -1;
 				reset_params(kind);
@@ -602,12 +1063,14 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 				g_compiled[kind] = runs ? g_current[kind] : -1;
 				if (runs) {
 					printf("shaders: %s on (%s shader)\n", d->id, screen ? "screen" : "scene");
-				} else if (d) {
-					printf("shaders: %s has no Vulkan build (tools/vk_effect.py): off under Vulkan\n", d->id);
 				}
 			}
 		}
+		g_blocking = false;
 	}
+	g_state_gl = gl;
+	g_state_vk = vk;
+	bust_shaders_set_state(g_state);
 	if (gl) {
 		bust_gl_set_time(gl, (f32)seconds);
 	}
@@ -618,11 +1081,88 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 #endif
 }
 
+bool bust_shaders_outline(f32 *const width, f32 *const rgb, bool *const marks)
+{
+	memset(width, 0, BUST_SHADER_PARTS * sizeof *width);
+	rgb[0] = rgb[1] = rgb[2] = 0.0f;
+	*marks = false;
+	int const i = g_current[BUST_SHADER_SCENE];
+	if (i < 0 || !g_applied_gl || g_compiled[BUST_SHADER_SCENE] != i) {
+		return false;
+	}
+	bust_shader_def const *const d = &g_def[i];
+	*marks = d->shade != NULL;
+	if (!d->outline.on) {
+		return false;
+	}
+	for (int p = 0; p < BUST_SHADER_PARTS; p++) {
+		int const k = d->outline.param[p];
+		width[p] = k >= 0 ? d->param[k].value[g_param[BUST_SHADER_SCENE][k]] : d->outline.width[p];
+	}
+	memcpy(rgb, d->outline.rgb, sizeof d->outline.rgb);
+	return true;
+}
+
+void bust_shaders_set_state(f32 const *const st)
+{
+	if (st != g_state) {
+		memcpy(g_state, st, sizeof g_state);
+	}
+	bust_gl_set_fx_state(g_state_gl, g_state);
+#ifdef BUST_VULKAN
+	bust_vk_set_fx_state(g_state_vk, g_state);
+#endif
+}
+
 bool bust_shaders_available(void) { return g_available; }
+bool bust_shaders_testable(void) { return g_available && (g_current[0] >= 0 || g_current[1] >= 0); }
+
+/* ── The chosen effects on a back end of a measurement's own (main.c, the SHADERS page's BENCHMARK) ─────────────────────────────────────────────────────────────────────────────────── */
+
+bool bust_shaders_apply_to(bust_gl *const gl, struct bust_vk *const vk, char *const err, size_t const n)
+{
+	for (int kind = 0; kind < BUST_SHADER_KINDS; kind++) {
+		bust_gl_effect fx;
+		bust_shader_def const *const d = fill_fx(kind, &fx);
+		if (!d) {
+			continue;
+		}
+		if (!be_set(gl, vk, kind == BUST_SHADER_SCREEN, d, &fx, err, n)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+int bust_shaders_reload(bust_shader_build_fn const fn, void *const user)
+{
+	char line[1400];
+	bust_shaders_shutdown();   /* builds of the old text being made are of no use */
+	int const n = bust_shaders_scan();
+	g_compiled[0] = g_compiled[1] = -2;   /* compiled anew at the next sync, even the same choice */
+	g_gen++;
+	snprintf(line, sizeof line, "%d effects read again%s", n, g_current[0] >= 0 || g_current[1] >= 0 ? "; the chosen ones compile at the next frame" : "");
+	if (fn) {
+		fn(user, true, line);
+	}
+	return n;
+}
+
+void bust_shaders_list(bust_shader_build_fn const fn, void *const user)
+{
+	char line[400];
+	for (int i = 0; fn && i < g_count; i++) {
+		bust_shader_def const *const d = &g_def[i];
+		bust_shader_kind const kind = bust_shader_kind_of(d);
+		snprintf(line, sizeof line, "%s%.23s: %s shader, %s%s", g_current[kind] == i ? "* " : "  ", d->id, kind == BUST_SHADER_SCREEN ? "screen" : "scene",
+			d->root < 0 ? "the engine's" : "a mod's", g_available ? "" : " (off here)");
+		fn(user, true, line);
+	}
+}
 
 u32 bust_shaders_fold(u32 h)
 {
-	bool const back[2] = { g_available, g_es2 };
+	bool const back[3] = { g_available, g_es2, g_ps1 };
 	h = bust_fnv(h, &g_count, sizeof g_count);
 	h = bust_fnv(h, g_def, (size_t)g_count * sizeof g_def[0]);
 	h = bust_fnv(h, g_current, sizeof g_current);
@@ -640,7 +1180,8 @@ int bust_shaders_page_rows(bust_page_row *const rows, int const max, char *const
 		memset(&rows[n], 0, sizeof rows[n]);
 		rows[n].setting = -1;
 		rows[n].kind = BUST_PAGE_HEADER;
-		snprintf(rows[n].label, sizeof rows[n].label, g_es2 ? "NEEDS OPENGL ES 3.0, OPENGL 3.3 OR VULKAN" : "NEEDS THE OPENGL OR VULKAN RENDERER");
+		snprintf(rows[n].label, sizeof rows[n].label, "%s",
+			g_ps1 ? "NOT UNDER THE PS1 GRAPHICS TYPES" : g_es2 ? "NEEDS OPENGL ES 3.0, GL 3.3 OR VULKAN" : "NEEDS THE OPENGL OR VULKAN RENDERER");
 		n++;
 	}
 	/* the categories by their own names (the page is the shaders' already); what each is, on its OFF row's help */
@@ -665,7 +1206,8 @@ int bust_shaders_page_rows(bust_page_row *const rows, int const max, char *const
 			r->setting = -1;
 			r->kind = BUST_PAGE_ACTION;
 			r->choice = true;   /* the shader in force is the kind's value: a tap picks it, as a tap steps a value */
-			r->enabled = i < 0 || !g_vulkan || bust_shaders_runs(i);   /* under Vulkan: an effect with its SPIR-V build */
+			/* none under the PS1 types, whose rows a pick would change */
+			r->enabled = i < 0 || !g_ps1;
 			r->marked = i == g_current[kind];
 			snprintf(r->label, sizeof r->label, "%s", i < 0 ? "OFF" : g_def[i].name);
 			if (i < 0) {
@@ -703,78 +1245,4 @@ int bust_shaders_page_rows(bust_page_row *const rows, int const max, char *const
 		}
 	}
 	return n;
-}
-
-#if !(defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE))
-/* A path the shell takes whole between double quotes. */
-static bool quotable(char const *const p)
-{
-#ifdef _WIN32
-	return !strpbrk(p, "\"%");
-#else
-	return !strpbrk(p, "\"$`\\");
-#endif
-}
-#endif
-
-int bust_shaders_build_vulkan(char const *const tool, char const *const mod_dir, bust_shader_build_fn const fn, void *const user)
-{
-	char dir[1100], line[1600];
-	snprintf(dir, sizeof dir, "%.1000s/shaders", mod_dir);
-	DIR *const dd = opendir(dir);
-	if (!dd) {
-		return 0;
-	}
-	struct dirent *e;
-	char names[BUST_SHADERS_MAX * 2][64];
-	int n = 0, built = 0;
-	while ((e = readdir(dd)) != NULL && n < BUST_SHADERS_MAX * 2) {
-		size_t const len = strlen(e->d_name);
-		if (len < 5 || len >= sizeof names[0] || strcmp(e->d_name + len - 4, ".lua")) {
-			continue;
-		}
-		snprintf(names[n++], sizeof names[0], "%s", e->d_name);
-	}
-	closedir(dd);
-	if (!n) {
-		return 0;
-	}
-	qsort(names, (size_t)n, sizeof names[0], name_cmp);
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-	(void)tool; (void)line; (void)built;
-	if (fn) {
-		fn(user, false, "the effects are not built for Vulkan on this system");
-	}
-	return -1;
-#else
-	FILE *const f = tool ? fopen(tool, "rb") : NULL;
-	if (!f) {
-		snprintf(line, sizeof line, "the effects are not built for Vulkan (OpenGL alone): %.1000s is not there", tool ? tool : "tools/vk_effect.py");
-		if (fn) {
-			fn(user, false, line);
-		}
-		return -1;
-	}
-	fclose(f);
-	if (!quotable(tool) || !quotable(dir)) {
-		if (fn) {
-			fn(user, false, "the effects are not built for Vulkan (OpenGL alone): a path holds a quote or a shell character");
-		}
-		return -1;
-	}
-	for (int i = 0; i < n; i++) {
-		char cmd[2600];
-		snprintf(cmd, sizeof cmd, "python3 \"%.1000s\" \"%.1100s/%.63s\"", tool, dir, names[i]);
-		fflush(stdout);
-		if (system(cmd) == 0) {
-			built++;
-		} else {
-			snprintf(line, sizeof line, "shaders/%.63s is not built for Vulkan (OpenGL alone): the tool failed (it needs python3 and glslc)", names[i]);
-			if (fn) {
-				fn(user, false, line);
-			}
-		}
-	}
-	return built;
-#endif
 }

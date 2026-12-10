@@ -61,6 +61,9 @@ int bust_stage_anim_for(char const *code, bust_clut_cycler const **out);
 /* Reads the source rows from the stage's archive. `st` must be loaded. */
 bool bust_stage_anim_init(bust_stage_anim *a, char const *code, bust_stage *st);
 void bust_stage_anim_free(bust_stage_anim *a);
+/* The textures its texel moves copy blocks within, kept in memory (gfx.h bust_gfx_texture_keep): called as the round is
+ * set up, behind its loading page, so no move in play waits for a read back from the GPU. */
+void bust_stage_anim_keep(bust_stage_anim const *a, bust_stage const *st, bust_renderer *r);
 /* One game frame (`frame` counts from the round's start): applies every due move to the stage's textures. */
 void bust_stage_anim_frame(bust_stage_anim *a, bust_stage const *st, bust_renderer *r, int frame, int tier);
 

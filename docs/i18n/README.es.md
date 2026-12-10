@@ -144,7 +144,7 @@ El juego escribe su registro en el terminal desde el que se inicia, y `bust_a_gr
 
 ## Compilarlo tú mismo
 
-Hacen falta un compilador de C11, `make`, SDL3 y las cabeceras de Vulkan (o `make VULKAN=0` sin ellas).
+Hacen falta un compilador de C11, `make`, SDL3 y las cabeceras de Vulkan; la primera compilación también descarga y compila glslang, el compilador de shaders del renderizador Vulkan, que necesita CMake, un compilador de C++17 y Python 3 (`make VULKAN=0` no necesita nada de esto).
 
 ```sh
 cd engine

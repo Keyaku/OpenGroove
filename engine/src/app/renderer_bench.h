@@ -35,4 +35,15 @@ int bust_bench_pick(f32 gl_ms, f32 vk_ms);
 bool bust_bench_load(char const *path, bust_bench_result *out);
 bool bust_bench_save(char const *path, bust_bench_result const *r);
 
+/* The shader effects' cost (main.c, the SHADERS page's BENCHMARK, .claude/docs/engine/SHADERS.md "Cost"): the same
+ * battle frame, presented into a window of the game's size, under the running renderer without effects and with the
+ * chosen ones. The rate below which a battle is slow (frames a second): the engine's minimum (CLAUDE.md "Optimization"). */
+enum { BUST_SHADER_FPS_MIN = 60 };
+typedef struct {
+	f32 base_ms, fx_ms;   /* a frame's time without effects and with them, in milliseconds */
+} bust_shader_cost;
+/* Whether a cost is worth the warning: with the effects a frame takes longer than BUST_SHADER_FPS_MIN allows, and they
+ * are a tenth of it at least (a machine already slow without them is not told about an effect that costs it little). */
+bool bust_bench_shader_slow(bust_shader_cost const *c);
+
 #endif

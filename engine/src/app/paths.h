@@ -45,6 +45,13 @@ char const *bust_data_dir(void);
 /* The state directory, with a trailing slash. */
 char const *bust_state_dir(void);
 
+/* The cache directory, with a trailing slash: what the engine can make again when it is gone (the compiled shader
+ * effects, gfx/vk_fx.h), which the system or the player may empty at any time. $XDG_CACHE_HOME first on every system;
+ * else ~/.cache (Linux, the BSDs), ~/Library/Caches (macOS; on iOS the app's container's), %LOCALAPPDATA% (Windows:
+ * the machine's own profile, not the roaming one). Android sets XDG_CACHE_HOME to the app's cache directory
+ * (platform/android.c), which its "Clear cache" empties; a Flatpak's is ~/.var/app/<id>/cache. */
+char const *bust_cache_dir(void);
+
 /* A path inside the configuration directory: `bust_config_path("settings.txt")`
  * gives "<config>/settings.txt". The caller should not free it. */
 char const *bust_config_path(char const *name);

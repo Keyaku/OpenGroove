@@ -1,52 +1,53 @@
--- Cel shading: a template to copy (.claude/docs/engine/SHADERS.md). The 3D scene's light falls in flat bands instead of the
--- console's smooth Gouraud ramps, and the scene's shapes get dark ink edges. The HUD and the menus are left as they are.
+-- Cel shading: the scene shader to copy (the format: docs/manual/shaders.md; crt.lua is the screen shader's). The light on
+-- the dancers falls in flat tones instead of the console's smooth Gouraud ramps, and they are outlined in ink; the stage's
+-- objects can be outlined too (STAGE), their colours left as they are. The HUD and the menus are left as they are.
 --
--- A shader effect is a Lua file returning a table: its name and description for EXTRA > SHADERS, its parameters (each a
--- GLSL uniform `float fx_<id>` with the values the page steps through), and GLSL for its stages. This one is a scene
--- shader: it works on the 3D picture, with one or both of
---   shade: vec3 fx_shade(vec3 c, vec3 shade, vec3 texel)  per pixel of the scene's polygons, 0..255 in and out
---   post:  vec3 fx_post(vec2 uv)                            per pixel of the 3D frame, 0..1 out; fx_src(uv), fx_scene(uv),
---                                                           fx_src_size, fx_out_size, fx_time are there to use
--- A screen shader (crt.lua) works on the whole screen, the HUD and the menus too, with the one stage
---   screen: vec3 fx_screen(vec2 uv)                         per pixel of the screen, the same helpers
--- One of each kind can be on at once.
--- The code can sit in a file beside this one instead (shade_file = "cel_shade.glsl").
+-- It is made of the three things a scene shader has that cost a slow GPU next to nothing: a vertex stage (each corner of
+-- the scene's polygons: the light is taken out of the corner's colour there, once a corner), a shade stage (each pixel:
+-- the light put back in tones, a few operations) and outlines (the engine draws each part's own faces again, pushed out
+-- and filled with the line's colour: no pass over the picture). The engine gives every stage the effects' library
+-- (fx_is_figure, fx_saturation, ...) and each parameter below as `float fx_<id>`.
 return {
 	name = "CEL SHADING",
-	description = "Flat bands of light and ink edges on the stage and the dancers.",
+	description = "Flat tones of light and ink outlines on the dancers, and on the stage's objects too.",
+	-- the outlines are tested against the scene's own depth: the REFINED depth and the precise projection
+	requires = { depth = "refined", vertex_precision = "precise" },
 	params = {
-		{ id = "bands", label = "LIGHT BANDS", values = { 2, 3, 4, 5, 6 }, default = 3 },
-		{ id = "ink", label = "INK EDGES", values = { 0, 1, 2 }, labels = { "OFF", "THIN", "BOLD" }, default = 1 },
-		{ id = "colour", label = "COLOUR", values = { 1.0, 1.15, 1.3 }, labels = { "AS IS", "BRIGHT", "VIVID" }, default = 1.15 },
+		{ id = "bands", label = "LIGHT TONES", values = { 2, 3, 4 }, default = 3 },
+		-- a line's width, in pixels of a 720-line picture
+		{ id = "ink", label = "OUTLINES", values = { 0, 1.5, 2.5 }, labels = { "OFF", "THIN", "BOLD" }, default = 1.5 },
+		{ id = "colour", label = "COLOUR", values = { 1.0, 1.15, 1.3 }, labels = { "AS IS", "BRIGHT", "VIVID" }, default = 1.0 },
+		{ id = "stage", label = "STAGE", values = { 0, 2.5 }, labels = { "AS IS", "INKED" }, default = 2.5 },
 	},
-	shade = [[
-vec3 fx_shade(vec3 c, vec3 shade, vec3 texel) {
-	/* the shade's brightness (128 the texel as it is, 255 twice as bright) put in bands, its hue kept */
-	float l = max(max(shade.r, shade.g), shade.b);
-	vec3 hue = l > 0.0 ? shade / l : vec3(1.0);
-	float top = 255.0, n = fx_bands;
-	float band = clamp(floor(l / top * n + 0.5), 1.0, n) / n * top;
-	vec3 lit = min(floor(texel * hue * band / 128.0), vec3(255.0));
-	/* more colour: away from the pixel's grey by fx_colour */
-	float grey = dot(lit, vec3(0.299, 0.587, 0.114));
-	return grey + (lit - grey) * fx_colour;
+	-- the lines: the dancers' and their companions' by OUTLINES, the stage's objects' by STAGE
+	outline = { figures = "ink", stage = "stage", colour = { 0.07, 0.06, 0.1 } },
+	vertex = [[
+/* A lit corner of a dancer or a companion: its colour without the light, which goes on to the shade stage by itself. Any
+ * other corner keeps its colour, with a light of 1: the tone that changes nothing (the stage's light is mostly painted
+ * into its textures and its corners' colours, and what its lights add is often coloured or past white: in tones it
+ * bleaches a wall). */
+void fx_vertex(inout vec3 shade, inout float light) {
+	if (light > 0.001 && fx_is_figure(fx_part)) shade *= 1.0 / max(light, 0.1);
+	else light = 1.0;
 }
 ]],
-	post = [[
-float cel_luma(vec2 uv) { return dot(fx_src(uv), vec3(0.299, 0.587, 0.114)); }
+	shade = [[
+/* The tone for a light of strength t: the nearest of the tones in ratio (each edge the geometric mean of its two tones),
+ * a soft step a fortieth of a light wide between two. Under the lowest tone's edge the light falls off to black as it
+ * was, so a dancer in the dark stays dark. 2 tones: shade and light; 3: and a highlight; 4: and a deep shade. A light
+ * of 1 gives 1 with any of them. */
+float cel_step(float t, float edge) { return clamp((t - edge) * 40.0 + 0.5, 0.0, 1.0); }
+float cel_tone(float t) {
+	if (fx_bands < 2.5) return min(t * (1.0 / 0.75), 0.6) + 0.4 * cel_step(t, 0.7745967);
+	if (fx_bands < 3.5) return min(t * (1.0 / 0.75), 0.6) + 0.4 * cel_step(t, 0.7745967) + 0.7 * cel_step(t, 1.3038405);
+	return min(t * (1.0 / 0.75), 0.4) + 0.25 * cel_step(t, 0.509902) + 0.35 * cel_step(t, 0.8062258) + 0.7 * cel_step(t, 1.3038405);
+}
 
-vec3 fx_post(vec2 uv) {
-	vec3 c = fx_src(uv);
-	if (fx_ink < 0.5 || fx_scene(uv) < 0.5) return c;
-	/* a Sobel edge on the frame's brightness, a source pixel apart (BOLD: two) */
-	vec2 d = fx_ink / fx_src_size;
-	float tl = cel_luma(uv + vec2(-d.x, -d.y)), t = cel_luma(uv + vec2(0.0, -d.y)), tr = cel_luma(uv + vec2(d.x, -d.y));
-	float l = cel_luma(uv + vec2(-d.x, 0.0)), r = cel_luma(uv + vec2(d.x, 0.0));
-	float bl = cel_luma(uv + vec2(-d.x, d.y)), b = cel_luma(uv + vec2(0.0, d.y)), br = cel_luma(uv + vec2(d.x, d.y));
-	float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
-	float gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
-	float e = smoothstep(0.25, 0.6, sqrt(gx * gx + gy * gy));
-	return mix(c, c * 0.15, e);
+/* c is the texel lit by the corner's colour, which the vertex stage left without its light: the tone is the light */
+vec3 fx_shade(vec3 c, vec3 shade, vec3 texel) {
+	c *= cel_tone(fx_light);
+	if (fx_colour != 1.0) c = fx_saturation(c, fx_colour);
+	return c;
 }
 ]],
 }

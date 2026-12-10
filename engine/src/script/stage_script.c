@@ -76,12 +76,23 @@ static int f_hinge(lua_State *const L)
 	return 0;
 }
 
+/* A stage TIM the script reads or writes: its plane kept in memory from its first use on (gfx.h bust_gfx_texture_keep),
+ * so a later read or write does not wait for a read back from the GPU after the renderer gave the plane up */
+static void tim_keep(u32 const id)
+{
+	if (id) {
+		bust_gfx_texture_keep(C.r, id);
+	}
+}
+
 /* A block of stage TIM `src`'s index plane as it stands written into TIM `tim`'s (texture pixels) */
 static void copy_between(bust_battle_setup const *const s, int const tim, int const src, int const sx, int const sy, int const dx, int const dy, int const w, int const h)
 {
 	if (src < 0 || src >= s->stage.tim_count || !s->stage.tim_texture[src] || w <= 0 || h <= 0 || sx < 0 || sy < 0) {
 		return;
 	}
+	tim_keep(s->stage.tim_texture[src]);
+	tim_keep(s->stage.tim_texture[tim]);
 	bust_texture const *const st = bust_gfx_texture(C.r, s->stage.tim_texture[src]);
 	if (!st || st->direct || !st->index || (u32)(sx + w) > st->w || (u32)(sy + h) > st->h) {
 		return;
@@ -113,6 +124,7 @@ static int f_move_image(lua_State *const L)
 	}
 	int const sx = (int)arg_i(L, 2), sy = (int)arg_i(L, 3), w = (int)arg_i(L, 4), h = (int)arg_i(L, 5), dx = (int)arg_i(L, 6), dy = (int)arg_i(L, 7);
 	if (lua_isnoneornil(L, 8)) {
+		tim_keep(s->stage.tim_texture[tim]);
 		bust_gfx_texture_copy_block(C.r, s->stage.tim_texture[tim], sx * k, sy, dx * k, dy, w * k, h);
 		return 0;
 	}
@@ -135,6 +147,7 @@ static int f_copy_block(lua_State *const L)
 	}
 	int const sx = (int)arg_i(L, 2), sy = (int)arg_i(L, 3), dx = (int)arg_i(L, 4), dy = (int)arg_i(L, 5), w = (int)arg_i(L, 6), h = (int)arg_i(L, 7);
 	if (lua_isnoneornil(L, 8)) {
+		tim_keep(s->stage.tim_texture[tim]);
 		bust_gfx_texture_copy_block(C.r, s->stage.tim_texture[tim], sx, sy, dx, dy, w, h);
 		return 0;
 	}

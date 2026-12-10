@@ -144,7 +144,7 @@ Le jeu écrit son journal dans le terminal d'où il est lancé, et `bust_a_groov
 
 ## Le compiler soi-même
 
-Il faut un compilateur C11, `make`, SDL3 et les en-têtes Vulkan (ou `make VULKAN=0` sans eux).
+Il faut un compilateur C11, `make`, SDL3 et les en-têtes Vulkan ; la première compilation télécharge et compile aussi glslang, le compilateur de shaders du rendu Vulkan, qui demande CMake, un compilateur C++17 et Python 3 (`make VULKAN=0` n'a besoin de rien de tout cela).
 
 ```sh
 cd engine

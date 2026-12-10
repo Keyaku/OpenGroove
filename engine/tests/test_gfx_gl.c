@@ -22,6 +22,7 @@
 #include "../src/gfx/gfx_gl.h"
 #include "../src/platform/sdl.h"
 #include "gfx_scene.h"
+#include "shc_cases.h"
 
 static void *gl_getproc(char const *const name) { return (void *)SDL_GL_GetProcAddress(name); }
 
@@ -238,8 +239,8 @@ int main(void)
 	/* OpenGL ES 2.0 has no shader effects: each kind is refused with a reason and nothing is switched on. */
 	if (bust_gl_is_es2(gl)) {
 		char why[160] = "";
-		bust_gl_effect fx = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return c; }\n", NULL, 0, { NULL }, { 0 }, NULL };
-		bust_gl_effect sfx = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return fx_src(uv); }\n" };
+		bust_gl_effect fx = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return c; }\n", NULL, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+		bust_gl_effect sfx = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return fx_src(uv); }\n", 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 		CHECK(!bust_gl_set_effect(gl, &fx, why, sizeof why) && why[0] && !bust_gl_effect_on(gl), "ES 2.0: a scene effect is refused");
 		CHECK(!bust_gl_set_screen_effect(gl, &sfx, why, sizeof why) && why[0] && !bust_gl_screen_effect_on(gl), "ES 2.0: a screen effect is refused");
 		printf("  OpenGL ES 2.0: the shader effects' checks are left out\n");
@@ -252,7 +253,7 @@ int main(void)
 		bust_renderer *const hw = bust_gfx_create(W, H);
 		bust_gfx_attach_gl(hw, gl);
 		bust_gl_effect fx = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(fx_red, c.g * 0.0 + 7.0, 0.0); }\n",
-			"vec3 fx_post(vec2 uv) { return vec3(1.0) - fx_src(uv); }\n", 1, { "red" }, { 200.0f }, NULL };
+			"vec3 fx_post(vec2 uv) { return vec3(1.0) - fx_src(uv); }\n", 1, { "red" }, { 200.0f }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 		CHECK(bust_gl_set_effect(gl, &fx, err, sizeof err), "the effect compiles: %s", err);
 		CHECK(bust_gl_effect_on(gl), "the effect is on");
 		for (int pass = 0; pass < 2; pass++) {
@@ -274,8 +275,9 @@ int main(void)
 		}
 		bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
 		CHECK(SDL_GL_GetCurrentContext() == ctx, "the post stage presents");
-		bust_gl_effect bad = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return nonsense; }\n", NULL, 0, { NULL }, { 0 }, NULL };
+		bust_gl_effect bad = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return nonsense; }\n", NULL, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 		CHECK(!bust_gl_set_effect(gl, &bad, err, sizeof err) && err[0], "broken GLSL is refused");
+		printf("  broken GLSL (its line 1): %s", err);
 		CHECK(!bust_gl_effect_on(gl), "the plain shaders are back after a refusal");
 		bust_gfx_begin(hw, 0);
 		bust_poly a = quad(4, 4, 40, 40, 100);
@@ -283,6 +285,101 @@ int main(void)
 		bust_gfx_submit(hw, &a);
 		bust_gfx_end(hw);
 		CHECK((bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff) == 0x808080u, "no effect: the plain colour");
+		/* a vertex stage (test_gfx_vk.c's code): each scene corner's colour halved, its light set and a value
+		 * of its own handed to the shade stage, which shows the three; a polygon off the scene is left alone */
+		{
+			bust_gl_effect vert = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(c.r, fx_light * 200.0, fx_v.y); }\n", NULL, 0, { NULL }, { 0 },
+				NULL, 0, { NULL }, { NULL }, { 0 }, { 0 },
+				"void fx_vertex(inout vec3 shade, inout float light) { shade *= 0.5; light = 0.25; fx_v = vec4(0.0, 60.0, 0.0, 0.0); }\n", NULL };
+			CHECK(bust_gl_set_effect(gl, &vert, err, sizeof err), "the vertex effect compiles: %s", err);
+			bust_gfx_begin(hw, 0);
+			bust_poly const va = quad(4, 4, 40, 40, 100), vb = quad(60, 4, 100, 40, 100);
+			bust_gfx_set_scene(hw, true);
+			bust_gfx_submit(hw, &va);
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_submit(hw, &vb);
+			bust_gfx_end(hw);
+			u32 const in = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff, out = bust_gfx_pixels(hw)[20 * W + 80] & 0xffffff;
+			CHECK(in == 0x40323cu, "vertex stage: the scene's quad: half the colour, the light 0.25, the stage's own 60 (%06x, want 40323c)", in);
+			CHECK(out == 0x808080u, "vertex stage: the other quad is untouched (%06x)", out);
+			bust_gl_effect only = { NULL, NULL, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 },
+				"void fx_vertex(inout vec3 shade, inout float light) { shade = vec3(10.0, 20.0, 30.0); }\n", NULL };
+			CHECK(bust_gl_set_effect(gl, &only, err, sizeof err) && bust_gl_effect_on(gl), "a vertex stage alone compiles: %s", err);
+			bust_gfx_begin(hw, 0);
+			bust_gfx_set_scene(hw, true);
+			bust_gfx_submit(hw, &va);
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_end(hw);
+			u32 const lone = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff;
+			CHECK(lone == 0x0a141eu, "a vertex stage alone: the corner's colour is the stage's (%06x, want 0a141e)", lone);
+			bust_gl_set_effect(gl, NULL, NULL, 0);
+		}
+		/* what the stages are told (gfx_scene.h parts_scene): the shade stage each polygon's part and light, the frame's
+		 * alpha the part under a blended polygon too, the post stage the part under each pixel */
+		void (*read_px)(int, int, int, int, unsigned, unsigned, void *) =
+			(void (*)(int, int, int, int, unsigned, unsigned, void *))gl_getproc("glReadPixels");
+		/* a buffer switched by a parameter (`when`; test_gfx_vk.c's code): left out at 0 (its target as it was
+		 * made: black), drawn at 1 */
+		{
+			bust_gl_effect when = { NULL, "vec3 fx_post(vec2 uv) { return fx_lit(uv); }\n", 1, { "on" }, { 0.0f }, NULL, 1, { "lit" },
+				{ "vec3 fx_buffer(vec2 uv) { return vec3(1.0); }\n" }, { 1.0f }, { 1 }, NULL, NULL };
+			CHECK(bust_gl_set_effect(gl, &when, err, sizeof err), "the switched buffer's effect compiles: %s", err);
+			for (int on = 0; on < 2; on++) {
+				f32 const v = (f32)on;
+				u8 c[4] = { 9, 9, 9, 9 };
+				bust_gl_set_effect_params(gl, &v, 1);
+				bust_gfx_begin(hw, 0);
+				bust_gfx_end(hw);
+				bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
+				read_px(32, 32, 1, 1, 0x1908, 0x1401, c);
+				CHECK(c[0] == (on ? 255 : 0) && c[1] == c[0], "when: the buffer's pass is %s at %d (%d)", on ? "drawn" : "left out", on, c[0]);
+			}
+			bust_gl_set_effect(gl, NULL, NULL, 0);
+		}
+		bust_gl_effect parts = { PARTS_SHADE, PARTS_POST, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+		CHECK(bust_gl_set_effect(gl, &parts, err, sizeof err), "the parts effect compiles: %s", err);
+		parts_scene(hw);
+		parts_check(bust_gfx_pixels(hw), "parts");
+		bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
+		for (int i = 0; i < 4; i++) {
+			u8 c[4];
+			read_px(parts_post_at[i].x, 63 - parts_post_at[i].y, 1, 1, 0x1908, 0x1401, c);
+			CHECK((u32)c[0] + 1 >= parts_post_at[i].red && c[0] <= parts_post_at[i].red + 1, "parts: the post stage's fx_part at %d, %d is %d / 255 (want %u)",
+				parts_post_at[i].x, parts_post_at[i].y, c[0], parts_post_at[i].red);
+		}
+		/* the post stage's fx_depth (gfx_scene.h depth_scene) */
+		for (int m = 0; m < 2; m++) {
+			depth_scene(hw, m ? BUST_DEPTH_SORT : BUST_DEPTH_SCENE);
+			bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
+			u8 q[4], f[4];
+			read_px(parts_post_at[0].x, 63 - parts_post_at[0].y, 1, 1, 0x1908, 0x1401, q);
+			read_px(parts_post_at[1].x, 63 - parts_post_at[1].y, 1, 1, 0x1908, 0x1401, f);
+			u32 const want = m ? 0 : 64;
+			CHECK(q[1] + 1u >= want && q[1] <= want + 1 && f[1] == 0, "depth: fx_depth under %s: %d / 255 on the quad (want %u), %d on the floor",
+				m ? "the sort" : "the scene's depth", q[1], want, f[1]);
+		}
+		/* the post stage's view of the depth (gfx_scene.h view_scene) */
+		{
+			bust_gl_effect const vfx = { NULL, VIEW_POST, 1, { "mode" }, { 0.0f }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_effect(gl, &vfx, err, sizeof err), "view: the effect compiles: %s", err);
+			for (int k = 0; k < 3; k++) {
+				bool const slant = k == 1;
+				f32 const mode = k == 2 ? 1.0f : 0.0f;
+				bust_gl_set_effect_params(gl, &mode, 1);
+				view_scene(hw, slant);
+				bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
+				u8 c[4];
+				read_px(32, 63 - 32, 1, 1, 0x1908, 0x1401, c);
+				f32 want[3];
+				view_want(slant, (int)mode, want);
+				bool near = true;
+				for (int j = 0; j < 3; j++) {
+					near = near && fabsf((f32)c[j] - want[j]) <= 3.0f;
+				}
+				CHECK(near, "view: %s: %d %d %d (want %.0f %.0f %.0f)", k == 0 ? "the facing quad's normal" : k == 1 ? "the slanted quad's normal"
+					: "the facing quad's view position", c[0], c[1], c[2], (double)want[0], (double)want[1], (double)want[2]);
+			}
+		}
 		bust_gl_set_effect(gl, NULL, NULL, 0);
 		bust_gfx_attach_gl(hw, NULL);
 		bust_gfx_destroy(hw);
@@ -305,10 +402,16 @@ int main(void)
 		bust_gfx_attach_gl(hw, gl);
 		for (int i = 0; i < n; i++) {
 			bust_shader_def const *d = bust_shaders_get(i);
-			bust_gl_effect fx = { d->shade, d->post, d->params, { NULL }, { 0 }, d->screen };
+			bust_gl_effect fx = { d->shade, d->post, d->params, { NULL }, { 0 }, d->screen, d->buffers, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 			for (int k = 0; k < d->params; k++) {
 				fx.param_name[k] = d->param[k].id; fx.param[k] = d->param[k].value[d->param[k].def];
 			}
+			for (int k = 0; k < d->buffers; k++) {
+				fx.buf_id[k] = d->buf[k].id; fx.buf_code[k] = d->buf[k].code; fx.buf_scale[k] = d->buf[k].scale;
+				fx.buf_when[k] = d->buf[k].when + 1;
+			}
+			fx.vertex = d->vertex;
+			fx.outline = d->outline.code;
 			CHECK(bust_gl_set_effect(gl, &fx, err, sizeof err), "%s compiles: %s", d->id, err);
 			CHECK(bust_gl_set_screen_effect(gl, &fx, err, sizeof err), "%s's screen stage compiles: %s", d->id, err);
 			CHECK(bust_gl_effect_on(gl) != bust_gl_screen_effect_on(gl), "%s is a scene shader or a screen shader", d->id);
@@ -326,6 +429,57 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* A second back end on the same context, as main.c shader_cost measures the effects' cost in the game's own: its frames,
+	 * its effects and its presents off screen leave the first one's frame and its present as they were. */
+	if (!bust_gl_is_es2(gl)) {
+		void (*read_px)(int, int, int, int, unsigned, unsigned, void *) =
+			(void (*)(int, int, int, int, unsigned, unsigned, void *))gl_getproc("glReadPixels");
+		static u32 before[W * H];
+		u8 win_before[64 * 4], win_after[64 * 4];
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_gl(hw, gl);
+		for (int pass = 0; pass < 2; pass++) {
+			bust_gfx_begin(hw, 0x00203040u);
+			bust_poly a = quad(4, 4, 40, 40, 100);
+			bust_gfx_set_scene(hw, true);
+			bust_gfx_submit(hw, &a);
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_end(hw);
+			bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
+			read_px(20, 0, 1, 64, 0x1908, 0x1401, pass ? win_after : win_before);   /* RGBA, bytes: x = 20, every row */
+			if (!pass) {
+				memcpy(before, bust_gfx_pixels(hw), sizeof before);
+				bust_gl *const g2 = bust_gl_create(gl_getproc, W, H, err, sizeof err);
+				CHECK(g2 != NULL, "a second back end on the same context: %s", err);
+				if (g2) {
+					bust_renderer *const hw2 = bust_gfx_create(W, H);
+					bust_gfx_attach_gl(hw2, g2);
+					bust_gl_effect const post = { NULL, "vec3 fx_post(vec2 uv) { return fx_src(uv).gbr; }\n", 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+					bust_gl_effect const scr = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return 1.0 - fx_inv(uv); }\n",
+						1, { "inv" }, { "vec3 fx_buffer(vec2 uv) { return vec3(1.0) - fx_src(uv); }\n" }, { 0.5f }, { 0 }, NULL, NULL };
+					CHECK(bust_gl_set_effect(g2, &post, err, sizeof err) && bust_gl_set_screen_effect(g2, &scr, err, sizeof err),
+						"the second back end's effects compile: %s", err);
+					for (int k = 0; k < 3; k++) {
+						bust_gfx_begin(hw2, 0x00ff0000u);
+						bust_poly b = quad(10, 10, 60, 60, 50);
+						bust_gfx_set_scene(hw2, true);
+						bust_gfx_submit(hw2, &b);
+						bust_gfx_set_scene(hw2, false);
+						bust_gfx_end(hw2);
+						CHECK(bust_gl_present_offscreen(g2, k ? 96 : 80, 72, true), "a present off screen (%d)", k);
+					}
+					bust_gfx_attach_gl(hw2, NULL);
+					bust_gfx_destroy(hw2);
+					bust_gl_destroy(g2);
+				}
+			}
+		}
+		CHECK(!memcmp(before, bust_gfx_pixels(hw), sizeof before), "the first back end's frame is the same after the second's");
+		CHECK(!memcmp(win_before, win_after, sizeof win_before), "and so is its present");
+		bust_gfx_attach_gl(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
 	/* A scene shader's stages work on the 3D frame alone; a screen shader's on the whole picture, the flat layer in it.
 	 * The frame is white, the layer a green rectangle over the picture's lower right quarter. The scene shader's post
 	 * turns the frame red and leaves the layer green; the screen shader swaps red and blue on everything; both at once
@@ -336,8 +490,8 @@ int main(void)
 		bust_renderer *const hw = bust_gfx_create(W, H);
 		bust_gfx_attach_gl(hw, gl);
 		bust_gfx_set_flat_layer(hw, 64, 48);
-		bust_gl_effect scene = { NULL, "vec3 fx_post(vec2 uv) { return fx_src(uv) * vec3(1.0, 0.0, 0.0); }\n", 0, { NULL }, { 0 }, NULL };
-		bust_gl_effect screen = { NULL, NULL, 1, { "k" }, { 1.0f }, "vec3 fx_screen(vec2 uv) { return fx_src(uv).bgr * fx_k; }\n" };
+		bust_gl_effect scene = { NULL, "vec3 fx_post(vec2 uv) { return fx_src(uv) * vec3(1.0, 0.0, 0.0); }\n", 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+		bust_gl_effect screen = { NULL, NULL, 1, { "k" }, { 1.0f }, "vec3 fx_screen(vec2 uv) { return fx_src(uv).bgr * fx_k; }\n", 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 		static u8 const want[4][2][3] = {
 			{ { 255, 255, 255 }, { 0, 255, 0 } },   /* no effect */
 			{ { 255, 0, 0 }, { 0, 255, 0 } },       /* the scene shader: the frame alone */
@@ -376,7 +530,116 @@ int main(void)
 		u8 b[4];
 		read_px(48, 63 - 44, 1, 1, 0x1908, 0x1401, b);
 		CHECK(b[0] == 0 && b[1] == 0 && b[2] >= 127 && b[2] <= 128, "the screen shader works on the layer: a red rectangle is half blue (%d %d %d)", b[0], b[1], b[2]);
-		bust_gl_effect bad = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return nonsense; }\n" };
+		/* the game's state (bust_gl_set_fx_state) reaches each stage (the code test_gfx_vk.c's): the shade stage colours the scene's quad by the beat's fraction,
+		 * who leads and a hit's fade, the post stage the rest of the frame by the section, the turn and a miss's age, a
+		 * screen stage the picture by Fever Time, the round and the bar */
+		{
+			bust_gl_set_screen_effect(gl, NULL, NULL, 0);
+			f32 st[BUST_GL_FX_STATE] = { 3.25f, 1.0f, 1.0f, 0.5f, 4.0f, 1.0f, 9.0f, 1.0f, 2.0f, 9.0f };
+			bust_gl_set_fx_state(gl, st);
+			bust_gl_effect const sst = {
+				"vec3 fx_shade(vec3 c, vec3 shade, vec3 texel) { return vec3(fract(fx_beat) * 256.0, (fx_lead * 0.5 + 0.5) * 255.0, fx_fade(fx_hit.y, 2.0) * 255.0); }\n",
+				"vec3 fx_post(vec2 uv) { return fx_scene(uv) > 0.5 ? fx_src(uv) : vec3(fx_section / 8.0, fx_turn / 2.0, fx_miss.x / 4.0); }\n",
+				0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_effect(gl, &sst, err, sizeof err), "state: the scene shader compiles: %s", err);
+			bust_gfx_begin(hw, 0);
+			bust_poly q = quad(4, 4, 40, 40, 100);
+			bust_gfx_set_scene(hw, true);
+			bust_gfx_submit(hw, &q);
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_end(hw);
+			u32 const in = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff;
+			CHECK(in == 0x40bf80u, "state: the shade stage sees the beat, the lead and the hit (%06x, want 40bf80)", in);
+			bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+			u8 o[4];
+			read_px(60, 63 - 50, 1, 1, 0x1908, 0x1401, o);
+			CHECK(o[0] >= 127 && o[0] <= 128 && o[1] >= 127 && o[1] <= 128 && o[2] >= 127 && o[2] <= 128,
+				"state: the post stage sees the section, the turn and the miss (%d %d %d)", o[0], o[1], o[2]);
+			bust_gl_set_effect(gl, NULL, NULL, 0);
+			bust_gl_effect const sss = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return vec3(fx_fever, fx_round * 0.5, fract(fx_bar)); }\n", 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_screen_effect(gl, &sss, err, sizeof err), "state: the screen shader compiles: %s", err);
+			bust_gfx_begin(hw, 0);
+			bust_gfx_end(hw);
+			bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+			read_px(30, 63 - 30, 1, 1, 0x1908, 0x1401, o);
+			CHECK(o[0] == 255 && o[1] >= 127 && o[1] <= 128 && o[2] >= 207 && o[2] <= 208,
+				"state: the screen stage sees Fever Time, the round and the bar (%d %d %d, want 255 128 207)", o[0], o[1], o[2]);
+			f32 const zero[BUST_GL_FX_STATE] = { 0 };
+			bust_gl_set_fx_state(gl, zero);
+		}
+		/* the cases the engine's own compiler is checked with (shc_cases.h, run under Vulkan by test_gfx_vk.c), through
+		 * the driver's compiler: each draws green, so the cases are the language's */
+		for (int i = 0; i < BUST_ARRAY_LEN(shc_cases); i++) {
+			static char text[1 << 15];
+			if (shc_cases[i].where == SHC_VULKAN || (shc_cases[i].where == SHC_NOT_ES && es)) {
+				continue;
+			}
+			shc_case_text(&shc_cases[i], text, sizeof text);
+			bust_gl_effect const cfx = { NULL, NULL, 1, { "k" }, { 1.0f }, text, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+			u8 o[4];
+			CHECK(bust_gl_set_screen_effect(gl, &cfx, err, sizeof err), "the compiler's case %s compiles: %s", shc_cases[i].name, err);
+			bust_gfx_begin(hw, 0);
+			bust_gfx_end(hw);
+			bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+			read_px(30, 63 - 30, 1, 1, 0x1908, 0x1401, o);
+			CHECK(o[0] == 0 && o[1] == 255 && o[2] == 0, "the compiler's case %s is the language's (%d %d %d, want 0 255 0)", shc_cases[i].name, o[0], o[1], o[2]);
+			bust_gl_set_screen_effect(gl, NULL, NULL, 0);
+		}
+		/* buffers (the code test_gfx_vk.c's): `half` takes the white frame to orange, `swap`
+		 * reads it this frame and swaps red and blue, `acc` reads itself (the last frame's) and adds a quarter, `size` is
+		 * drawn at half the frame and gives its own size; the post stage shows one by fx_show. A screen shader's buffer
+		 * turns the picture over (1 - the colour). */
+		{
+			bust_gl_set_screen_effect(gl, NULL, NULL, 0);
+			bust_gl_effect const bfx = { NULL, "vec3 fx_post(vec2 uv) { return fx_show < 0.5 ? fx_swap(uv) : fx_show < 1.5 ? fx_acc(uv) : fx_size(uv); }\n",
+				1, { "show" }, { 0.0f }, NULL, 4, { "half", "swap", "acc", "size" },
+				{ "vec3 fx_buffer(vec2 uv) { return fx_src(uv) * vec3(1.0, 0.5, 0.0); }\n",
+				  "vec3 fx_buffer(vec2 uv) { return fx_half(uv).bgr; }\n",
+				  "vec3 fx_buffer(vec2 uv) { return fx_acc(uv) + vec3(0.25); }\n",
+				  "vec3 fx_buffer(vec2 uv) { return vec3(fx_out_size / 255.0, 0.0); }\n" },
+				{ 1.0f, 1.0f, 1.0f, 0.5f }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_effect(gl, &bfx, err, sizeof err), "buffers: the effect compiles: %s", err);
+			static char const *const what[3] = { "an earlier buffer, this frame's", "a buffer reading itself, the last frame's", "a buffer at half the frame" };
+			for (int show = 0; show < 3; show++) {
+				f32 const sv = (f32)show;
+				if (show == 1) {   /* the buffers run every frame: made again, `acc` starts black */
+					bust_gl_set_effect(gl, &bfx, err, sizeof err);
+				}
+				bust_gl_set_effect_params(gl, &sv, 1);
+				u8 c[4] = { 0 };
+				for (int frame = 0; frame < 3; frame++) {
+					bust_gfx_begin(hw, 0x00ffffffu);
+					bust_gfx_end(hw);
+					bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+					read_px(16, 63 - 20, 1, 1, 0x1908, 0x1401, c);
+					if (show == 1) {   /* black when made with the effect, a quarter more each frame */
+						u32 const level = (u32)(frame + 1) * 64;
+						CHECK(c[0] + 1u >= level && c[0] <= level + 1 && c[0] == c[1] && c[1] == c[2], "buffers: %s, frame %d: %d %d %d (want %u)",
+							what[show], frame, c[0], c[1], c[2], level);
+					}
+				}
+				if (show == 0) {
+					CHECK(c[0] == 0 && c[1] >= 127 && c[1] <= 128 && c[2] == 255, "buffers: %s: %d %d %d (want 0 128 255)", what[show], c[0], c[1], c[2]);
+				} else if (show == 2) {
+					CHECK(c[0] == 64 && c[1] == 48 && c[2] == 0, "buffers: %s: %d %d %d (want 64 48 0: its size)", what[show], c[0], c[1], c[2]);
+				}
+			}
+			bust_gl_set_effect(gl, NULL, NULL, 0);
+			bust_gl_effect const sfx2 = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return fx_inv(uv); }\n",
+				1, { "inv" }, { "vec3 fx_buffer(vec2 uv) { return vec3(1.0) - fx_src(uv); }\n" }, { 1.0f }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_screen_effect(gl, &sfx2, err, sizeof err), "buffers: the screen effect compiles: %s", err);
+			bust_gfx_begin(hw, 0x0000ff00u);
+			bust_gfx_end(hw);
+			bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+			u8 c[4];
+			read_px(16, 63 - 20, 1, 1, 0x1908, 0x1401, c);
+			CHECK(c[0] == 255 && c[1] == 0 && c[2] == 255, "buffers: a screen shader's buffer: %d %d %d (want 255 0 255)", c[0], c[1], c[2]);
+			bust_gl_set_screen_effect(gl, NULL, NULL, 0);
+			bust_gl_effect const nopost = { "vec3 fx_shade(vec3 c, vec3 s, vec3 t) { return c; }\n", NULL, 0, { NULL }, { 0 }, NULL,
+				1, { "x" }, { "vec3 fx_buffer(vec2 uv) { return vec3(0.0); }\n" }, { 1.0f }, { 0 }, NULL, NULL };
+			CHECK(!bust_gl_set_effect(gl, &nopost, err, sizeof err) && strstr(err, "post"), "buffers: refused without a post stage (%s)", err);
+		}
+		bust_gl_effect bad = { NULL, NULL, 0, { NULL }, { 0 }, "vec3 fx_screen(vec2 uv) { return nonsense; }\n", 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
 		CHECK(!bust_gl_set_screen_effect(gl, &bad, err, sizeof err) && err[0] && !bust_gl_screen_effect_on(gl), "a broken screen stage is refused");
 		bust_gl_set_screen_effect(gl, NULL, NULL, 0);
 		bust_gfx_attach_gl(hw, NULL);

@@ -8,6 +8,9 @@
 #include "lauxlib.h"
 #include "lua.h"
 
+#include "../app/option_page.h"
+#include "../app/page_values.h"
+#include "../app/shader_test.h"
 #include "../game/matcher.h"
 #include "../gfx/gfx.h"
 #include "script.h"
@@ -129,6 +132,65 @@ static int l_lift(lua_State *const L)
 }
 
 static void set_int(lua_State *const L, char const *const k, lua_Integer const v) { lua_pushinteger(L, v); lua_setfield(L, -2, k); }
+
+static int l_page_open(lua_State *const L)
+{
+	snprintf(A.in.page_open, sizeof A.in.page_open, "%s", luaL_checkstring(L, 1));
+	return 0;
+}
+static int l_page_tab(lua_State *const L) { A.in.page_tab = (int)luaL_checkinteger(L, 1); return 0; }
+static int l_page_point(lua_State *const L) { A.in.page_point = (int)luaL_checkinteger(L, 1); return 0; }
+static int l_page_choose(lua_State *const L)
+{
+	A.in.page_choose = (int)luaL_checkinteger(L, 1);
+	A.in.page_value = (int)luaL_checkinteger(L, 2) - 1;
+	return 0;
+}
+static int l_page_close(lua_State *const L) { (void)L; A.in.page_close = true; return 0; }
+static int l_page_slide(lua_State *const L)
+{
+	A.in.page_slide = (int)luaL_checkinteger(L, 1);
+	A.in.page_permille = (int)luaL_checkinteger(L, 2);
+	return 0;
+}
+
+/* state().page: the options page open, its rows with their values */
+static void push_page(lua_State *const L, bust_option_page const *const pg)
+{
+	static char const *const kinds[] = { "header", "option", "action", "legend", "tab" };
+	lua_createtable(L, 0, 9);
+	lua_pushstring(L, pg->name); lua_setfield(L, -2, "name");
+	set_int(L, "tab", pg->tab + 1);
+	set_int(L, "tabs", pg->tab_count);
+	set_int(L, "cursor", pg->cursor + 1);
+	lua_pushboolean(L, pg->asking); lua_setfield(L, -2, "asking");
+	set_int(L, "ask", pg->ask_kind);
+	set_int(L, "sub", pg->sub + 1);
+	lua_pushboolean(L, bust_option_page_pending(pg)); lua_setfield(L, -2, "pending");
+	lua_pushboolean(L, pg->key_capture >= 0); lua_setfield(L, -2, "capture");
+	lua_createtable(L, pg->count, 0);
+	for (int i = 0; i < pg->count; i++) {
+		bust_page_row const *const r = &pg->rows[i];
+		lua_createtable(L, 0, 7);
+		lua_pushstring(L, r->label); lua_setfield(L, -2, "label");
+		lua_pushstring(L, r->kind < 5 ? kinds[r->kind] : ""); lua_setfield(L, -2, "kind");
+		lua_pushboolean(L, r->enabled); lua_setfield(L, -2, "enabled");
+		lua_pushstring(L, r->option); lua_setfield(L, -2, "option");
+		lua_pushstring(L, r->action); lua_setfield(L, -2, "action");
+		set_int(L, "value", bust_option_page_value(pg, i));
+		lua_pushboolean(L, r->slider); lua_setfield(L, -2, "slider");
+		lua_pushboolean(L, r->listed); lua_setfield(L, -2, "listed");   /* the engine's setting: stepped left / right round its values */
+		set_int(L, "count", r->listed ? bust_page_value_count(r->option) : r->choice_count);
+		lua_createtable(L, r->choice_count, 0);
+		for (int c = 0; c < r->choice_count; c++) {
+			lua_pushstring(L, r->choices[c]); lua_rawseti(L, -2, c + 1);
+		}
+		lua_setfield(L, -2, "choices");
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "rows");
+	lua_setfield(L, -2, "page");
+}
 static void set_num(lua_State *const L, char const *const k, lua_Number const v) { lua_pushnumber(L, v); lua_setfield(L, -2, k); }
 
 static void push_vec(lua_State *const L, char const *const k, f32 const x, f32 const y, f32 const z)
@@ -241,6 +303,22 @@ static int l_state(lua_State *const L)
 	}
 	lua_pushboolean(L, v->help);
 	lua_setfield(L, -2, "help");
+	set_int(L, "pass_us", v->pass_us);
+	set_int(L, "micros", (lua_Integer)v->micros);
+	if (v->page) {
+		push_page(L, (bust_option_page const *)v->page);
+	}
+	if (v->shader_test) {
+		static char const *const stages[] = { "loading", "without", "compiling", "with", "done", "failed" };
+		bust_shader_test const *const t = v->shader_test;
+		lua_createtable(L, 0, 5);
+		lua_pushstring(L, t->stage >= 0 && t->stage < BUST_ARRAY_LEN(stages) ? stages[t->stage] : ""); lua_setfield(L, -2, "stage");
+		set_int(L, "permille", t->permille);
+		set_int(L, "fps_with", t->fps_with);
+		set_int(L, "fps_without", t->fps_without);
+		lua_pushboolean(L, t->slow); lua_setfield(L, -2, "slow");
+		lua_setfield(L, -2, "shader_test");
+	}
 	lua_createtable(L, v->touch_count, 1);
 	lua_pushboolean(L, v->touch_shown);
 	lua_setfield(L, -2, "shown");
@@ -336,7 +414,9 @@ bool bust_auto_start(char const *const path)
 	lua_State *const L = bust_script_state(A.s);
 	static luaL_Reg const fns[] = {
 		{ "wait", l_wait }, { "press", l_press }, { "hold", l_hold }, { "release", l_release }, { "key", l_key }, { "type", l_type }, { "console", l_console }, { "env", l_env }, { "touch", l_touch }, { "lift", l_lift },
-		{ "state", l_state }, { "expect", l_expect }, { "log", l_log }, { "quit", l_quit }, { "shot", l_shot }, { NULL, NULL },
+		{ "state", l_state }, { "expect", l_expect }, { "log", l_log }, { "quit", l_quit }, { "shot", l_shot },
+		{ "page_open", l_page_open }, { "page_tab", l_page_tab }, { "page_point", l_page_point }, { "page_choose", l_page_choose },
+		{ "page_close", l_page_close }, { "page_slide", l_page_slide }, { NULL, NULL },
 	};
 	for (luaL_Reg const *r = fns; r->name; r++) {
 		lua_pushcfunction(L, r->func); lua_setglobal(L, r->name);

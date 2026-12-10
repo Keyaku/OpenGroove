@@ -32,7 +32,7 @@ The mod's files sit at the same paths the engine's own scripts use (`engine/scri
 | Data overrides | `data/*.bdat`, `data/menus/`, `data/ladder.bdat`, `data/select_order.bdat` | A replaced file stands whole. The ladder file puts a custom dancer in the story |
 | Scripts | `stages/` and `effects/` modules | Found before the engine's modules of the same name |
 | Textures | `textures/<archive path>/<entry>.png` | An RGBA PNG, or `<entry>.pal.png` for an indexed one. A replacement of another size than the original, or one that does not decode, is reported and not used |
-| Shader effects | `shaders/<id>.lua`, the GLSL files they name, their Vulkan builds (`<id>.spv`) | `--pack-mod` builds the Vulkan files |
+| Shader effects | `shaders/<id>.lua` and the GLSL files they name | [Shaders](shaders.md) |
 | Settings of its own | `data/settings.bdat` | Kept by the engine, read by the mod's Lua with `bust.settings.get` |
 | Rows on a settings page | `data/menus/extend/<page>.bdat` | Added to the page, beside other mods' rows; a row's Lua module may list, lock and name it |
 | A settings page's style | `styles/<name>.lua` | A Lua function a widget, drawing a row through `bust.ui`. The engine keeps a row's drawing and calls the function again only when the row or an answer of `bust.ui` changes, so the drawing must depend on nothing else ([MENUS.md "Kept rows"](../../.claude/docs/engine/MENUS.md)) |
@@ -152,7 +152,7 @@ A finding has a weight. An **error** is something a round would fail on or leave
 |---|---|
 | `--check-mod PATH` | Checks a folder or a `.zip` and lists what the mod brings and what is missing. Exit status 1 on an error |
 | `--check-model FILE.glb` | Shows the rig the engine makes of a dancer's model (joints, triangles, skins), its animations, and for each of the 84 clip slots the animation it plays or the stand-in. Reports an animation no slot plays. The last line counts the slots that have an animation of their own |
-| `--pack-mod DIR [ZIP]` | Checks the folder and, without errors, writes it as `DIR.zip` (its files at the archive's top, deflated when that is smaller, dot files left out). The mod's shader effects are built for Vulkan first so the pack carries their `.spv` files |
+| `--pack-mod DIR [ZIP]` | Checks the folder and, without errors, writes it as `DIR.zip` (its files at the archive's top, deflated when that is smaller, dot files left out). |
 | `--install-mod PATH` | Copies a mod into the mods directory: a `.zip` as it is (refused when it has no `mod.bdat` at its top), a folder packed into `<name>.zip` |
 
 ```sh

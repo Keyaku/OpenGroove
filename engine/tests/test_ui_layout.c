@@ -26,6 +26,7 @@
 #include "../src/format/lang.h"
 #include "../src/script/content.h"
 #include "../src/script/layout.h"
+#include "../src/script/page.h"
 #include "../src/script/ui_style.h"
 
 static int failures;
@@ -63,7 +64,8 @@ static void check_fonts(char const *const where, int const n)
 {
 	for (int i = 0; i < n; i++) {
 		bust_ui_node const *const t = &g_node[i];
-		if (t->kind != BUST_UI_TEXT || (t->flags & BUST_UI_CUT)) {
+		/* a title is drawn by its own chain (the sheets' words, the cut letters, the menus' font): check_title's */
+		if (t->kind != BUST_UI_TEXT || (t->flags & BUST_UI_CUT) || !strcmp(t->role, "title")) {
 			continue;
 		}
 		char key[24];
@@ -110,7 +112,7 @@ static void check_plates(char const *const where, int const w, int const n)
 		if (p->kind != BUST_UI_PLATE || !has_ink(i)) {
 			continue;
 		}
-		int u[4] = { 32767, 32767, -32767, -32767 }, words = 0;
+		int u[4] = { 32767, 32767, -32767, -32767 }, words = 0, pal = -1;
 		char text[40] = "";
 		for (int k = 0; k < n; k++) {
 			bust_ui_node const *const c = &g_node[k];
@@ -124,6 +126,7 @@ static void check_plates(char const *const where, int const w, int const n)
 					"%s: \"%s\" (%d,%d..%d,%d) out of its plate (%d,%d..%d,%d)", where, c->text, b[0], b[1], b[2], b[3], g_ink[i][0], g_ink[i][1],
 					g_ink[i][2], g_ink[i][3]);
 				snprintf(text, sizeof text, "%s", c->text);
+				pal = c->pal;
 			}
 			for (int e = 0; e < 4; e++) {
 				u[e] = e < 2 ? (b[e] < u[e] ? b[e] : u[e]) : (b[e] > u[e] ? b[e] : u[e]);
@@ -137,7 +140,11 @@ static void check_plates(char const *const where, int const w, int const n)
 		int const dx = (u[0] + u[2]) - (g_ink[i][0] + g_ink[i][2]), dy = (u[1] + u[3]) - (g_ink[i][1] + g_ink[i][3]);
 		CHECK(dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2, "%s: \"%s\" (%s) off its plate's middle by %.1f, %.1f", where, text, p->role, dx / 2.0, dy / 2.0);
 		bool const pressed = !strstr(p->role, "title") && !strstr(p->role, "heading");
-		CHECK(!pressed || targeted(n, (p->x0 + p->x1) / 2, (p->y0 + p->y1) / 2), "%s: \"%s\" (%s) has no target", where, text, p->role);
+		/* a bar's button off (its word in the locked rows' grey: frontend_draw.c bar_button) has no target, every other one has */
+		bool const off = !strncmp(p->role, "bar.", 4) && pal == 4;
+		bool const hit = targeted(n, (p->x0 + p->x1) / 2, (p->y0 + p->y1) / 2);
+		CHECK(!pressed || off || hit, "%s: \"%s\" (%s) has no target", where, text, p->role);
+		CHECK(!off || !hit, "%s: \"%s\" (%s) is off and still has a target", where, text, p->role);
 	}
 }
 
@@ -358,6 +365,213 @@ static int pulsing(bust_assets *const a, bust_mods *const m, bust_records *const
 	return drawn;
 }
 
+/* The input a drawing is made for: a touch screen's (no button icons) or a pad's. */
+static void use_input(bust_settings *const s, bool const touch)
+{
+	bust_settings_set_has_touch(s, touch);
+	bust_padicons_set_hand(false, NULL, touch);
+	bust_icons_scheme const sc = bust_padicons_resolve_now(s);
+	bust_padicons_set_scheme(&sc);
+}
+
+/* The language (0..4: E F G I S) and its translations. */
+static void use_lang(int const l)
+{
+	bust_lang_set(l);
+	bust_tr_reload(bust_content_engine_scripts());
+}
+
+/* A drawing checked on its own: the first width's buffers, no fonts seen yet. */
+static void single_drawing(void)
+{
+	g_v = 0;
+	g_role = g_roles_at[0];
+	g_count_at[0] = 0;
+	g_node = g_buf[0];
+	g_ink = g_inkbuf[0];
+}
+
+enum { TITLE_EDGE = 8 };   /* a title keeps this far from the frame's sides */
+
+/* The title drawn whole (its closing ? or ! may be left off where the title letters lack it) and clear of the frame's sides. */
+static void check_title(char const *const where, int const w, int const n, char const *const want)
+{
+	int found = 0;
+	for (int i = 0; i < n; i++) {
+		bust_ui_node const *const d = &g_node[i];
+		if (d->kind != BUST_UI_TEXT || strcmp(d->role, "title")) {
+			continue;
+		}
+		found++;
+		size_t const wl = strlen(want), dl = strlen(d->text);
+		bool const whole = !strcmp(d->text, want) || (dl + 1 == wl && !strncmp(d->text, want, dl) && (want[dl] == '?' || want[dl] == '!'));
+		CHECK(whole, "%s: the title \"%s\" drawn whole (drawn \"%s\")", where, want, d->text);
+		CHECK(d->x0 >= TITLE_EDGE && d->x1 <= w - TITLE_EDGE, "%s: the title \"%s\" at %d..%d, within %d of a side of %d", where, d->text, d->x0, d->x1,
+			TITLE_EDGE, w);
+	}
+	CHECK(found == 1, "%s: one title (%d)", where, found);
+}
+
+/* Whether two boxes (x0 y0 x1 y1) share a pixel. */
+static bool boxes_meet(s16 const *const a, s16 const *const b)
+{
+	return (a[0] > b[0] ? a[0] : b[0]) < (a[2] < b[2] ? a[2] : b[2]) && (a[1] > b[1] ? a[1] : b[1]) < (a[3] < b[3] ? a[3] : b[3]);
+}
+
+/* The SHADERS page's BENCHMARK screen (app/shader_test.h) at each stage, at each width and language: every line whole (its
+ * row's lines, wrapped, joined with a space are the line's text), no text over another or over the progress bar's target,
+ * nothing past the frame, the numbers written as numbers; the plates' and the fonts' checks as for a page. */
+static int benchmark_screen(bust_assets *const a, bust_settings *const s)
+{
+	static char const *const lines[][3] = {
+		{ "shader_test.loading", "shader_test.progress", NULL }, { "shader_test.without", "shader_test.progress", NULL },
+		{ "shader_test.compiling", "shader_test.progress", NULL }, { "shader_test.with", "shader_test.progress", NULL },
+		{ "shader_test.with_label", "shader_test.without_label", "shader_test.slow" }, { "shader_test.failed", "shader_test.ok", NULL },
+	};
+	static struct { int w; bool touch; } const size[] = { { 342, false }, { 512, false }, { 575, true }, { 683, false } };
+	static char const *const lang = "EFGIS";
+	static bust_fe_art art;
+	int drawn = 0;
+	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
+		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
+		bust_fe_art_load(&art, a, r);
+		use_input(s, size[z].touch);
+		for (int l = 0; l < 5; l++) {
+			use_lang(l);
+			for (int stage = BUST_STEST_LOADING; stage <= BUST_STEST_FAILED; stage++) {
+				bust_shader_test t;
+				bust_shader_test_open(&t);
+				bust_shader_test_progress(&t, stage, 500);
+				if (stage == BUST_STEST_DONE) {
+					bust_shader_test_result(&t, 58, 144, true);
+				} else if (stage == BUST_STEST_FAILED) {
+					bust_shader_test_fail(&t);
+				}
+				int root;
+				single_drawing();
+				int const n = bust_ui_probe_shader_test(&t, r, &art, g_node, MAX, g_ink, &root);
+				char where[96], shown[600] = "";
+				snprintf(where, sizeof where, "%dx256%s %c the benchmark's screen, stage %d", size[z].w, size[z].touch ? " touch" : "", lang[l], stage);
+				check_fonts(where, n);
+				check_plates(where, size[z].w, n);
+				check_title(where, size[z].w, n, bust_tr(bust_text("shader_test.title")));
+				drawn++;
+				int values = 0;
+				for (int i = 0; i < n; i++) {
+					bust_ui_node const *const d = &g_node[i];
+					if (d->kind != BUST_UI_TEXT || !has_ink(i)) {
+						continue;
+					}
+					CHECK(g_ink[i][0] >= 0 && g_ink[i][1] >= 0 && g_ink[i][2] <= size[z].w && g_ink[i][3] <= 256, "%s: \"%s\" inside the frame", where, d->text);
+					for (int j = 0; j < n; j++) {
+						bust_ui_node const *const e = &g_node[j];
+						if (j > i && e->kind == BUST_UI_TEXT && has_ink(j)) {
+							CHECK(!boxes_meet(g_ink[i], g_ink[j]), "%s: \"%s\" and \"%s\" apart", where, d->text, e->text);
+						}
+						if (e->kind == BUST_UI_TARGET && !strcmp(e->role, "hit.slider")) {
+							s16 const bar[4] = { e->x0, e->y0, e->x1, e->y1 };
+							CHECK(!boxes_meet(g_ink[i], bar), "%s: \"%s\" clear of the progress bar", where, d->text);
+						}
+					}
+					if (!strcmp(d->role, "value")) {
+						values++;
+						CHECK(d->text[0] >= '0' && d->text[0] <= '9', "%s: the value \"%s\" a number", where, d->text);
+					}
+					if (!strcmp(d->role, "label") || !strcmp(d->role, "value")) {
+						size_t const at = strlen(shown);
+						snprintf(shown + at, sizeof shown - at, "%s%s", at ? " " : "", d->text);
+					}
+				}
+				CHECK(values == (stage == BUST_STEST_DONE ? 2 : stage == BUST_STEST_FAILED ? 0 : 1), "%s: %d values", where, values);
+				for (int k = 0; k < 3 && lines[stage][k]; k++) {
+					char const *const want = bust_tr(bust_text(lines[stage][k]));
+					CHECK(strstr(shown, want) != NULL, "%s: \"%s\" drawn whole (shown: %s)", where, want, shown);
+				}
+			}
+		}
+		bust_fe_art_free(&art, r);
+		bust_gfx_destroy(r);
+	}
+	use_lang(0);
+	return drawn;
+}
+
+/* The SHADERS page's question before a BENCHMARK (option_page.h BUST_PAGE_ASK_BENCHMARK), at each width and language: its
+ * title whole and clear of the sides, its paragraph and CONTINUE? whole (their wrapped lines joined), a paragraph's lines
+ * evenly spaced, no text over another. */
+static int benchmark_question(bust_assets *const a, bust_settings *const s, bust_mods *const m, bust_records *const rec)
+{
+	static char const *const lines[] = { "shader_test.ask_text", "shader_test.ask_continue" };
+	static struct { int w; bool touch; } const size[] = { { 342, false }, { 512, false }, { 575, true }, { 683, false } };
+	static char const *const lang = "EFGIS";
+	static bust_fe_art art;
+	static bust_option_page pg;
+	int drawn = 0;
+	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
+		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
+		bust_fe_art_load(&art, a, r);
+		use_input(s, size[z].touch);
+		for (int l = 0; l < 5; l++) {
+			use_lang(l);
+			if (!bust_option_page_open(&pg, "shaders", m, rec)) {
+				CHECK(false, "shaders opens");
+				continue;
+			}
+			pg.asking = true;
+			pg.ask_kind = BUST_PAGE_ASK_BENCHMARK;
+			pg.sub = 0;
+			int root;
+			single_drawing();
+			int const n = bust_ui_probe_page(&pg, r, &art, g_node, MAX, g_ink, &root);
+			char where[96], shown[600] = "";
+			snprintf(where, sizeof where, "%dx256%s %c the benchmark's question", size[z].w, size[z].touch ? " touch" : "", lang[l]);
+			check_fonts(where, n);
+			check_plates(where, size[z].w, n);
+			check_title(where, size[z].w, n, bust_tr(bust_text("shader_test.title")));
+			drawn++;
+			for (int i = 0; i < n; i++) {
+				bust_ui_node const *const d = &g_node[i];
+				if (d->kind != BUST_UI_TEXT || !has_ink(i)) {
+					continue;
+				}
+				for (int j = i + 1; j < n; j++) {
+					if (g_node[j].kind == BUST_UI_TEXT && has_ink(j)) {
+						CHECK(!boxes_meet(g_ink[i], g_ink[j]), "%s: \"%s\" and \"%s\" apart", where, d->text, g_node[j].text);
+					}
+				}
+				if (!strcmp(d->role, "label")) {
+					size_t const at = strlen(shown);
+					snprintf(shown + at, sizeof shown - at, "%s%s", at ? " " : "", d->text);
+				}
+			}
+			for (int k = 0; k < BUST_ARRAY_LEN(lines); k++) {
+				char const *const want = bust_tr(bust_text(lines[k]));
+				CHECK(strstr(shown, want) != NULL, "%s: \"%s\" drawn whole (shown: %s)", where, want, shown);
+			}
+			/* a row's lines one pitch apart, the same pitch all down the paragraph */
+			for (int row = 0; row < 8; row++) {
+				int prev = -1, step = -1;
+				for (int i = 0; i < n; i++) {
+					bust_ui_node const *const d = &g_node[i];
+					if (d->kind != BUST_UI_TEXT || strcmp(d->role, "label") || d->row != row) {
+						continue;
+					}
+					if (prev >= 0) {
+						CHECK(step < 0 || d->y0 - prev == step, "%s: row %d's lines %d apart, then %d", where, row, step, d->y0 - prev);
+						step = d->y0 - prev;
+					}
+					prev = d->y0;
+				}
+			}
+			bust_option_page_abandon(&pg);
+		}
+		bust_fe_art_free(&art, r);
+		bust_gfx_destroy(r);
+	}
+	use_lang(0);
+	return drawn;
+}
+
 int main(int const argc, char **const argv)
 {
 	bust_assets *const a = bust_assets_open(argc > 1 ? argv[1] : ".");
@@ -395,13 +609,9 @@ int main(int const argc, char **const argv)
 			r[v] = bust_gfx_create(size[z].w[v], 256);
 			bust_fe_art_load(&art[v], a, r[v]);
 		}
-		bust_settings_set_has_touch(s, size[z].touch);
-		bust_padicons_set_hand(false, NULL, size[z].touch);
-		bust_icons_scheme const sc = bust_padicons_resolve_now(s);
-		bust_padicons_set_scheme(&sc);
+		use_input(s, size[z].touch);
 		for (int l = 0; l < 5; l++) {
-			bust_lang_set(l);
-			bust_tr_reload(bust_content_engine_scripts());
+			use_lang(l);
 			for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
 				g_count_at[0] = g_count_at[1] = 0;
 				for (int variant = 0; variant < (!strcmp(pages[p], "shaders") && effect >= 0 ? 2 : 1); variant++) {
@@ -452,10 +662,11 @@ int main(int const argc, char **const argv)
 			bust_gfx_destroy(r[v]);
 		}
 	}
-	bust_lang_set(0);
-	bust_tr_reload(bust_content_engine_scripts());
+	use_lang(0);
 	drawn += scrolled(a, &m, &rec);
 	drawn += pulsing(a, &m, &rec);
+	drawn += benchmark_screen(a, s);
+	drawn += benchmark_question(a, s, &m, &rec);
 	CHECK(bust_style_ready("game") && bust_style_ready("original"), "a row drawn from its kept drawing is its function's");
 	bust_page_values_set_settings(NULL);
 	bust_settings_destroy(s);

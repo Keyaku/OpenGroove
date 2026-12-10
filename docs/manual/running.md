@@ -41,7 +41,7 @@ The import extracts the image to a temporary tree, packs it into `<data>/packs/<
 
 ## Where the files are
 
-The engine follows the XDG base directories: the configuration directory holds what the player edits, the data directory what the engine makes, the state directory its log. Each is `bust_a_groove/` inside `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_STATE_HOME`, with the usual defaults when they are unset.
+The engine follows the XDG base directories: the configuration directory holds what the player edits, the data directory what the engine makes, the state directory its log, the cache directory what it can make again when it is gone. Each is `bust_a_groove/` inside `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME` and `$XDG_CACHE_HOME`, with the usual defaults when they are unset. The cache directory's default is each system's own: `~/.cache` on Linux and the BSDs, `~/Library/Caches` on macOS and iOS, `%LOCALAPPDATA%` on Windows, the app's cache directory on Android (emptied by the system's "Clear cache"); a Flatpak's is `~/.var/app/<id>/cache`. Emptying it is always safe.
 
 | What | Where |
 |---|---|
@@ -49,6 +49,7 @@ The engine follows the XDG base directories: the configuration directory holds w
 | Save slots (six) | `<config>/slot0.bin` to `slot5.bin`, each with a `.keys` file for that slot's key bindings |
 | Mods | `<config>/mods/`, or `$BUST_MODS` |
 | ENHANCED's renderer measurement | `<config>/renderer_bench.txt` |
+| The compiled shader effects (Vulkan) | `<cache>/shader_cache/`, made again when emptied |
 | The disc image's extracted tree | `<data>/discs/<image name>/` |
 | The content root | `<data>/scripts/<image name>/`, with `language-<letter>/` inside for each language |
 | Asset packs | `<data>/packs/<boot file>.bustpak`, or `$BUST_PACKS_DIR` |
@@ -158,7 +159,7 @@ These run with no disc and no window. A path names a mod directory or a `.zip`.
 | Option | Meaning |
 |---|---|
 | `--check-mod PATH` | Lists what the mod brings and what it lacks. Exits 1 on an error. |
-| `--pack-mod DIR [ZIP]` | Checks the mod, builds its shader effects for Vulkan, and writes it as `DIR.zip` (or ZIP). A mod with errors is not packed. |
+| `--pack-mod DIR [ZIP]` | Checks the mod and writes it as `DIR.zip` (or ZIP). A mod with errors is not packed. |
 | `--install-mod PATH` | Copies a mod (a `.zip`, or a directory packed first) into the mods directory. |
 | `--check-model FILE.glb` | Shows a dancer's model as the engine reads it: its rig and what each of the 84 clip slots plays. |
 | `--dump-api` | Prints the scripts' API, one line per function. |

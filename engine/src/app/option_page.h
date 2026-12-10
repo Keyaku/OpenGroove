@@ -32,12 +32,13 @@
 enum {
 	BUST_PAGE_EV_NONE, BUST_PAGE_EV_CALIBRATE,
 	BUST_PAGE_EV_PLAY_SONG, BUST_PAGE_EV_STOP_SONG, BUST_PAGE_EV_PLAY_SFX, BUST_PAGE_EV_STOP_SFX,   /* the sound tests (app/page_values.h test_song, test_sfx) */
-	BUST_PAGE_EV_TOUCH_LAYOUT, BUST_PAGE_EV_IMPORT, BUST_PAGE_EV_DISC
+	BUST_PAGE_EV_TOUCH_LAYOUT, BUST_PAGE_EV_IMPORT, BUST_PAGE_EV_DISC,
+	BUST_PAGE_EV_BENCHMARK   /* the SHADERS page's BENCHMARK answered YES: main.c opens the test (app/shader_test.h) */
 };
 
 /* The question up: a row's own (NO, YES), KEEP THESE SETTINGS? (REVERT, KEEP), APPLY CHANGES? (APPLY, DISCARD, CANCEL), a
  * captured key another action of its section has (NO, YES: it moves). */
-typedef enum { BUST_PAGE_ASK_ROW, BUST_PAGE_ASK_KEEP, BUST_PAGE_ASK_LEAVE, BUST_PAGE_ASK_KEY } bust_page_ask;
+typedef enum { BUST_PAGE_ASK_ROW, BUST_PAGE_ASK_KEEP, BUST_PAGE_ASK_LEAVE, BUST_PAGE_ASK_KEY, BUST_PAGE_ASK_BENCHMARK } bust_page_ask;
 enum { BUST_PAGE_LEAVE_APPLY, BUST_PAGE_LEAVE_DISCARD, BUST_PAGE_LEAVE_CANCEL };
 enum { BUST_PAGE_KEEP_MS = 10000, BUST_PAGE_GUARD_MS = 500 };
 
@@ -119,6 +120,8 @@ bool bust_option_page_playing(bust_option_page const *pg);
 
 /* The mouse (the port's): the cursor on shown row `row`. */
 bool bust_option_page_point(bust_option_page *pg, int row);
+/* Row `row`'s value as the page reads it (its setting's, or the page value's; -1 none): what a choice sets it to. */
+int bust_option_page_value(bust_option_page const *pg, int row);
 /* Ends a key's capture with no key (as Esc does), the pointer shut until its buttons are up. */
 void bust_option_page_cancel_capture(bust_option_page *pg);
 /* Shown row `row` binds an action's keys (a KEYBOARD row). */

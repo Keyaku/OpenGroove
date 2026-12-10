@@ -12,8 +12,8 @@ The engine is a C11 program (`engine/`) that links SDL3 and the Lua 5.4 sources 
 | SDL3 | the window, audio, input, clock and threads | Version 3.4 or later: the engine names gamepad types that 3.2 lacks. |
 | Lua 5.4 | the content runtime | Vendored in `engine/third_party/lua/`, built with the engine. The standalone interpreter, the compiler and the `os`, `io` and `debug` libraries are left out. |
 | Vulkan headers | the Vulkan back end | Optional. Nothing is linked: the Vulkan functions are loaded at run time. `make VULKAN=0` builds without the back end and without the headers. |
+| [glslang](https://github.com/KhronosGroup/glslang) 16.6.0, and to build it CMake, a C++17 compiler and Python 3 | the Vulkan back end's shader effects | Fetched by the build from its release (once, with network; checked against a pinned SHA-256, `engine/glslang.cmake`) and built static with only its GLSL front end and SPIR-V writer: the Makefile into `engine/build/deps/glslang` (`engine/tools/glslang.sh`; `make clean` keeps it, `make distclean` removes it), CMake into its build directory. `GLSLANG=<prefix>` (make) or `-DGLSLANG_SRC=<tree>` (CMake) takes one already there. Not with `VULKAN=0`. |
 | `curl` or `wget` | the open fonts | Optional. The build fetches three open fonts (SIL Open Font License) used where the disc's lettering is missing, checks each against a pinned SHA-256 and never stores them in git. Offline, the build goes on and the engine draws with its built-in font. |
-| Python 3 | `--pack-mod` | Optional. Building a mod's shader effects for Vulkan runs `engine/tools/vk_effect.py`. |
 
 There is no other library: the PNG, FLAC, DEFLATE, font, glTF and archive readers are the engine's own. A system without an SDL3 package builds it from its release tarball (`.github/scripts/install_sdl3.sh` does this on Ubuntu).
 

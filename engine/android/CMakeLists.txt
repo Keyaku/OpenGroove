@@ -1,6 +1,7 @@
 # The engine as libmain.so for the APK (build.sh drives this with the NDK's toolchain file).
 #   -DSDL3_SRC=<SDL3 source tree>
-#   -DBUST_VULKAN=OFF leaves the Vulkan back end out (the NDK carries its headers; nothing is linked)
+#   -DBUST_VULKAN=OFF leaves the Vulkan back end out (the NDK carries its headers; glslang, its shader compiler, is
+#   fetched into -DGLSLANG_DEPS and linked in: ../glslang.cmake)
 cmake_minimum_required(VERSION 3.10)
 project(bust_android C)
 
@@ -33,6 +34,9 @@ target_compile_definitions(main PRIVATE BUST_GLES)
 option(BUST_VULKAN "The Vulkan back end" ON)
 if(BUST_VULKAN)
 	target_compile_definitions(main PRIVATE BUST_VULKAN)
+	include(${ENGINE}/glslang.cmake)
+	target_link_libraries(main PRIVATE ${BUST_GLSLANG_LIBS})
+	target_link_options(main PRIVATE -Wl,--gc-sections)
 endif()
 option(BUST_RELEASE "A release build: no debug tools, no log file" OFF)
 if(BUST_RELEASE)

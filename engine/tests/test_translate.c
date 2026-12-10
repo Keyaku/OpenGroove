@@ -22,17 +22,22 @@ int main(void)
 	mkdir(p, 0700);
 	snprintf(p, sizeof p, "%s/lang/f.txt", dir);
 	FILE *f = fopen(p, "w");
-	fputs("# comment\nPC SETTINGS=R}EGLAGES PC\nLANGUAGE=LANGUE\nUNDONE=\nVSYNC=VSYNC\nACCENTS=Réglages àëü ñ ç âô äö ß ÿ ¿É?\n", f);
+	if (!f) {
+		printf("FAIL: %s cannot be written\n", p);
+		return 1;
+	}
+	fputs("# comment\nPC SETTINGS=R}EGLAGES PC\nLANGUAGE=LANGUE\nUNDONE=\nVSYNC=VSYNC\nACCENTS=Réglages àëü ñ ç âô äö ß ÿ ¿É?\nNUMBERS=%d ips, %s assigné, %5.1f ms, 100%% fait\n", f);
 	fclose(f);
 
 	bust_lang_set(0);
 	CHECK(bust_tr_load(dir) == 0, "English loads nothing");
 	CHECK(!strcmp(bust_tr("LANGUAGE"), "LANGUAGE"), "English is the key");
 	bust_lang_set(1);
-	CHECK(bust_tr_load(dir) == 4, "four translations (a line without text is skipped)");
+	CHECK(bust_tr_load(dir) == 5, "five translations (a line without text is skipped)");
 	CHECK(!strcmp(bust_tr("PC SETTINGS"), "R}EGLAGES PC"), "translated");
 	CHECK(!strcmp(bust_tr("UNDONE"), "UNDONE"), "an empty entry falls back");
 	CHECK(!strcmp(bust_tr("ACCENTS"), "RE}GLAGES A`E~U~ N{ C| A^O^ A~O~ SS Y E}?"), "UTF-8 accents become the disc's codes: %s", bust_tr("ACCENTS"));
+	CHECK(!strcmp(bust_tr("NUMBERS"), "%d IPS, %s ASSIGNE}, %5.1f MS, 100%% FAIT"), "printf conversions stay as written: %s", bust_tr("NUMBERS"));
 	char const *const k = "SOUND";
 	CHECK(bust_tr(k) == k, "a missing key returns the same pointer");
 	bust_tr_record(true);

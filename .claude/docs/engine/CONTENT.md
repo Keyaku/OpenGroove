@@ -359,14 +359,14 @@ A mod's skeleton is the set of paths the engine reads in it:
 | `data/settings.bdat`, `data/menus/extend/<page>.bdat` | its own settings, and what it adds to a settings page (not replacing: every mod's are read) |
 | `stages/`, `effects/`, `styles/` (`.lua`) | behaviour, effect and list style modules, found before the engine's |
 | `textures/<archive path>/<entry>.png` | texture replacements |
-| `shaders/` | shader effects (`<id>.lua`), the GLSL files they name and their Vulkan builds (`<id>.spv`; `SHADERS.md`) |
+| `shaders/` | shader effects (`<id>.lua`) and the GLSL files they name (`SHADERS.md`) |
 | `assets/`, `lang/`, `completion.lua` | icons and art sets, translations, the completion formula |
 | anything else | a file one of the above names by a relative path: a `.glb`, a song, an image, a sound |
 
 The check walks a mod's directory, says what each file is, and follows what the mod's own files name: a roster's dancers to their files, a dancer's `model` (read as the engine reads it: "The model check" below), a stage definition's `data` (its `[chart]`), `mesh` or `geometry`, `music`, `images`, `sounds`, `select_image`, `camera`, and each behaviour's `script` module in the mod or the engine. Every `.bdat` is parsed and every `.lua` compiled. A finding is a line with a weight: an **error** is something a round would fail on or leave out (a missing model, data, mesh or script, a malformed file, a stage of its own without a chart), a **warning** something the engine goes on without (no music, no camera path, no author, licence or credits, a missing sound or picture), the rest information (a file at no path the engine reads and named by nothing: carried, not used). The last line counts them.
 
 - `bust_a_groove --check-mod PATH` (a directory or a `.zip`, which is unpacked under the state directory first): the findings, exit 1 on an error. The console's `mod check PATH` prints the same.
-- `--pack-mod DIR [ZIP]` checks the directory and, without errors, writes it as `DIR.zip` (its files at the archive's top, deflated when that is smaller; dot files left out); the console's `mod pack`. From the command line the mod's shader effects are built for Vulkan first (`SHADERS.md` "Under Vulkan"), so the pack carries their `.spv` files.
+- `--pack-mod DIR [ZIP]` checks the directory and, without errors, writes it as `DIR.zip` (its files at the archive's top, deflated when that is smaller; dot files left out); the console's `mod pack`.
 - `--install-mod PATH`, the console's `mod install PATH`, and **a file or folder dropped on the game's window** copy a mod into the mods' place: a `.zip` as it is (refused when it has no `mod.bdat` at its top), a directory packed into `<its name>.zip`. From the console or the drop, the mods are read again the next time the title or the main menu is up (`bust_content_reload`), so the mod's stages and dancers are there without a restart; a notice says what was installed, or that the file is not a mod.
 - `mod list` in the console: the loaded mods with their authors and credits.
 

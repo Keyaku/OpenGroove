@@ -3,11 +3,13 @@
 
 #include "gfx_gl.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "fx_lib_glsl.h"
 #include "gl_api.h"
 #include "gpu_draw.h"
 #include "mesh_glsl.h"
@@ -34,7 +36,18 @@ static char const *scene_vs =
 	"flat out vec4 vTexF;\n"                    /* the texture's place in its plane (x, y) and its size (w, h) */
 	"flat out vec4 vPalF;\n"                    /* 1 / w, 1 / h, the palette row's line in the palette texture, 1 shaded */
 	"flat out vec2 vKill;\n"                    /* a texel is drawn with its alpha from the first to the second */
-	"flat out float vScene;\n"                  /* 1 on the 3D scene's polygons (a shader effect's shade stage) */
+	"flat out float vScene;\n"                  /* the 3D scene's part (gfx.h bust_gfx_part), 0 off it: a shader effect's fx_part */
+	"out float vLight;\n"                       /* the corner's light alone (gfx.h bust_poly.light): a shader effect's fx_light */
+	"flat out float vMark;\n"                  /* the frame's alpha under a shade stage: the part's mark, 0.5 off the scene */
+	/* a shader effect's vertex stage (bust_gl_set_effect splices its uniforms, the library and its code in at the marker) */
+	"#ifdef FX_VERTEX\n"
+	"float fx_part;\n"
+	"#ifdef FX_VARY\n"
+	"out vec4 vFx;\n"                          /* the vertex stage's own values: the shade stage's fx_v */
+	"#define fx_v vFx\n"
+	"#endif\n"
+	"//@FX@\n"
+	"#endif\n"
 	"void main() {\n"
 	/* Pixel y runs down; NDC y runs up. Vertices sit on integer pixel
 	 * corners, so the rasteriser's pixel centres fall on +0.5 as in the
@@ -58,7 +71,26 @@ static char const *scene_vs =
 	"\tvTexF = vec4(aTex);\n"
 	"\tvPalF = vec4(1.0 / vec2(max(aTex.zw, uvec2(1u))), float(int(aPal.x) + row), aCol.a);\n"
 	"\tvKill = uPass == 2 ? vec2(191.5 / 255.0, 2.0) : vec2(0.25, uPass == 1 ? 0.75 : 2.0);\n"
-	"\tvScene = float(aPal.w);\n"
+	"\tvScene = float(aPal.w & 255u);\n"
+	"\tvLight = float(aPal.w >> 8u);\n"
+	/* the alpha marks the scene's pixels and their part for a post stage's fx_scene and fx_part: (192 + 4 x part) / 255 on
+	 * the scene's (over 0.75, as an STP-set texel's), 0.5 on the others' */
+	"\tvMark = vScene != 0.0 ? (192.0 + 4.0 * vScene) * (1.0 / 255.0) : 0.5;\n"
+	/* the vertex stage, on the 3D scene's corners: the Gouraud colour 0..255 and the light alone (-1 none), both of which it
+	 * may change; the light then goes on as it is, the shade stage's fx_light */
+	"#ifdef FX_VERTEX\n"
+	"#ifdef FX_VARY\n"
+	"\tvFx = vec4(0.0);\n"
+	"#endif\n"
+	"\tfloat light = vLight < 0.5 ? -1.0 : (vLight - 1.0) * (1.0 / 64.0);\n"
+	"\tif (vScene != 0.0) {\n"
+	"\t\tfx_part = vScene;\n"
+	"\t\tvec3 shade = vCol * 255.0;\n"
+	"\t\tfx_vertex(shade, light);\n"
+	"\t\tvCol = clamp(shade, 0.0, 255.0) * (1.0 / 255.0);\n"
+	"\t}\n"
+	"\tvLight = light;\n"
+	"#endif\n"
 	"}\n";
 
 /* The scene's fragment shader, compiled in four variants (the defines go in front, scene_defines): DIRECT 0 reads a
@@ -72,7 +104,11 @@ static char const *scene_fs =
 	"flat in vec4 vTexF;\n"
 	"flat in vec4 vPalF;\n"
 	"flat in vec2 vKill;\n"
-	"flat in float vScene;\n"
+	"#ifndef FX_SHADE\n"
+	"flat in float vScene;\n"   /* under a shade stage, declared ahead of the effect's code (bust_gl_set_effect) */
+	"#else\n"
+	"flat in float vMark;\n"
+	"#endif\n"
 	"uniform int uDither;\n"
 	"uniform vec2 uSize;\n"
 	"uniform usampler2D uIndex;\n"
@@ -106,25 +142,30 @@ static char const *scene_fs =
 	"#endif\n"
 	/* Gouraud modulation: texel * vertex_colour / 128, truncated; over 255 the target's 8 bits (or the console's colour
 	 * below) stop it. */
-	"\tvec3 c = floor(floor(tx.rgb * 255.0 + 0.5) * sh * (1.0 / 128.0));\n"
+	"\tvec3 texel = floor(tx.rgb * 255.0 + 0.5);\n"
+	"\tvec3 c = floor(texel * sh * (1.0 / 128.0));\n"
 	/* a shader effect's shade stage (bust_gl_set_effect), on the 3D scene's polygons (aPal.w 1): the modulated colour, the
-	 * Gouraud shade and the texel, each 0..255 */
+	 * Gouraud shade and the texel, each 0..255 (the colour past 255 where a bright shade lights a bright texel). What it
+	 * returns is rounded and stopped at 0 and 255 by the target's 8 bits, or by the console's colour below */
 	"#ifdef FX_SHADE\n"
-	"\tc = min(c, vec3(255.0));\n"
-	"\tif (vScene != 0.0) c = clamp(floor(fx_shade(c, sh, floor(tx.rgb * 255.0 + 0.5)) + 0.5), 0.0, 255.0);\n"
+	"\tif (vScene != 0.0) c = fx_shade(c, sh, texel);\n"
 	"#endif\n"
 	/* The console's colour: the dither by the pixel's place (row 0 on top),
 	 * then 5 bits a channel expanded by bit replication. */
 	"#if PS1\n"
+	"#ifdef FX_SHADE\n"
+	"\tc = floor(c + 0.5);\n"
+	"#endif\n"
 	"\tint px = int(gl_FragCoord.x);\n"
 	"\tint py = int(uSize.y) - 1 - int(gl_FragCoord.y);\n"
 	"\tfloat d = (vPalF.w > 0.5 && uDither != 0) ? DITHER[(py & 3) * 4 + (px & 3)] : 0.0;\n"
 	"\tvec3 c5 = floor(clamp(c + d, 0.0, 255.0) * 0.125);\n"
 	"\tc = c5 * 8.0 + floor(c5 * 0.25);\n"
 	"#endif\n"
-	/* under a shade stage the alpha marks the scene's pixels for the post stage's fx_scene: 1 the scene's, 0.5 the others' */
+	/* under a shade stage the alpha marks the scene's pixels and their part for the post stage's fx_scene and fx_part (the
+	 * vertex shaders' vMark) */
 	"#ifdef FX_SHADE\n"
-	"\toutColor = vec4(c * (1.0 / 255.0), vScene != 0.0 ? 1.0 : 0.5);\n"
+	"\toutColor = vec4(c * (1.0 / 255.0), vMark);\n"
 	"#else\n"
 	"\toutColor = vec4(c * (1.0 / 255.0), 1.0);\n"
 	"#endif\n"
@@ -277,7 +318,30 @@ static char const *fx_post_head =
 	"uniform vec2 fx_out_size;\n"
 	"out vec4 outColor;\n"
 	"vec3 fx_src(vec2 uv) { return uSoft != 0 ? texture(uTex, uv).bgra.rgb : texture(uTex, vec2(uv.x, 1.0 - uv.y)).rgb; }\n"
-	"float fx_scene(vec2 uv) { return uSoft != 0 ? 1.0 : step(0.75, texture(uTex, vec2(uv.x, 1.0 - uv.y)).a); }\n";
+	"float fx_scene(vec2 uv) { return uSoft != 0 ? 1.0 : step(0.75, texture(uTex, vec2(uv.x, 1.0 - uv.y)).a); }\n"
+	/* the scene's part at uv (gfx.h bust_gfx_part), from the frame's pixel there unfiltered: 0 off the scene, the
+	 * stage's on a software frame */
+	"float fx_part(vec2 uv) {\n"
+	"\tif (uSoft != 0) return 1.0;\n"
+	"\tfloat a = texelFetch(uTex, ivec2(clamp(vec2(uv.x, 1.0 - uv.y) * fx_src_size, vec2(0.0), fx_src_size - 1.0)), 0).a;\n"
+	"\treturn max(floor(a * 63.75 - 47.5), 0.0);\n"   /* (192 + 4 part) / 255; 0 under 192, in floats */
+	"}\n"
+	/* the distance from the eye at uv (world units), from the frame's depth there unfiltered: half of 1 - 192 / distance
+	 * on the scene's faces under the scene's depth (gfx.h BUST_DEPTH_SCENE); 0 where none was written and under any
+	 * other depth */
+	/* highp: GLSL ES gives a sampler low precision by default, which reads the depth in 16 bits on some drivers (one pixel's
+	 * change of the depth is lost in it) */
+	"uniform highp sampler2D uDepth;\n"
+	"uniform int uDepthOn;\n"
+	"uniform vec4 fx_view_;\n"   /* the frame's projection: focal x, y, centre x, y in the frame's pixels (bust_gl_set_fx_view) */
+	"float fx_depth(vec2 uv) {\n"
+	"\tif (uDepthOn == 0) return 0.0;\n"
+	"\tfloat z = texelFetch(uDepth, ivec2(clamp(vec2(uv.x, 1.0 - uv.y) * fx_src_size, vec2(0.0), fx_src_size - 1.0)), 0).r;\n"
+	"\treturn z < 0.4999 ? 192.0 / (1.0 - 2.0 * z) : 0.0;\n"
+	"}\n";
+/* A buffer's pass (bust_gl_effect.buffers): its stage's head, its fx_buffer drawn into its target as the stages are. */
+static char const *fx_buffer_main =
+	"void main() { outColor = vec4(clamp(fx_buffer(vec2(vUV.x, 1.0 - vUV.y)), 0.0, 1.0), 1.0); }\n";
 static char const *fx_post_main =
 	"void main() { outColor = vec4(clamp(fx_post(vec2(vUV.x, 1.0 - vUV.y)), 0.0, 1.0), 1.0); }\n";
 
@@ -304,8 +368,14 @@ typedef struct {
 	GLuint index, pal, direct;   /* its own textures (0 in the atlas) */
 } gl_tex;
 
-typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, ordered; GLint fx_time, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
-typedef struct { GLuint prog; GLint tex, soft, src_size, out_size, fx_time, fx[BUST_GL_FX_PARAMS]; } fx_post_prog;
+typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
+typedef struct { GLuint prog; GLint tex, soft, src_size, out_size, fx_time, fx_state, fx_view, depth, depth_on, fx[BUST_GL_FX_PARAMS], buf[BUST_GL_FX_BUFFERS]; } fx_post_prog;
+/* An effect's buffer (bust_gl_effect.buffers): its pass, and its two targets, the one last drawn (front) and the other */
+typedef struct { fx_post_prog p; GLuint tex[2], fbo[2]; int w, h, front; f32 scale; int when; /* bust_gl_effect.buf_when - 1 */ } gl_fxbuf;
+static void fx_buffers_free(bust_gl *g, int kind);
+static void fx_buffers_draw(bust_gl *g, int kind, GLuint src, int src_w, int src_h);
+static void fx_prog_set(bust_gl const *g, fx_post_prog const *fp, int kind, int out_w, int out_h);
+
 typedef struct { GLuint prog; GLint tex, rect_y, rect_h, soft; } blit_prog;
 
 struct bust_gl {
@@ -325,17 +395,29 @@ struct bust_gl {
 	GLuint stencil;             /* ES 2.0 without a packed depth and stencil: the stencil's own renderbuffer */
 	u32 stat_draws, stat_vertices;   /* since the last bust_gl_take_stats */
 	scene_prog scene[2][2];      /* the variants: [direct][ps1] (scene_defines) */
-	scene_prog fx_scene[2][2];   /* the same with a shader effect's shade stage (fx_shade_on) */
+	scene_prog fx_scene[2][2];   /* the same with a shader effect's shade or vertex stage (fx_scene_on) */
 	scene_prog solid[2][2];      /* the same without the transparency test (SOLID), for an ordered frame's solid list */
 	fx_post_prog fx_post;        /* a shader effect's post stage (prog 0: none) */
-	bool fx_shade_on;
+	/* a post stage that reads the depth (fx_depth): the target's depth and stencil are a texture it samples, kept after the
+	 * scene, in place of the renderbuffer */
+	bool fx_depth;
+	bool depth_tex, aux_depth_tex;   /* depth / aux_depth name a texture */
+	bool fx_shade_on;            /* the effect has a shade stage: the frame's alpha marks the parts, a blended draw leaves it */
+	bool fx_scene_on;            /* the effect has a shade or a vertex stage: fx_scene and fx_mesh are its programs */
+	bool fx_has_outline;         /* the effect has outline code (fx_hull when the meshes are on the GPU) */
 	f32 fx_param[BUST_GL_FX_PARAMS], fx_time;
+	f32 fx_state[BUST_GL_FX_STATE];   /* the game's state for the effects (bust_gl_set_fx_state) */
+	f32 fx_view[4];                   /* the frame's projection for a post stage (bust_gl_set_fx_view) */
 	int fx_params;
 	fx_post_prog fx_screen;      /* a screen effect's stage (prog 0: none), with its own parameters */
+	gl_fxbuf fxb[2][BUST_GL_FX_BUFFERS];   /* the buffers of the scene effect's post stage [0] and of the screen effect [1] */
+	int fxb_n[2];
 	f32 sfx_param[BUST_GL_FX_PARAMS];
 	int sfx_params;
 	GLuint out_fbo, out_tex;     /* the picture as composed at the window's resolution, for a screen effect to read */
 	int out_w, out_h;
+	GLuint off_fbo, off_tex;     /* bust_gl_present_offscreen's window, kept while its size stays */
+	int off_w, off_h;
 	blit_prog blit;
 	GLuint vao, vbo, ebo;
 	GLuint fbo, color, depth;
@@ -367,6 +449,8 @@ struct bust_gl {
 	bool mesh_tried, mesh_ok;
 	GLuint mesh_vs;              /* the compiled vertex shader, kept for a shader effect's programs */
 	scene_prog mesh[2][2], fx_mesh[2][2], mesh_solid[2][2];
+	scene_prog hull, fx_hull;    /* an outline's hull (gfx.h bust_gfx_set_outline): made at its first use; the effect's own with outline code */
+	bool hull_tried;
 	GLuint mesh_vao, mesh_ubo[3];
 	GLuint mesh_faces;           /* the faces' records: an integer texture 128 faces wide (mesh.vert uFaces, unit 3) */
 	int mesh_rows;               /* its height */
@@ -381,11 +465,10 @@ struct bust_gl {
 
 /* ── helpers ───────────────────────────────────────────────────────────────── */
 
-static GLuint compile(bust_gl const *g, GLenum const type, char const *const defines, char const *const pre, char const *src, char *err, size_t const err_size)
+static GLuint compile_parts(bust_gl const *const g, GLenum const type, char const *const *const parts, GLint const *const lens, GLsizei const count, char *err, size_t const err_size)
 {
 	GLuint s = g->glCreateShader(type);
-	char const *const parts[4] = { g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core, defines, pre ? pre : "", src };
-	g->glShaderSource(s, 4, parts, NULL);
+	g->glShaderSource(s, count, parts, lens);
 	g->glCompileShader(s);
 	GLint ok = 0;
 	g->glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -397,6 +480,25 @@ static GLuint compile(bust_gl const *g, GLenum const type, char const *const def
 		return 0;
 	}
 	return s;
+}
+
+static GLuint compile(bust_gl const *g, GLenum const type, char const *const defines, char const *const pre, char const *src, char *err, size_t const err_size)
+{
+	char const *const parts[4] = { g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core, defines, pre ? pre : "", src };
+	return compile_parts(g, type, parts, NULL, 4, err, err_size);
+}
+
+/* A vertex shader with a shader effect's text (its uniforms, the library and its code: bust_gl_set_effect) spliced in at the
+ * source's marker line (`@FX@` after the comment slashes), the defines ahead of it all. */
+static GLuint compile_at(bust_gl const *const g, char const *const defines, char const *const text, char const *const src, char *err, size_t const err_size)
+{
+	char const *const mark = strstr(src, "//@FX@");
+	if (!mark) {
+		snprintf(err, err_size, "shader compile: no marker for the effect's code"); return 0;
+	}
+	char const *const parts[5] = { g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core, defines, src, text, mark + 6 };
+	GLint const lens[5] = { -1, -1, (GLint)(mark - src), -1, -1 };
+	return compile_parts(g, GL_VERTEX_SHADER, parts, lens, 5, err, err_size);
 }
 
 /* `shared_vs`: a compiled vertex shader the caller keeps (0: `vs` is compiled for this program alone). */
@@ -477,7 +579,12 @@ static bool make_target(bust_gl *const g, int const w, int const h)
 		g->glDeleteTextures(1, &g->color);
 	}
 	if (g->depth) {
-		g->glDeleteRenderbuffers(1, &g->depth);
+		if (g->depth_tex) {
+			g->glDeleteTextures(1, &g->depth);
+		} else {
+			g->glDeleteRenderbuffers(1, &g->depth);
+		}
+		g->depth = 0;
 	}
 	if (!g->fbo) {
 		g->glGenFramebuffers(1, &g->fbo);
@@ -494,7 +601,19 @@ static bool make_target(bust_gl *const g, int const w, int const h)
 	g->glBindFramebuffer(GL_FRAMEBUFFER, g->fbo);
 	g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g->color, 0);
 	GLenum st;
-	if (!g->es2) {
+	g->depth_tex = g->fx_depth && !g->es2;
+	if (g->depth_tex) {
+		g->glDeleteRenderbuffers(1, &g->depth);
+		g->glGenTextures(1, &g->depth);
+		g->glBindTexture(GL_TEXTURE_2D, g->depth);
+		g->glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g->depth, 0);
+		st = g->glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	} else if (!g->es2) {
 		g->glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
 		g->glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g->depth);
 		st = g->glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -583,6 +702,7 @@ void bust_gl_use_aux(bust_gl *const g, bool const on)
 	t = g->fbo; g->fbo = g->aux_fbo; g->aux_fbo = t;
 	t = g->color; g->color = g->aux_color; g->aux_color = t;
 	t = g->depth; g->depth = g->aux_depth; g->aux_depth = t;
+	bool const dt = g->depth_tex; g->depth_tex = g->aux_depth_tex; g->aux_depth_tex = dt;
 	g->aux = on;
 }
 
@@ -799,6 +919,9 @@ void bust_gl_destroy(bust_gl *const g)
 			g->glDeleteProgram(g->fx_mesh[v >> 1][v & 1].prog);
 		}
 	}
+	if (g->hull.prog) {
+		g->glDeleteProgram(g->hull.prog);
+	}
 	if (g->mesh_vs) {
 		g->glDeleteShader(g->mesh_vs);
 	}
@@ -830,7 +953,11 @@ void bust_gl_destroy(bust_gl *const g)
 	}
 	bust_free(g->gpu.atlas.packer.shelf);
 	if (g->depth) {
-		g->glDeleteRenderbuffers(1, &g->depth);
+		if (g->depth_tex) {
+			g->glDeleteTextures(1, &g->depth);
+		} else {
+			g->glDeleteRenderbuffers(1, &g->depth);
+		}
 	}
 	if (g->fbo) {
 		g->glDeleteFramebuffers(1, &g->fbo);
@@ -841,9 +968,17 @@ void bust_gl_destroy(bust_gl *const g)
 	if (g->out_tex) {
 		g->glDeleteTextures(1, &g->out_tex);
 	}
+	if (g->off_fbo) {
+		g->glDeleteFramebuffers(1, &g->off_fbo);
+	}
+	if (g->off_tex) {
+		g->glDeleteTextures(1, &g->off_tex);
+	}
 	if (g->fx_screen.prog) {
 		g->glDeleteProgram(g->fx_screen.prog);
 	}
+	fx_buffers_free(g, 0);
+	fx_buffers_free(g, 1);
 	if (g->aux_fbo) {
 		g->glDeleteFramebuffers(1, &g->aux_fbo);
 	}
@@ -851,7 +986,11 @@ void bust_gl_destroy(bust_gl *const g)
 		g->glDeleteTextures(1, &g->aux_color);
 	}
 	if (g->aux_depth) {
-		g->glDeleteRenderbuffers(1, &g->aux_depth);
+		if (g->aux_depth_tex) {
+			g->glDeleteTextures(1, &g->aux_depth);
+		} else {
+			g->glDeleteRenderbuffers(1, &g->aux_depth);
+		}
 	}
 	if (g->vbo) {
 		g->glDeleteBuffers(1, &g->vbo);
@@ -1267,30 +1406,76 @@ void bust_gl_frame_used(bust_gl *g)
 _Static_assert(sizeof(bust_mesh_rec) == 128, "mesh.vert's FACE: eight texels of four words");
 enum { MESH_ROW_FACES = 128 };
 
-/* The mesh programs of one set (plain, or a shader effect's): the shared vertex shader with each fragment variant. */
-static bool mesh_programs(bust_gl const *g, scene_prog set[2][2], char const *const extra_defs, char const *const pre, char *err, size_t err_size)
+/* A mesh program's uniform blocks and its faces' texture unit. */
+static void mesh_bind(bust_gl const *const g, scene_prog *const sp)
 {
 	static char const *const block[3] = { "Nodes", "Lights", "Meshes" };
+	scene_uniforms(g, sp);
+	for (GLuint k = 0; k < 3; k++) {
+		GLuint const bi = g->glGetUniformBlockIndex(sp->prog, block[k]);
+		if (bi != GL_INVALID_INDEX) {
+			g->glUniformBlockBinding(sp->prog, bi, k);
+		}
+	}
+	g->glUseProgram(sp->prog);
+	g->glUniform1i(g->glGetUniformLocation(sp->prog, "uFaces"), 3);
+}
+
+/* The mesh programs of one set (plain, or a shader effect's): the vertex shader `vs` (the shared one, or an effect's with its
+ * vertex stage) with each fragment variant. */
+static bool mesh_programs(bust_gl const *g, scene_prog set[2][2], GLuint const vs, char const *const extra_defs, char const *const pre, char *err, size_t err_size)
+{
 	for (int v = 0; v < 4; v++) {
 		char defs[96];
 		snprintf(defs, sizeof defs, "%s%s", scene_defines[v >> 1][v & 1], extra_defs);
 		scene_prog *const sp = &set[v >> 1][v & 1];
-		GLuint const p = link_program_vs(g, defs, pre, g->mesh_vs, NULL, scene_fs, err, err_size);
+		GLuint const p = link_program_vs(g, defs, pre, vs, NULL, scene_fs, err, err_size);
 		if (!p) {
 			return false;
 		}
 		sp->prog = p;
-		scene_uniforms(g, sp);
-		for (GLuint k = 0; k < 3; k++) {
-			GLuint const bi = g->glGetUniformBlockIndex(p, block[k]);
-			if (bi != GL_INVALID_INDEX) {
-				g->glUniformBlockBinding(p, bi, k);
-			}
-		}
-		g->glUseProgram(p);
-		g->glUniform1i(g->glGetUniformLocation(p, "uFaces"), 3);
+		mesh_bind(g, sp);
 	}
 	return true;
+}
+
+/* The hull's fragment shader (vk/hull.frag): the line's colour, and in the alpha its part's mark. No texel, no test. */
+static char const *const hull_fs =
+	"in vec3 vCol;\n"
+	"flat in float vMark;\n"
+	"out vec4 outColor;\n"
+	"void main() { outColor = vec4(vCol, vMark); }\n";
+
+/* An outline's hull program: the meshes' vertex shader `vs` built as the hull (HULL, and an effect's outline code). */
+static bool hull_make(bust_gl const *const g, scene_prog *const sp, GLuint const vs, char *err, size_t const err_size)
+{
+	GLuint const p = link_program_vs(g, "", NULL, vs, NULL, hull_fs, err, err_size);
+	if (!p) {
+		return false;
+	}
+	sp->prog = p;
+	mesh_bind(g, sp);
+	return true;
+}
+
+/* The hull program the outlines are drawn with: the effect's own, else the back end's (made at the first call). */
+static scene_prog *hull_program(bust_gl *const g)
+{
+	if (g->fx_hull.prog) {
+		return &g->fx_hull;
+	}
+	if (!g->hull.prog && !g->hull_tried && g->mesh_ok) {
+		char err[600] = "";
+		g->hull_tried = true;
+		GLuint const vs = compile(g, GL_VERTEX_SHADER, "#define HULL 1\n", NULL, bust_mesh_vs_glsl, err, sizeof err);
+		if (!vs || !hull_make(g, &g->hull, vs, err, sizeof err)) {
+			bust_warnf("gl: no outlines: %s\n", err);
+		}
+		if (vs) {
+			g->glDeleteShader(vs);
+		}
+	}
+	return g->hull.prog ? &g->hull : NULL;
 }
 
 /* The meshes' shader, buffers and blocks, made at the first call; whether the context has them. */
@@ -1313,8 +1498,8 @@ static bool mesh_init(bust_gl *g)
 	}
 	char err[600] = "";
 	g->mesh_vs = compile(g, GL_VERTEX_SHADER, "", NULL, bust_mesh_vs_glsl, err, sizeof err);
-	if (!g->mesh_vs || !mesh_programs(g, g->mesh, "", NULL, err, sizeof err)
-		|| (g->gpu.f.order_on && !mesh_programs(g, g->mesh_solid, "#define SOLID 1\n", NULL, err, sizeof err))) {
+	if (!g->mesh_vs || !mesh_programs(g, g->mesh, g->mesh_vs, "", NULL, err, sizeof err)
+		|| (g->gpu.f.order_on && !mesh_programs(g, g->mesh_solid, g->mesh_vs, "#define SOLID 1\n", NULL, err, sizeof err))) {
 		bust_warnf("gl: no GPU meshes: %s\n", err);
 		return false;
 	}
@@ -1339,8 +1524,8 @@ int bust_gl_max_frame(bust_gl const *const g) { return g ? g->frame_max : 0; }
 
 bool bust_gl_mesh_capable(bust_gl *const g)
 {
-	/* a shader effect's shade stage needs its mesh programs too */
-	return g && mesh_init(g) && (!g->fx_shade_on || g->fx_mesh[1][1].prog);
+	/* a shader effect's shade or vertex stage needs its mesh programs too */
+	return g && mesh_init(g) && (!g->fx_scene_on || g->fx_mesh[1][1].prog);
 }
 
 void bust_gl_mesh_records(bust_gl *const g, bust_mesh_rec const *v, int first, int count, int const total)
@@ -1380,7 +1565,7 @@ void bust_gl_mesh_records(bust_gl *const g, bust_mesh_rec const *v, int first, i
 	}
 }
 
-void bust_gl_mesh_frame(bust_gl *const g, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[2][4],
+void bust_gl_mesh_frame(bust_gl *const g, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[3][4],
 	bool const whole_pixels)
 {
 	if (!g || !g->mesh_ok) {
@@ -1389,9 +1574,9 @@ void bust_gl_mesh_frame(bust_gl *const g, s32 const (*node_m)[3][4], s32 const (
 	g->gpu.f.mesh_frame = true;
 	g->gpu.f.mesh_whole = whole_pixels;
 	/* the meshes' block: the integers, then the floats (mesh.vert Meshes) */
-	u8 meshes[BUST_MESH_MAX * (64 + 32)];
+	u8 meshes[BUST_MESH_MAX * (64 + 48)];
 	memcpy(meshes, mesh_i, BUST_MESH_MAX * 64);
-	memcpy(meshes + BUST_MESH_MAX * 64, mesh_f, BUST_MESH_MAX * 32);
+	memcpy(meshes + BUST_MESH_MAX * 64, mesh_f, BUST_MESH_MAX * 48);
 	void const *const data[3] = { node_m, node_l, meshes };
 	size_t const size[3] = { BUST_MESH_NODES_MAX * 48, BUST_MESH_NODES_MAX * 48, sizeof meshes };
 	for (int k = 0; k < 3; k++) {
@@ -1417,6 +1602,11 @@ void bust_gl_flat_bake(bust_gl *const g)
 
 static void set_blend(bust_gl const *const g, int const blend)
 {
+	/* under a shade stage a blended draw of the frame leaves its alpha, the scene's part (fx_part), as it is */
+	if (g->fx_shade_on && !g->drawing_screen) {
+		GLboolean const a = blend == BUST_BLEND_OPAQUE ? GL_TRUE : GL_FALSE;
+		g->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, a);
+	}
 	switch (blend) {
 	case BUST_BLEND_ADDITIVE:
 		g->glEnable(GL_BLEND);
@@ -1528,7 +1718,7 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 	}
 	/* the two variants this draw can use (palette and direct textures, with the console's colour or not): each is set up
 	 * when a batch first needs it */
-	bool const fx = g->fx_shade_on && !g->drawing_screen;   /* the shader effects stay off the screen layer */
+	bool const fx = g->fx_scene_on && !g->drawing_screen;   /* the shader effects stay off the screen layer */
 	scene_prog (*const set)[2] = fx ? g->fx_scene : g->scene;
 	scene_prog (*const mset)[2] = fx ? g->fx_mesh : g->mesh;   /* the mesh faces' (the same fragment shaders) */
 	scene_prog *const variant[4] = { &set[0][ps1 ? 1 : 0], &set[1][ps1 ? 1 : 0], &mset[0][ps1 ? 1 : 0], &mset[1][ps1 ? 1 : 0] };   /* [src * 2 + direct] */
@@ -1561,6 +1751,7 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 	/* the state the batches change, set only when it differs from the last batch's (a call into the driver each) */
 	int last_blend = -1, last_mask = -1, last_far = depth_test == 2 ? -1 : 0, last_write = 1, last_iw = -1, last_ih = -1, last_ph = -1;
 	GLuint bound_index = 0, bound_pal = 0, bound_direct = 0;
+	bool hull_ready = false;
 	for (int i = 0; i < g->gpu.f.st.batch_count; i++) {
 		bust_gpu_batch const *b = &g->gpu.f.st.batches[i];
 		int const bl = b->blend & 0xff;
@@ -1589,9 +1780,14 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 		if (!batch_textures(g, b, &want_index, &want_pal, &want_direct)) {
 			continue;
 		}
+		bool const hull = (b->blend & BUST_GPU_HULL) != 0;   /* an outline's hull: mesh faces by the hull's shaders, no texture */
+		scene_prog *const hp = hull ? hull_program(g) : NULL;
+		if (hull && !hp) {
+			continue;
+		}
 		int const direct = want_direct != 0;
 		int const pv = b->src * 2 + direct;
-		scene_prog *const sp = variant[pv];
+		scene_prog *const sp = hull ? hp : variant[pv];
 		if (b->src && !sp->prog) {
 			continue;   /* no mesh program (a shader effect's did not build): gfx.c draws no mesh then */
 		}
@@ -1605,6 +1801,32 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 				g->glActiveTexture(GL_TEXTURE3);
 				g->glBindTexture(GL_TEXTURE_2D, g->mesh_faces);
 			}
+		}
+		if (hull) {
+			if (cur != 4) {
+				g->glUseProgram(hp->prog);
+				cur = 4;
+				if (!hull_ready) {
+					g->glUniform2f(hp->size, (GLfloat)w, (GLfloat)h);
+					if (hp == &g->fx_hull) {
+						g->glUniform1f(hp->fx_time, g->fx_time);
+						g->glUniform1fv(hp->fx_state, BUST_GL_FX_STATE, g->fx_state);
+						for (int k = 0; k < g->fx_params; k++) {
+							g->glUniform1f(hp->fx[k], g->fx_param[k]);
+						}
+					}
+					if (hp->ordered >= 0 && hp->ordered_now != want_ordered) {
+						g->glUniform1i(hp->ordered, want_ordered); hp->ordered_now = want_ordered;
+					}
+					hull_ready = true;
+				}
+			}
+			if (last_blend != BUST_BLEND_OPAQUE) {
+				set_blend(g, BUST_BLEND_OPAQUE);
+				last_blend = BUST_BLEND_OPAQUE;
+			}
+			g->glDrawElements(GL_TRIANGLES, b->count, idx_type, (void const *)((size_t)b->first * idx_size)); g->stat_draws++; g->stat_vertices += (u32)b->count;
+			continue;
 		}
 		/* the ES 2.0 shaders address texels by fractions: the bound index texture's size and the palette texture's rows */
 		int iw = 0, ih = 0, ph = 0;
@@ -1623,8 +1845,9 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 				g->glUniform1i(sp->pal, 1);
 				g->glUniform1i(sp->direct, 2);
 				g->glUniform1i(sp->dither, g->no_dither ? 0 : 1);
-				if (g->fx_shade_on) {
+				if (g->fx_scene_on) {
 					g->glUniform1f(sp->fx_time, g->fx_time);
+					g->glUniform1fv(sp->fx_state, BUST_GL_FX_STATE, g->fx_state);
 					for (int k = 0; k < g->fx_params; k++) {
 						g->glUniform1f(sp->fx[k], g->fx_param[k]);
 					}
@@ -1683,6 +1906,7 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 	}
 	g->glDisable(GL_STENCIL_TEST);
 	g->glDisable(GL_BLEND);
+	g->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	if (last_far == 1) {
 		depth_range(g, 0.0f);
 	}
@@ -1854,9 +2078,10 @@ void bust_gl_end(bust_gl *const g)
 	g->glDisable(GL_SCISSOR_TEST);
 	g->glDisable(GL_CULL_FACE);   /* the culling is done before submission */
 	g->glDepthMask(GL_TRUE);
+	/* under a shade stage the alpha is the scene's mark (0.5 off the scene: fx_scene and fx_part 0 where nothing is drawn) */
 	g->glClearColor((f32)((g->gpu.f.clear_color >> 16) & 0xff) / 255.0f,
 		(f32)((g->gpu.f.clear_color >> 8) & 0xff) / 255.0f,
-		(f32)(g->gpu.f.clear_color & 0xff) / 255.0f, 1.0f);
+		(f32)(g->gpu.f.clear_color & 0xff) / 255.0f, g->fx_shade_on ? 0.5f : 1.0f);
 	if (g->es) {
 		g->glClearDepthf(1.0f);
 	} else {
@@ -1930,7 +2155,9 @@ void bust_gl_end(bust_gl *const g)
 	}
 	/* nothing reads the depth and the stencil after the scene (the rectangles of bust_gl_finish draw without them): told
 	 * so, a tile-based GPU (V3D, Mali, Adreno) does not write them back to memory at the end of the pass */
-	if (g->es2) {   /* ES 2.0's own call for it, where the driver has the extension */
+	if (g->depth_tex) {
+		/* a post stage reads the depth (fx_depth) */
+	} else if (g->es2) {   /* ES 2.0's own call for it, where the driver has the extension */
 		static GLenum const gone[2] = { GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
 		if (g->discard) {
 			g->glDiscardFramebufferEXT(GL_FRAMEBUFFER, 2, gone);
@@ -2023,37 +2250,56 @@ void bust_gl_set_window_framebuffer(bust_gl *const g, unsigned const fbo, unsign
 	}
 }
 
-/* The target a screen effect reads, w x h (the picture's size on the window), made again when that changes. */
-static bool out_target(bust_gl *g, int const w, int const h)
+/* A colour target of w x h (a texture on a framebuffer object), made again when the size changes; left bound. */
+static bool colour_target(bust_gl const *const g, GLuint *const fbo, GLuint *const tex, int *const tw, int *const th, int const w, int const h)
 {
 	if (w <= 0 || h <= 0) {
 		return false;
 	}
-	if (g->out_tex && g->out_w == w && g->out_h == h) {
+	if (*tex && *tw == w && *th == h) {
 		return true;
 	}
-	if (g->out_tex) {
-		g->glDeleteTextures(1, &g->out_tex);
+	if (*tex) {
+		g->glDeleteTextures(1, tex);
 	}
-	if (!g->out_fbo) {
-		g->glGenFramebuffers(1, &g->out_fbo);
+	if (!*fbo) {
+		g->glGenFramebuffers(1, fbo);
 	}
-	g->glGenTextures(1, &g->out_tex);
-	g->glBindTexture(GL_TEXTURE_2D, g->out_tex);
+	g->glGenTextures(1, tex);
+	g->glBindTexture(GL_TEXTURE_2D, *tex);
 	g->glTexImage2D(GL_TEXTURE_2D, 0, RGBA_INTERNAL(g), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	g->glBindFramebuffer(GL_FRAMEBUFFER, g->out_fbo);
-	g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g->out_tex, 0);
+	g->glBindFramebuffer(GL_FRAMEBUFFER, *fbo);
+	g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
 	bool const ok = g->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-	g->out_w = ok ? w : 0;
-	g->out_h = ok ? h : 0;
+	*tw = ok ? w : 0;
+	*th = ok ? h : 0;
 	if (!ok) {
-		g->glDeleteTextures(1, &g->out_tex); g->out_tex = 0;
+		g->glDeleteTextures(1, tex); *tex = 0;
 	}
 	return ok;
+}
+
+/* The target a screen effect reads, w x h (the picture's size on the window), made again when that changes. */
+static bool out_target(bust_gl *g, int const w, int const h) { return colour_target(g, &g->out_fbo, &g->out_tex, &g->out_w, &g->out_h, w, h); }
+
+bool bust_gl_present_offscreen(bust_gl *const g, int const win_w, int const win_h, bool const linear)
+{
+	if (!g || !colour_target(g, &g->off_fbo, &g->off_tex, &g->off_w, &g->off_h, win_w, win_h)) {
+		return false;
+	}
+	GLuint const fbo = g->window_fbo, rbo = g->window_rbo;
+	bool const presented = g->presented;
+	g->window_fbo = g->off_fbo; g->window_rbo = 0;
+	g->presented = true;   /* the first present's report is the window's */
+	bust_gl_present(g, win_w, win_h, linear, 0, 0, 0, 0);
+	g->window_fbo = fbo; g->window_rbo = rbo;
+	g->presented = presented;
+	g->glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	return true;
 }
 
 void bust_gl_present(bust_gl *g, int const win_w, int const win_h, bool const linear,
@@ -2092,16 +2338,12 @@ void bust_gl_present(bust_gl *g, int const win_w, int const win_h, bool const li
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
 	if (g->fx_post.prog) {   /* a scene effect's post stage in place of the plain blit: the 3D frame alone */
-		fx_post_prog const *const fp = &g->fx_post;
-		g->glUseProgram(fp->prog);
-		g->glUniform1i(fp->tex, 0);
-		g->glUniform1i(fp->soft, g->soft ? 1 : 0);
-		g->glUniform2f(fp->src_size, (GLfloat)g->gpu.f.w, (GLfloat)g->gpu.f.h);
-		g->glUniform2f(fp->out_size, (GLfloat)rw, (GLfloat)rh);
-		g->glUniform1f(fp->fx_time, g->fx_time);
-		for (int k = 0; k < g->fx_params; k++) {
-			g->glUniform1f(fp->fx[k], g->fx_param[k]);
+		if (g->fxb_n[0]) {   /* its buffers first, then the picture's target again */
+			fx_buffers_draw(g, 0, g->color, g->gpu.f.w, g->gpu.f.h);
+			g->glBindFramebuffer(GL_FRAMEBUFFER, composed ? g->out_fbo : g->window_fbo);
+			g->glViewport(composed ? 0 : rx, composed ? 0 : ry, rw, rh);
 		}
+		fx_prog_set(g, &g->fx_post, 0, rw, rh);
 	} else {
 		g->glUseProgram(g->blit.prog);
 		g->glUniform1i(g->blit.tex, 0);
@@ -2118,21 +2360,14 @@ void bust_gl_present(bust_gl *g, int const win_w, int const win_h, bool const li
 		bust_gpu_stream_swap(&g->gpu.f.st, &g->gpu.f.flat_st);
 	}
 	if (composed) {
-		fx_post_prog const *const fp = &g->fx_screen;
-		g->glBindFramebuffer(GL_FRAMEBUFFER, g->window_fbo);
-		g->glViewport(rx, ry, rw, rh);
 		g->glDisable(GL_DEPTH_TEST);
 		g->glDisable(GL_BLEND);
-		g->glUseProgram(fp->prog);
 		g->glActiveTexture(GL_TEXTURE0);
 		g->glBindTexture(GL_TEXTURE_2D, g->out_tex);
-		g->glUniform1i(fp->tex, 0);
-		g->glUniform2f(fp->src_size, (GLfloat)g->gpu.f.w, (GLfloat)g->gpu.f.h);
-		g->glUniform2f(fp->out_size, (GLfloat)rw, (GLfloat)rh);
-		g->glUniform1f(fp->fx_time, g->fx_time);
-		for (int k = 0; k < g->sfx_params; k++) {
-			g->glUniform1f(fp->fx[k], g->sfx_param[k]);
-		}
+		fx_buffers_draw(g, 1, g->out_tex, rw, rh);   /* the screen effect's buffers first */
+		g->glBindFramebuffer(GL_FRAMEBUFFER, g->window_fbo);
+		g->glViewport(rx, ry, rw, rh);
+		fx_prog_set(g, &g->fx_screen, 1, rw, rh);
 		draw_cover(g);
 	}
 	if (g->gpu.f.screen_st.vtx_count && g->gpu.f.su_w > 0 && g->gpu.f.su_h > 0) {   /* the screen layer over the whole window, at its own pixels */
@@ -2220,6 +2455,222 @@ void bust_gl_take_stats(bust_gl *const g, u32 *const draws, u32 *const vertices)
 
 /* ── shader effects ────────────────────────────────────────────────────────── */
 
+/* An effect stage's uniforms' places: a post or screen stage or a buffer's pass (the names a stage lacks are -1). */
+static void fx_prog_locate(bust_gl const *const g, fx_post_prog *const fp, GLuint const p, bust_gl_effect const *const fx)
+{
+	fp->prog = p;
+	fp->tex = g->glGetUniformLocation(p, "uTex");
+	fp->soft = g->glGetUniformLocation(p, "uSoft");
+	fp->src_size = g->glGetUniformLocation(p, "fx_src_size");
+	fp->out_size = g->glGetUniformLocation(p, "fx_out_size");
+	fp->fx_time = g->glGetUniformLocation(p, "fx_time");
+	fp->fx_state = g->glGetUniformLocation(p, "fx_state_");
+	fp->fx_view = g->glGetUniformLocation(p, "fx_view_");
+	fp->depth = g->glGetUniformLocation(p, "uDepth");
+	fp->depth_on = g->glGetUniformLocation(p, "uDepthOn");
+	for (int k = 0; k < BUST_GL_FX_PARAMS; k++) {
+		char nm[48];
+		snprintf(nm, sizeof nm, "fx_%s", k < fx->params ? fx->param_name[k] : "");
+		fp->fx[k] = k < fx->params ? g->glGetUniformLocation(p, nm) : -1;
+	}
+	for (int k = 0; k < BUST_GL_FX_BUFFERS; k++) {
+		char nm[16];
+		snprintf(nm, sizeof nm, "fx_b%d_", k);
+		fp->buf[k] = k < fx->buffers ? g->glGetUniformLocation(p, nm) : -1;
+	}
+}
+
+/* The buffers' readers every post or screen stage and pass of an effect is given: buffer k's sampler (unit 2 + k) and
+ * vec3 fx_<id>(vec2 uv), its rows as the frame's (bottom up). */
+static void buf_decls(bust_gl_effect const *const fx, char *const out, size_t const n)
+{
+	size_t u = 0;
+	out[0] = 0;
+	for (int k = 0; k < fx->buffers && u < n; k++) {
+		u += (size_t)snprintf(out + u, n - u, "uniform sampler2D fx_b%d_;\nvec3 fx_%s(vec2 uv) { return texture(fx_b%d_, vec2(uv.x, 1.0 - uv.y)).rgb; }\n",
+			k, fx->buf_id[k], k);
+	}
+}
+
+/* A post or screen stage's program, or a buffer's pass: the stage's head, its define, the effect's uniforms, the library, the
+ * buffers' readers, then its code from line 1. */
+static GLuint fx_stage_prog(bust_gl const *const g, char const *const head, char const *const define, char const *const uni, char const *const decls,
+	char const *const code, char const *const main_fn, char *err, size_t err_size)
+{
+	size_t const n = strlen(define) + strlen(uni) + strlen(bust_fx_lib_glsl) + strlen(decls) + strlen(code) + 32;
+	char *const pre = bust_alloc(n);
+	if (!pre) {
+		snprintf(err, err_size, "out of memory"); return 0;
+	}
+	snprintf(pre, n, "%s%s%s%s#line 1\n%s\n", define, uni, bust_fx_lib_glsl, decls, code);
+	GLuint const p = link_program(g, head, pre, blit_vs, main_fn, err, err_size);
+	bust_free(pre);
+	return p;
+}
+
+static void fx_buffers_free(bust_gl *const g, int const kind)
+{
+	for (int k = 0; k < BUST_GL_FX_BUFFERS; k++) {
+		gl_fxbuf *const b = &g->fxb[kind][k];
+		if (b->p.prog) {
+			g->glDeleteProgram(b->p.prog);
+		}
+		if (b->tex[0]) {
+			g->glDeleteTextures(2, b->tex);
+		}
+		if (b->fbo[0]) {
+			g->glDeleteFramebuffers(2, b->fbo);
+		}
+		memset(b, 0, sizeof *b);
+	}
+	g->fxb_n[kind] = 0;
+}
+
+/* An effect's buffers' passes for its post stage (kind 0) or its screen stage (1). */
+static bool fx_buffers_make(bust_gl *const g, int const kind, bust_gl_effect const *const fx, char const *const uni, char const *const decls,
+	char *err, size_t err_size)
+{
+	fx_buffers_free(g, kind);
+	if (fx->buffers < 0 || fx->buffers > BUST_GL_FX_BUFFERS) {
+		snprintf(err, err_size, "too many buffers"); return false;
+	}
+	for (int k = 0; k < fx->buffers; k++) {
+		gl_fxbuf *const b = &g->fxb[kind][k];
+		char e[512] = "";
+		GLuint const p = fx_stage_prog(g, kind ? fx_screen_head : fx_post_head, kind ? "#define FX_IN_SCREEN 1\n" : "#define FX_IN_POST 1\n",
+			uni, decls, fx->buf_code[k] ? fx->buf_code[k] : "", fx_buffer_main, e, sizeof e);
+		if (!p) {
+			snprintf(err, err_size, "buffer %s: %s", fx->buf_id[k], e);
+			fx_buffers_free(g, kind);
+			return false;
+		}
+		fx_prog_locate(g, &b->p, p, fx);
+		f32 const s = fx->buf_scale[k];
+		b->scale = s <= 0.0f ? 1.0f : s < 0.05f ? 0.05f : s > 1.0f ? 1.0f : s;
+		b->when = fx->buf_when[k] - 1;
+	}
+	g->fxb_n[kind] = fx->buffers;
+	return true;
+}
+
+/* A buffer's two targets at w x h, made again (black) when its size changes. */
+static bool fx_buffer_target(bust_gl const *const g, gl_fxbuf *const b, int const w, int const h)
+{
+	if (b->tex[0] && b->w == w && b->h == h) {
+		return true;
+	}
+	if (!b->tex[0]) {
+		g->glGenTextures(2, b->tex);
+		g->glGenFramebuffers(2, b->fbo);
+	}
+	bool ok = true;
+	for (int i = 0; i < 2; i++) {
+		g->glBindTexture(GL_TEXTURE_2D, b->tex[i]);
+		g->glTexImage2D(GL_TEXTURE_2D, 0, RGBA_INTERNAL(g), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		g->glBindFramebuffer(GL_FRAMEBUFFER, b->fbo[i]);
+		g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b->tex[i], 0);
+		ok = ok && g->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+		g->glViewport(0, 0, w, h);
+		g->glClearColor(0, 0, 0, 1);
+		g->glClear(GL_COLOR_BUFFER_BIT);
+	}
+	b->w = ok ? w : 0;
+	b->h = ok ? h : 0;
+	b->front = 0;
+	return ok;
+}
+
+/* A post or screen stage's or a buffer pass's uniforms and textures for a draw out_w x out_h: the source on unit 0 (bound
+ * by the caller), under a post stage the depth on unit 1, buffer k's last drawn target on unit 2 + k. */
+static void fx_prog_set(bust_gl const *const g, fx_post_prog const *const fp, int const kind, int const out_w, int const out_h)
+{
+	g->glUseProgram(fp->prog);
+	g->glUniform1i(fp->tex, 0);
+	g->glUniform1i(fp->soft, kind == 0 && g->soft ? 1 : 0);
+	g->glUniform2f(fp->src_size, (GLfloat)g->gpu.f.w, (GLfloat)g->gpu.f.h);
+	g->glUniform2f(fp->out_size, (GLfloat)out_w, (GLfloat)out_h);
+	g->glUniform1f(fp->fx_time, g->fx_time);
+	g->glUniform1fv(fp->fx_state, BUST_GL_FX_STATE, g->fx_state);
+	int const np = kind ? g->sfx_params : g->fx_params;
+	f32 const *const pv = kind ? g->sfx_param : g->fx_param;
+	for (int k = 0; k < np; k++) {
+		g->glUniform1f(fp->fx[k], pv[k]);
+	}
+	if (kind == 0) {
+		g->glUniform4f(fp->fx_view, g->fx_view[0], g->fx_view[1], g->fx_view[2], g->fx_view[3]);
+		bool const depth_on = g->depth_tex && !g->aux && !g->soft && g->gpu.f.depth_buffer == BUST_DEPTH_SCENE;
+		if (fp->depth >= 0) {
+			g->glActiveTexture(GL_TEXTURE1);
+			g->glBindTexture(GL_TEXTURE_2D, g->depth_tex ? g->depth : 0);
+			g->glUniform1i(fp->depth, 1);
+		}
+		g->glUniform1i(fp->depth_on, depth_on ? 1 : 0);
+	}
+	for (int k = 0; k < g->fxb_n[kind]; k++) {
+		gl_fxbuf const *const b = &g->fxb[kind][k];
+		g->glActiveTexture((GLenum)(GL_TEXTURE2 + k));
+		g->glBindTexture(GL_TEXTURE_2D, b->tex[b->front]);
+		g->glUniform1i(fp->buf[k], 2 + k);
+	}
+	g->glActiveTexture(GL_TEXTURE0);
+}
+
+/* The buffers' passes of the post stage (kind 0) or the screen stage (1), in order, the source `src` on unit 0 (src_w x
+ * src_h, the size their scale applies to): each drawn into its other target, which becomes its last drawn. The caller
+ * binds its own framebuffer again after. */
+static void fx_buffers_draw(bust_gl *const g, int const kind, GLuint const src, int const src_w, int const src_h)
+{
+	f32 const *const pv = kind ? g->sfx_param : g->fx_param;
+	for (int k = 0; k < g->fxb_n[kind]; k++) {
+		gl_fxbuf *const b = &g->fxb[kind][k];
+		if (b->when >= 0 && b->when < BUST_GL_FX_PARAMS && pv[b->when] == 0.0f) {
+			continue;   /* the parameter that switches the pass is 0: its target keeps what it held */
+		}
+		int const w = (int)((f32)src_w * b->scale + 0.5f), h = (int)((f32)src_h * b->scale + 0.5f);
+		bool const ok = fx_buffer_target(g, b, w > 1 ? w : 1, h > 1 ? h : 1);
+		g->glActiveTexture(GL_TEXTURE0);
+		g->glBindTexture(GL_TEXTURE_2D, src);   /* the target's making bound its own */
+		if (!ok) {
+			continue;
+		}
+		g->glBindFramebuffer(GL_FRAMEBUFFER, b->fbo[b->front ^ 1]);
+		g->glViewport(0, 0, b->w, b->h);
+		fx_prog_set(g, &b->p, kind, b->w, b->h);
+		draw_cover(g);
+		b->front ^= 1;
+	}
+}
+
+/* A scene or hull program's effect uniforms' places: the time, the game's state, each parameter (-1: the program lacks it). */
+static void fx_scene_locate(bust_gl const *const g, scene_prog *const sp, bust_gl_effect const *const fx)
+{
+	sp->fx_time = g->glGetUniformLocation(sp->prog, "fx_time");
+	sp->fx_state = g->glGetUniformLocation(sp->prog, "fx_state_");
+	for (int k = 0; k < BUST_GL_FX_PARAMS; k++) {
+		char nm[48];
+		snprintf(nm, sizeof nm, "fx_%s", k < fx->params ? fx->param_name[k] : "");
+		sp->fx[k] = k < fx->params ? g->glGetUniformLocation(sp->prog, nm) : -1;
+	}
+}
+
+/* Whether `w` is a word of the code `s` (not part of a longer name). */
+static bool has_word(char const *const s, char const *const w)
+{
+	size_t const n = strlen(w);
+	for (char const *p = s ? strstr(s, w) : NULL; p; p = strstr(p + n, w)) {
+		bool const before = p == s || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+		bool const after = !(isalnum((unsigned char)p[n]) || p[n] == '_');
+		if (before && after) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void fx_free(bust_gl *const g)
 {
 	for (int v = 0; v < 4; v++) {
@@ -2234,11 +2685,16 @@ static void fx_free(bust_gl *const g)
 		}
 		memset(sp, 0, sizeof *sp);
 	}
+	if (g->fx_hull.prog) {
+		g->glDeleteProgram(g->fx_hull.prog);
+	}
+	memset(&g->fx_hull, 0, sizeof g->fx_hull);
 	if (g->fx_post.prog) {
 		g->glDeleteProgram(g->fx_post.prog);
 	}
 	memset(&g->fx_post, 0, sizeof g->fx_post);
-	g->fx_shade_on = g->gpu.f.order_barred = false;
+	fx_buffers_free(g, 0);
+	g->fx_shade_on = g->fx_scene_on = g->fx_has_outline = g->gpu.f.order_barred = false;
 	g->fx_params = 0;
 }
 
@@ -2253,7 +2709,19 @@ bool bust_gl_set_effect(bust_gl *const g, bust_gl_effect const *const fx, char *
 		return false;
 	}
 	fx_free(g);
-	if (!fx || (!fx->shade && !fx->post)) {
+	/* a post stage that reads the depth has the target's depth made a texture: the target is made again for it, and
+	 * again without it */
+	bool want = fx && !g->es2 && bust_gl_fx_uses_depth(fx->post);
+	for (int k = 0; fx && fx->post && k < fx->buffers && k < BUST_GL_FX_BUFFERS; k++) {
+		want = want || (!g->es2 && bust_gl_fx_uses_depth(fx->buf_code[k]));
+	}
+	if (want != g->fx_depth) {
+		g->fx_depth = want;
+		if (!g->aux && g->gpu.f.w > 0 && g->gpu.f.h > 0) {
+			make_target(g, g->gpu.f.w, g->gpu.f.h);
+		}
+	}
+	if (!fx || (!fx->shade && !fx->post && !fx->vertex && !fx->outline)) {
 		return true;
 	}
 	if (g->es2) {
@@ -2262,94 +2730,121 @@ bool bust_gl_set_effect(bust_gl *const g, bust_gl_effect const *const fx, char *
 	if (fx->params < 0 || fx->params > BUST_GL_FX_PARAMS) {
 		snprintf(err, err_size, "too many parameters"); return false;
 	}
-	/* the effect's uniforms (fx_time, then fx_<name> per parameter) and its code, after the shader's own declarations */
-	size_t n = 64 + strlen(fx->shade ? fx->shade : "") + strlen(fx->post ? fx->post : "");
+	/* the effect's uniforms (fx_time, then fx_<name> per parameter), the effects' library and its code, after the shader's
+	 * own declarations; its lines numbered from its first */
+	char const *const code[4] = { fx->shade, fx->post, fx->vertex, fx->outline };
+	size_t n = 512 + 4 * strlen(bust_fx_lib_glsl);
+	for (int k = 0; k < 4; k++) {
+		n += code[k] ? strlen(code[k]) : 0;
+	}
 	for (int k = 0; k < fx->params; k++) {
 		n += 32 + strlen(fx->param_name[k]);
 	}
-	char *const uni = bust_alloc(n), *const pre = bust_alloc(n);
-	if (!uni || !pre) {
-		bust_free(uni); bust_free(pre); snprintf(err, err_size, "out of memory"); return false;
+	char *const uni = bust_alloc(n), *const pre = bust_alloc(n), *const vtext = bust_alloc(n), *const otext = bust_alloc(n);
+	if (!uni || !pre || !vtext || !otext) {
+		bust_free(uni); bust_free(pre); bust_free(vtext); bust_free(otext); snprintf(err, err_size, "out of memory"); return false;
 	}
-	size_t u = (size_t)snprintf(uni, n, "uniform float fx_time;\n");
+	size_t u = (size_t)snprintf(uni, n, "uniform float fx_time;\nuniform float fx_state_[%d];\n", BUST_GL_FX_STATE);
 	for (int k = 0; k < fx->params; k++) {
 		u += (size_t)snprintf(uni + u, n - u, "uniform float fx_%s;\n", fx->param_name[k]);
 	}
 	bool ok = true;
-	if (fx->shade) {
-		snprintf(pre, n, "%s%s\n", uni, fx->shade);
+	if (fx->shade || fx->vertex) {
+		/* with a vertex stage the shade stage takes the light as that stage left it (a plain strength); fx_v, the vertex
+		 * stage's own four values, is handed on only when either stage names it */
+		bool const vary = fx->vertex && (has_word(fx->vertex, "fx_v") || has_word(fx->shade, "fx_v"));
+		char vdefs[64] = "";
+		if (fx->vertex) {
+			snprintf(vdefs, sizeof vdefs, "#define FX_VERTEX 1\n%s", vary ? "#define FX_VARY 1\n" : "");
+			snprintf(vtext, n, "%s#define FX_IN_VERTEX 1\n%s#line 1\n%s\n", uni, bust_fx_lib_glsl, fx->vertex);
+		}
+		char const *const shade_defs = fx->shade ? "#define FX_SHADE 1\n" : "";
+		if (fx->shade) {
+			/* the polygon's scene part, declared ahead of the effect's code as its fx_part */
+			snprintf(pre, n, "flat in float vScene;\nin float vLight;\n%s%s#define fx_part vScene\n#define fx_light %s\n#define FX_IN_SHADE 1\n%s%s#line 1\n%s\n",
+				vdefs, vary ? "in vec4 vFx;\n#define fx_v vFx\n" : "", fx->vertex ? "vLight" : "(vLight < 0.5 ? -1.0 : (vLight - 1.0) * (1.0 / 64.0))",
+				uni, bust_fx_lib_glsl, fx->shade);
+		}
+		char const *const fpre = fx->shade ? pre : NULL;
+		GLuint const svs = fx->vertex ? compile_at(g, vdefs, vtext, scene_vs, err, err_size) : 0;
+		ok = !fx->vertex || svs;
 		for (int v = 0; v < 4; v++) {
 			if (!ok) {
 				break;
 			}
 			char defs[96];
-			snprintf(defs, sizeof defs, "%s#define FX_SHADE 1\n", scene_defines[v >> 1][v & 1]);
+			snprintf(defs, sizeof defs, "%s%s", scene_defines[v >> 1][v & 1], shade_defs);
 			scene_prog *const sp = &g->fx_scene[v >> 1][v & 1];
-			GLuint const p = link_program(g, defs, pre, scene_vs, scene_fs, err, err_size);
+			GLuint const p = link_program_vs(g, defs, fpre, svs, scene_vs, scene_fs, err, err_size);
 			if (!p) {
 				ok = false; break;
 			}
 			sp->prog = p;
-			sp->size = g->glGetUniformLocation(p, "uSize");
-			sp->pass = g->glGetUniformLocation(p, "uPass");
-			sp->index = g->glGetUniformLocation(p, "uIndex");
-			sp->pal = g->glGetUniformLocation(p, "uPal");
-			sp->direct = g->glGetUniformLocation(p, "uDirect");
-			sp->dither = g->glGetUniformLocation(p, "uDither");
-			sp->fx_time = g->glGetUniformLocation(p, "fx_time");
-			for (int k = 0; k < fx->params; k++) {
-				char nm[48];
-				snprintf(nm, sizeof nm, "fx_%s", fx->param_name[k]);
-				sp->fx[k] = g->glGetUniformLocation(p, nm);
-			}
+			scene_uniforms(g, sp);
+			fx_scene_locate(g, sp, fx);
 		}
-		/* the same stage for the mesh faces (their vertex shader, these fragment shaders) */
-		if (ok && mesh_init(g) && !mesh_programs(g, g->fx_mesh, "#define FX_SHADE 1\n", pre, err, err_size)) {
-			/* the effect runs on polygons alone: gfx.c projects the meshes itself while it is on (bust_gl_mesh_capable) */
-			bust_warnf("gl: the shader effect's mesh programs: %s\n", err);
-			err[0] = 0;
-			for (int v = 0; v < 4; v++) {
-				scene_prog *const sp = &g->fx_mesh[v >> 1][v & 1];
-				if (sp->prog) {
-					g->glDeleteProgram(sp->prog);
+		if (svs) {
+			g->glDeleteShader(svs);
+		}
+		/* the same stages for the mesh faces (their vertex shader, these fragment shaders) */
+		if (ok && mesh_init(g)) {
+			GLuint const mvs = fx->vertex ? compile_at(g, vdefs, vtext, bust_mesh_vs_glsl, err, err_size) : g->mesh_vs;
+			if (!mvs || !mesh_programs(g, g->fx_mesh, mvs, shade_defs, fpre, err, err_size)) {
+				/* the effect runs on polygons alone: gfx.c projects the meshes itself while it is on (bust_gl_mesh_capable) */
+				bust_warnf("gl: the shader effect's mesh programs: %s\n", err);
+				err[0] = 0;
+				for (int v = 0; v < 4; v++) {
+					scene_prog *const sp = &g->fx_mesh[v >> 1][v & 1];
+					if (sp->prog) {
+						g->glDeleteProgram(sp->prog);
+					}
+					memset(sp, 0, sizeof *sp);
 				}
-				memset(sp, 0, sizeof *sp);
-			}
-		} else if (ok && g->mesh_ok) {
-			for (int v = 0; v < 4; v++) {
-				scene_prog *const sp = &g->fx_mesh[v >> 1][v & 1];
-				sp->fx_time = g->glGetUniformLocation(sp->prog, "fx_time");
-				for (int k = 0; k < fx->params; k++) {
-					char nm[48];
-					snprintf(nm, sizeof nm, "fx_%s", fx->param_name[k]);
-					sp->fx[k] = g->glGetUniformLocation(sp->prog, nm);
+			} else {
+				for (int v = 0; v < 4; v++) {
+					fx_scene_locate(g, &g->fx_mesh[v >> 1][v & 1], fx);
 				}
 			}
+			if (fx->vertex && mvs) {
+				g->glDeleteShader(mvs);
+			}
 		}
-		g->fx_shade_on = g->gpu.f.order_barred = ok;
+		g->fx_scene_on = g->gpu.f.order_barred = ok;
+		g->fx_shade_on = ok && fx->shade;
+	}
+	if (ok && fx->outline) {
+		/* its own hull: the meshes' vertex shader built as the hull, with the effect's code for the line */
+		g->fx_has_outline = true;
+		if (mesh_init(g)) {
+			snprintf(otext, n, "%s#define FX_IN_VERTEX 1\n%s#line 1\n%s\n", uni, bust_fx_lib_glsl, fx->outline);
+			GLuint const hvs = compile_at(g, "#define HULL 1\n#define FX_OUTLINE 1\n", otext, bust_mesh_vs_glsl, err, err_size);
+			ok = hvs && hull_make(g, &g->fx_hull, hvs, err, err_size);
+			if (hvs) {
+				g->glDeleteShader(hvs);
+			}
+			if (ok) {
+				fx_scene_locate(g, &g->fx_hull, fx);
+			}
+		}
 	}
 	if (ok && fx->post) {
-		snprintf(pre, n, "%s%s\n", uni, fx->post);
-		GLuint const p = link_program(g, fx_post_head, pre, blit_vs, fx_post_main, err, err_size);
+		/* the post stage and its buffers' passes, each with the buffers' readers */
+		static char decls[BUST_GL_FX_BUFFERS * 160];
+		buf_decls(fx, decls, sizeof decls);
+		GLuint const p = fx_stage_prog(g, fx_post_head, "#define FX_IN_POST 1\n", uni, decls, fx->post, fx_post_main, err, err_size);
 		if (!p) {
 			ok = false;
 		} else {
-			fx_post_prog *const fp = &g->fx_post;
-			fp->prog = p;
-			fp->tex = g->glGetUniformLocation(p, "uTex");
-			fp->soft = g->glGetUniformLocation(p, "uSoft");
-			fp->src_size = g->glGetUniformLocation(p, "fx_src_size");
-			fp->out_size = g->glGetUniformLocation(p, "fx_out_size");
-			fp->fx_time = g->glGetUniformLocation(p, "fx_time");
-			for (int k = 0; k < fx->params; k++) {
-				char nm[48];
-				snprintf(nm, sizeof nm, "fx_%s", fx->param_name[k]);
-				fp->fx[k] = g->glGetUniformLocation(p, nm);
-			}
+			fx_prog_locate(g, &g->fx_post, p, fx);
+			ok = fx_buffers_make(g, 0, fx, uni, decls, err, err_size);
 		}
+	} else if (ok && fx->buffers > 0) {
+		snprintf(err, err_size, "buffers need a post stage"); ok = false;
 	}
 	bust_free(uni);
 	bust_free(pre);
+	bust_free(vtext);
+	bust_free(otext);
 	if (!ok) {
 		fx_free(g); return false;
 	}
@@ -2358,6 +2853,35 @@ bool bust_gl_set_effect(bust_gl *const g, bust_gl_effect const *const fx, char *
 		g->fx_param[k] = fx->param[k];
 	}
 	return true;
+}
+
+char const *bust_gl_fx_lib(void) { return bust_fx_lib_glsl; }
+char const *bust_gl_mesh_glsl(void) { return bust_mesh_vs_glsl; }
+
+void bust_gl_set_fx_view(bust_gl *const g, f32 const *const v)
+{
+	if (g && v) {
+		memcpy(g->fx_view, v, sizeof g->fx_view);
+	}
+}
+
+void bust_gl_set_fx_state(bust_gl *const g, f32 const *const st)
+{
+	if (g && st) {
+		memcpy(g->fx_state, st, sizeof g->fx_state);
+	}
+}
+
+bool bust_gl_fx_uses_depth(char const *const post)
+{
+	/* fx_depth itself, and the library's helpers that read it (fx_lib.glsl) */
+	static char const *const names[] = { "fx_depth", "fx_inv_depth", "fx_lines", "fx_outline", "fx_view_pos", "fx_normal" };
+	for (size_t k = 0; post && k < sizeof names / sizeof names[0]; k++) {
+		if (strstr(post, names[k])) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void bust_gl_set_effect_params(bust_gl *const g, f32 const *const v, int n)
@@ -2384,6 +2908,7 @@ bool bust_gl_set_screen_effect(bust_gl *const g, bust_gl_effect const *const fx,
 		g->glDeleteProgram(g->fx_screen.prog);
 	}
 	memset(&g->fx_screen, 0, sizeof g->fx_screen);
+	fx_buffers_free(g, 1);
 	g->sfx_params = 0;
 	if (!fx || !fx->screen) {
 		return true;
@@ -2394,37 +2919,30 @@ bool bust_gl_set_screen_effect(bust_gl *const g, bust_gl_effect const *const fx,
 	if (fx->params < 0 || fx->params > BUST_GL_FX_PARAMS) {
 		snprintf(err, err_size, "too many parameters"); return false;
 	}
-	size_t n = 64 + strlen(fx->screen);
-	for (int k = 0; k < fx->params; k++) {
-		n += 32 + strlen(fx->param_name[k]);
+	/* the effect's uniforms (fx_time, the state, then fx_<name> per parameter); the stage and its buffers' passes, each
+	 * with the buffers' readers */
+	char uni[BUST_GL_FX_PARAMS * 64 + 96];
+	size_t u = (size_t)snprintf(uni, sizeof uni, "uniform float fx_time;\nuniform float fx_state_[%d];\n", BUST_GL_FX_STATE);
+	for (int k = 0; k < fx->params && u < sizeof uni; k++) {
+		u += (size_t)snprintf(uni + u, sizeof uni - u, "uniform float fx_%.40s;\n", fx->param_name[k]);
 	}
-	char *const pre = bust_alloc(n);
-	if (!pre) {
-		snprintf(err, err_size, "out of memory"); return false;
-	}
-	size_t u = (size_t)snprintf(pre, n, "uniform float fx_time;\n");
-	for (int k = 0; k < fx->params; k++) {
-		u += (size_t)snprintf(pre + u, n - u, "uniform float fx_%s;\n", fx->param_name[k]);
-	}
-	snprintf(pre + u, n - u, "%s\n", fx->screen);
-	GLuint const p = link_program(g, fx_screen_head, pre, blit_vs, fx_screen_main, err, err_size);
-	bust_free(pre);
+	static char decls[BUST_GL_FX_BUFFERS * 160];
+	buf_decls(fx, decls, sizeof decls);
+	GLuint const p = fx_stage_prog(g, fx_screen_head, "#define FX_IN_SCREEN 1\n", uni, decls, fx->screen, fx_screen_main, err, err_size);
 	if (!p) {
 		return false;
 	}
-	fx_post_prog *const fp = &g->fx_screen;
-	fp->prog = p;
-	fp->tex = g->glGetUniformLocation(p, "uTex");
-	fp->src_size = g->glGetUniformLocation(p, "fx_src_size");
-	fp->out_size = g->glGetUniformLocation(p, "fx_out_size");
-	fp->fx_time = g->glGetUniformLocation(p, "fx_time");
+	fx_prog_locate(g, &g->fx_screen, p, fx);
 	for (int k = 0; k < fx->params; k++) {
-		char nm[48];
-		snprintf(nm, sizeof nm, "fx_%s", fx->param_name[k]);
-		fp->fx[k] = g->glGetUniformLocation(p, nm);
 		g->sfx_param[k] = fx->param[k];
 	}
 	g->sfx_params = fx->params;
+	if (!fx_buffers_make(g, 1, fx, uni, decls, err, err_size)) {
+		g->glDeleteProgram(g->fx_screen.prog);
+		memset(&g->fx_screen, 0, sizeof g->fx_screen);
+		g->sfx_params = 0;
+		return false;
+	}
 	return true;
 }
 
@@ -2447,7 +2965,16 @@ void bust_gl_set_time(bust_gl *const g, f32 const seconds)
 	}
 }
 
+void bust_gl_set_outline(bust_gl *const g, bool const on)
+{
+	/* the hull's program now, not in the first frame of a round that draws an outline (a compile of the meshes' vertex
+	 * shader: tens of milliseconds) */
+	if (g && on && !g->es2 && mesh_init(g)) {
+		(void)hull_program(g);
+	}
+}
+
 bool bust_gl_effect_on(bust_gl const *const g)
 {
-	return g && (g->fx_shade_on || g->fx_post.prog);
+	return g && (g->fx_scene_on || g->fx_post.prog || g->fx_has_outline);
 }

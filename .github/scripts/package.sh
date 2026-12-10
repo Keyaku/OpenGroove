@@ -21,6 +21,12 @@ cp -R engine/scripts/. "$root/scripts/"
 cp LICENSE README.md "$root/"
 mkdir -p "$root/docs" && cp docs/i18n/README.*.md "$root/docs/"
 cp engine/third_party/lua/LICENSE "$root/third_party/lua/LICENSE"
+# glslang, linked into a Vulkan build (engine/glslang.cmake): its licence (BSD-3-Clause and others)
+glslang_license=engine/build/deps/glslang-$(sed -n 's/^set(BUST_GLSLANG_VERSION \(.*\))$/\1/p' engine/glslang.cmake)/LICENSE.txt
+if [ -f "$glslang_license" ]; then
+	mkdir -p "$root/third_party/glslang"
+	cp "$glslang_license" "$root/third_party/glslang/LICENSE.txt"
+fi
 if [ "$plat" = windows-x86_64 ]; then
 	cp "${SDL3_DLL:?package.sh: SDL3_DLL names the SDL3.dll to ship}" "$root/bin/"
 	# every library the program and SDL3.dll name must be Windows' own or in bin/: the player has no MinGW

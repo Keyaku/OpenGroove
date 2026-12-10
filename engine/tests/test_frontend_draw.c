@@ -8,6 +8,7 @@
 
 #include "../src/app/frontend_draw.h"
 #include "../src/app/hit.h"
+#include "../src/app/ui_record.h"
 #include "../src/pack/png.h"
 #include "../src/script/content.h"
 
@@ -931,13 +932,42 @@ int main(int const argc, char **const argv)
 	}
 	bust_ascifont_free(&pfont, r);
 
+	/* A row a shader in force needs (bust_fe_list_row.needed): a star just after its label, on its own row alone. */
+	{
+		bust_fe_list_row const rows[3] = { { "DEPTH", "REFINED", true, false, false, NULL, true }, { "LIGHTING", "SOFT", true, false, false, NULL, false },
+			{ "FOG", "OFF", true, false, false, NULL, true } };
+		static bust_ui_node nodes[512];
+		int count = 0;
+		bust_hit_begin();
+		bust_ui_record(nodes, 512, &count);
+		bust_gfx_begin(r, 0);
+		bust_fe_draw_list(&art, r, 0, "STARS", rows, 3, 1);
+		bust_gfx_end(r);
+		bust_ui_record(NULL, 0, NULL);
+		int stars = 0, wrong = 0;
+		for (int i = 0; i < count; i++) {
+			if (nodes[i].kind != BUST_UI_MARK || strcmp(nodes[i].role, "needed")) {
+				continue;
+			}
+			stars++;
+			int label = -1;
+			for (int k = 0; k < count; k++) {
+				label = nodes[k].kind == BUST_UI_TEXT && nodes[k].row == nodes[i].row && !strcmp(nodes[k].role, "label") ? k : label;
+			}
+			bool const after = label >= 0 && nodes[i].x0 >= nodes[label].x1 && nodes[i].x0 <= nodes[label].x1 + 4
+				&& nodes[i].y0 >= nodes[label].y0 && nodes[i].y1 <= nodes[label].y1 + 1;
+			wrong += nodes[i].row == 1 || !after || nodes[i].x1 - nodes[i].x0 != 5 || nodes[i].y1 - nodes[i].y0 != 5;
+		}
+		CHECK(stars == 2 && wrong == 0, "the needed rows' stars: 2, each 5 x 5 just after its label (%d, %d misplaced)", stars, wrong);
+	}
+
 	/* The wheel: two notches down move a long list's view two rows, the cursor unchanged (row 0 is
 	 * still the cursor: it is off the view); the targets follow the view once it has eased there. */
 	{
 		static char lab[30][8];
 		bust_fe_list_row rows[30];
 		for (int i = 0; i < 30; i++) {
-			snprintf(lab[i], sizeof lab[i], "ROW %d", i); rows[i] = (bust_fe_list_row){ lab[i], NULL, true, false, false, NULL };
+			snprintf(lab[i], sizeof lab[i], "ROW %d", i); rows[i] = (bust_fe_list_row){ lab[i], NULL, true, false, false, NULL, false };
 		}
 		int top_hit = -1, after = -1;
 		u32 tick = 0;

@@ -23,8 +23,21 @@
  *   env(name)             an environment variable's value (nil when unset or empty)
  *   log(...)              print a line
  *   quit()                end the run (as does the script's end)
+ *   page_open(name)       open the options page `name` ("system", "controls", "sound", "game", "shaders", ...) as its menu
+ *                         row does; page_tab(n) shows its tab n; page_point(row) puts the cursor on a row (then press("cross")
+ *                         runs an action, "start" applies staged settings); page_choose(row, n) sets an option row to its n-th
+ *                         value as a click on that value does; page_slide(row, permille) sets a slider row as a drag along
+ *                         its track does (0..1000); page_close() leaves it, staged changes dropped. Rows, tabs and
+ *                         values count from 1. state().page: { name, tab, tabs, cursor, asking, ask (the question: 0 the row's,
+ *                         1 KEEP THESE SETTINGS?, 2 APPLY CHANGES?, 3 a key's), sub (the answer under the cursor), pending
+ *                         (staged changes wait for APPLY), capture (a key row waits for its key), rows = {
+ *                         { label, kind ("header" "option" "action" "legend" "tab"), enabled, option, action, value, slider, listed
+ *                         (an engine setting: Left / Right step it round its values), count (its values),
+ *                         choices = { ... } } ... } } while one is open
+ *   state().pass_us       the last loop pass's own time in microseconds (its pacing's wait left out): a freeze shows here
+ *   state().micros        the wall clock in microseconds (bust_platform_micros), for a load's whole time
  * The screens: "title" "menu" "select" "versus" "options" "loading" "battle" "pause" "dance_view" "practice_result"
- * "credits" "movie" "quit" (the Esc dialog) "free_prompt" (Free Play's end), "loss_prompt" (ON LOSS PROMPT's), "frozen" (the debug freeze) "console" (its
+ * "credits" "movie" (the boot's movies too, outside the main loop: state() has the screen alone) "logos" (the boot's, likewise) "quit" (the Esc dialog) "free_prompt" (Free Play's end), "loss_prompt" (ON LOSS PROMPT's), "frozen" (the debug freeze) "console" (its
  * drop-down open). */
 #ifndef BUST_SCRIPT_AUTO_H
 #define BUST_SCRIPT_AUTO_H
@@ -60,6 +73,12 @@ typedef struct {
 	struct bust_tutorial_view { int page, need, fade, part, hud; bool frozen; } const *tutorial;
 	int menu_last_y;      /* the last shown row's y (state().menu.last_y) */
 	bool help;            /* the menus' help box is on (the shared setting menu_help; state().help) */
+	void const *page;     /* the options page open (app/option_page.h bust_option_page; state().page), NULL none */
+	u32 pass_us;          /* the last loop pass's own time (state().pass_us) */
+	u64 micros;           /* the wall clock (state().micros) */
+	/* the SHADERS page's BENCHMARK screen (app/shader_test.h bust_shader_test; state().shader_test: stage, permille,
+	 * fps_with, fps_without, slow), NULL while it is not up */
+	void const *shader_test;
 } bust_auto_view;
 
 /* What the script asks for this loop. */
@@ -73,6 +92,11 @@ typedef struct {
 	char shot[512];     /* shot(path): write this loop's picture to path once drawn ("" none) */
 	int touch;          /* this loop's finger event: 0 none, 1 down, 2 up, 3 moved (touch / lift) */
 	int touch_x, touch_y;   /* its place in the drawing space */
+	char page_open[24];   /* page_open(name): the options page to open ("" none) */
+	int page_tab, page_point, page_choose;   /* page_tab / page_point / page_choose: the tab or row + 1 (0 none) */
+	int page_value;       /* page_choose's value, from 0 */
+	int page_slide, page_permille;   /* page_slide: the row + 1 (0 none) and the place along its track, 0..1000 */
+	bool page_close;
 } bust_auto_input;
 
 /* Loads `path` as the automation script; false (with a message) on an error. */

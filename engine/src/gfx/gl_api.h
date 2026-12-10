@@ -30,6 +30,8 @@ enum {
 	GL_STENCIL_BUFFER_BIT = 0x00000400,
 	GL_STENCIL_TEST = 0x0B90,
 	GL_DEPTH24_STENCIL8 = 0x88F0,
+	GL_DEPTH_STENCIL = 0x84F9,
+	GL_UNSIGNED_INT_24_8 = 0x84FA,
 	GL_DEPTH_STENCIL_ATTACHMENT = 0x821A,
 	GL_NOTEQUAL = 0x0205,
 	GL_KEEP = 0x1E00,
@@ -173,6 +175,7 @@ enum {
 	X(void, glDeleteTextures, (GLsizei, GLuint const *)) \
 	X(void, glDepthFunc, (GLenum)) \
 	X(void, glDepthMask, (GLboolean)) \
+	X(void, glColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) \
 	X(void, glDisable, (GLenum)) \
 	X(void, glDrawArrays, (GLenum, GLint, GLsizei)) \
 	X(void, glDrawElements, (GLenum, GLsizei, GLenum, void const *)) \
@@ -201,6 +204,8 @@ enum {
 	X(void, glGetIntegerv, (GLenum, GLint *)) \
 	X(void, glTexParameteri, (GLenum, GLenum, GLint)) \
 	X(void, glUniform1f, (GLint, GLfloat)) \
+	X(void, glUniform1fv, (GLint, GLsizei, GLfloat const *)) \
+	X(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
 	X(void, glUniform1i, (GLint, GLint)) \
 	X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
 	X(void, glUniform2i, (GLint, GLint, GLint)) \

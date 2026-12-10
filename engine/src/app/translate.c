@@ -74,7 +74,8 @@ static char *dup(char const *s, size_t const n)
 /* A translator's text to the font's: UTF-8 accented letters become the upper-case letter with the font's accent code after
  * it (acute `}`, diaeresis `~`, grave `` ` ``, and circumflex `^`, tilde `{`, cedilla `|`: the overlay glyphs of
  * the disc's menu font, font 2, read from its sheet); sharp s is SS; the Spanish inverted marks are dropped; ASCII is
- * upper-cased. The disc's own codes pass through. */
+ * upper-cased but a printf conversion (`%d`, `%s`, `%5.1f`: the caller formats with the text), which stays as written.
+ * The disc's own codes pass through. */
 static char const *const latin1[32] = {   /* U+00C0..U+00DF; U+00E0..U+00FF are these lower-cased */
 	"A`", "A}", "A^", "A{", "A~", "A", "AE", "C|", "E`", "E}", "E^", "E~", "I`", "I}", "I^", "I~",
 	"D", "N{", "O`", "O}", "O^", "O{", "O~", "", "O", "U`", "U}", "U^", "U~", "Y", "P", "SS",
@@ -84,6 +85,16 @@ static void normalise(char *const dst, size_t const n, char const *const src)
 {
 	size_t o = 0;
 	for (u8 const *p = (u8 const *)src; *p && o + 3 < n;) {
+		if (*p == '%' && p[1]) {   /* a conversion: its flags, width and precision, then its letter, as written */
+			dst[o++] = (char)*p++;
+			while (*p && strchr("-+ #0123456789.", *p) && o + 3 < n) {
+				dst[o++] = (char)*p++;
+			}
+			if (*p && *p < 0x80 && o + 3 < n) {
+				dst[o++] = (char)*p++;
+			}
+			continue;
+		}
 		if (*p < 0x80) {
 			dst[o++] = (*p >= 'a' && *p <= 'z') ? (char)(*p - 32) : (char)*p; p++; continue;
 		}

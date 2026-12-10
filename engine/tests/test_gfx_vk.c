@@ -6,6 +6,7 @@
 #ifdef BUST_VULKAN
 #include "../src/gfx/gfx_vk.h"
 #include "gfx_scene.h"
+#include "shc_cases.h"
 #include "vk_loader.h"
 #endif
 
@@ -332,50 +333,18 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
-	/* Shader effects (bust_vk_set_effect, bust_vk_set_screen_effect), from the SPIR-V builds of tests/shaders/vkfx_*.lua
-	 * (tools/vk_effect.py), as test_gfx_gl.c's: the shade stage colours the scene's quad alone and follows its parameter;
-	 * read from what a present draws (bust_vk_present_read, a 64 x 64 window with the picture at 0, 8, 64 x 48): a scene
+	/* Shader effects (bust_vk_set_effect, bust_vk_set_screen_effect), their GLSL compiled by the back end (vk_fx.h), as
+	 * test_gfx_gl.c's and the same code: the shade stage colours the scene's quad alone and follows its parameter; read
+	 * from what a present draws (bust_vk_present_read, a 64 x 64 window with the picture at 0, 8, 64 x 48): a scene
 	 * shader's post stage works on the frame and leaves the flat layer, a screen shader works on both, nothing is drawn
 	 * outside the picture. */
 	{
-		static u32 *spv[2][3];
-		static size_t words[2][3];
-		static char const *const files[2] = { "tests/shaders/vkfx_scene.spv", "tests/shaders/vkfx_screen.spv" };
-		bool have = true;
-		for (int e = 0; e < 2; e++) {
-			FILE *f = fopen(files[e], "rb");
-			static u8 buf[1 << 16];
-			size_t const n = f ? fread(buf, 1, sizeof buf, f) : 0;
-			if (f) {
-				fclose(f);
-			}
-			if (n < 16 || rd32(buf) != 0x58464742u) {
-				have = false; continue;
-			}
-			size_t at = 16 + 32 * (size_t)rd32(buf + 8);
-			for (u32 st = 0; st < rd32(buf + 12); st++) {
-				if (at + 12 > n) {
-					break;
-				}
-				u32 const kind = rd32(buf + at), nw = rd32(buf + at + 8);
-				at += 12;
-				if (kind > 2 || at + 4 * (size_t)nw > n) {
-					break;
-				}
-				spv[e][kind] = malloc((size_t)nw * 4);
-				for (u32 w = 0; w < nw; w++) {
-					spv[e][kind][w] = rd32(buf + at + 4 * (size_t)w);
-				}
-				words[e][kind] = nw;
-				at += 4 * (size_t)nw;
-			}
-		}
-		CHECK(have && spv[0][0] && spv[0][1] && spv[1][2], "the test effects' Vulkan builds are there (run from engine/)");
-		if (have && spv[0][0] && spv[0][1] && spv[1][2]) {
+		{
 			bust_renderer *const hw = bust_gfx_create(W, H);
 			bust_gfx_attach_vk(hw, vk);
-			bust_vk_effect scene = { spv[0][0], spv[0][1], NULL, words[0][0], words[0][1], 0, 1, { 200.0f } };
-			bust_vk_effect screen = { NULL, NULL, spv[1][2], 0, 0, words[1][2], 1, { 1.0f } };
+			bust_vk_effect scene = { .shade = "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(fx_red, c.g * 0.0 + 7.0, 0.0); }\n",
+				.post = "vec3 fx_post(vec2 uv) { return fx_src(uv) * vec3(1.0, 0.0, 0.0); }\n", .params = 1, .param_name = { "red" }, .param = { 200.0f } };
+			bust_vk_effect screen = { .screen = "vec3 fx_screen(vec2 uv) { return fx_src(uv).bgr * fx_k; }\n", .params = 1, .param_name = { "k" }, .param = { 1.0f } };
 			CHECK(bust_vk_set_effect(vk, &scene, err, sizeof err), "the scene shader loads: %s", err);
 			CHECK(bust_vk_effect_on(vk), "the effect is on");
 			for (int pass = 0; pass < 2; pass++) {
@@ -395,9 +364,9 @@ int main(void)
 				CHECK(in == want, "effects: pass %d: the scene's quad is the shade's colour (%06x, want %06x)", pass, in, want);
 				CHECK(out == 0x808080u, "effects: pass %d: the other quad is untouched (%06x)", pass, out);
 			}
-			u32 const junk = 0x12345678u;
-			bust_vk_effect bad = { &junk, NULL, NULL, 1, 0, 0, 0, { 0 } };
-			CHECK(!bust_vk_set_effect(vk, &bad, err, sizeof err) && err[0], "effects: words that are not SPIR-V are refused");
+			bust_vk_effect bad = { .shade = "\nvec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return nonsense; }\n" };
+			CHECK(!bust_vk_set_effect(vk, &bad, err, sizeof err) && strstr(err, "shade stage: line 2") && strstr(err, "nonsense"),
+				"effects: GLSL that does not compile is refused, the error naming the stage, its line and the name (%s)", err);
 			CHECK(!bust_vk_effect_on(vk), "effects: the plain shaders are back after a refusal");
 			bust_gfx_begin(hw, 0);
 			bust_poly a = quad(4, 4, 40, 40, 100);
@@ -406,6 +375,89 @@ int main(void)
 			bust_gfx_set_scene(hw, false);
 			bust_gfx_end(hw);
 			CHECK((bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff) == 0x808080u, "effects: none: the plain colour");
+			/* a vertex stage: each scene corner's colour halved, its light set and a value of its own handed to the shade
+			 * stage, which shows the three; a polygon off the scene is left alone */
+			{
+				bust_vk_effect vert = { .shade = "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(c.r, fx_light * 200.0, fx_v.y); }\n",
+					.vertex = "void fx_vertex(inout vec3 shade, inout float light) { shade *= 0.5; light = 0.25; fx_v = vec4(0.0, 60.0, 0.0, 0.0); }\n" };
+				CHECK(bust_vk_set_effect(vk, &vert, err, sizeof err), "the vertex effect loads: %s", err);
+				bust_gfx_begin(hw, 0);
+				bust_poly va = quad(4, 4, 40, 40, 100), vb = quad(60, 4, 100, 40, 100);
+				bust_gfx_set_scene(hw, true);
+				bust_gfx_submit(hw, &va);
+				bust_gfx_set_scene(hw, false);
+				bust_gfx_submit(hw, &vb);
+				bust_gfx_end(hw);
+				u32 const in = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff, out = bust_gfx_pixels(hw)[20 * W + 80] & 0xffffff;
+				CHECK(in == 0x40323cu, "vertex stage: the scene's quad: half the colour, the light 0.25, the stage's own 60 (%06x, want 40323c)", in);
+				CHECK(out == 0x808080u, "vertex stage: the other quad is untouched (%06x)", out);
+				bust_vk_set_effect(vk, NULL, NULL, 0);
+			}
+			/* a buffer switched by a parameter (`when`): left out at 0 (its target as it was made: black), drawn at 1 */
+			{
+				static u32 ww[64 * 64];
+				bust_vk_effect when = { .post = "vec3 fx_post(vec2 uv) { return fx_lit(uv); }\n", .params = 1, .param_name = { "on" }, .param = { 0.0f },
+					.buffers = 1, .buf_id = { "lit" }, .buf_code = { "vec3 fx_buffer(vec2 uv) { return vec3(1.0); }\n" }, .buf_scale = { 1.0f }, .buf_when = { 1 } };
+				CHECK(bust_vk_set_effect(vk, &when, err, sizeof err), "the switched buffer's effect loads: %s", err);
+				for (int on = 0; on < 2; on++) {
+					f32 const v = (f32)on;
+					bust_vk_set_effect_params(vk, &v, 1);
+					bust_gfx_begin(hw, 0);
+					bust_gfx_end(hw);
+					CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 0, 64, 64, ww), "when: the present is read");
+					CHECK((ww[32 * 64 + 32] & 0xffffff) == (on ? 0xffffffu : 0u), "when: the buffer's pass is %s at %d (%06x)", on ? "drawn" : "left out", on,
+						ww[32 * 64 + 32] & 0xffffff);
+				}
+				bust_vk_set_effect(vk, NULL, NULL, 0);
+			}
+			/* what the stages are told (gfx_scene.h parts_scene): the shade stage each polygon's part and light, the frame's
+			 * alpha the part under a blended polygon too, the post stage the part under each pixel */
+			{
+				bust_vk_effect parts = { .shade = PARTS_SHADE, .post = PARTS_POST, .depth = true };
+				static u32 pw[64 * 64];
+				CHECK(bust_vk_set_effect(vk, &parts, err, sizeof err), "the parts effect loads: %s", err);
+				parts_scene(hw);
+				parts_check(bust_gfx_pixels(hw), "parts");
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 0, 64, 64, pw), "parts: the present is read");
+				for (int i = 0; i < 4; i++) {
+					u32 const red = pw[parts_post_at[i].y * 64 + parts_post_at[i].x] >> 16 & 0xff;
+					CHECK(red + 1 >= parts_post_at[i].red && red <= parts_post_at[i].red + 1, "parts: the post stage's fx_part at %d, %d is %u / 255 (want %u)",
+						parts_post_at[i].x, parts_post_at[i].y, red, parts_post_at[i].red);
+				}
+				/* the post stage's fx_depth (gfx_scene.h depth_scene) */
+				for (int m = 0; m < 2; m++) {
+					depth_scene(hw, m ? BUST_DEPTH_SORT : BUST_DEPTH_SCENE);
+					CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 0, 64, 64, pw), "depth: the present is read");
+					u32 const q = pw[parts_post_at[0].y * 64 + parts_post_at[0].x] >> 8 & 0xff;
+					u32 const f = pw[parts_post_at[1].y * 64 + parts_post_at[1].x] >> 8 & 0xff;
+					u32 const want = m ? 0 : 64;
+					CHECK(q + 1 >= want && q <= want + 1 && f == 0, "depth: fx_depth under %s: %u / 255 on the quad (want %u), %u on the floor",
+						m ? "the sort" : "the scene's depth", q, want, f);
+				}
+				/* the post stage's view of the depth (gfx_scene.h view_scene) */
+				{
+					bust_vk_effect const vfx = { .post = VIEW_POST, .params = 1, .param_name = { "mode" }, .param = { 0.0f }, .depth = true };
+					CHECK(bust_vk_set_effect(vk, &vfx, err, sizeof err), "view: the effect loads: %s", err);
+					for (int k = 0; k < 3; k++) {
+						bool const slant = k == 1;
+						f32 const mode = k == 2 ? 1.0f : 0.0f;
+						bust_vk_set_effect_params(vk, &mode, 1);
+						view_scene(hw, slant);
+						CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 0, 64, 64, pw), "view: the present is read");
+						u32 const px = pw[32 * 64 + 32];
+						f32 const got[3] = { (f32)(px >> 16 & 0xff), (f32)(px >> 8 & 0xff), (f32)(px & 0xff) };
+						f32 want[3];
+						view_want(slant, (int)mode, want);
+						bool near = true;
+						for (int j = 0; j < 3; j++) {
+							near = near && fabsf(got[j] - want[j]) <= 3.0f;
+						}
+						CHECK(near, "view: %s: %.0f %.0f %.0f (want %.0f %.0f %.0f)", k == 0 ? "the facing quad's normal" : k == 1 ? "the slanted quad's normal"
+							: "the facing quad's view position", (double)got[0], (double)got[1], (double)got[2], (double)want[0], (double)want[1], (double)want[2]);
+					}
+				}
+				bust_vk_set_effect(vk, NULL, NULL, 0);
+			}
 
 			bust_gfx_set_flat_layer(hw, 64, 48);
 			static u32 const want[4][2] = {
@@ -430,6 +482,18 @@ int main(void)
 				CHECK(fr == want[m][0], "effects %d: the frame is %06x (want %06x)", m, fr, want[m][0]);
 				CHECK(ly == want[m][1], "effects %d: the layer is %06x (want %06x)", m, ly, want[m][1]);
 				CHECK(bar == 0, "effects %d: black outside the picture (%06x)", m, bar);
+				if (m == 1) {   /* the post stage drawn straight into an image on its side (fx_turn.vert), read back upright */
+					static u32 tu[64 * 64];
+					for (int turns = 1; turns < 4; turns++) {
+						memset(tu, 0x55, sizeof tu);
+						CHECK(bust_vk_present_read_turned(vk, turns, 64, 64, false, 0, 8, 64, 48, tu), "effects: the post stage at %d turns is read", turns);
+						int diff = 0;
+						for (int i = 0; i < 64 * 64; i++) {
+							diff += (tu[i] & 0xffffff) != (win[i] & 0xffffff);
+						}
+						CHECK(diff == 0, "effects: the post stage at %d turns: %d pixels differ from upright", turns, diff);
+					}
+				}
 			}
 			/* the screen shader does reach the layer: a red rectangle comes out blue, half as bright at its parameter 0.5 */
 			f32 const half = 0.5f;
@@ -445,6 +509,123 @@ int main(void)
 			CHECK((ly >> 16 & 0xff) == 0 && (ly >> 8 & 0xff) == 0 && (ly & 0xff) >= 127 && (ly & 0xff) <= 128,
 				"effects: the screen shader works on the layer: a red rectangle is half blue (%06x)", ly & 0xffffff);
 			bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+			/* the game's state (bust_vk_set_fx_state) reaches each stage through its uniform block (fx_game): the shade stage
+			 * colours the scene's quad by the beat's fraction, who leads and a hit's fade, the post stage the rest of the frame by
+			 * the section, the turn and a miss's age, a screen stage the picture by Fever Time, the round and the bar */
+			{
+				f32 st[BUST_VK_FX_STATE] = { 3.25f, 1.0f, 1.0f, 0.5f, 4.0f, 1.0f, 9.0f, 1.0f, 2.0f, 9.0f };
+				bust_vk_set_fx_state(vk, st);
+				bust_vk_effect const sst = {
+					.shade = "vec3 fx_shade(vec3 c, vec3 shade, vec3 texel) { return vec3(fract(fx_beat) * 256.0, (fx_lead * 0.5 + 0.5) * 255.0, fx_fade(fx_hit.y, 2.0) * 255.0); }\n",
+					.post = "vec3 fx_post(vec2 uv) { return fx_scene(uv) > 0.5 ? fx_src(uv) : vec3(fx_section / 8.0, fx_turn / 2.0, fx_miss.x / 4.0); }\n" };
+				CHECK(bust_vk_set_effect(vk, &sst, err, sizeof err), "state: the scene shader loads: %s", err);
+				bust_gfx_begin(hw, 0);
+				bust_poly q = quad(4, 4, 40, 40, 100);
+				bust_gfx_set_scene(hw, true);
+				bust_gfx_submit(hw, &q);
+				bust_gfx_set_scene(hw, false);
+				bust_gfx_end(hw);
+				u32 const in = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff;
+				CHECK(in == 0x40bf80u, "state: the shade stage sees the beat, the lead and the hit (%06x, want 40bf80)", in);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "state: the present is read");
+				u32 const off = win[50 * 64 + 60];
+				CHECK((off >> 16 & 0xff) >= 127 && (off >> 16 & 0xff) <= 128 && (off >> 8 & 0xff) >= 127 && (off >> 8 & 0xff) <= 128
+					&& (off & 0xff) >= 127 && (off & 0xff) <= 128, "state: the post stage sees the section, the turn and the miss (%06x)", off & 0xffffff);
+				bust_vk_set_effect(vk, NULL, NULL, 0);
+				bust_vk_effect const sss = { .screen = "vec3 fx_screen(vec2 uv) { return vec3(fx_fever, fx_round * 0.5, fract(fx_bar)); }\n" };
+				CHECK(bust_vk_set_screen_effect(vk, &sss, err, sizeof err), "state: the screen shader loads: %s", err);
+				bust_gfx_begin(hw, 0);
+				bust_gfx_end(hw);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "state: the present is read");
+				u32 const sc = win[30 * 64 + 30];
+				CHECK((sc >> 16 & 0xff) == 255 && (sc >> 8 & 0xff) >= 127 && (sc >> 8 & 0xff) <= 128 && (sc & 0xff) >= 207 && (sc & 0xff) <= 208,
+					"state: the screen stage sees Fever Time, the round and the bar (%06x, want ff80cf)", sc & 0xffffff);
+				bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+				f32 const zero[BUST_VK_FX_STATE] = { 0 };
+				bust_vk_set_fx_state(vk, zero);
+			}
+			/* the compiler's cases (shc_cases.h), each a screen stage that draws green where every result is the language's */
+			for (int i = 0; i < BUST_ARRAY_LEN(shc_cases); i++) {
+				static char text[1 << 15];
+				shc_case_text(&shc_cases[i], text, sizeof text);
+				bust_vk_effect const cfx = { .screen = text, .params = 1, .param_name = { "k" }, .param = { 1.0f } };
+				CHECK(bust_vk_set_screen_effect(vk, &cfx, err, sizeof err), "compiler: %s compiles: %s", shc_cases[i].name, err);
+				bust_gfx_begin(hw, 0);
+				bust_gfx_end(hw);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "compiler: the present is read");
+				CHECK((win[30 * 64 + 30] & 0xffffff) == 0x00ff00u && (win[12 * 64 + 50] & 0xffffff) == 0x00ff00u,
+					"compiler: %s: every result is the language's (%06x, want 00ff00)", shc_cases[i].name, win[30 * 64 + 30] & 0xffffff);
+				bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+			}
+			{   /* and a case that is wrong draws red */
+				bust_vk_effect const wrong = { .screen = SHC_CASE_HEAD "bool ok(float one, float zero) { return one + zero < 0.5; }\n" SHC_CASE_TAIL,
+					.params = 1, .param_name = { "k" }, .param = { 1.0f } };
+				CHECK(bust_vk_set_screen_effect(vk, &wrong, err, sizeof err), "compiler: the wrong case compiles: %s", err);
+				bust_gfx_begin(hw, 0);
+				bust_gfx_end(hw);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win) && (win[30 * 64 + 30] & 0xffffff) == 0xff0000u,
+					"compiler: a case that is wrong draws red (%06x)", win[30 * 64 + 30] & 0xffffff);
+				bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+			}
+			/* a present off screen (main.c shader_cost), with a screen shader on and its window's size changing, leaves the
+			 * presents after it as they were */
+			{
+				bust_vk_effect const off = screen;
+				CHECK(bust_vk_set_screen_effect(vk, &off, err, sizeof err), "off screen: the screen shader loads: %s", err);
+				bust_gfx_begin(hw, 0x00ffffffu);
+				bust_gfx_end(hw);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "off screen: the present is read");
+				u32 const was = win[30 * 64 + 30];
+				CHECK(bust_vk_present_offscreen(vk, 80, 60, true) && bust_vk_present_offscreen(vk, 96, 72, true), "off screen: presented twice");
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win) && win[30 * 64 + 30] == was,
+					"off screen: the present after it is the same (%08x, was %08x)", win[30 * 64 + 30], was);
+				bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+			}
+			/* buffers (test_gfx_gl.c's): an earlier buffer this frame's, a buffer reading itself the last frame's, a buffer at
+			 * half the frame its own size, a screen shader's buffer */
+			{
+				bust_vk_effect const bfx = { .post = "vec3 fx_post(vec2 uv) { return fx_show < 0.5 ? fx_swap(uv) : fx_show < 1.5 ? fx_acc(uv) : fx_size(uv); }\n",
+					.params = 1, .param_name = { "show" }, .param = { 0.0f }, .buffers = 4, .buf_id = { "half", "swap", "acc", "size" },
+					.buf_code = { "vec3 fx_buffer(vec2 uv) { return fx_src(uv) * vec3(1.0, 0.5, 0.0); }\n",
+						"vec3 fx_buffer(vec2 uv) { return fx_half(uv).bgr; }\n",
+						"vec3 fx_buffer(vec2 uv) { return fx_acc(uv) + vec3(0.25); }\n",
+						"vec3 fx_buffer(vec2 uv) { return vec3(fx_out_size / 255.0, 0.0); }\n" },
+					.buf_scale = { 1.0f, 1.0f, 1.0f, 0.5f } };
+				static char const *const what[3] = { "an earlier buffer, this frame's", "a buffer reading itself, the last frame's", "a buffer at half the frame" };
+				for (int show = 0; show < 3; show++) {
+					CHECK(bust_vk_set_effect(vk, &bfx, err, sizeof err), "buffers: the effect loads: %s", err);
+					f32 const sv = (f32)show;
+					bust_vk_set_effect_params(vk, &sv, 1);
+					u32 px = 0;
+					for (int frame = 0; frame < 3; frame++) {
+						bust_gfx_begin(hw, 0x00ffffffu);
+						bust_gfx_end(hw);
+						CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "buffers: the present is read");
+						px = win[20 * 64 + 16];
+						u32 const r = px >> 16 & 0xff, g = px >> 8 & 0xff, b = px & 0xff;
+						if (show == 1) {
+							u32 const level = (u32)(frame + 1) * 64;
+							CHECK(r + 1 >= level && r <= level + 1 && r == g && g == b, "buffers: %s, frame %d: %u %u %u (want %u)", what[show], frame, r, g, b, level);
+						}
+					}
+					u32 const r = px >> 16 & 0xff, g = px >> 8 & 0xff, b = px & 0xff;
+					if (show == 0) {
+						CHECK(r == 0 && g >= 127 && g <= 128 && b == 255, "buffers: %s: %u %u %u (want 0 128 255)", what[show], r, g, b);
+					} else if (show == 2) {
+						CHECK(r == 64 && g == 48 && b == 0, "buffers: %s: %u %u %u (want 64 48 0: its size)", what[show], r, g, b);
+					}
+				}
+				bust_vk_set_effect(vk, NULL, NULL, 0);
+				bust_vk_effect const sfx = { .screen = "vec3 fx_screen(vec2 uv) { return fx_inv(uv); }\n", .buffers = 1, .buf_id = { "inv" },
+					.buf_code = { "vec3 fx_buffer(vec2 uv) { return vec3(1.0) - fx_src(uv); }\n" }, .buf_scale = { 1.0f } };
+				CHECK(bust_vk_set_screen_effect(vk, &sfx, err, sizeof err), "buffers: the screen effect loads: %s", err);
+				bust_gfx_begin(hw, 0x0000ff00u);
+				bust_gfx_end(hw);
+				CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "buffers: the present is read");
+				u32 const sp = win[20 * 64 + 16];
+				CHECK((sp & 0xffffff) == 0xff00ffu, "buffers: a screen shader's buffer: %06x (want ff00ff)", sp & 0xffffff);
+				bust_vk_set_screen_effect(vk, NULL, NULL, 0);
+			}
 			/* no effect: the layer on the window itself, at the window's pixels */
 			bust_gfx_begin(hw, 0x00ffffffu);
 			bust_gfx_flat_begin(hw);
@@ -556,11 +737,6 @@ int main(void)
 			CHECK(seen == 0x00ff00u, "last frame's layer: the polygon showing the last frame shows its layer (%06x)", seen);
 			bust_gfx_attach_vk(hw, NULL);
 			bust_gfx_destroy(hw);
-		}
-		for (int e = 0; e < 2; e++) {
-			for (int k = 0; k < 3; k++) {
-				free(spv[e][k]);
-			}
 		}
 	}
 

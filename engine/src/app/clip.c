@@ -9,7 +9,7 @@ static bust_clip_vtx lerp_vtx(bust_clip_vtx const *const a, bust_clip_vtx const 
 		a->p.z + (b->p.z - a->p.z) * t);
 	o.u = a->u + (b->u - a->u) * t;
 	o.v = a->v + (b->v - a->v) * t;
-	for (int k = 0; k < 3; k++) {
+	for (int k = 0; k < 4; k++) {
 		o.c[k] = a->c[k] + (b->c[k] - a->c[k]) * t;
 	}
 	return o;

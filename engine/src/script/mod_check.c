@@ -535,7 +535,7 @@ static void classify(check *const c, int i)
 	} else if (starts(f, "assets/") || starts(f, "lang/")) {
 		c->used[i] = true;
 	} else if (starts(f, "shaders/")) {
-		c->used[i] = true;   /* shader effects, the GLSL files they name and their Vulkan builds */
+		c->used[i] = true;   /* shader effects and the GLSL files they name */
 	}
 }
 

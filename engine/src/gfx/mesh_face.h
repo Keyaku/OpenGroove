@@ -9,6 +9,7 @@ typedef struct {
 	u32 texture, key;   /* the engine texture; the back end's batch key for it */
 	u8 blend, mode, nverts;
 	bool zgroup, dead;  /* dead: its texture is gone, nothing is drawn */
+	bool hull;          /* this frame it is also drawn as a face of its part's outline (gfx.h bust_gfx_set_outline) */
 	bool atlas;         /* its texels are the atlas's (an untextured face's too), whatever its batch */
 	/* the kinds of texel its corners span (texels.h BUST_TEXELS_*: what an ordered frame draws it by), as of its
 	 * texture's version + 1 (0: not worked out) */

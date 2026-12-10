@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../game/repeat.h"
 #include "../format/lang.h"
+#include "../game/repeat.h"
 #include "../script/content.h"
 #include "../script/layout.h"
 #include "../script/menu.h"
@@ -116,6 +116,7 @@ int bust_option_page_rows(char const *const name, bust_option_ctx const *const c
 			}
 			if (at >= 0) {
 				used[at] = true;
+				r->needed = bust_shaders_needing(at) != NULL;
 				if (at >= BUST_SETTING_ROW_KEY_MENU_UP && at <= BUST_SETTING_ROW_KEY_MENU_RIGHT) {   /* labelled as the steps': their own help */
 					static char const *const keys[] = { "MENU UP", "MENU DOWN", "MENU LEFT", "MENU RIGHT" };
 					snprintf(r->help, sizeof r->help, "%s", keys[at - BUST_SETTING_ROW_KEY_MENU_UP]);
@@ -421,6 +422,11 @@ static int value_get(bust_option_page const *const pg, bust_page_row const *cons
 	return row->setting >= 0 && c.s ? bust_option_get(&c, row->setting) : bust_page_value_get(pg->mods, row->option, none);
 }
 
+int bust_option_page_value(bust_option_page const *const pg, int const row)
+{
+	return pg && pg->open && row >= 0 && row < pg->count && pg->rows[row].kind == BUST_PAGE_OPTION ? value_get(pg, &pg->rows[row], -1) : -1;
+}
+
 /* A setting in force as it changes is the same in every copy, so that APPLY and DISCARD leave it alone. */
 static void spread(bust_option_page *const pg, int const setting)
 {
@@ -564,6 +570,9 @@ static bool stop_test(bust_option_page *const pg)
 
 /* ── The questions ────────────────────────────────────────────────────────── */
 
+/* The SHADERS page: its title band holds BENCHMARK (Start) where a staging page has APPLY. */
+static bool shaders_page(bust_option_page const *const pg) { return !strcmp(pg->name, "shaders"); }
+
 static void ask(bust_option_page *const pg, int const kind)
 {
 	pg->asking = true;
@@ -600,7 +609,7 @@ static void run(bust_option_page *const pg, bust_page_row const *const row)
 	} else if (!strcmp(row->action, "shader_soff")) {
 		bust_shaders_choose_off(BUST_SHADER_SCREEN);
 	} else if (!strncmp(row->action, "shader_", 7)) {
-		bust_shaders_choose(atoi(row->action + 7));
+		bust_shaders_pick(bust_page_values_settings(), atoi(row->action + 7));   /* with the settings it needs */
 	} else {
 		bust_errorf("page: menus.%s: unknown action \"%s\"\n", pg->name, row->action);
 	}
@@ -636,6 +645,10 @@ static void answer(bust_option_page *const pg, int const choice)
 	} else if (pg->ask_kind == BUST_PAGE_ASK_KEY) {
 		if (choice == 1) {
 			bust_input_map_put(&pg->keys, pg->ask_key[0], pg->ask_key[1], pg->ask_key[2]);
+		}
+	} else if (pg->ask_kind == BUST_PAGE_ASK_BENCHMARK) {
+		if (choice == 1) {
+			pg->event = BUST_PAGE_EV_BENCHMARK;
 		}
 	} else if (choice == BUST_PAGE_LEAVE_APPLY) {
 		keys_apply(pg);
@@ -835,6 +848,11 @@ bool bust_option_page_input(bust_option_page *const pg, u32 const buttons, u8 co
 	int const side = (buttons & BUST_PAD_RIGHT) ? 1 : (buttons & BUST_PAD_LEFT) ? -1 : 0;
 	if (pg->asking) {
 		input_asking(pg, buttons, dir, ok);
+	} else if (start && shaders_page(pg)) {   /* BENCHMARK: asked first, nothing measured without the player's YES */
+		if (bust_shaders_testable()) {
+			pg->cue = BUST_FE_SEL_CUE_CONFIRM;
+			ask(pg, BUST_PAGE_ASK_BENCHMARK);
+		}
 	} else if (start && pg->lists) {   /* APPLY */
 		if (bust_option_page_pending(pg)) {
 			pg->cue = BUST_FE_SEL_CUE_CONFIRM;
@@ -969,35 +987,41 @@ static bool unapplied(bust_option_page const *const pg, bust_page_row const *con
 static int asking_rows(bust_option_page const *const pg, bust_fe_list_row *const out, char const **const title, int *const first)
 {
 	static char count[48], bound[2][64];
-	static char const *const ids[4][3] = { { "list.no", "list.yes" }, { "settings.revert", "settings.keep" }, { "bar.apply", "settings.discard", "settings.cancel" },
-		{ "list.no", "list.yes" } };
+	static char const *const ids[5][3] = { { "list.no", "list.yes" }, { "settings.revert", "settings.keep" }, { "bar.apply", "settings.discard", "settings.cancel" },
+		{ "list.no", "list.yes" }, { "list.no", "list.yes" } };
 	int n = 0;
 	if (pg->ask_kind == BUST_PAGE_ASK_ROW) {
 		bust_page_row const *const row = &pg->rows[pg->cursor];
 		*title = row->confirm[0];
 		for (int k = 1; k < 3; k++) {
 			if (row->confirm[k][0]) {
-				out[n++] = (bust_fe_list_row){ row->confirm[k], NULL, false, false, false, NULL };
+				out[n++] = (bust_fe_list_row){ row->confirm[k], NULL, false, false, false, NULL, false };
 			}
 		}
 	} else if (pg->ask_kind == BUST_PAGE_ASK_KEEP) {
 		*title = bust_text("settings.keep_settings");
 		snprintf(count, sizeof count, "%s %d", bust_text("settings.reverting_in"), (pg->ask_ms + 999) / 1000);
-		out[n++] = (bust_fe_list_row){ count, NULL, false, false, false, NULL };
+		out[n++] = (bust_fe_list_row){ count, NULL, false, false, false, NULL, false };
 	} else if (pg->ask_kind == BUST_PAGE_ASK_KEY) {   /* translated here: the lines are made of the key's and the action's names */
 		int const holder = bust_input_map_holder(&pg->keys, pg->ask_key[0], pg->ask_key[2]);
 		*title = bust_text("settings.are_you_sure");
 		snprintf(bound[0], sizeof bound[0], bust_tr_text("settings.key_bound"), bust_key_name(pg->ask_key[2]));
 		snprintf(bound[1], sizeof bound[1], bust_tr_text("settings.key_bound_to"), bust_tr(bust_action_name(holder)));
-		out[n++] = (bust_fe_list_row){ bound[0], NULL, false, false, false, NULL };
-		out[n++] = (bust_fe_list_row){ bound[1], NULL, false, false, false, NULL };
-		out[n++] = (bust_fe_list_row){ bust_text("settings.key_replace"), NULL, false, false, false, NULL };
+		out[n++] = (bust_fe_list_row){ bound[0], NULL, false, false, false, NULL, false };
+		out[n++] = (bust_fe_list_row){ bound[1], NULL, false, false, false, NULL, false };
+		out[n++] = (bust_fe_list_row){ bust_text("settings.key_replace"), NULL, false, false, false, NULL, false };
+	} else if (pg->ask_kind == BUST_PAGE_ASK_BENCHMARK) {
+		static bust_fe_widget const line = { .kind = BUST_FE_WIDGET_LINE };   /* the list's colour, a paragraph */
+		*title = bust_text("shader_test.title");
+		out[n++] = (bust_fe_list_row){ bust_text("shader_test.ask_text"), NULL, false, false, false, &line, false };
+		out[n++] = (bust_fe_list_row){ bust_text("shader_test.ask_continue"), NULL, false, false, false, &line, false };
 	} else {
 		*title = bust_text("settings.apply_changes");
 	}
 	*first = n;
+	int const kind = pg->ask_kind >= 0 && pg->ask_kind < BUST_ARRAY_LEN(ids) ? pg->ask_kind : BUST_PAGE_ASK_ROW;
 	for (int k = 0; k < answers(pg); k++) {
-		out[n++] = (bust_fe_list_row){ bust_text(ids[pg->ask_kind][k]), NULL, true, false, false, NULL };
+		out[n++] = (bust_fe_list_row){ bust_text(ids[kind][k]), NULL, true, false, false, NULL, false };
 	}
 	return n;
 }
@@ -1016,7 +1040,7 @@ static int shown(bust_option_page const *const pg, bust_fe_list_row *const out, 
 	for (int i = 0; i < pg->count; i++) {
 		bust_page_row const *const row = &pg->rows[i];
 		char const *const value = fill_widget(pg, i, &widgets[i]);
-		out[i] = (bust_fe_list_row){ row->label, value, row->enabled, row->kind == BUST_PAGE_HEADER, row->marked || unapplied(pg, row), &widgets[i] };
+		out[i] = (bust_fe_list_row){ row->label, value, row->enabled, row->kind == BUST_PAGE_HEADER, row->marked || unapplied(pg, row), &widgets[i], row->needed };
 	}
 	*cursor = pg->cursor;
 	return pg->count;
@@ -1158,7 +1182,8 @@ void bust_option_page_draw_art(bust_option_page *const pg, bust_renderer *const 
 	int const n = shown(pg, rows, &title, &cursor);
 	bool const test = !pg->asking && on_test(pg);
 	/* a page's rows never take the main menu's lettering (a page of actions alone would, and change with its rows) */
-	unsigned const flags = bust_option_page_pending(pg) ? BUST_FE_LIST_APPLY : 0;
+	unsigned const flags = bust_option_page_pending(pg) ? BUST_FE_LIST_APPLY
+		: shaders_page(pg) && !pg->asking ? BUST_FE_LIST_BENCHMARK | (bust_shaders_testable() ? 0u : BUST_FE_LIST_BAND_OFF) : 0u;
 	if (test) {
 		bust_fe_set_bar_confirm(BUST_PAD_RIGHT);   /* the bar's CONFIRM steps the track; PLAY and STOP are the legend's */
 	}

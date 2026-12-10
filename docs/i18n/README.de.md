@@ -144,7 +144,7 @@ Das Spiel schreibt sein Protokoll in das Terminal, aus dem es gestartet wird, un
 
 ## Selbst bauen
 
-Nötig sind ein C11-Compiler, `make`, SDL3 und die Vulkan-Header (oder `make VULKAN=0` ohne sie).
+Nötig sind ein C11-Compiler, `make`, SDL3 und die Vulkan-Header; der erste Build lädt und baut außerdem glslang, den Shader-Compiler des Vulkan-Renderers, wofür CMake, ein C++17-Compiler und Python 3 nötig sind (`make VULKAN=0` braucht nichts davon).
 
 ```sh
 cd engine

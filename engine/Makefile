@@ -50,6 +50,24 @@ endif
 VULKAN  ?= 1
 ifeq ($(VULKAN),1)
 CFLAGS += -DBUST_VULKAN
+# glslang, the back end's shader compiler (src/gfx/shc.h; C++, linked statically): tools/glslang.sh fetches its
+# release and builds it into build/deps/glslang once (cmake, a C++ compiler, Python 3); GLSLANG=<prefix> names one
+# built elsewhere (a cross build: its include/ and lib/), CXXLIB the C++ runtime it needs at the link
+GLSLANG ?= build/deps/glslang
+GLSLANG_LIBS := $(GLSLANG)/lib/libglslang.a $(GLSLANG)/lib/libglslang-default-resource-limits.a
+# glslang is built a function a section (tools/glslang.sh): the link keeps only what the engine reaches
+ifneq ($(IS_MACOS),)
+CXXLIB ?= -lc++
+LDFLAGS += -Wl,-dead_strip
+else ifneq ($(IS_WINDOWS),)
+CXXLIB ?= -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic
+LDFLAGS += -Wl,--gc-sections
+else
+CXXLIB ?= -lstdc++
+LDFLAGS += -Wl,--gc-sections
+endif
+CFLAGS += -I$(GLSLANG)/include
+LDLIBS := $(GLSLANG_LIBS) $(CXXLIB) $(LDLIBS)
 endif
 # DEBUGD=1 (tools/dev/build-frozen.sh): the debuggable build, src/platform/debugd.h (gdb attaches, a stall
 # watchdog, a control socket); frame pointers and exported symbols for its backtraces
@@ -92,7 +110,7 @@ TEST_DEP := $(TEST_OBJ:.o=.d)
 # holds the flag set and is rewritten only when it changes; every object
 # depends on it, so a change rebuilds them.
 FLAG_SET := $(CC) $(CFLAGS) $(LDFLAGS) $(LDLIBS)
-.PHONY: all pack test test-nodata clean flags FORCE fonts setup
+.PHONY: all pack test test-nodata clean distclean flags FORCE fonts setup
 
 # everything the Makefile builds: the game, its tools and the tests' binaries, so none is left stale
 all: build/bust_a_groove build/bustpack build/labeldump build/fontdump $(TESTS) help-check fonts compile-commands
@@ -116,7 +134,7 @@ build/tools/check_help.o: tools/check_help/main.c build/.flags
 
 # The compilation database (build/compile_commands.json, for clangd and other tools): every source with the compiler and
 # flags this build gives it. Made again with every build of the program; rewritten only when it changes.
-TOOL_SRC := tools/check_help/main.c tools/fontdump/main.c tools/labeldump/main.c tools/bustpack/main.c tools/bustpack/bundle.c
+TOOL_SRC := tools/check_help/main.c tools/spirv/main.c tools/fontdump/main.c tools/labeldump/main.c tools/bustpack/main.c tools/bustpack/bundle.c
 compile-commands: build/.flags
 	@CC='$(CC)' CFLAGS='$(subst ','\'',$(CFLAGS))' LUA_CFLAGS='$(LUA_CFLAGS)' TEST_CFLAGS='$(TEST_CFLAGS)' sh tools/compile_commands.sh build/compile_commands.json \
 		CFLAGS $(SRC) $(TOOL_SRC) -- LUA_CFLAGS $(LUA_SRC) -- TEST_CFLAGS $(wildcard tests/*.c)
@@ -191,6 +209,14 @@ build/labeldump: build/tools/labeldump.o $(filter-out build/app/main.o,$(OBJ))
 build/fontdump: build/tools/fontdump.o $(filter-out build/app/main.o,$(OBJ))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# The Vulkan back end's own shaders to SPIR-V with the engine's compiler (glslang), for tools/vk_spirv.sh: `make build/spirv`.
+build/spirv: build/tools/spirv.o $(filter-out build/app/main.o,$(OBJ))
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+build/tools/spirv.o: tools/spirv/main.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
 build/tools/fontdump.o: tools/fontdump/main.c build/.flags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -202,6 +228,14 @@ build/tools/labeldump.o: tools/labeldump/main.c build/.flags
 build/tools/bustpack.o: tools/bustpack/main.c build/.flags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# glslang's headers and libraries before anything of the engine's compiles
+build/deps/glslang/lib/libglslang.a: tools/glslang.sh glslang.cmake
+	@echo "glslang: fetching and building it once (tools/glslang.sh)"
+	@CC="$(CC)" sh tools/glslang.sh build/deps
+ifeq ($(VULKAN),1)
+build/.flags: | $(GLSLANG)/lib/libglslang.a
+endif
 
 build/%.o: src/%.c build/.flags
 	@mkdir -p $(dir $@)
@@ -230,8 +264,13 @@ TEST_ENV ?= DRI_PRIME=1
 # the attack replays' captures, a job each (ATTACK_ONLY): together they were a single run of nearly two minutes
 ATTACK_CAPTURES := FRIE HEAT STRI HAM KERY PINK KITY HIRO GAS KAPO ROBO SYOW PET SHOP
 # the longest first, so that a run's end is not waiting on one started last (tests/report.sh lists the slowest)
-TEST_SLOW := $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
+TEST_SLOW := settings_sweep shader_benchmark $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
 TEST_NAMES := $(TEST_SLOW) $(filter-out attack_replay $(TEST_SLOW),$(patsubst build/test_test_%,%,$(TESTS)))
+
+# The settings in combination (tests/settings_matrix.py): an all-pairs set of the SYSTEM rows and the shaders, and every
+# graphics type x renderer x scene shader, each a round in the running game; before a merge or a release (minutes).
+test-matrix: build/bust_a_groove
+	python3 tests/settings_matrix.py $(DISC) $(MATRIX_ARGS)
 
 test-run/%: build/test_test_% build/bust_a_groove
 	@sh tests/run_test.sh $* $< "$(DISC)" $(TEST_ENV)
@@ -241,9 +280,16 @@ test-run/gfx_gl_es1: build/test_test_gfx_gl
 	@sh tests/run_test.sh gfx_gl_es1 $< "$(DISC)" $(TEST_ENV) BUST_GLES=1
 test-run/gfx_gl_es2: build/test_test_gfx_gl
 	@sh tests/run_test.sh gfx_gl_es2 $< "$(DISC)" $(TEST_ENV) BUST_GLES=2
+# the Vulkan back end on its own shaders as the engine's compiler builds them (BUST_VK_SHC=1, src/gfx/shc.h), not the
+# SPIR-V the build carries: the same pictures, so the compiler is checked against the one the build used
+test-run/gfx_vk_shc: build/test_test_gfx_vk
+	@sh tests/run_test.sh gfx_vk_shc $< "$(DISC)" $(TEST_ENV) BUST_VK_SHC=1
+test-run/gpu_mesh_shc: build/test_test_gpu_mesh
+	@sh tests/run_test.sh gpu_mesh_shc $< "$(DISC)" $(TEST_ENV) BUST_VK_SHC=1
+TEST_VARIANTS := gfx_gl_es1 gfx_gl_es2 gfx_vk_shc gpu_mesh_shc
 
-test: $(addprefix test-run/,$(TEST_NAMES) gfx_gl_es1 gfx_gl_es2)
-	@sh tests/report.sh $(TEST_NAMES) gfx_gl_es1 gfx_gl_es2
+test: $(addprefix test-run/,$(TEST_NAMES) $(TEST_VARIANTS))
+	@sh tests/report.sh $(TEST_NAMES) $(TEST_VARIANTS)
 
 # The tests that need the disc tree, its extracted content or the battle RAM (CI has none): `make test-nodata` runs all
 # the others, each of which must pass on a machine with no game data at all.
@@ -257,7 +303,10 @@ test-nodata: DISC :=
 test-nodata: $(addprefix test-run/,$(NODATA_NAMES))
 	@sh tests/report.sh $(NODATA_NAMES)
 
+# build/deps (glslang, fetched and built once) outlives a clean; distclean takes it too
 clean:
+	@if [ -d build ]; then find build -mindepth 1 -maxdepth 1 ! -name deps -exec rm -rf {} +; fi
+distclean:
 	rm -rf build
 
 -include $(DEP) $(TEST_DEP)

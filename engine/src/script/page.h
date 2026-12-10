@@ -55,6 +55,7 @@ typedef struct {
 	char const *lock;                          /* why it cannot change now, a key of help.bdat's `lock` texts or the text itself (the page sets it); NULL */
 	bool enabled;
 	bool marked;                               /* drawn with the list's mark (the page's current choice) */
+	bool needed;                               /* OPTION: a shader in force needs its value: a star after the label (the page sets it) */
 	bool choice;                               /* ACTION: one of a set, the marked one in force: a tap on it selected runs it */
 	char label[BUST_PAGE_TEXT];
 	char option[64];                           /* OPTION: the setting's name; with a dot a mod's own (script/mod_settings.h) */

@@ -51,7 +51,7 @@ typedef struct {
 	bust_texture const *tex;
 	u32 const *lut;            /* tex_lut's, built before the threads read it */
 	int y0, y1;                /* the rows it can cover (a bound): a band outside skips it */
-	bool scene;                /* submitted under bust_gfx_set_scene: the 3D scene's */
+	u8 scene;                  /* submitted under bust_gfx_set_scene: the 3D scene's part (gfx.h bust_gfx_part), else 0 */
 } gfx_entry;
 
 struct bust_renderer {
@@ -137,6 +137,9 @@ struct bust_renderer {
 	 * before's: the next begin bakes the layer there alone */
 	int frame_box[4], frame_box_last[4];
 	bool scene_on;       /* bust_gfx_set_scene */
+	f32 outline_w[BUST_PART_EFFECTS + 1], outline_rgb[3];   /* bust_gfx_set_outline: each part's line width (0 none), the colour */
+	bool outline_on, outline_marks;
+	int scene_h, scene_x_shift;   /* the scene's projection (bust_gfx_set_scene_view); h 0 none */
 };
 
 #define MESH_REF 0x80000000u
@@ -145,7 +148,7 @@ struct bust_renderer {
  * frame's nodes and meshes as the back ends' uniform blocks take them. */
 typedef bust_mesh_pface pool_face;
 
-typedef struct { int face0, faces, node0, nodes; } pool_mesh;
+typedef struct { int face0, faces, node0, nodes; bool hull; /* this frame its faces are also an outline's hull */ } pool_mesh;
 
 typedef struct mesh_pool {
 	bust_mesh_rec *v;
@@ -159,12 +162,13 @@ typedef struct mesh_pool {
 	bool used;            /* this frame draws mesh faces */
 	bool floats;          /* and some by the float transform (a distance a corner, cut at the near plane by the GPU) */
 	/* the frame's uniform blocks (gfx_gl.c mesh_vs): a node's matrix rows; its light rows (w: IR0, the hidden flag, its
-	 * mesh); a mesh's colour matrix rows (w: the back colour) and kind, h, lit, light model; its view scale, its near plane
-	 * and its own colour (r | g << 8 | b << 16) */
+	 * mesh); a mesh's colour matrix rows (w: the back colour) and kind, h, lit, light model; its view scale, its near plane,
+	 * its own colour (r | g << 8 | b << 16), its part and its outline's mark (the frame's alpha on the line), then its
+	 * outline's colour and width (bust_gfx_set_outline; 0: none) */
 	s32 node_m[BUST_MESH_NODES_MAX][3][4];
 	s32 node_l[BUST_MESH_NODES_MAX][3][4];
 	s32 mesh_i[BUST_MESH_MAX][4][4];
-	f32 mesh_f[BUST_MESH_MAX][2][4];
+	f32 mesh_f[BUST_MESH_MAX][3][4];
 } mesh_pool;
 
 /* A GPU back end draws the frame (GL or Vulkan): no software rasterisation, the entries sorted without the gather. */
@@ -312,6 +316,15 @@ static bool tex_fetch(bust_renderer *r, u32 id, bool count)
 }
 
 static bool tex_need(bust_renderer *const r, u32 const id) { return tex_fetch(r, id, true); }
+
+bool bust_gfx_texture_keep(bust_renderer *const r, u32 const id)
+{
+	if (!r || id == 0 || id > r->tex_count || !tex_fetch(r, id, false)) {
+		return false;
+	}
+	r->tex_out[id - 1] = (u8)((r->tex_out[id - 1] & ~1) | 4);   /* as one fetched back twice: tex_give_up leaves it */
+	return true;
+}
 
 /* Every plane in memory: before the back end that holds them goes, or packs its atlas again from them. */
 static void tex_need_all(bust_renderer *const r)
@@ -557,6 +570,14 @@ void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
 	memset(t, 0, sizeof(*t));
 	r->tex_out[id - 1] = 0;
 	t->id = id;   /* the id stays reserved so live handles never shift */
+}
+
+bust_texture const *bust_gfx_texture_palette(bust_renderer const *const r, u32 const id)
+{
+	if (!r || id == 0 || id > r->tex_count || r->tex[id - 1].w == 0 || r->tex[id - 1].h == 0) {
+		return NULL;
+	}
+	return &r->tex[id - 1];   /* its palette stays in memory: tex_give_up frees the planes alone */
 }
 
 bust_texture const *bust_gfx_texture(bust_renderer *const r, u32 const id)
@@ -1806,6 +1827,9 @@ char const *const bust_gfx_group_names[BUST_GROUP_COUNT] = {
 	"stage", "floor", "shadow1", "shadow2", "dancer1", "dancer2", "companion1", "companion2", "effects", "hud",
 };
 
+/* The scene's part of the polygons submitted now (gfx.h bust_gfx_part): the draw group's, the stage's without one. */
+static u8 scene_part(bust_renderer const *const r) { return r->group >= 0 ? (u8)(r->group + 1) : (u8)BUST_PART_STAGE; }
+
 void bust_gfx_set_group(bust_renderer *const r, int group)
 {
 	if (!r) {
@@ -2165,7 +2189,7 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 	}
 	gfx_entry *const e = &r->ents[r->ent_count];
 	e->p = *p;
-	e->scene = r->scene_on;
+	e->scene = r->scene_on ? scene_part(r) : 0;
 	e->flat = r->flat_on;
 	e->twod = r->twod_on;
 	e->p.no_depth = false;
@@ -2562,7 +2586,36 @@ void bust_gfx_mesh_frame(bust_renderer *const r, int const mesh, bust_mesh_frame
 	mf[0][3] = (f32)f->x_shift;
 	mf[1][0] = f->near;
 	mf[1][1] = (f32)(f->colour[0] | f->colour[1] << 8 | f->colour[2] << 16);
-	mf[1][2] = mf[1][3] = 0.0f;
+	int const part = r->scene_on ? scene_part(r) : BUST_PART_STAGE;
+	mf[1][2] = (f32)part;   /* mesh.vert's vScene */
+	/* the part's outline: under the scene's depth with the float transform alone (the hull's faces are tested as the
+	 * part's own are, pushed out in the view's space) */
+	f32 const ow = r->outline_on && r->scene_on && r->depth_mode == BUST_DEPTH_SCENE && f->kind != 1 && part <= BUST_PART_EFFECTS
+		? r->outline_w[part] : 0.0f;
+	mf[1][3] = r->outline_marks ? (192.0f + 4.0f * (f32)part) / 255.0f : 1.0f;
+	mf[2][0] = r->outline_rgb[0]; mf[2][1] = r->outline_rgb[1]; mf[2][2] = r->outline_rgb[2];
+	mf[2][3] = ow;
+	mp->m[mesh - 1].hull = ow > 0.0f;
+}
+
+void bust_gfx_set_outline(bust_renderer *const r, f32 const *const width, f32 const *const rgb, bool const marks)
+{
+	if (!r) {
+		return;
+	}
+	r->outline_on = false;
+	r->outline_marks = marks;
+	for (int i = 0; i <= BUST_PART_EFFECTS; i++) {
+		r->outline_w[i] = width && width[i] > 0.0f ? width[i] : 0.0f;
+		r->outline_on = r->outline_on || r->outline_w[i] > 0.0f;
+	}
+	for (int i = 0; i < 3; i++) {
+		r->outline_rgb[i] = rgb ? rgb[i] : 0.0f;
+	}
+	if (r->gl) {
+		bust_gl_set_outline(r->gl, r->outline_on);
+	}
+	VK_CALL(bust_vk_set_outline(r->vk, r->outline_on));
 }
 
 void bust_gfx_mesh_rows(bust_renderer *const r, int const mesh, s16 const *const row)
@@ -2609,9 +2662,11 @@ void bust_gfx_mesh_faces(bust_renderer *r, int const mesh, u32 const *const face
 		if (face[i] >= (u32)m->faces) {
 			continue;
 		}
+		pool_face *const pf = &mp->f[(u32)m->face0 + face[i]];
 		if (zgroup) {
-			mp->f[(u32)m->face0 + face[i]].zgroup = zgroup[i] != 0;
+			pf->zgroup = zgroup[i] != 0;
 		}
+		pf->hull = m->hull && pf->zgroup && pf->blend == BUST_BLEND_OPAQUE && (mp->v[(u32)m->face0 + face[i]].flags & BUST_MVTX_HULL);
 		kb[k] = key_bits_of((f64)depth[i]);
 		ir[k++] = MESH_REF | ((u32)m->face0 + face[i]);
 	}
@@ -2933,7 +2988,7 @@ static void flat_flush(bust_renderer *const r)
 		bust_gpu_frame *const f = &r->gpu->f;
 		f->fu_w = bust_gfx_width(r);
 		f->fu_h = bust_gfx_height(r);
-		f->poly_scene = false;   /* a shade stage (gfx_gl.h bust_gl_effect) is the scene's, not the layer's */
+		f->poly_scene = 0;   /* a shade stage (gfx_gl.h bust_gl_effect) is the scene's, not the layer's */
 		for (u32 i = 0; i < r->flat_pre; i++) {
 			flat_rect_draw(r, &r->flat_rects[i]);
 		}
@@ -3055,15 +3110,19 @@ static void flat_bake_box(bust_renderer *const r)
 	flat_bake_in(r, true, b[0], b[1], b[2] - b[0], b[3] - b[1]);
 }
 
-void bust_gfx_end(bust_renderer *const r)
+static void fx_view(bust_renderer const *r, f32 v[4]);
+
+/* The GPU's atlas packed again from the live textures when it asked for it (it had no room while freed ones held some):
+ * every texture given up is fetched back first (tex_need_all: a read back from the GPU, which waits for its work), then
+ * all are uploaded again. A round's load asks for it as its textures replace the menus' (round_load_begin's page runs it,
+ * main.c draw_loading); left to the frame's end it held the round's first frame (460 ms under a shared GPU at PS1 7X). */
+bool bust_gfx_repack(bust_renderer *const r)
 {
-	if (!r) {
-		return;
+	if (!r || !r->gpu || !bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
+		return false;
 	}
-	memcpy(r->meas_last, r->meas, sizeof r->meas_last);
-	gl_rects_flush(r);   /* the frame's block copies, before any read back, give-up or draw */
 #ifdef BUST_VULKAN
-	if (r->vk && bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
+	if (r->vk) {
 		tex_need_all(r);
 		bust_vk_atlas_clear(r->vk);
 		for (u32 i = 0; i < r->tex_count; i++) {
@@ -3072,10 +3131,10 @@ void bust_gfx_end(bust_renderer *const r)
 			}
 		}
 		r->gpu->atlas.repacking = false;
+		return true;
 	}
 #endif
-	if (r->gl && bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
-		/* the GL atlas packed again from the live textures (it had no room while freed ones held some) */
+	if (r->gl) {
 		tex_need_all(r);
 		bust_gl_atlas_clear(r->gl);
 		for (u32 i = 0; i < r->tex_count; i++) {
@@ -3084,7 +3143,32 @@ void bust_gfx_end(bust_renderer *const r)
 			}
 		}
 		r->gpu->atlas.repacking = false;
+		return true;
 	}
+	return false;
+}
+
+void bust_gfx_end(bust_renderer *const r)
+{
+	if (!r) {
+		return;
+	}
+	memcpy(r->meas_last, r->meas, sizeof r->meas_last);
+	gl_rects_flush(r);   /* the frame's block copies, before any read back, give-up or draw */
+	{   /* the frame's projection for a shader effect's post stage, then none until the next scene gives it again */
+		f32 v[4];
+		fx_view(r, v);
+		if (r->gl) {
+			bust_gl_set_fx_view(r->gl, v);
+		}
+#ifdef BUST_VULKAN
+		if (r->vk) {
+			bust_vk_set_fx_view(r->vk, v);
+		}
+#endif
+		r->scene_h = 0;
+	}
+	bust_gfx_repack(r);
 	r->frame_no++;
 	tex_give_up(r);
 	mesh_frame_upload(r);
@@ -3255,6 +3339,27 @@ void bust_gfx_set_scene(bust_renderer *const r, bool const on)
 	if (r) {
 		r->scene_on = on;
 	}
+}
+
+void bust_gfx_set_scene_view(bust_renderer *const r, int const h, int const x_shift)
+{
+	if (r) {
+		r->scene_h = h; r->scene_x_shift = x_shift;
+	}
+}
+
+/* The scene's projection in the frame's pixels, for a shader effect's post stage (gfx_gl.h bust_gl_set_fx_view): a point
+ * (x, y, z) of the view is drawn at (cx + fx x / z, cy + fy y / z), as mesh.vert projects it (OFX 256, OFY 128, the drawing
+ * space's scale and its y at the top). All 0 without a scene's projection this frame. */
+static void fx_view(bust_renderer const *const r, f32 v[4])
+{
+	if (r->scene_h <= 0) {
+		v[0] = v[1] = v[2] = v[3] = 0.0f; return;
+	}
+	v[0] = (f32)r->scene_h * r->vsx;
+	v[1] = (f32)r->scene_h * r->vsy;
+	v[2] = (f32)(256 + r->scene_x_shift) * r->vsx;
+	v[3] = (f32)(128 - r->view_y0) * r->vsy;
 }
 
 void bust_gfx_tile(bust_renderer *const r, int const x, int const y, int const w, int const h, u32 const rgb, s32 const depth, bust_blend const blend)

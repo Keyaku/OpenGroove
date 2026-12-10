@@ -39,6 +39,71 @@ static void console_norm(char const *s, char *const out, size_t n)
 	out[k] = 0;
 }
 
+/* The row's value in force, as console_norm writes it. */
+static void row_norm(bust_option_ctx const *const c, int const row, char *const out, size_t const n)
+{
+	char v[96];
+	bust_option_text(c, row, -1, v, sizeof v);
+	bust_option_plain(v, sizeof v);
+	console_norm(v, out, n);
+}
+
+bool bust_settings_row_is(bust_settings const *const s, int const row, char const *const value)
+{
+	if (!s || row < 0 || row >= BUST_SETTING_ROW_COUNT || !value) {
+		return false;
+	}
+	bust_rebind rebind;
+	bust_rebind_default(&rebind);
+	bust_option_ctx const c = { (bust_settings *)s, s, NULL, &rebind, NULL };   /* read alone */
+	char want[96], have[96];
+	console_norm(value, want, sizeof want);
+	row_norm(&c, row, have, sizeof have);
+	return !strcmp(have, want);
+}
+
+bool bust_settings_row_locked(bust_settings const *const s, int const row)
+{
+	if (!s || row < 0 || row >= BUST_SETTING_ROW_COUNT) {
+		return true;
+	}
+	bust_rebind rebind;
+	bust_rebind_default(&rebind);
+	bust_option_ctx const c = { (bust_settings *)s, s, NULL, &rebind, NULL };   /* read alone */
+	return bust_option_lock(&c, row) != NULL;
+}
+
+int bust_settings_row_set(bust_settings *const s, int const row, char const *const value)
+{
+	if (!s || row < 0 || row >= BUST_SETTING_ROW_COUNT || !value) {
+		return -1;
+	}
+	bust_rebind rebind;
+	bust_rebind_default(&rebind);
+	bust_option_ctx const c = { s, s, NULL, &rebind, NULL };
+	char want[96], have[96], first[96];
+	console_norm(value, want, sizeof want);
+	row_norm(&c, row, first, sizeof first);
+	if (!strcmp(first, want)) {
+		return 0;
+	}
+	if (bust_option_lock(&c, row)) {
+		return -1;
+	}
+	/* step through the row's choices until its text is the one asked for; back where it was when none is */
+	for (int i = 0; i < 64; i++) {
+		bust_option_step(&c, row, 1);
+		row_norm(&c, row, have, sizeof have);
+		if (!strcmp(have, want)) {
+			return 1;
+		}
+		if (!strcmp(have, first)) {
+			break;
+		}
+	}
+	return -1;
+}
+
 int bust_settings_console(bust_settings *s, char const *const name, char const *const value, char *const out, size_t n)
 {
 	if (n) {
@@ -110,31 +175,10 @@ int bust_settings_console(bust_settings *s, char const *const name, char const *
 		bust_settings_set_depth(s, BUST_DEPTH_KIND_BUFFER);
 	} else if (!strcmp(value, "next") || !strcmp(value, "+") || !strcmp(value, "prev") || !strcmp(value, "-")) {
 		bust_option_step(&c, row, value[0] == 'n' || value[0] == '+' ? 1 : -1);
-	} else {
-		/* step through the row's choices until its text is the one asked for; back where it was when none is */
-		char want[96], have[96], first[96];
-		console_norm(value, want, sizeof want);
+	} else if (bust_settings_row_set(s, row, value) < 0) {
 		bust_option_text(&c, row, -1, v, sizeof v);
 		bust_option_plain(v, sizeof v);
-		console_norm(v, first, sizeof first);
-		bool found = !strcmp(first, want);
-		for (int i = 0; i < 64; i++) {
-			if (found) {
-				break;
-			}
-			bust_option_step(&c, row, 1);
-			bust_option_text(&c, row, -1, v, sizeof v);
-			bust_option_plain(v, sizeof v);
-			console_norm(v, have, sizeof have);
-			if (!strcmp(have, want)) {
-				found = true;
-			} else if (!strcmp(have, first)) {
-				break;
-			}
-		}
-		if (!found) {
-			snprintf(out, n, "system: %s has no value '%s' (now %s)", rn, value, v); return -1;
-		}
+		snprintf(out, n, "system: %s has no value '%s' (now %s)", rn, value, v); return -1;
 	}
 	bust_option_text(&c, row, -1, v, sizeof v);
 	bust_option_plain(v, sizeof v);

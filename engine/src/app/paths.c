@@ -130,6 +130,28 @@ char const *bust_state_dir(void)
 	return base_dir("XDG_STATE_HOME", fallback, cache, sizeof(cache));
 }
 
+char const *bust_cache_dir(void)
+{
+	static char cache[1024];
+	static char fallback[1024];
+	if (!fallback[0]) {
+#if defined(_WIN32)
+		/* the machine's own profile (Local), not the one that roams with the user (%APPDATA%) */
+		char const *const l = getenv("LOCALAPPDATA");
+		if (l && *l) {
+			snprintf(fallback, sizeof fallback, "%s", l);
+		} else {
+			snprintf(fallback, sizeof fallback, "%s/AppData/Local", home_dir());
+		}
+#elif defined(__APPLE__)
+		snprintf(fallback, sizeof fallback, "%s/Library/Caches", home_dir());   /* macOS; iOS: the app's container */
+#else
+		snprintf(fallback, sizeof fallback, "%s/.cache", home_dir());
+#endif
+	}
+	return base_dir("XDG_CACHE_HOME", fallback, cache, sizeof(cache));
+}
+
 char const *bust_config_path(char const *const name)
 {
 	static char cache[1200];

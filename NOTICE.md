@@ -17,6 +17,7 @@ Bust a Groove (1998) and its name, characters, music, art and code belong to the
 | Software | Licence | How it is used |
 |---|---|---|
 | [Lua](https://www.lua.org) 5.4 | MIT (`engine/third_party/lua/LICENSE`) | Source bundled in `engine/third_party/lua`, built into the engine |
+| [glslang](https://github.com/KhronosGroup/glslang) 16.6 | BSD-3-Clause, with parts under BSD-2-Clause, MIT, Apache-2.0 and GPL-3.0 with the Bison exception (its `LICENSE.txt`) | Fetched and built by the engine's build (`engine/glslang.cmake`), linked statically into a Vulkan build: it compiles the shader effects' GLSL; its licence ships in each package |
 | [SDL3](https://libsdl.org) | zlib | Linked dynamically for the window, audio and controllers; shipped as `SDL3.dll` in the Windows archive and `libSDL3.so.0` in the Linux one; fetched by the Android build |
 | [AndroidX](https://developer.android.com/jetpack/androidx) (Jetpack WindowManager, core and their dependencies) | Apache-2.0 | Fetched by the Android build and shrunk into the APK (`.claude/docs/engine/ANDROID.md`) |
 | [Kotlin standard library](https://kotlinlang.org) and [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | Apache-2.0 | The same: WindowManager's runtime, in the APK |

@@ -6,6 +6,9 @@
 #include <string.h>
 
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 #include "../src/app/paths.h"
@@ -37,6 +40,31 @@ int main(void)
 	CHECK(!strcmp(bust_data_dir(), want), "data dir %s", bust_data_dir());
 	snprintf(want, sizeof want, "%s/" BUST_APP_NAME "/", state);
 	CHECK(!strcmp(bust_state_dir(), want), "state dir %s", bust_state_dir());
+	{   /* the cache: XDG_CACHE_HOME first; without it the system's own place under the home (a child: the value is cached) */
+#ifndef _WIN32
+		pid_t const child = fork();
+		if (child == 0) {
+			char want_cache[600], home[160];
+			snprintf(home, sizeof home, "%s/home", root);
+			unsetenv("XDG_CACHE_HOME");
+			setenv("HOME", home, 1);
+#if defined(__APPLE__)
+			snprintf(want_cache, sizeof want_cache, "%s/Library/Caches/" BUST_APP_NAME "/", home);
+#else
+			snprintf(want_cache, sizeof want_cache, "%s/.cache/" BUST_APP_NAME "/", home);
+#endif
+			_exit(strcmp(bust_cache_dir(), want_cache) == 0 ? 0 : 1);
+		}
+		int status = -1;
+		CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+			"without XDG_CACHE_HOME: the home's own cache directory");
+#endif
+		char cache[128];
+		snprintf(cache, sizeof cache, "%s/cache", root);
+		setenv("XDG_CACHE_HOME", cache, 1);
+		snprintf(want, sizeof want, "%s/" BUST_APP_NAME "/", cache);
+		CHECK(!strcmp(bust_cache_dir(), want), "cache dir %s (want %s): XDG_CACHE_HOME first", bust_cache_dir(), want);
+	}
 	CHECK(bust_config_dir()[strlen(bust_config_dir()) - 1] == '/', "a trailing slash");
 	/* cached: a later change of the environment does not move them */
 	setenv("XDG_CONFIG_HOME", "/elsewhere", 1);

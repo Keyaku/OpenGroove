@@ -14,12 +14,17 @@
 #include "page_values.h"
 #include "translate.h"
 
-static void draw_once(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art)
+/* What a probe draws: a settings page, or the BENCHMARK's screen over one. */
+typedef void (*probe_draw_fn)(void *what, bust_renderer *r, bust_fe_art const *art);
+static void draw_page(void *const what, bust_renderer *const r, bust_fe_art const *const art) { bust_option_page_draw_art(what, r, art, 0); }
+static void draw_shader_test(void *const what, bust_renderer *const r, bust_fe_art const *const art) { bust_shader_test_draw_art(what, r, art, 0); }
+
+static void draw_once(probe_draw_fn const fn, void *const what, bust_renderer *const r, bust_fe_art const *const art)
 {
 	bust_hit_begin();
 	bust_gfx_begin(r, 0);
 	bust_fe_frame_end(r);   /* a frame of its own: the bar is drawn whatever was drawn before */
-	bust_option_page_draw_art(pg, r, art, 0);
+	fn(what, r, art);
 	bust_fe_frame_end(r);
 	bust_gfx_end(r);
 }
@@ -58,14 +63,14 @@ static void diff_box(u32 const *const a, u32 const *const b, int const w, int co
 	out[0] = (s16)bx0; out[1] = (s16)by0; out[2] = (s16)bx1; out[3] = (s16)by1;
 }
 
-int bust_ui_probe_page(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, bust_ui_node *const nodes, int const max, s16 (*const ink)[4],
-	int *const root)
+static int probe(probe_draw_fn const fn, void *const what, bust_renderer *const r, bust_fe_art const *const art, bust_ui_node *const nodes,
+	int const max, s16 (*const ink)[4], int *const root)
 {
 	int n = 0;
 	unsigned const hide = bust_ui_hide;
 	bust_ui_hide = 0;
 	bust_ui_record(nodes, max, &n);
-	draw_once(pg, r, art);
+	draw_once(fn, what, r, art);
 	bust_ui_record(NULL, 0, NULL);
 	int const recorded = n, top = bust_ui_link(nodes, &n, max);
 	if (root) {
@@ -78,10 +83,10 @@ int bust_ui_probe_page(bust_option_page *const pg, bust_renderer *const r, bust_
 		if (frame) {
 			memcpy(frame, bust_gfx_pixels(r), size * sizeof *frame);
 			bust_ui_hide = 1u << BUST_UI_TEXT | 1u << BUST_UI_ICON;
-			draw_once(pg, r, art);
+			draw_once(fn, what, r, art);
 			memcpy(frame + size, bust_gfx_pixels(r), size * sizeof *frame);
 			bust_ui_hide |= 1u << BUST_UI_PLATE;
-			draw_once(pg, r, art);
+			draw_once(fn, what, r, art);
 			memcpy(frame + 2 * size, bust_gfx_pixels(r), size * sizeof *frame);
 			for (int i = 0; i < recorded; i++) {
 				bust_ui_node const *const d = &nodes[i];
@@ -116,6 +121,38 @@ int bust_ui_probe_page(bust_option_page *const pg, bust_renderer *const r, bust_
 	return n;
 }
 
+int bust_ui_probe_page(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, bust_ui_node *const nodes, int const max, s16 (*const ink)[4],
+	int *const root)
+{
+	return probe(draw_page, pg, r, art, nodes, max, ink, root);
+}
+
+int bust_ui_probe_shader_test(bust_shader_test *const t, bust_renderer *const r, bust_fe_art const *const art, bust_ui_node *const nodes, int const max,
+	s16 (*const ink)[4], int *const root)
+{
+	return probe(draw_shader_test, t, r, art, nodes, max, ink, root);
+}
+
+/* `shader_test:STAGE`: the BENCHMARK's screen at a stage (shader_test.h; loading, without, compiling, with, done, failed),
+ * halfway through while it measures, 58 and 60 frames a second when done. */
+static bool shader_test_of(char const *const stage, bust_shader_test *const t)
+{
+	static char const *const stages[] = { "loading", "without", "compiling", "with", "done", "failed" };
+	bust_shader_test_open(t);
+	for (int k = 0; k < BUST_ARRAY_LEN(stages); k++) {
+		if (!strcmp(stage, stages[k])) {
+			bust_shader_test_progress(t, k, 500);
+			if (k == BUST_STEST_DONE) {
+				bust_shader_test_result(t, 58, 60, true);
+			} else if (k == BUST_STEST_FAILED) {
+				bust_shader_test_fail(t);
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
 /* --bench N: the page drawn N times, a tick on each time and nothing shown; what one draw of it costs (the best of five
  * runs, the frame's begin and end left out), on stderr. */
 static void bench_page(bust_option_page *const pg, bust_renderer *const r, bust_fe_art const *const art, int const n, char const *const page, char const *const tab)
@@ -141,7 +178,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 {
 	char page[32] = "", tab[32] = "";
 	char const *png_path = NULL;
-	int w = 512, h = 256, cursor = -1, lang = 0, bench = 0;
+	int w = 512, h = 256, cursor = -1, lang = 0, bench = 0, ask = -1;
 	bool touch = false, phone = false;
 	for (int i = 0; i < argc; i++) {
 		if ((!strcmp(argv[i], "--disc") || !strcmp(argv[i], "--pack")) && i + 1 < argc) {
@@ -156,6 +193,8 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 			phone = touch = true;
 		} else if (!strcmp(argv[i], "--cursor") && i + 1 < argc) {
 			cursor = atoi(argv[++i]);
+		} else if (!strcmp(argv[i], "--ask") && i + 1 < argc) {
+			ask = atoi(argv[++i]);   /* option_page.h bust_page_ask: the page with that question up */
 		} else if (!strcmp(argv[i], "--bench") && i + 1 < argc) {
 			bench = atoi(argv[++i]);
 		} else if (!strcmp(argv[i], "--lang") && i + 1 < argc) {
@@ -170,7 +209,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 		}
 	}
 	if (!page[0] || w < 64 || h < 64 || w > 4096 || h > 4096) {
-		fprintf(stderr, "--ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--cursor N] [--lang E|F|G|I|S] [--png FILE] [--bench N]\n");
+		fprintf(stderr, "--ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--cursor N] [--ask N] [--lang E|F|G|I|S] [--png FILE] [--bench N]\n");
 		return 2;
 	}
 	if (!a || !bust_content_ensure_default(a)) {
@@ -198,7 +237,24 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 	if (r) {
 		bust_fe_art_load(&art, a, r);
 	}
-	if (r && bust_option_page_open(&pg, page, &m, &rec)) {
+	static bust_shader_test st;
+	if (r && !strcmp(page, "shader_test")) {
+		if (!shader_test_of(tab[0] ? tab : "loading", &st)) {
+			fprintf(stderr, "ui-dump: shader_test:STAGE: loading, without, compiling, with, done or failed\n");
+		} else {
+			enum { MAX = 1024 };
+			static bust_ui_node nodes[MAX];
+			static s16 ink[MAX][4];
+			int root;
+			int const n = bust_ui_probe_shader_test(&st, r, &art, nodes, MAX, ink, &root);
+			bust_ui_write_json(stdout, nodes, n, root, w, h, ink);
+			if (png_path && png) {
+				draw_once(draw_shader_test, &st, r, &art);
+				png(png_path, bust_gfx_pixels(r), bust_gfx_pixel_width(r), bust_gfx_pixel_height(r));
+			}
+			rc = 0;
+		}
+	} else if (r && bust_option_page_open(&pg, page, &m, &rec)) {
 		for (int t = 0; tab[0] && t < pg.tab_count; t++) {
 			if (!strcmp(pg.tabs[t], tab) || !strcmp(bust_tr(pg.tabs[t]), tab)) {
 				bust_option_page_tab(&pg, t);
@@ -206,6 +262,11 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 		}
 		if (cursor >= 0 && cursor < pg.count) {
 			pg.cursor = cursor;
+		}
+		if (ask >= 0) {
+			pg.asking = true;
+			pg.ask_kind = ask;
+			pg.sub = 0;
 		}
 		enum { MAX = 1024 };
 		static bust_ui_node nodes[MAX];

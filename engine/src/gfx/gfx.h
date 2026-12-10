@@ -54,6 +54,9 @@ u32 bust_gfx_upload_tim(bust_renderer *r, void const *tim, size_t tim_size);
 u32 bust_gfx_upload_texture(bust_renderer *r, bust_texture *t);
 void bust_gfx_free_texture(bust_renderer *r, u32 id);
 bust_texture const *bust_gfx_texture(bust_renderer *r, u32 id);
+/* Texture `id` for its palette alone (clut, clut_count, its size): its plane is not fetched back, so `index` and `rgba`
+ * may be NULL. A palette read in play this way waits for nothing. */
+bust_texture const *bust_gfx_texture_palette(bust_renderer const *r, u32 id);
 /* Replaces `count` entries of palette row `row` of an indexed texture (RGB555, as the TIM stores them): the stage
  * overlays' CLUT cycling writes a source row over a row the faces use. False when the texture is not indexed or has
  * no such row. */
@@ -70,6 +73,10 @@ bool bust_gfx_texture_set_clut_row(bust_renderer *r, u32 id, u32 row, u16 const 
 /* Puts back the pixels and the palette a texture had when uploaded, before the copies, writes and palette rows above (the
  * renderer keeps them at the first change): a round restarted without its stage loaded again. False when it was not changed. */
 bool bust_gfx_texture_revert(bust_renderer *r, u32 id);
+/* Texture `id`'s plane kept in memory from now on (fetched back first where it was given up): for a texture written to
+ * during play, whose write would otherwise read the whole plane back from the GPU first (a wait on the GPU's queued
+ * work: a dancer's blink held a frame 310 ms under a shared GPU). False when it cannot be had. */
+bool bust_gfx_texture_keep(bust_renderer *r, u32 id);
 
 /* The previous finished frame as a texture (the stage overlays' feed of the display buffer not being drawn: HIRO's screen draws
  * a POLY_FT4 on a 15-bit page over it). A poly with this texture id samples the last frame; its u / v are in the drawing
@@ -102,6 +109,10 @@ typedef struct {
 	 * near polygons; the float projection can remove that. */
 	f32 vz[4];
 	u8  r[4], g[4], b[4];    /* per-vertex colour */
+	/* Each corner's light alone, for a shader effect's shade stage (fx_light): 0 none (an unlit corner), else 1 + the
+	 * light's strength x 64, the strength the brightest channel a grey base of 128 takes from the scene's lights over 128
+	 * (1 a light that leaves the base colour as it is; the original's lighting saturates at 2). */
+	u8  light[4];
 	s32  depth[4];           /* the per-vertex depth, for the sort key */
 	/* The view-space distance of each vertex for the depth test under BUST_DEPTH_SCENE, or 0 (the depth above is tested:
 	 * a unit of it is 12 of distance). The float projection gives it. */
@@ -247,8 +258,26 @@ typedef struct {
 	s16 row;            /* the palette row */
 	u8 nverts;          /* 3 or 4 */
 	u8 flags;           /* BUST_MVTX_* */
-	u8 pad[10];
+	u8 pad[2];
+	/* each corner's outline normal in its node's model space, octahedral (x, y of the unit vector folded onto a square,
+	 * 0..255 for -1..1): the mean of the faces that meet at the corner's point under its node, which an outline's hull is
+	 * pushed out along (bust_gfx_set_outline); with BUST_MVTX_HULL */
+	u8 onrm[4][2];
 } bust_mesh_rec;        /* 128 bytes: the shader's layout */
+
+/* A unit vector as bust_mesh_rec.onrm keeps it (mesh.vert oct_decode reads it back). */
+static inline void bust_gfx_oct_encode(f32 const n[3], u8 out[2])
+{
+	f32 const l = (n[0] < 0 ? -n[0] : n[0]) + (n[1] < 0 ? -n[1] : n[1]) + (n[2] < 0 ? -n[2] : n[2]);
+	f32 x = l > 0 ? n[0] / l : 0, y = l > 0 ? n[1] / l : 0;
+	if (n[2] < 0) {
+		f32 const ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+		x = (1.0f - ay) * (n[0] < 0 ? -1.0f : 1.0f);
+		y = (1.0f - ax) * (n[1] < 0 ? -1.0f : 1.0f);
+	}
+	out[0] = (u8)(s32)((x * 0.5f + 0.5f) * 255.0f + 0.5f);
+	out[1] = (u8)(s32)((y * 0.5f + 0.5f) * 255.0f + 0.5f);
+}
 
 enum {
 	BUST_MVTX_DOUBLE = 1,    /* drawn from both sides */
@@ -257,7 +286,8 @@ enum {
 	BUST_MVTX_SHADED = 8,    /* textured: dithered under the console's colour */
 	BUST_MVTX_REC_VARY = 16, /* untextured, its corners' shade records differ: dithered when the mesh is lit and they light to different colours */
 	BUST_MVTX_BASE_VARY = 32,/* untextured, its corners' base colours differ: dithered when it is not lit */
-	BUST_MVTX_MESH_COLOUR = 64 /* unlit, every corner the frame's colour of its mesh (bust_mesh_frame.colour) */
+	BUST_MVTX_MESH_COLOUR = 64, /* unlit, every corner the frame's colour of its mesh (bust_mesh_frame.colour) */
+	BUST_MVTX_HULL = 128     /* every corner has an outline normal (onrm): the face can be part of an outline's hull */
 };
 
 /* A face of a mesh: its texture (0 none), blend, and whether it is a dancer's (bust_poly.zgroup). */
@@ -467,9 +497,31 @@ extern int bust_gfx_dump_tag;   /* written as the line's last field: the mesh no
 extern int bust_gfx_dump_face[3];   /* written after the tag: the mesh face's slot, primitive index and part, or -1 */
 extern int bust_gfx_dump_col[4];    /* then the corners' shade-table indices (-1 none) */
 void bust_gfx_end(bust_renderer *r);            /* sort + rasterize */
+/* The GPU atlas packed again now when it asked for it (gfx.c bust_gfx_repack; the frame's end does it otherwise): true
+ * when it did. A round's load runs it behind its page, the textures given up read back from the GPU there. */
+bool bust_gfx_repack(bust_renderer *r);
 /* Marks the polygons submitted from now on as the 3D scene's (the stage, its floor and sky, the shadows, the dancers) or
- * not: a GL shader effect's shade stage applies to those alone (gfx_gl.h bust_gl_effect). Off at each bust_gfx_begin. */
+ * not: a GL shader effect's shade stage applies to those alone (gfx_gl.h bust_gl_effect). Off at each bust_gfx_begin.
+ * Each scene polygon carries its part to the effect (bust_gfx_part: its draw group's number + 1, the stage's without a
+ * group); a mesh face, its mesh's at bust_gfx_mesh_frame. */
+typedef enum {
+	BUST_PART_NONE = 0,   /* not the scene's */
+	BUST_PART_STAGE = BUST_GROUP_STAGE + 1, BUST_PART_FLOOR, BUST_PART_SHADOW1, BUST_PART_SHADOW2, BUST_PART_DANCER1,
+	BUST_PART_DANCER2, BUST_PART_COMPANION1, BUST_PART_COMPANION2, BUST_PART_EFFECTS,
+} bust_gfx_part;
+_Static_assert(BUST_PART_EFFECTS == BUST_GROUP_EFFECTS + 1, "a part is its draw group's number + 1");
 void bust_gfx_set_scene(bust_renderer *r, bool on);
+/* The outlines of the scene's parts (a shader effect's `outline`, .claude/docs/engine/SHADERS.md "Outlines"): each part's
+ * line width in pixels of a 720-line picture (0 none; BUST_PART_EFFECTS + 1 values, by bust_gfx_part) and the lines'
+ * colour (0..1). A part with a width has its GPU meshes' single-sided opaque faces drawn a second time under the scene's
+ * depth (BUST_DEPTH_SCENE): the faces turned from the eye, pushed out along their corners' outline normals by the width
+ * and filled with the colour, so that they show as a line around the part and around each of its pieces in front of
+ * another. `marks`: the frame's alpha carries the parts (a shade stage is on), and the lines carry theirs. NULL widths:
+ * none. Kept until set again. */
+void bust_gfx_set_outline(bust_renderer *r, f32 const *width, f32 const *rgb, bool marks);
+/* The scene's projection this frame: its distance h and its x shift (app/projection.h), which a shader effect's post stage
+ * turns the depth into positions with (fx_view_pos, fx_normal). Kept until the frame's bust_gfx_end. */
+void bust_gfx_set_scene_view(bust_renderer *r, int h, int x_shift);
 void bust_gfx_draw_rect(bust_renderer *r, int x, int y, int w, int h, u32 color);
 
 /* The finished frame as 0xAARRGGBB. With a GL back end attached this reads

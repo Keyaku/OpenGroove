@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Orders each run of #include lines in five groups, each sorted and one blank line from the next: the unit's own header, the C
-standard headers, other system headers, other libraries' (SDL3, Vulkan, Lua), the project's own; changing nothing else.
+standard headers, other system headers, other libraries' (SDL3, Vulkan, glslang, Lua), the project's own; changing nothing else.
 
 c_includes.py [--check] FILE...   rewrites the files; --check only lists those it would change (exit 1).
 
@@ -14,7 +14,7 @@ import sys
 
 STD = set('assert complex ctype errno fenv float inttypes iso646 limits locale math setjmp signal stdalign stdarg stdatomic '
 	'stdbool stddef stdint stdio stdlib stdnoreturn string tgmath threads time uchar wchar wctype'.split())
-LIB_PREFIX = ('SDL3/', 'vulkan/', 'lua', 'lauxlib', 'lualib', 'luaconf', 'GLES', 'GL/', 'EGL/', 'KHR/', 'Foundation/',
+LIB_PREFIX = ('SDL3/', 'vulkan/', 'glslang/', 'lua', 'lauxlib', 'lualib', 'luaconf', 'GLES', 'GL/', 'EGL/', 'KHR/', 'Foundation/',
 	'UIKit/', 'AVFoundation/', 'GameController/', 'Metal', 'QuartzCore/', 'CoreFoundation/', 'AudioToolbox/', 'jni.h')
 INC = re.compile(r'^\s*#\s*(include|import)\s*([<"])([^>"]+)[>"]')
 

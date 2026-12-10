@@ -149,7 +149,8 @@ typedef struct {
 	char const *play, *stop;        /* LEGEND: shown while the cursor is on a PICK */
 	bool playing;                   /* LEGEND: PLAY is the one lit, else STOP */
 } bust_fe_widget;
-typedef struct { char const *label, *value; bool enabled; bool heading; bool marked; bust_fe_widget const *widget; } bust_fe_list_row;
+/* needed: a shader in force needs the row's value (app/shaders.h bust_shaders_needing), drawn with a star after its label */
+typedef struct { char const *label, *value; bool enabled; bool heading; bool marked; bust_fe_widget const *widget; bool needed; } bust_fe_list_row;
 /* The place (0..1000) the drawing space's x has on row `row`'s slider as last drawn; -1 when the row had none. */
 /* The list's sliders as last drawn: each one's row, track x, y, width and height; their count. */
 int bust_fe_list_sliders(int (*out)[5], int max);
@@ -169,10 +170,13 @@ void bust_fe_set_name_grid_off(bool off);
  * scripts/data/layout [name_entry]. */
 bool bust_fe_draw_name_entry(bust_fe_art const *art, bust_renderer *r, u32 ticks, char const *title, char const *name, int places,
 	int place, char const *const *grid, int grid_rows, int grid_cols, char const *const buttons[3], int gx, int gy);
-/* The same with flags: BUST_FE_LIST_APPLY draws the APPLY button (Start) on the title band's right end; BUST_FE_LIST_NO_BAR
- * leaves the bar out. Every row is in the list's font: the main menu's lettering is the main menu's alone. */
+/* The same with flags: BUST_FE_LIST_APPLY draws the APPLY button (Start) on the title band's right end, BUST_FE_LIST_BENCHMARK
+ * the BENCHMARK button there (the SHADERS page), off with BUST_FE_LIST_BAND_OFF; BUST_FE_LIST_NO_BAR leaves the bar out.
+ * Every row is in the list's font: the main menu's lettering is the main menu's alone. */
 #define BUST_FE_LIST_APPLY 2u
 #define BUST_FE_LIST_NO_BAR 4u
+#define BUST_FE_LIST_BENCHMARK 8u
+#define BUST_FE_LIST_BAND_OFF 16u
 
 /* The bottom bar: BUST_FE_BAR_H lines at the visible bottom, the buttons on
  * the drawing space's edges: CONFIRM on the left (the menus' Cross), or its label `left` (a sound test's PLAY), BACK on

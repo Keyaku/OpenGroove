@@ -16,6 +16,7 @@ The research behind the engine (how the original game works, its file formats, i
 | [Running](running.md) | Discs and images, the first run, the command line, settings and presets, packs, environment variables. |
 | [Architecture](architecture.md) | The module map, the boot, the main loop and its ticks, the data flow from the disc to the screen, threading, memory, budgets. |
 | [Rendering](rendering.md) | The renderer interface and its back ends, a frame's parts, depth and ordering, the projection, lighting, graphics settings, shader effects. |
+| [Shaders](shaders.md) | Writing a shader effect: the file, the stages, what the engine gives them, the library, parameters, needed settings, Vulkan, reloading. |
 | [Content](content.md) | The content root and its layers, the `.bdat` grammar, the extractor, the registries, stages, dancers, rules, menus, languages. |
 | [Scripting](scripting.md) | The Lua runtime, the behaviour host and its hooks, the `ctx`, retained sets, the API by table, the profiler, a worked example. |
 | [Modding](modding.md) | What a mod is and can bring, the example mod, checking and packing a mod, the rules a mod follows. |

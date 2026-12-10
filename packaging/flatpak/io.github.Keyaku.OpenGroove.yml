@@ -1,6 +1,8 @@
 # The Flatpak: flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.Keyaku.OpenGroove.yml
 # (from the repository's root; the checkout as it is, with proprietary/ and the local build products skipped). The runtime carries SDL3
-# and the Vulkan headers; the open fonts come as pinned sources, the same files and hashes as engine/tools/fetch_fonts.sh.
+# and the Vulkan headers; the open fonts come as pinned sources, the same files and hashes as engine/tools/fetch_fonts.sh, and so
+# does glslang's release (the Vulkan back end's shader compiler: engine/glslang.cmake's version and hash), which the build
+# finds unpacked in engine/build/deps and builds there (engine/tools/glslang.sh).
 id: io.github.Keyaku.OpenGroove
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
@@ -24,6 +26,7 @@ modules:
       - mkdir -p /app/scripts /app/bin/fonts
       - cp -R engine/scripts/. /app/scripts/
       - cp engine/build/fonts/*.ttf engine/build/fonts/*-OFL.txt /app/bin/fonts/
+      - install -Dm644 engine/build/deps/glslang-16.6.0/LICENSE.txt /app/share/licenses/io.github.Keyaku.OpenGroove/glslang.txt
       - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.desktop -t /app/share/applications
       - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.metainfo.xml -t /app/share/metainfo
       - install -Dm644 packaging/linux/io.github.Keyaku.OpenGroove.svg -t /app/share/icons/hicolor/scalable/apps
@@ -31,6 +34,10 @@ modules:
       - type: dir
         path: ../..
         skip: [proprietary, .git, .venv, .vscode, .claude, dist, logs, engine/build, docs/local, build-flatpak, .flatpak-builder]
+      - type: archive
+        url: https://github.com/KhronosGroup/glslang/archive/refs/tags/16.6.0.tar.gz
+        sha256: 9c09b901149c729df745057dafa815278aaa101b84d2b6e14f16a42de52f97f2
+        dest: engine/build/deps/glslang-16.6.0
       - &font
         type: file
         url: https://raw.githubusercontent.com/google/fonts/3e5667764ccfea32ce0c3d58a3a4756de890adc1/ofl/chango/Chango-Regular.ttf

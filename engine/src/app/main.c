@@ -25,6 +25,7 @@
 #include "../app/debugctl.h"
 #include "../app/disc_setup.h"
 #include "../app/frontend_draw.h"
+#include "../app/fx_state.h"
 #include "../app/game_import.h"
 #include "../app/hit.h"
 #include "../app/hud.h"
@@ -38,6 +39,7 @@
 #include "../app/run.h"
 #include "../app/scene.h"
 #include "../app/settings.h"
+#include "../app/settings_console.h"
 #include "../app/shaders.h"
 #include "../app/slot_screen.h"
 #include "../app/slots.h"
@@ -100,6 +102,7 @@
 #include "manual_screen.h"
 #include "pad_icons.h"
 #include "practice_screen.h"
+#include "shader_test.h"
 #include "template.h"
 #include "translate.h"
 #include "tutorial.h"
@@ -111,6 +114,7 @@
 #include "volume_bar.h"
 #ifdef BUST_VULKAN
 #include "../gfx/gfx_vk.h"
+#include "../gfx/vk_fx.h"
 #endif
 #if defined(__ANDROID__)
 #include "../platform/android.h"
@@ -165,13 +169,14 @@ static void usage(void)
 	printf("bust_a_groove — a from-scratch reimplementation of Bust a Groove's engine\n"
 		"\n"
 		"  --version      print the version and exit\n"
+		"  --list-settings  print OPTIONS > SYSTEM's rows and the values each takes (the console's system names) and exit\n"
 		"  --disc PATH    the disc, PAL, NTSC-U or Japanese: a dump (.cue, .bin, .iso; extracted once) or a disc tree (also a bare PATH,\n"
 		"                 or $BUST_DISC; none: the last one)\n"
 		"  --check-data        check the game data (--disc / --pack): a pack of another version or layout, content that is\n"
 		"                      not whole; the DATA PROBLEM lines, exit 1 when there is one\n"
 		"  --check-mod PATH    check a mod (a directory or a .zip): what it brings, what is missing; exit 1 on an error\n"
 		"  --check-model FILE.glb  a dancer's model as the engine reads it: the rig, and what each of the 84 clip slots plays\n"
-		"  --pack-mod DIR [ZIP]  check a mod's directory, build its shader effects for Vulkan and write it as a .zip (DIR.zip)\n"
+		"  --pack-mod DIR [ZIP]  check a mod's directory and write it as a .zip (DIR.zip)\n"
 		"  --install-mod PATH  copy a mod (a .zip, or a directory packed) into the mods' place\n"
 		"  --credits      open the credits directly\n"
 		"  --fx KIND      start spark burst KIND (6..8) on player 0 at tick 500 (debug)\n"
@@ -697,6 +702,15 @@ static int apply_settings(void *const user, int const flags)
 /* DISPLAY OUT's EXTEND in force this pass: the picture goes to the external display, the phone's screen is the touch
  * controller (drawn into the GL back end's second target, end_frame) */
 static bool g_extend;
+/* The running scene shader's outlines handed to a renderer (gfx.h bust_gfx_set_outline); `on` false: none. */
+static void scene_outline(bust_renderer *const r, bool const on)
+{
+	f32 w[BUST_SHADER_PARTS], rgb[3];
+	bool marks = false;
+	bool const any = on && bust_shaders_outline(w, rgb, &marks);
+	bust_gfx_set_outline(r, any ? w : NULL, rgb, on && marks);
+}
+
 static u64 tl_present_us, tl_present_max;   /* BUST_TIMING_LOG: the presents' time this second */
 /* Shows pixels (w x h, the frame's size): through the software present's GL when there is one (g_present_gl), else
  * through SDL's renderer. */
@@ -744,6 +758,8 @@ static bust_slots *g_autosave_slots;
 
 /* The menus' description box (the port's accessibility help, scripts/data/menus/help.bdat): the screen and row under the cursor,
  * NULL screen when no menu is up. */
+static char const *help_needed_by;    /* the shader that needs the row under the cursor's value (help_target), NULL none */
+
 static char const *help_target(bust_frontend const *const fe, bool const fe_active, bust_option_page const *const opage,
 	bust_slot_screen const *const slot_screen,
 	bust_pause const *const pause, char const **const key)
@@ -751,6 +767,7 @@ static char const *help_target(bust_frontend const *const fe, bool const fe_acti
 	static char page_screen[48];
 	static char const *const art_key[] = { "ladder", "versus", "practice", "option", "dance_view" };
 	*key = NULL;
+	help_needed_by = NULL;
 	if (opage->open) {
 		if (opage->asking || opage->covered) {
 			return NULL;
@@ -764,7 +781,9 @@ static char const *help_target(bust_frontend const *const fe, bool const fe_acti
 		if (opage->key_capture >= 0) {
 			*key = "CAPTURE";   /* what the capture waits for, the help on or off */
 		} else if (opage->cursor >= 0 && opage->cursor < opage->count) {
-			*key = opage->rows[opage->cursor].help[0] ? opage->rows[opage->cursor].help : opage->rows[opage->cursor].label;
+			bust_page_row const *const row = &opage->rows[opage->cursor];
+			*key = row->help[0] ? row->help : row->label;
+			help_needed_by = row->needed ? bust_shaders_needing(row->setting) : NULL;
 		}
 		return page_screen;
 	}
@@ -804,17 +823,24 @@ static void draw_menu_help(bust_renderer *r, char const *const screen, char cons
 	if (!screen) {
 		return;
 	}
-	if (!bust_script_help(screen, key, text, (int)sizeof text)) {
+	int const effect = !strcmp(screen, "page:shaders") ? bust_shaders_by_name(key) : -1;
+	if (effect >= 0) {   /* a shader effect's row: its description and what it needs (app/shaders.h), in the language already */
+		bust_shaders_help(effect, text, sizeof text);
+	} else if (!bust_script_help(screen, key, text, (int)sizeof text)) {
 		if (strcmp(screen, "lock") || !key) {
 			return;
 		}
 		snprintf(text, sizeof text, "%s", key);   /* a row script's own reason */
 	}
-	{   /* the language's sentence (lang/<letter>_text.txt), as written */
+	if (effect < 0) {   /* the language's sentence (lang/<letter>_text.txt), as written */
 		char const *t = bust_tr_sentence(text);
 		if (t != text) {
 			snprintf(text, sizeof text, "%s", t);
 		}
+	}
+	if (help_needed_by) {   /* a starred row: the shader that needs its value */
+		size_t const k = strlen(text);
+		snprintf(text + k, sizeof text - k, "%s%s %s", k ? "\n" : "", bust_tr_text("shaders.needed_by"), help_needed_by);
 	}
 	if (bust_fe_draw_help_box(r, text, bar)) {
 		char id[48];
@@ -1182,6 +1208,22 @@ static int movie_lag(bust_platform *plat, int const lag)
 
 /* One movie frame: wait for its time, draw it as a picture, present, and watch
  * for Start or Cross (mode 28 lets the active player's Start skip it). */
+/* An automation script (script/auto.h) on a screen outside the main loop (the logos, a movie): its step run with that
+ * screen's name; true when it pressed what skips it there (START, CROSS or Esc), as a player's press does. */
+static bool auto_skip(char const *const screen)
+{
+	if (!bust_auto_active()) {
+		return false;
+	}
+	bust_auto_view av;
+	memset(&av, 0, sizeof av);
+	av.screen = screen;
+	av.micros = bust_platform_micros();
+	bust_auto_input ai;
+	bust_auto_step(&av, &ai);
+	return (ai.pressed & (BUST_PAD_START | BUST_PAD_CROSS)) != 0 || strchr(ai.keys, BUST_KEY_ESCAPE) != NULL;
+}
+
 static bool ending_sink(void *const user, u32 const *const argb, int w, int h, double const seconds, u32 const index)
 {
 	(void)index;
@@ -1217,7 +1259,7 @@ static bool ending_sink(void *const user, u32 const *const argb, int w, int h, d
 	u32 pad = bust_input_map_pad(c->map, c->plat->keys_pressed, true) | bust_platform_controller_buttons(c->plat);
 	bool const esc = bust_key_on(c->plat->keys_pressed, BUST_KEY_ESCAPE);
 	bool const tap = (c->plat->mouse_pressed & BUST_MOUSE_LEFT) != 0 || c->plat->back_pressed;   /* a touch skips as Start does */
-	if ((pad & (BUST_PAD_START | BUST_PAD_CROSS)) || esc || tap) {
+	if ((pad & (BUST_PAD_START | BUST_PAD_CROSS)) || esc || tap || auto_skip("movie")) {
 		c->skipped = true; return false;
 	}
 	return !bust_platform_quit(c->plat);
@@ -1367,7 +1409,8 @@ static void play_logos(bust_platform *plat, bust_renderer *r, bust_input_map con
 			break;
 		}
 		bool const esc = bust_key_on(plat->keys_pressed, BUST_KEY_ESCAPE);
-		bust_logos_tick(&l, (pad & BUST_PAD_START) != 0 || (bust_input_map_pad(map, plat->keys_pressed, true) & BUST_PAD_CROSS) || esc || (plat->mouse_pressed & BUST_MOUSE_LEFT) || plat->back_pressed);
+		bust_logos_tick(&l, (pad & BUST_PAD_START) != 0 || (bust_input_map_pad(map, plat->keys_pressed, true) & BUST_PAD_CROSS) || esc || (plat->mouse_pressed & BUST_MOUSE_LEFT) || plat->back_pressed
+			|| auto_skip("logos"));
 		bust_gfx_begin(r, 0);
 		if (!bust_logos_done(&l)) {
 			bust_fe_draw_logo(art, r, l.index, bust_logos_fade(&l));
@@ -2283,10 +2326,12 @@ typedef struct app {
 	bust_frontend fe;
 	bust_fe_art fe_art;
 	bust_calibrate calib;     /* the SOUND DELAY's calibration, over the port's SOUND page */
+	bust_shader_test stest;   /* the SHADERS page's BENCHMARK, over the page */
 	bust_manual manual;       /* the in-game manual, over the EXTRA list */
 	bust_hud_art hud_art;
 	int fe_notice;   /* ticks left on a "not available" note */
 	int frame;   /* the loop's pass */
+	u32 pass_us;   /* the last pass's own time, its pacing's wait left out (an automation's state().pass_us) */
 	/* the window, the sound, the pads and the modes' state (the window's loop) */
 	bust_platform plat;
 	bust_sfx_ctx sfx_ctx;
@@ -2822,6 +2867,13 @@ static int boot_scripts(app *const a, char **argv)
 		bust_errorf("cannot load the content scripts\n"); return 1;
 	}
 	bust_shaders_scan();   /* the shader effects (app/shaders.h) and the saved choice */
+#ifdef BUST_VULKAN
+	{   /* the effects' builds for Vulkan kept between runs (gfx/vk_fx.h): <cache dir>/shader_cache, made again when emptied */
+		char dir[1100];
+		snprintf(dir, sizeof dir, "%sshader_cache", bust_cache_dir());
+		bust_vk_fx_cache_dir(bust_make_dirs(dir) ? dir : NULL);
+	}
+#endif
 	{   /* the port's text in the language (app/translate.h) */
 		int n = bust_tr_load(bust_content_engine_scripts());
 		if (bust_lang_text_letter() != 'E') {
@@ -3105,6 +3157,7 @@ static int boot_first_round(app *const a)
 	if (boot_round) {
 		bust_gfx_load_begin(a->r); bust_gfx_load_wait(a->r);
 	}   /* no page here: waited for */
+	bust_shaders_set_blocking(boot_round);   /* and so are a chosen effect's builds: the round's first frame has it */
 	bool const boot_round_ok = !boot_round || bust_setup_load_round(&a->setup, &a->battle);
 	if (!boot_round_ok) {
 		bust_errorf("cannot load the first round: %s\n", a->setup.load_error);
@@ -3581,8 +3634,7 @@ static int boot_direct_modes(app *a)
 	return -1;
 }
 
-#ifdef BUST_VULKAN
-/* ── the renderer benchmark (renderer_bench.h) ─────────────────────────────── */
+/* ── the benchmarks' battle frame: the renderer benchmark (renderer_bench.h) and the shader effects' cost ─────────── */
 
 /* The frames a measurement draws: a warm-up and three timed rounds, each cut short by the clock on a slow machine. */
 enum {
@@ -3590,35 +3642,125 @@ enum {
 	BENCH_ROUNDS = 3,
 	BENCH_FRAMES = 100,
 	BENCH_ROUND_US = 200000,
+	BENCH_TICKS = 600,
 };
 
-static void bench_draw(bust_battle_setup *s, bust_scene *const scn, bust_renderer *r, bust_battle_state const *const b)
+/* A fixed battle frame (FRIE against FRIE on FRIE's stage, 600 ticks in, as ENHANCED draws it), on a renderer of its own
+ * that a measurement attaches its back end to. With a present size each frame is also presented off screen at that size
+ * (a shader effect's post and screen stages run there). */
+static struct {
+	bust_battle_state b;
+	bust_battle_setup s;
+	bust_scene scn;
+	bust_renderer *r;
+	bust_gl *present_gl;
+	struct bust_vk *present_vk;
+	int present_w, present_h;
+} g_bench;
+
+/* The frame's battle run on by `n` ticks (BENCH_TICKS in all: the frame the measurements draw). */
+static void bench_tick(int const n)
 {
-	bust_gfx_begin(r, 0);
-	bust_scene_render(scn, r);
-	bust_setup_draw_attacks(s, r, b);
-	bust_gfx_end(r);
+	for (int t = 0; t < n; t++) {
+		bust_battle_tick(&g_bench.b);
+		bust_setup_pose_dancers(&g_bench.s, &g_bench.b);
+		bust_setup_step_camera(&g_bench.s, 1);
+	}
 }
 
-/* A frame's time under the back end attached to `r`, in milliseconds: a few frames first (its shaders, the meshes'
- * upload), then BENCH_ROUNDS rounds of up to BENCH_FRAMES frames or BENCH_ROUND_US, each with the GPU's queue emptied
- * before and after (a one-pixel read); the fastest round counts (the others met something else on the machine). */
-static f32 bench_time(bust_battle_setup *s, bust_scene *const scn, bust_renderer *r, bust_battle_state const *const b)
+/* Sets the frame up at w x h, its battle `ticks` in (BENCH_TICKS, or run on by bench_tick): false (nothing to free) when
+ * the renderer or the round cannot be made. */
+static bool bench_open(app *a, int const w, int const h, int const ticks)
+{
+	memset(&g_bench, 0, sizeof g_bench);
+	g_bench.r = bust_gfx_create(w, h);
+	if (!g_bench.r) {
+		return false;
+	}
+	bust_scene *const scn = &g_bench.scn;
+	bust_scene_init(scn);
+	apply_view(g_bench.r, scn, false, true);
+	scn->persp_texture = true;
+	scn->light_model = 1;
+	scn->fog_enabled = false;
+	scn->gpu_mesh = true;
+	bust_gfx_set_depth_mode(g_bench.r, BUST_DEPTH_SCENE);
+	bust_battle_start(&g_bench.b, a->assets, 7, bust_roster_id("FRIE"), 1, bust_chart_stage_of("FRIE"));
+	bust_setup_init(&g_bench.s, a->assets, g_bench.r, scn);
+	if (!bust_setup_load_round(&g_bench.s, &g_bench.b)) {
+		bust_setup_free(&g_bench.s);
+		bust_battle_free(&g_bench.b);
+		bust_scene_free(scn);
+		bust_gfx_destroy(g_bench.r);
+		g_bench.r = NULL;
+		return false;
+	}
+	g_bench.b.autoplay = 1;
+	bench_tick(ticks);
+	return true;
+}
+
+static void bench_close(void)
+{
+	if (!g_bench.r) {
+		return;
+	}
+	bust_setup_free(&g_bench.s);
+	bust_battle_free(&g_bench.b);
+	bust_scene_free(&g_bench.scn);
+	bust_gfx_destroy(g_bench.r);
+	g_bench.r = NULL;
+}
+
+static void bench_draw(void)
+{
+	bust_renderer *const r = g_bench.r;
+	bust_gfx_begin(r, 0);
+	bust_scene_render(&g_bench.scn, r);
+	bust_setup_draw_attacks(&g_bench.s, r, &g_bench.b);
+	bust_gfx_end(r);
+	if (g_bench.present_gl) {
+		bust_gl_present_offscreen(g_bench.present_gl, g_bench.present_w, g_bench.present_h, true);
+	}
+#ifdef BUST_VULKAN
+	if (g_bench.present_vk) {
+		bust_vk_present_offscreen(g_bench.present_vk, g_bench.present_w, g_bench.present_h, true);
+	}
+#endif
+}
+
+/* Up to `most` frames, as many as BENCH_ROUND_US holds, the GPU's queue emptied at the end (a one-pixel read); the frames
+ * drawn. The first four are waited for as well: what they took sets how many more fit, since OpenGL queues frames
+ * without waiting for them and a clock read between two draws would not see a slow GPU. */
+static int bench_frames(int const most)
 {
 	u32 px = 0;
-	f32 best = 0.0f;
-	u64 t0 = bust_platform_ticks_us();
-	for (int i = 0; i < BENCH_WARM && (i < 4 || bust_platform_ticks_us() - t0 < BENCH_ROUND_US); i++) {
-		bench_draw(s, scn, r, b);
+	u64 const t0 = bust_platform_ticks_us();
+	int n = 0;
+	for (; n < 4; n++) {
+		bench_draw();
 	}
-	bust_gfx_read_rect(r, 0, 0, 1, 1, &px);
+	bust_gfx_read_rect(g_bench.r, 0, 0, 1, 1, &px);
+	u64 const four = bust_platform_ticks_us() - t0;
+	u64 const fit = four ? (u64)BENCH_ROUND_US * 4u / four : (u64)most;
+	int const limit = fit < 4u ? 4 : fit > (u64)most ? most : (int)fit;
+	while (n < limit && bust_platform_ticks_us() - t0 < BENCH_ROUND_US) {
+		bench_draw(); n++;
+	}
+	bust_gfx_read_rect(g_bench.r, 0, 0, 1, 1, &px);
+	return n;
+}
+
+/* A frame's time under the back end attached to the frame's renderer, in milliseconds: a few frames first (its shaders,
+ * the meshes' upload), then BENCH_ROUNDS rounds of up to BENCH_FRAMES frames or BENCH_ROUND_US (bench_frames); the
+ * fastest round counts (the others met something else on the machine). */
+static f32 bench_time(void)
+{
+	f32 best = 0.0f;
+	bench_frames(BENCH_WARM);
 	for (int round = 0; round < BENCH_ROUNDS; round++) {
-		int n = 0;
-		t0 = bust_platform_ticks_us();
-		while (n < BENCH_FRAMES && (n < 4 || bust_platform_ticks_us() - t0 < BENCH_ROUND_US)) {
-			bench_draw(s, scn, r, b); n++;
-		}
-		bust_gfx_read_rect(r, 0, 0, 1, 1, &px);
+		u64 const t0 = bust_platform_ticks_us();
+		int const n = bench_frames(BENCH_FRAMES);
 		f32 const ms = (f32)(bust_platform_ticks_us() - t0) / 1000.0f / (f32)n;
 		if (round == 0 || ms < best) {
 			best = ms;
@@ -3635,20 +3777,239 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 static void bench_gl_name(char *const out, size_t const n, bust_gl const *gl) { snprintf(out, n, "%s, %s", bust_gl_name(gl), bust_gl_driver(gl)); }
+#ifdef BUST_VULKAN
 static void bench_vk_name(char *const out, size_t const n, bust_vk const *vk)
 {
 	snprintf(out, n, "Vulkan, %s, driver %u", bust_vk_device_name(vk), (unsigned)bust_vk_driver_version(vk));
 }
+#endif
 
-/* Measures a fixed battle frame (FRIE against FRIE on FRIE's stage, 600 ticks in, as ENHANCED draws it at w x h) under
- * OpenGL and under Vulkan, each on a back end of its own beside the game's window. False, nothing measured, where the
- * system gives no second OpenGL context or has no Vulkan loader (there is nothing to compare); a time of 0 and no name
- * for a back end that did not start on what it was given. */
+/* ── The SHADERS page's BENCHMARK (app/shader_test.h) ──
+ * What the chosen shader effects cost on this device, measured when the player asks for it (the page's BENCHMARK, then
+ * YES) and nowhere else: the benchmarks' battle frame at the game's frame size, presented at the window's, under the
+ * running renderer without the effects, with them, and without again (the first time may meet the GPU's clock still
+ * rising). One step a pass, after the menus' frame has gone to the screen: the screen says what runs and how far the
+ * test is, and BACK stops it between steps. The OpenGL measurement runs in the game's own context (a phone gives no
+ * second window), Vulkan's on a device of its own. */
+enum { ST_SHOW, ST_LOAD, ST_TICKS, ST_DEVICE, ST_BASE, ST_COMPILE, ST_WITH, ST_AGAIN, ST_END };   /* the steps */
+enum {
+	ST_SHOW_PASSES = 3,     /* the screen on display before the first step */
+	ST_TICK_STEP = 150,     /* the battle's ticks a pass, up to the frame's 600 */
+	ST_UNITS = 1 + 600 / 150 + 1 + 3 * (1 + BENCH_ROUNDS) + 1,   /* the progress: load, ticks, device, three timings, compile */
+};
+static struct {
+	int step, sub, units, ticks;
+	int w, h;
+	bust_gl *gl;
+	struct bust_vk *vk;
+	bool side_vk;
+	f32 best, base_ms, fx_ms;
+	u32 t0;
+} g_st;
+
+/* The test's back end and frame given back, whatever step it stopped at. */
+static void st_free(void)
+{
+	if (g_st.gl) {
+		g_bench.present_gl = NULL;
+		bust_gfx_attach_gl(g_bench.r, NULL);
+		bust_gl_destroy(g_st.gl);
+		g_st.gl = NULL;
+	}
+#ifdef BUST_VULKAN
+	if (g_st.vk) {
+		g_bench.present_vk = NULL;
+		bust_gfx_attach_vk(g_bench.r, NULL);
+		bust_vk_destroy(g_st.vk);
+		g_st.vk = NULL;
+	}
+	if (g_st.side_vk) {
+		bust_platform_side_vk_close();
+		g_st.side_vk = false;
+	}
+#endif
+	bench_close();
+}
+
+/* One pass of a timing: the warm-up, then a round a pass; true with the best round's frame time once all have run. */
+static bool st_time(f32 *const out)
+{
+	if (g_st.sub == 0) {
+		bench_frames(BENCH_WARM);
+	} else {
+		u64 const t0 = bust_platform_ticks_us();
+		int const n = bench_frames(BENCH_FRAMES);
+		f32 const ms = (f32)(bust_platform_ticks_us() - t0) / 1000.0f / (f32)n;
+		g_st.best = g_st.sub == 1 || ms < g_st.best ? ms : g_st.best;
+	}
+	g_st.units++;
+	if (++g_st.sub <= BENCH_ROUNDS) {
+		return false;
+	}
+	g_st.sub = 0;
+	*out = g_st.best > 0.0f ? g_st.best : 0.001f;
+	return true;
+}
+
+/* The test's back end beside the game's: OpenGL in the game's context, Vulkan on a device of its own. */
+static bool st_device(app *const a, char *const err, size_t const n)
+{
+	f32 st[BUST_GL_FX_STATE];
+	bust_fx_watch watch;
+	memset(&watch, 0, sizeof watch);
+	bust_fx_state_round(&watch, &g_bench.b, st);
+	g_bench.present_w = a->plat.out_w > 0 ? a->plat.out_w : a->plat.window_width;
+	g_bench.present_h = a->plat.out_h > 0 ? a->plat.out_h : a->plat.window_height;
+	if (bust_gfx_gl(a->r)) {
+		g_st.gl = bust_gl_create(bust_platform_gl_getproc, g_st.w, g_st.h, err, n);
+		if (g_st.gl) {
+			bust_gfx_attach_gl(g_bench.r, g_st.gl);
+			g_bench.present_gl = g_st.gl;
+			bust_gl_set_fx_state(g_st.gl, st);
+		}
+		return g_st.gl != NULL;
+	}
+#ifdef BUST_VULKAN
+	void *const gipa = bust_platform_side_vk_open();
+	g_st.side_vk = gipa != NULL;
+	g_st.vk = gipa ? bust_vk_create((bust_vk_getproc)gipa, NULL, 0, g_st.w, g_st.h, err, n) : NULL;
+	if (g_st.vk) {
+		bust_gfx_attach_vk(g_bench.r, g_st.vk);
+		g_bench.present_vk = g_st.vk;
+		bust_vk_set_fx_state(g_st.vk, st);
+	}
+	return g_st.vk != NULL;
+#else
+	return false;
+#endif
+}
+
+/* The effects off on the test's back end, for the last timing. */
+static void st_effects_off(void)
+{
+	if (g_st.gl) {
+		bust_gl_set_effect(g_st.gl, NULL, NULL, 0);
+		bust_gl_set_screen_effect(g_st.gl, NULL, NULL, 0);
+	}
+#ifdef BUST_VULKAN
+	if (g_st.vk) {
+		bust_vk_set_effect(g_st.vk, NULL, NULL, 0);
+		bust_vk_set_screen_effect(g_st.vk, NULL, NULL, 0);
+	}
+#endif
+	scene_outline(g_bench.r, false);
+}
+
+static void shader_test_open(app *const a)
+{
+	st_free();
+	memset(&g_st, 0, sizeof g_st);
+	g_st.w = bust_gfx_pixel_width(a->r);
+	g_st.h = bust_gfx_pixel_height(a->r);
+	g_st.t0 = bust_platform_ticks();
+	bust_shader_test_open(&a->stest);
+	a->opage.covered = true;
+	if (g_st.w < 16 || g_st.h < 16 || !bust_shaders_testable()) {
+		bust_shader_test_fail(&a->stest);
+	}
+}
+
+/* The test's next step, after the menus' frame: one a pass, so the screen moves on between them. */
+static void shader_test_step(app *const a)
+{
+	bust_shader_test *const t = &a->stest;
+	if (!t->open || t->stage == BUST_STEST_DONE || t->stage == BUST_STEST_FAILED) {
+		return;
+	}
+	char err[600] = "";
+	bool ok = true;
+	if (t->stop) {
+		st_free();
+		bust_shader_test_close(t);
+		a->opage.covered = false;
+		return;
+	}
+	int stage = t->stage;
+	switch (g_st.step) {
+	case ST_SHOW:
+		g_st.step = ++g_st.sub >= ST_SHOW_PASSES ? ST_LOAD : ST_SHOW;
+		g_st.sub = g_st.step == ST_LOAD ? 0 : g_st.sub;
+		break;
+	case ST_LOAD:
+		ok = bench_open(a, g_st.w, g_st.h, 0);
+		g_st.units++;
+		g_st.step = ST_TICKS;
+		break;
+	case ST_TICKS:
+		bench_tick(ST_TICK_STEP);
+		g_st.ticks += ST_TICK_STEP;
+		g_st.units++;
+		g_st.step = g_st.ticks >= BENCH_TICKS ? ST_DEVICE : ST_TICKS;
+		break;
+	case ST_DEVICE:
+		ok = st_device(a, err, sizeof err);
+		g_st.units++;
+		g_st.step = ST_BASE;
+		stage = BUST_STEST_WITHOUT;
+		break;
+	case ST_BASE:
+		if (st_time(&g_st.base_ms)) {
+			g_st.step = ST_COMPILE;
+			stage = BUST_STEST_COMPILING;
+		}
+		break;
+	case ST_COMPILE:   /* the game's builds first (made on their thread, kept on disk): the test's back end reads them */
+		if (bust_shaders_busy()) {
+			break;
+		}
+		ok = bust_shaders_apply_to(g_st.gl, g_st.vk, err, sizeof err);
+		scene_outline(g_bench.r, ok);
+		g_st.units++;
+		g_st.step = ST_WITH;
+		stage = BUST_STEST_WITH;
+		break;
+	case ST_WITH:
+		if (st_time(&g_st.fx_ms)) {
+			st_effects_off();
+			g_st.step = ST_AGAIN;
+			stage = BUST_STEST_WITHOUT;
+		}
+		break;
+	case ST_AGAIN: {
+		f32 again = 0.0f;
+		if (st_time(&again)) {
+			g_st.base_ms = again < g_st.base_ms ? again : g_st.base_ms;
+			g_st.step = ST_END;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+	if (!ok) {
+		st_free();
+		bust_warnf("shader test: not measured%s%s\n", err[0] ? ": " : "", err);
+		bust_shader_test_fail(t);
+		return;
+	}
+	if (g_st.step != ST_END) {
+		bust_shader_test_progress(t, stage, g_st.units * 1000 / ST_UNITS);
+		return;
+	}
+	st_free();
+	bust_shader_cost const c = { g_st.base_ms, g_st.fx_ms };
+	int const fps = (int)(1000.0f / c.fx_ms + 0.5f), fps0 = (int)(1000.0f / c.base_ms + 0.5f);
+	bust_infof("shader test: a battle frame at %d x %d takes %.3f ms without shaders and %.3f ms with them (%d and %d frames a second; %u ms)\n",
+		g_st.w, g_st.h, (double)c.base_ms, (double)c.fx_ms, fps0, fps, (unsigned)(bust_platform_ticks() - g_st.t0));
+	bust_shader_test_result(t, fps, fps0, bust_bench_shader_slow(&c));
+}
+
+#ifdef BUST_VULKAN
+/* Measures the benchmarks' battle frame at w x h under OpenGL and under Vulkan, each on a back end of its own beside the
+ * game's window. False, nothing measured, where the system gives no second OpenGL context or has no Vulkan loader (there
+ * is nothing to compare); a time of 0 and no name for a back end that did not start on what it was given. */
 static bool bench_measure(app *a, int w, int h, bust_bench_result *const res)
 {
-	static bust_battle_state b;
-	static bust_battle_setup s;
-	static bust_scene scn;
 	if (!bust_platform_side_gl_open(&a->plat)) {
 		return false;
 	}
@@ -3657,54 +4018,32 @@ static bool bench_measure(app *a, int w, int h, bust_bench_result *const res)
 	if (!gipa) {
 		return false;
 	}
-	bust_renderer *r = bust_gfx_create(w, h);
-	if (!r) {
+	if (!bench_open(a, w, h, BENCH_TICKS)) {
 		bust_platform_side_vk_close(); return false;
 	}
-	bust_scene_init(&scn);
-	apply_view(r, &scn, false, true);
-	scn.persp_texture = true;
-	scn.light_model = 1;
-	scn.fog_enabled = false;
-	scn.gpu_mesh = true;
-	bust_gfx_set_depth_mode(r, BUST_DEPTH_SCENE);
-	bust_battle_start(&b, a->assets, 7, bust_roster_id("FRIE"), 1, bust_chart_stage_of("FRIE"));
-	bust_setup_init(&s, a->assets, r, &scn);
-	bool const round = bust_setup_load_round(&s, &b);
-	if (round) {
-		b.autoplay = 1;
-		for (int t = 0; t < 600; t++) {
-			bust_battle_tick(&b);
-			bust_setup_pose_dancers(&s, &b);
-			bust_setup_step_camera(&s, 1);
+	char err[256] = "";
+	if (bust_platform_side_gl_open(&a->plat)) {
+		bust_gl *gl = bust_gl_create(bust_platform_gl_getproc, w, h, err, sizeof err);
+		if (gl) {
+			bench_gl_name(res->gl_name, sizeof res->gl_name, gl);
+			bust_gfx_attach_gl(g_bench.r, gl);
+			res->gl_ms = bench_time();
+			bust_gfx_attach_gl(g_bench.r, NULL);
+			bust_gl_destroy(gl);
 		}
-		char err[256] = "";
-		if (bust_platform_side_gl_open(&a->plat)) {
-			bust_gl *gl = bust_gl_create(bust_platform_gl_getproc, w, h, err, sizeof err);
-			if (gl) {
-				bench_gl_name(res->gl_name, sizeof res->gl_name, gl);
-				bust_gfx_attach_gl(r, gl);
-				res->gl_ms = bench_time(&s, &scn, r, &b);
-				bust_gfx_attach_gl(r, NULL);
-				bust_gl_destroy(gl);
-			}
-			bust_platform_side_gl_close(&a->plat);
-		}
-		bust_vk *vk = bust_vk_create((bust_vk_getproc)gipa, NULL, 0, w, h, err, sizeof err);
-		if (vk) {
-			bench_vk_name(res->vk_name, sizeof res->vk_name, vk);
-			bust_gfx_attach_vk(r, vk);
-			res->vk_ms = bench_time(&s, &scn, r, &b);
-			bust_gfx_attach_vk(r, NULL);
-			bust_vk_destroy(vk);
-		}
+		bust_platform_side_gl_close(&a->plat);
+	}
+	bust_vk *vk = bust_vk_create((bust_vk_getproc)gipa, NULL, 0, w, h, err, sizeof err);
+	if (vk) {
+		bench_vk_name(res->vk_name, sizeof res->vk_name, vk);
+		bust_gfx_attach_vk(g_bench.r, vk);
+		res->vk_ms = bench_time();
+		bust_gfx_attach_vk(g_bench.r, NULL);
+		bust_vk_destroy(vk);
 	}
 	bust_platform_side_vk_close();
-	bust_setup_free(&s);
-	bust_battle_free(&b);
-	bust_scene_free(&scn);
-	bust_gfx_destroy(r);
-	return round;
+	bench_close();
+	return true;
 }
 
 /* After the window opened: the renderer ENHANCED draws with on this machine, from the benchmark's file when it holds
@@ -4299,7 +4638,7 @@ static int debug_freeze(app *a)
 		dbg_redraw = 30; present_frame(&a->plat, a->r);
 	}
 	if (bust_auto_active()) {
-		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false };
+		bust_auto_view av = { a->frame, typing ? "console" : "frozen", a->fe_active ? NULL : &a->battle, &a->setup, NULL, 0, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false, NULL, 0, 0, NULL };
 		bust_auto_input ai;
 		bust_auto_step(&av, &ai);
 		if (ai.console[0]) {
@@ -4957,7 +5296,7 @@ static void draw_frontend(app *a, int elapsed)
 	bust_fe_set_bar_room(touch_bar_on());
 	bust_fe_set_sel_shown(&a->fe, bust_fe_sel_rows_above_bar(a->r));
 	a->fe.sel_end_gap = bust_fe_sel_end_gap(a->r);
-	bool const page_up = a->slot_screen.open || a->opage.open || a->manual.open || a->calib.open;
+	bool const page_up = a->slot_screen.open || a->opage.open || a->manual.open || a->calib.open || a->stest.open;
 	if (!((a->slot_screen.open || a->opage.open || a->manual.open) && bust_ascifont_ready(&a->fe_art.font))) {
 		bust_fe_draw(&a->fe, &a->fe_art, a->r);
 		/* the template screens' plates and words (no disc art), in the frame over the static: a page opened over the menu
@@ -4973,6 +5312,9 @@ static void draw_frontend(app *a, int elapsed)
 	if (a->calib.open) {
 		bust_calibrate_draw_art(&a->calib, a->r, &a->fe_art, ui_ticks, (f64)bust_platform_micros() / 1e6);
 		a->opage.drawn_art = true;   /* the page is under it */
+	} else if (a->stest.open) {
+		bust_shader_test_draw_art(&a->stest, a->r, &a->fe_art, ui_ticks);
+		a->opage.drawn_art = true;
 	} else {
 		bust_option_page_draw_art(&a->opage, a->r, &a->fe_art, ui_ticks);
 	}
@@ -5045,12 +5387,15 @@ static void draw_loading(app *a, int elapsed)
 		}
 	}
 	bool const page_done = bust_loading_page_done(&loading_page);
-	if (page_done && round_pending && bust_round_loader_done(&round_loader) && bust_gfx_load_done(a->r)) {
+	if (page_done && round_pending && bust_round_loader_done(&round_loader) && bust_gfx_load_done(a->r) && !bust_shaders_busy()) {
 		/* the reads are in memory: the round is built here, on the drawing thread (its textures upload) */
 		bust_round_loader_join(&round_loader);
 		u64 const tb = bust_platform_micros();
 		bool const round_ok = bust_setup_load_round(&a->setup, &a->battle);
 		bust_pack_prefetch_drop(bust_assets_pack(a->assets));
+		if (round_ok && bust_gfx_repack(a->r) && getenv("BUST_TIMING_LOG")) {   /* the atlas the round's textures crowded: here, not in its first frame */
+			bust_infof("timing: the GPU atlas packed again behind the loading page\n");
+		}
 		if (!round_ok) {
 			/* the round cannot be built (a stage's or a dancer's files are missing or broken): back to the main menu with
 			 * a notice (the attract demo: to the title, silently); the game goes on */
@@ -5880,6 +6225,12 @@ static bool battle_frame(app *a, int elapsed)
 	/* under the pause too: its clock runs the camera and the stage on, drawn between ticks as in play (on the ticks alone
 	 * they stepped at the game's rate) */
 	a->battle.render_sub = between && clock_moving ? bust_platform_game_fraction() : 0.0f;
+	{   /* what the shader effects see of the round, at the drawn time (app/fx_state.h) */
+		static bust_fx_watch watch;
+		f32 st[BUST_GL_FX_STATE];
+		bust_fx_state_round(&watch, &a->battle, st);
+		bust_shaders_set_state(st);
+	}
 	if (!in_pause && between && a->battle.running) {
 		pose_dancers(&a->setup, &a->battle);
 	}
@@ -6046,6 +6397,7 @@ static void loop_draw(app *a, int const elapsed)
 	a->fe.draw_sub = a->fe_active && scene_between_ticks(a) ? bust_platform_game_fraction() : 0.0f;   /* the menus' moves between ticks */
 	if (a->fe_active) {
 		draw_frontend(a, elapsed);
+		shader_test_step(a);   /* the BENCHMARK's next step, its screen's frame now shown */
 	} else if (a->credits_active) {
 		draw_credits(a);
 	} else if (loading_page.active) {
@@ -6349,7 +6701,7 @@ static void log_screen(app const *a, char const *const scr)
 {
 	static char last[96];
 	char now[96];
-	char const *const part = a->slot_screen.open ? "" : a->calib.open ? "calibrate" : a->opage.open ? a->opage.name
+	char const *const part = a->slot_screen.open ? "" : a->calib.open ? "calibrate" : a->stest.open ? "benchmark" : a->opage.open ? a->opage.name
 		: a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : "";
 	snprintf(now, sizeof now, "%s%s%s", scr, part[0] ? " " : "", part);
 	if (!strcmp(now, last)) {
@@ -6541,8 +6893,12 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	/* an automation script (--auto, script/auto.h) presses buttons and keys through the same paths */
 	if (bust_auto_active()) {
 		bust_auto_view av = { a->frame, in->scr, a->fe_active ? NULL : &a->battle, &a->setup,
-			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false };
+			a->fe_active && a->fe.screen == BUST_FE_MENU ? a->fe.menu_name : NULL, a->fe.menu_cursor, 0, false, 0, 0, 0, false, 0, { { 0 } }, NULL, false, 0, 0, 0, 0, false, 0, 0, 0, false, false, false, NULL, 0, false, NULL, 0, 0, NULL };
 		av.r = a->r;
+		av.page = a->opage.open ? &a->opage : NULL;
+		av.shader_test = a->stest.open ? &a->stest : NULL;
+		av.pass_us = a->pass_us;
+		av.micros = bust_platform_micros();
 		av.select = a->fe_active && a->fe.screen == BUST_FE_SELECT;
 		av.select_slot = a->fe.slot;
 		av.select_opponent = bust_fe_second_pick(&a->fe) ? a->fe.fp_slot : -1;
@@ -6609,6 +6965,24 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		}
 		if (ai.shot[0]) {
 			snprintf(a->auto_shot, sizeof a->auto_shot, "%s", ai.shot);
+		}
+		if (ai.page_open[0]) {   /* an options page, as its menu row opens it */
+			open_page(&a->opage, ai.page_open, a->slots, &a->slot, &a->progress, &a->run);
+		}
+		if (a->opage.open && ai.page_tab) {
+			bust_option_page_tab(&a->opage, ai.page_tab - 1);
+		}
+		if (a->opage.open && ai.page_point) {
+			bust_option_page_point(&a->opage, ai.page_point - 1);
+		}
+		if (a->opage.open && ai.page_choose) {   /* a click on a value */
+			bust_option_page_choose(&a->opage, ai.page_choose - 1, ai.page_value);
+		}
+		if (a->opage.open && ai.page_slide) {   /* a drag along a slider's track */
+			bust_option_page_slide(&a->opage, ai.page_slide - 1, ai.page_permille);
+		}
+		if (a->opage.open && ai.page_close) {
+			bust_option_page_abandon(&a->opage);
 		}
 		if (ai.touch) {   /* the script's finger: drawing space to framebuffer pixels, read by the next pump as the hardware's */
 			int const gw = bust_gfx_width(a->r), gh = bust_gfx_height(a->r);
@@ -7022,11 +7396,11 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 			hit = true;
 			hk = BUST_HIT_SLIDER;
 			hi = slider_row;
-			if (pressed && a->opage.open && !a->calib.open) {
+			if (pressed && a->opage.open && !a->calib.open && !a->stest.open) {
 				bust_option_page_slide_sound(&a->opage, bust_platform_ticks_us());   /* the press */
 			}
 		} else if (slider_row >= 0) {
-			if ((a->plat.mouse_released & BUST_MOUSE_LEFT) && a->opage.open && !a->calib.open) {
+			if ((a->plat.mouse_released & BUST_MOUSE_LEFT) && a->opage.open && !a->calib.open && !a->stest.open) {
 				bust_option_page_slide_sound(&a->opage, bust_platform_ticks_us());   /* the lift */
 			}
 			slider_row = -1;
@@ -7051,7 +7425,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 			stage_press = false;
 			swipe_spent = true;
 			stage_swipe = sdx < 0 ? BUST_PAD_RIGHT : BUST_PAD_LEFT;
-			if (swipe_row > 0 && a->opage.open && !a->calib.open) {
+			if (swipe_row > 0 && a->opage.open && !a->calib.open && !a->stest.open) {
 				bust_option_page_point(&a->opage, swipe_row - 1);
 			}
 		}
@@ -7130,6 +7504,8 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				bool on_row = true;
 				if (a->calib.open) {
 					on_row = bust_calibrate_point(&a->calib, hi);
+				} else if (a->stest.open) {
+					on_row = bust_shader_test_point(&a->stest, hi);
 				} else if (a->slot_screen.open) {
 					on_row = bust_slot_screen_point(&a->slot_screen, hi);
 				} else if (a->opage.open) {
@@ -7162,7 +7538,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				confirm = false;   /* the press acted already */
 				break;
 			case BUST_HIT_OPTION:
-				if (a->opage.open && !a->calib.open) {
+				if (a->opage.open && !a->calib.open && !a->stest.open) {
 					if (click) {
 						a->opage.cue = 0;
 						bust_option_page_choose(&a->opage, hi & 0xff, (hi >> 8) - 1);
@@ -7197,7 +7573,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				confirm = false;
 				break;
 			case BUST_HIT_SWIPE:   /* index 0 the versus select's picture; else a page row's (index - 1): a tap is the row's */
-				if (hi > 0 && a->opage.open && !a->calib.open && click && !swipe_spent) {
+				if (hi > 0 && a->opage.open && !a->calib.open && !a->stest.open && click && !swipe_spent) {
 					a->opage.cue = 0;
 					bust_option_page_tap(&a->opage, hi - 1, a->plat.mouse_touch);
 					if (a->opage.cue) {
@@ -7668,6 +8044,14 @@ static bool input_overlays(app *a)
 		a->pad_held = a->pad2_held = 0;
 		return false;
 	}
+	if (a->stest.open) {   /* the BENCHMARK's screen over the SHADERS page takes the input */
+		if (bust_shader_test_input(&a->stest, a->pad_mask) && a->stest.cue) {
+			play_ui_cue(a->sel_sfx, a->stest.cue);
+		}
+		a->pad_mask = 0;
+		a->pad_held = a->pad2_held = 0;
+		a->opage.covered = a->stest.open;
+	}
 	/* The save-slot screen takes the input first. */
 	if (a->calib.open) {
 		if (bust_calibrate_input(&a->calib, a->pad_mask) && a->calib.cue) {
@@ -7689,6 +8073,8 @@ static bool input_overlays(app *a)
 		if (event == BUST_PAGE_EV_CALIBRATE) {
 			bust_calibrate_open(&a->calib, a->settings, a->sfx_ctx.sfx ? a->sfx_ctx.sfx : a->sfx_ctx.fe, (f64)bust_platform_micros() / 1e6);
 			a->opage.covered = true;
+		} else if (event == BUST_PAGE_EV_BENCHMARK) {
+			shader_test_open(a);
 		} else if (event == BUST_PAGE_EV_TOUCH_LAYOUT) {
 			a->want_touch_layout = true;
 		} else if (event == BUST_PAGE_EV_IMPORT) {
@@ -8526,6 +8912,7 @@ static int app_close(app *a)
 	bust_scene_free(&a->scene);
 	bust_tpl_release(a->r);
 	bust_font_text_release(a->r);
+	bust_shaders_shutdown();   /* an effect's builds still being made on their thread */
 	bust_gfx_destroy(a->r);
 	bust_assets_close(a->assets);
 	return bust_auto_failures() ? 1 : 0;
@@ -8535,12 +8922,6 @@ static void print_finding(void *const user, int const level, char const *const l
 {
 	(void)user;
 	printf("%s%s\n", level == BUST_LOG_ERROR ? "error: " : level == BUST_LOG_WARNING ? "warning: " : "", line);
-}
-
-static void print_build(void *const user, bool const ok, char const *const line)
-{
-	(void)user;
-	printf("%s%s\n", ok ? "" : "warning: ", line);
 }
 
 /* --check-mod PATH, --pack-mod DIR [ZIP], --install-mod PATH: the exit status, or -1 when the arguments ask for none.
@@ -8571,14 +8952,6 @@ static int mod_tool(int const argc, char **argv)
 		size_t n = strlen(dir);
 		while (n > 1 && dir[n - 1] == '/') {
 			dir[--n] = 0;
-		}
-		{   /* its shader effects' Vulkan builds first, so the pack carries them (tools/vk_effect.py beside the scripts) */
-			char tool[1200];
-			snprintf(tool, sizeof tool, "%s../tools/vk_effect.py", bust_exe_dir(argv[0]));
-			int const built = bust_shaders_build_vulkan(tool, dir, print_build, NULL);
-			if (built > 0) {
-				printf("built %d shader effect%s for Vulkan\n", built, built == 1 ? "" : "s");
-			}
 		}
 		if (argc > 3) {
 			snprintf(zip, sizeof zip, "%s", argv[3]);
@@ -8620,6 +8993,21 @@ int main(int const argc, char **const argv)
 	if (argc == 2 && !strcmp(argv[1], "--version")) {
 		printf("OpenGroove %s\n", bust_version);
 		return 0;
+	}
+	if (argc == 2 && !strcmp(argv[1], "--list-settings")) {   /* OPTIONS > SYSTEM's rows and the values each takes, as the console's `system` names them, on a fresh file's settings (every row open): one row a line (tests/settings_matrix.py) */
+		bust_settings *const fresh = bust_settings_create();
+		static char rows[BUST_PAGE_ROWS][48], vals[64][48];
+		int const nr = fresh ? bust_settings_console_names(fresh, NULL, rows, BUST_PAGE_ROWS) : 0;
+		for (int i = 0; i < nr; i++) {
+			int const nv = bust_settings_console_names(fresh, rows[i], vals, 64);
+			printf("%s", rows[i]);
+			for (int k = 0; k < nv; k++) {
+				printf(" %s", vals[k]);
+			}
+			printf("\n");
+		}
+		bust_settings_destroy(fresh);
+		return nr > 0 ? 0 : 1;
 	}
 	{   /* the mod tools: no disc, no window (.claude/docs/engine/CONTENT.md "Checking a mod") */
 		int const rc = mod_tool(argc, argv);
@@ -8703,10 +9091,20 @@ int main(int const argc, char **const argv)
 		if (go == LOOP_QUIT) {
 			break;
 		}
+		u64 const pass_t0 = bust_platform_micros();
 		loop_settings(a, elapsed);
-		{   /* the chosen shader effect (app/shaders.h), before the pass draws */
+		{   /* the chosen shader effect (app/shaders.h), before the pass draws: off when a setting it needs changed */
+			bust_shaders_enforce(a->settings);
+			char nl[4][72];
+			if (bust_shaders_take_notice(nl)) {
+				notice_set4(nl[0], nl[1][0] ? nl[1] : NULL, nl[2][0] ? nl[2] : NULL, nl[3][0] ? nl[3] : NULL);
+			}
 			bust_gl *const sgl = bust_gfx_gl(a->r);
+			f32 st[BUST_GL_FX_STATE];
+			bust_fx_state_none(st);   /* off a round; a round's draw sets its own (battle_frame) */
+			bust_shaders_set_state(st);
 			bust_shaders_sync(sgl ? sgl : g_present_gl, bust_gfx_vk(a->r), (f64)bust_platform_micros() / 1e6);
+			scene_outline(a->r, true);
 		}
 		loop_draw(a, elapsed);
 		if (loop_finish(a)) {
@@ -8715,6 +9113,7 @@ int main(int const argc, char **const argv)
 		if (loop_input(a, elapsed)) {
 			break;
 		}
+		a->pass_us = (u32)(bust_platform_micros() - pass_t0);
 		a->frame++;
 		if (a->frames && a->frame >= a->frames) {
 			break;

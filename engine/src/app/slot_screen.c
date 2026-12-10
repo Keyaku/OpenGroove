@@ -267,7 +267,7 @@ void bust_slot_screen_draw_art(bust_slot_screen *sc, bust_renderer *const r, bus
 	bool const asking = bust_slot_screen_asking(sc);
 	for (int i = 0; i < n; i++) {
 		list[i] = (bust_fe_list_row){ rows[i], values[i][0] ? values[i] : NULL, true, false, sc->mode == BUST_SLOT_PICK && is_current(sc, i),
-			asking ? (i == 0 ? &line : &answer) : NULL };
+			asking ? (i == 0 ? &line : &answer) : NULL, false };
 	}
 	sc->drawn_art = bust_fe_draw_list(art, r, ticks, title, list, n, cursor);
 }

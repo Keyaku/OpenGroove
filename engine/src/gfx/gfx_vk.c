@@ -17,6 +17,7 @@
 #define VK_NO_PROTOTYPES
 #include "gfx_vk.h"
 
+#include <stddef.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -30,6 +31,8 @@
 
 #include "gpu_draw.h"
 #include "vk/spirv.h"
+#include "shc.h"
+#include "vk_fx.h"
 
 /* ── the functions, loaded through the caller's vkGetInstanceProcAddr ───────────────────────────────────────── */
 
@@ -79,8 +82,18 @@
 
 /* The shaders' push constants: the scene's (the drawing space, the dither, the STP pass), then a shader effect's (its
  * time and parameters), the quarter turns of a layer drawn into a swapchain image on its side (scene.vert), a post or
- * screen stage's source and picture sizes. 72 bytes, as the GLSL blocks lay them out. */
-typedef struct { f32 size[2]; s32 dither, pass; f32 fx_time; f32 fx_p[BUST_VK_FX_PARAMS]; s32 turns; f32 src_size[2]; union { f32 out_size[2]; s32 ordered; }; } push_consts;
+ * screen stage's source and picture sizes, and whether a post stage's fx_depth reads distances. 76 bytes, as the GLSL
+ * blocks lay them out. */
+/* The push constants, one range for every pipeline (at most 128 bytes, the least a device gives). A post stage, which
+ * has no use for the scene's size, dither and pass, takes the frame's projection in their 16 bytes (view: fx_post.glsl's
+ * fx_view, bust_vk_set_fx_view). The game's state for a shader effect's stages is not here but in a uniform block of
+ * its own (fx_game), which has room to grow. */
+typedef struct { union { struct { f32 size[2]; s32 dither, pass; }; f32 view[4]; }; f32 fx_time; f32 fx_p[BUST_VK_FX_PARAMS]; s32 turns; f32 src_size[2]; union { f32 out_size[2]; s32 ordered; }; s32 depth; } push_consts;
+_Static_assert(sizeof(push_consts) == 76, "the push constants' layout (scene.frag, fx_post.glsl, fx_screen.glsl)");
+/* The game's state for a shader effect's stages (gfx_gl.h BUST_GL_FX_STATE): set 2 of both pipeline layouts, one block
+ * per frame's set (vk_slot.gubo), the GLSL `float state[BUST_VK_FX_STATE]` of scene.frag, fx_post.glsl and
+ * fx_screen.glsl under std140, which gives each float a 16-byte slot. */
+typedef struct { f32 state[BUST_VK_FX_STATE][4]; } fx_game;
 /* scene.vert reads src_size as its nudge (a turned layer's): no stage that reads the sizes draws a layer. mesh.vert reads
  * `ordered` where the stages read out_size: a face's depth is then its place in the painter's order (draw_ordered). */
 
@@ -102,6 +115,11 @@ typedef struct {
 	VkDescriptorSet set;           /* its own images' set (direct, or indexed out of the atlas) */
 } vk_tex;
 
+/* A shader effect's buffer (bust_vk_effect.buffers): its pass, and its two images, the one last drawn (front) and the
+ * other; the format the passes draw in. */
+typedef struct { VkShaderModule fs; VkPipeline pipe; vk_image img[2]; int front; f32 scale; int when; /* bust_vk_effect.buf_when - 1 */ } vk_fxbuf;
+#define FXB_FORMAT VK_FORMAT_R8G8B8A8_UNORM
+
 typedef struct {
 	VkBuffer buf;
 	VkDeviceMemory mem;
@@ -118,7 +136,11 @@ typedef struct {
 	bool in_flight;
 	vk_buffer vbuf, ibuf, obuf, mubo[3], svbuf, sibuf, fvbuf, fibuf, stage;
 	VkDescriptorSet mesh_set;
+	vk_buffer gubo;                /* the game's state for the effects' stages (fx_game), on set 2: gset */
+	VkDescriptorSet gset;
+	VkDescriptorSet post_set[2];   /* a post stage's set, nearest and linear (post_set_write), which this set's present reads */
 	u32 seq, pseq;   /* the last frame's commands and the last present posted from this set (sub_post) */
+	VkDescriptorSet fxb_set[2][BUST_VK_FX_BUFFERS + 1];   /* the effects' buffers' sets (fxb_sets_write) */
 } vk_slot;
 
 /* One submission: a command buffer with its fence; a present's waits for the acquire's semaphore, signals the image's
@@ -174,11 +196,27 @@ struct bust_vk {
 	bool sub_slow;               /* and whether that was long after the ones before: this frame's jobs are made by the caller */
 	bool late;                   /* bust_vk_set_late: the frames miss their rate, so the thread takes the calls whatever the gap */
 	atomic_bool swap_stale;      /* a present found the swapchain out of date: it is made again at the next present */
+	bool swap_upright;           /* made with the identity on purpose (BUST_VK_UPRIGHT): SUBOPTIMAL is expected, not stale */
 	bool slot_used;              /* something of this frame's was submitted: the next frame takes the other set */
 	bool stage_busy;             /* this frame's commands read its staging buffer */
 	bool one_frame;              /* BUST_VK_FRAMES=1: a frame is waited for before the next one is submitted */
 	VkFormat depth_format;
+	bool depth_sampleable;       /* the depth format can be sampled (a post stage's fx_depth) */
 	vk_image color, depth, frame;   /* the target, its depth and stencil, the last frame's copy */
+	/* a post stage that reads the depth (bust_vk_effect.depth): the depth image is kept (sampled, stored, not transient)
+	 * and seen through depth_sview, its depth alone, on binding 0 of post_set (the frame on binding 2) */
+	bool fx_depth;
+	bool post_depth;             /* this present's fx_depth reads distances: the frame's depth is the scene's (BUST_DEPTH_SCENE) */
+	/* the buffers of the scene effect's post stage [0] and of the screen effect [1]: their passes draw with fx_layout, set 1
+	 * (fxb_set_layout) holding every buffer's last drawn image; a set per pass and one for the stage, per frame's set */
+	vk_fxbuf fxb[2][BUST_VK_FX_BUFFERS];
+	int fxb_n[2];
+	VkDescriptorSetLayout fxb_set_layout;
+	VkPipelineLayout fx_layout;
+	VkDescriptorPool fxb_pool;
+	VkDescriptorSet fxb_set[2][BUST_VK_FX_BUFFERS + 1];
+	VkImageView depth_sview;
+	VkDescriptorSet post_set[2];   /* nearest, linear: this frame's set (vk_slot) */
 	VkDescriptorSet frame_set, frame_lset;   /* the last frame's image as a texture; its linear set, kept for frame_swap */
 	bool frame_used, frame_want;
 	int frame_idle;              /* the frames drawn since one last showed the last frame (FRAME_IDLE_FREE) */
@@ -198,16 +236,27 @@ struct bust_vk {
 	/* the shader effects (bust_vk_set_effect, bust_vk_set_screen_effect): a scene shader's shade stage is the scene
 	 * pipelines' fragment shader while it is on (fxpipes), its post stage and a screen shader's stage whole-rectangle
 	 * pipelines for the swapchain's format (the window, and the composed picture's target `out`) */
-	VkShaderModule blit_vs, turn_vs, turn_fs, picture_fs, fx_shade_fs, fx_post_fs, fx_screen_fs;
+	VkShaderModule blit_vs, turn_vs, turn_fs, picture_fs, fx_turn_vs, fx_shade_fs, fx_post_fs, fx_screen_fs;
+	/* a scene shader's vertex stage in the polygons' and the meshes' vertex shader, its outline's code in the meshes' hull
+	 * (NULL: the back end's own); fx_gen counts the scene shaders set, for what a thread made with one's modules */
+	VkShaderModule fx_vs, fx_mesh_vs, fx_hull_vs;
+	u32 fx_gen;
 	VkPipeline fxpipes[2][2][6];
 	VkPipeline post_pipe, screen_pipe;
+	VkPipeline post_turn_pipe;   /* the post stage drawn turned (fx_turn.vert), for a swapchain on its side */
 	VkFormat fxp_format;
 	f32 fx_param[BUST_VK_FX_PARAMS], sfx_param[BUST_VK_FX_PARAMS], fx_time;
+	f32 fx_state[BUST_VK_FX_STATE];   /* bust_vk_set_fx_state, copied into gubo where a stage is drawn (fx_game_bind) */
+	VkDescriptorSetLayout g_set_layout;   /* set 2: the game's state (fx_game) */
+	vk_buffer gubo;
+	VkDescriptorSet gset;
+	f32 fx_view[4];                   /* bust_vk_set_fx_view */
 	int fx_params, sfx_params;
 	u32 stat_draws, stat_vertices;   /* since the last bust_vk_take_stats */
 	VkSampler lsampler;          /* linear, for the stages' fx_src */
 	VkDescriptorSet color_set[2];/* the frame as a stage's source: nearest, linear */
 	vk_image out;                /* the picture composed at the window's resolution, a screen shader's source */
+	vk_image off;                /* bust_vk_present_offscreen's window, kept while its size stays */
 	VkDescriptorSet out_set;
 	/* a swapchain whose images lie on their side (swapchain_make): the present's upright picture, drawn turned into them */
 	int turns;                   /* the quarter turns (0: the swapchain is upright and none of this is used) */
@@ -225,6 +274,11 @@ struct bust_vk {
 	 * pipeline layout). What gfx.c hands over during a frame is copied into the buffers by bust_vk_end. */
 	bool mesh_ok;
 	VkShaderModule mesh_vs;
+	/* an outline's hull (gfx.h bust_gfx_set_outline): the meshes' vertex shader built as the hull, its fragment shader
+	 * and the one pipeline (a scene shader's own hull module in place of mesh_hull_vs while it has one) */
+	VkShaderModule mesh_hull_vs, hull_fs;
+	VkPipeline hull_pipe;
+	bool hull_on;   /* bust_vk_set_outline: outlines are drawn, the hull's pipeline is part of a round's load */
 	VkDescriptorSetLayout mesh_set_layout;
 	VkDescriptorSet mesh_set;
 	vk_buffer mbuf, mubo[3];
@@ -237,12 +291,18 @@ struct bust_vk {
 	vk_image atlas_index, atlas_pal, dummy_u8, dummy_rgba;
 	VkDescriptorSet atlas_set;
 	/* the meshes' pipelines made during a round's load (warm_work): by blend, the thread's until it is joined */
+	struct bust_vk_fx_built const *fx_built;   /* an effect's builds made ahead, while it is being set from them */
 	pthread_t warm_thread;
 	bool warm_on;
 	int warm_ps1;
 	bool warm_need[6];
+	/* and a scene shader's (mfxpipes) and the hull's, made with the modules of the scene shader of the begin (`warm_gen`) */
+	VkPipeline warm_fx[6], warm_hull;
+	bool warm_fx_need[6], warm_hull_need;
+	u32 warm_gen;
 	VkPipeline warm[6];
 	atomic_bool warm_stop, warm_finished;
+	bool warm_cut;   /* a warm stopped for a scene shader's builds (bust_vk_effect_settable): begun again once it is set */
 	int image_max;   /* maxImageDimension2D: no image is asked for past it (image_make) */
 	vk_tex *tex;
 
@@ -357,7 +417,9 @@ static void sub_run(bust_vk *const v, vk_job const *const j)
 	pthread_mutex_lock(&v->swap_mu);
 	VkResult const pr = v->vkQueuePresentKHR(v->queue, &pi);
 	pthread_mutex_unlock(&v->swap_mu);
-	if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) {
+	/* an upright swapchain on a turned surface is SUBOPTIMAL at every present (its transform is not the window's hint):
+	 * made again only when out of date */
+	if (pr == VK_ERROR_OUT_OF_DATE_KHR || (pr == VK_SUBOPTIMAL_KHR && !v->swap_upright)) {
 		atomic_store(&v->swap_stale, true);
 	}
 }
@@ -746,8 +808,10 @@ static void frame_next(bust_vk *v)
 		return;
 	}
 	v->slot_used = v->stage_busy = false;
-	vk_slot const mine = { v->cmd, v->pcmd, v->fence, v->pfence, v->acquired, v->in_flight, v->vbuf, v->ibuf, v->obuf,
-		{ v->mubo[0], v->mubo[1], v->mubo[2] }, v->svbuf, v->sibuf, v->fvbuf, v->fibuf, v->stage, v->mesh_set, v->seq, v->pseq };
+	vk_slot mine = { v->cmd, v->pcmd, v->fence, v->pfence, v->acquired, v->in_flight, v->vbuf, v->ibuf, v->obuf,
+		{ v->mubo[0], v->mubo[1], v->mubo[2] }, v->svbuf, v->sibuf, v->fvbuf, v->fibuf, v->stage, v->mesh_set, v->gubo, v->gset,
+		{ v->post_set[0], v->post_set[1] }, v->seq, v->pseq, { { 0 } } };
+	memcpy(mine.fxb_set, v->fxb_set, sizeof mine.fxb_set);
 	vk_slot const *const o = &v->other;
 	v->cmd = o->cmd; v->pcmd = o->pcmd; v->fence = o->fence; v->pfence = o->pfence; v->acquired = o->acquired;
 	v->in_flight = o->in_flight;
@@ -756,9 +820,12 @@ static void frame_next(bust_vk *v)
 		v->mubo[k] = o->mubo[k];
 	}
 	v->svbuf = o->svbuf; v->sibuf = o->sibuf; v->fvbuf = o->fvbuf; v->fibuf = o->fibuf; v->stage = o->stage;
+	v->post_set[0] = o->post_set[0]; v->post_set[1] = o->post_set[1];
 	v->mesh_set = o->mesh_set;
+	v->gubo = o->gubo; v->gset = o->gset;
 	v->seq = o->seq;
 	v->pseq = o->pseq;
+	memcpy(v->fxb_set, o->fxb_set, sizeof v->fxb_set);
 	v->other = mine;
 	wait_frame(v);
 	sub_wait(v, v->pseq);
@@ -802,14 +869,27 @@ static bool make_target(bust_vk *v, int w, int const h)
 	}
 	image_free(v, &v->frame);
 	image_free(v, &v->color);
+	if (v->depth_sview) {
+		v->vkDestroyImageView(v->dev, v->depth_sview, NULL); v->depth_sview = VK_NULL_HANDLE;
+	}
 	image_free(v, &v->depth);
 	v->gpu.f.w = w;
 	v->gpu.f.h = h;
+	/* the depth and stencil are never loaded or stored (rendering_begin_in), but for a post stage that reads the depth */
+	bool const keep = v->fx_depth && v->depth_sampleable;
 	if (!image_make(v, &v->color, VK_FORMAT_R8G8B8A8_UNORM, w, h, COLOR_USAGE, VK_IMAGE_ASPECT_COLOR_BIT)
-		/* the depth and stencil are never loaded or stored (rendering_begin_in) */
-		|| !image_make(v, &v->depth, v->depth_format, w, h, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+		|| !image_make(v, &v->depth, v->depth_format, w, h,
+			VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (keep ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT),
 			VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
 		return false;
+	}
+	if (keep) {
+		VkImageViewCreateInfo const vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, v->depth.image, VK_IMAGE_VIEW_TYPE_2D, v->depth_format,
+			{ VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY },
+			{ VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+		if (v->vkCreateImageView(v->dev, &vi, NULL, &v->depth_sview) != VK_SUCCESS) {
+			v->depth_sview = VK_NULL_HANDLE;
+		}
 	}
 	if (v->depth.lazy) {
 		bust_infof("vulkan: the depth and stencil %d x %d in lazily allocated memory\n", w, h);
@@ -827,6 +907,25 @@ static VkShaderModule shader(bust_vk *v, u32 const *const code, size_t const siz
 	return m;
 }
 
+/* One of the back end's own shaders (`file` in src/gfx/vk; `hull`: mesh.vert's hull build): the SPIR-V the engine was
+ * built with (vk/spirv.h), or under $BUST_VK_SHC=1 the file's text compiled now by the engine's own compiler (vk_fx.h),
+ * which the tests that compare this back end's pictures then check against the reference compiler's. */
+static VkShaderModule own_shader(bust_vk *v, char const *const file, bool const hull, u32 const *const code, size_t const size)
+{
+	char const *const e = getenv("BUST_VK_SHC");
+	if (!e || e[0] != '1') {
+		return shader(v, code, size);
+	}
+	size_t words = 0;
+	u32 *const spv = bust_vk_fx_builtin(file, hull, &words);
+	if (!spv) {
+		return VK_NULL_HANDLE;
+	}
+	VkShaderModule const m = shader(v, spv, words * sizeof(u32));
+	bust_free(spv);
+	return m;
+}
+
 /* A pipeline: the frame's (RGBA8, its depth and stencil), or the screen layer's (the swapchain's format, no depth, the
  * console's colour off). */
 /* The blend slot the pipelines' tables leave unused: an opaque pipeline whose shader has no transparency test (scene.frag's
@@ -839,15 +938,41 @@ enum {
 /* A scene pipeline made: the polygons' or the meshes' vertex shader with the scene's fragment shader (a shader effect's
  * with `fx`), for one texture kind, colour mode and blend. Reads the back end and changes nothing of it (warm_work calls
  * it from its own thread). */
-static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, bool const screen, bool const mesh, bool const fx)
+/* A stage's specialisation constants: the scene's shaders' four (the texture kind, the console's colour, no transparency
+ * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3) and an
+ * effect's parameters (vk_fx.c: constant_id 8 + k, each
+ * `fx_<id>`), so that what a parameter's value switches off is not in the pipeline's code at all (a tile-based GPU's
+ * shader pays for both sides of a branch on a value it reads). A module without an id takes no notice of its entry. */
+typedef struct {
+	struct { VkBool32 b[4]; f32 p[BUST_VK_FX_PARAMS]; } val;
+	VkSpecializationMapEntry map[4 + BUST_VK_FX_PARAMS];
+	VkSpecializationInfo info;
+} fx_spec;
+
+static void fx_spec_make(fx_spec *const s, int const direct, int const ps1, int const solid, int const light, f32 const *const param)
 {
-	VkBool32 const spec_vals[3] = { (VkBool32)direct, (VkBool32)ps1, (VkBool32)(blend == PIPE_SOLID) };
-	VkSpecializationMapEntry const spec_map[3] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
-		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) } };
-	VkSpecializationInfo const spec = { 3, spec_map, sizeof spec_vals, spec_vals };
+	memset(s, 0, sizeof *s);
+	s->val.b[0] = (VkBool32)direct; s->val.b[1] = (VkBool32)ps1; s->val.b[2] = (VkBool32)solid; s->val.b[3] = (VkBool32)light;
+	for (u32 k = 0; k < 4; k++) {
+		s->map[k] = (VkSpecializationMapEntry){ k, (u32)(k * sizeof(VkBool32)), sizeof(VkBool32) };
+	}
+	for (u32 k = 0; k < BUST_VK_FX_PARAMS; k++) {
+		s->val.p[k] = param ? param[k] : 0.0f;
+		s->map[4 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
+	}
+	s->info = (VkSpecializationInfo){ 4 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
+}
+
+static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, bool const screen, bool const mesh, bool const fx, bool const hull)
+{
+	fx_spec spec;
+	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, fx || hull ? v->fx_param : NULL);
 	VkPipelineShaderStageCreateInfo const stages[2] = {
-		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, mesh ? v->mesh_vs : v->vs, "main", NULL },
-		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fx ? v->fx_shade_fs : v->fs, "main", &spec },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
+			hull ? (v->fx_hull_vs ? v->fx_hull_vs : v->mesh_hull_vs) : mesh ? (fx && v->fx_mesh_vs ? v->fx_mesh_vs : v->mesh_vs)
+			: fx && v->fx_vs ? v->fx_vs : v->vs, "main", &spec.info },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+			hull ? v->hull_fs : fx && v->fx_shade_fs ? v->fx_shade_fs : v->fs, "main", &spec.info },
 	};
 	/* a mesh's corners: their depth in an ordered frame (obuf); the rest is the face's record (mesh.vert FACE) */
 	VkVertexInputBindingDescription const mbind = { 0, sizeof(f32), VK_VERTEX_INPUT_RATE_VERTEX };
@@ -895,6 +1020,9 @@ static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps
 	default:
 		break;
 	}
+	if (fx && v->fx_shade_fs && ba.blendEnable) {   /* a shade stage's blended draw leaves the frame's alpha, the scene's part (fx_part), as it is */
+		ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+	}
 	VkPipelineColorBlendStateCreateInfo const cb = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE,
 		VK_LOGIC_OP_COPY, 1, &ba, { 0, 0, 0, 0 } };
 	static VkDynamicState const dyn[] = {
@@ -921,8 +1049,8 @@ static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps
  * before its page closes), on a thread of their own so that the page goes on drawing. The meshes' vertex shader is
  * large, and a driver that compiles it again for every pipeline (a phone's: 165 ms each) otherwise does so in the
  * round's first frames, as each blend is first drawn (three at once: half a second). The six of palette textures in the
- * colour mode of the load, the solid one first; a mesh's direct texture or a shader effect's pipeline is still made at
- * its first use. */
+ * colour mode of the load, the solid one first, then, under a scene shader with a shade or a vertex stage, its six
+ * (mfxpipes: as long again), and the outlines' hull; a mesh's direct texture is still made at its first use. */
 static int const WARM_ORDER[WARM_PIPES] = { PIPE_SOLID, BUST_BLEND_OPAQUE, BUST_BLEND_AVG, BUST_BLEND_ADDITIVE, BUST_BLEND_SUBTRACTIVE, BUST_BLEND_QUARTER };
 
 static void *warm_work(void *const user)
@@ -931,8 +1059,17 @@ static void *warm_work(void *const user)
 	for (int k = 0; k < WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
 		int const b = WARM_ORDER[k];
 		if (v->warm_need[b]) {
-			v->warm[b] = pipeline_make(v, 0, v->warm_ps1, b, false, true, false);
+			v->warm[b] = pipeline_make(v, 0, v->warm_ps1, b, false, true, false, false);
 		}
+	}
+	for (int k = 0; k < WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
+		int const b = WARM_ORDER[k];
+		if (v->warm_fx_need[b]) {
+			v->warm_fx[b] = pipeline_make(v, 0, v->warm_ps1, b, false, true, true, false);
+		}
+	}
+	if (v->warm_hull_need && !atomic_load(&v->warm_stop)) {
+		v->warm_hull = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, false, true, false, true);
 	}
 	atomic_store(&v->warm_finished, true);
 	return NULL;
@@ -945,11 +1082,18 @@ void bust_vk_warm_begin(bust_vk *v)
 	}
 	int const ps1 = v->ps1_colour ? 1 : 0;
 	bool any = false;
+	bool const fx = v->fx_shade_fs != VK_NULL_HANDLE || v->fx_mesh_vs != VK_NULL_HANDLE;
+	v->warm_gen = v->fx_gen;
 	for (int b = 0; b < WARM_PIPES; b++) {
 		v->warm_need[b] = v->mpipes[0][ps1][b] == VK_NULL_HANDLE;
 		v->warm[b] = VK_NULL_HANDLE;
-		any = any || v->warm_need[b];
+		v->warm_fx_need[b] = fx && v->mfxpipes[0][ps1][b] == VK_NULL_HANDLE;
+		v->warm_fx[b] = VK_NULL_HANDLE;
+		any = any || v->warm_need[b] || v->warm_fx_need[b];
 	}
+	v->warm_hull_need = v->hull_on && v->mesh_hull_vs && v->hull_fs && v->hull_pipe == VK_NULL_HANDLE;
+	v->warm_hull = VK_NULL_HANDLE;
+	any = any || v->warm_hull_need;
 	if (!any) {
 		return;   /* an earlier load made them */
 	}
@@ -978,6 +1122,26 @@ void bust_vk_warm_wait(bust_vk *v)
 			v->vkDestroyPipeline(v->dev, v->warm[b], NULL);
 		}
 		v->warm[b] = VK_NULL_HANDLE;
+	}
+	if (v->warm_hull) {
+		if (v->hull_pipe == VK_NULL_HANDLE && v->fx_gen == v->warm_gen) {
+			v->hull_pipe = v->warm_hull;
+		} else {
+			v->vkDestroyPipeline(v->dev, v->warm_hull, NULL);
+		}
+		v->warm_hull = VK_NULL_HANDLE;
+	}
+	for (int b = 0; b < WARM_PIPES; b++) {   /* a scene shader's: kept only while it is still the one they were made with */
+		VkPipeline *const slot = &v->mfxpipes[0][v->warm_ps1][b];
+		if (!v->warm_fx[b]) {
+			continue;
+		}
+		if (*slot == VK_NULL_HANDLE && v->fx_gen == v->warm_gen) {
+			*slot = v->warm_fx[b];
+		} else {
+			v->vkDestroyPipeline(v->dev, v->warm_fx[b], NULL);
+		}
+		v->warm_fx[b] = VK_NULL_HANDLE;
 	}
 }
 
@@ -1008,30 +1172,45 @@ static VkPipeline pipeline_for(bust_vk *v, int const direct, int const ps1, int 
 		}
 		v->spipes_format = v->swap_format;
 	}
-	/* a scene shader's shade stage: the frame's pipelines with its fragment shader (never the layers') */
-	bool const fx = !screen && v->fx_shade_fs != VK_NULL_HANDLE;
+	/* a scene shader's shade or vertex stage: the frame's pipelines with its shaders (never the layers') */
+	bool const fx = !screen && (v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE);
 	VkPipeline *const slot = screen ? &v->spipes[direct][blend] : mesh ? (fx ? &v->mfxpipes[direct][ps1][blend] : &v->mpipes[direct][ps1][blend])
 		: fx ? &v->fxpipes[direct][ps1][blend] : &v->pipes[direct][ps1][blend];
 	if (*slot != VK_NULL_HANDLE) {
 		return *slot;
 	}
-	if (mesh && !fx && !direct && v->warm_on && ps1 == v->warm_ps1) {   /* a draw before its load is over: the thread's, waited for */
+	if (mesh && !direct && v->warm_on && ps1 == v->warm_ps1) {   /* a draw before its load is over: the thread's, waited for */
 		bust_vk_warm_wait(v);
 		if (*slot != VK_NULL_HANDLE) {
 			return *slot;
 		}
 	}
-	*slot = pipeline_make(v, direct, ps1, blend, screen, mesh, fx);
+	*slot = pipeline_make(v, direct, ps1, blend, screen, mesh, fx, false);
 	return *slot;
+}
+
+/* The outlines' hull pipeline (the meshes' hull shader and hull.frag; opaque, the depth state the batch's). */
+static VkPipeline hull_pipeline(bust_vk *v)
+{
+	if (v->hull_pipe == VK_NULL_HANDLE && v->warm_on) {
+		bust_vk_warm_wait(v);
+	}
+	if (v->hull_pipe == VK_NULL_HANDLE && v->mesh_hull_vs && v->hull_fs) {
+		v->hull_pipe = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, false, true, false, true);
+	}
+	return v->hull_pipe;
 }
 
 /* A whole-rectangle pipeline (blit.vert and a stage's fragment shader) for the swapchain's format: no vertices, no depth,
  * no blend; the viewport and the scissor are the draw's. */
-static VkPipeline cover_pipeline(bust_vk *v, VkShaderModule const vs, VkShaderModule const fs)
+static VkPipeline cover_pipeline_in(bust_vk *v, VkShaderModule const vs, VkShaderModule const fs, VkPipelineLayout const layout, VkFormat const cf,
+	f32 const *const param)
 {
+	fx_spec spec;   /* an effect's stage: its parameters (`param`; NULL: the back end's own shader) */
+	fx_spec_make(&spec, 0, 0, 0, 0, param);
 	VkPipelineShaderStageCreateInfo const stages[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL },
-		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", NULL },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", param ? &spec.info : NULL },
 	};
 	VkPipelineVertexInputStateCreateInfo const vin = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, NULL, 0, 0, NULL, 0, NULL };
 	VkPipelineInputAssemblyStateCreateInfo const ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
@@ -1049,11 +1228,10 @@ static VkPipeline cover_pipeline(bust_vk *v, VkShaderModule const vs, VkShaderMo
 		VK_LOGIC_OP_COPY, 1, &ba, { 0, 0, 0, 0 } };
 	static VkDynamicState const dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 	VkPipelineDynamicStateCreateInfo const dy = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn };
-	VkFormat const cf = v->swap_format;
 	VkPipelineRenderingCreateInfo const ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &cf, VK_FORMAT_UNDEFINED,
 		VK_FORMAT_UNDEFINED };
 	VkGraphicsPipelineCreateInfo const pi = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, stages, &vin, &ia, NULL, &vp, &rs,
-		&ms, &ds, &cb, &dy, v->layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1 };
+		&ms, &ds, &cb, &dy, layout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1 };
 	VkPipeline p = VK_NULL_HANDLE;
 	if (v->vkCreateGraphicsPipelines(v->dev, VK_NULL_HANDLE, 1, &pi, NULL, &p) != VK_SUCCESS) {
 		return VK_NULL_HANDLE;
@@ -1061,7 +1239,9 @@ static VkPipeline cover_pipeline(bust_vk *v, VkShaderModule const vs, VkShaderMo
 	return p;
 }
 
-static VkPipeline fx_pipeline(bust_vk *v, VkShaderModule const fs) { return cover_pipeline(v, v->blit_vs, fs); }
+static VkPipeline cover_pipeline(bust_vk *v, VkShaderModule const vs, VkShaderModule const fs) { return cover_pipeline_in(v, vs, fs, v->layout, v->swap_format, NULL); }
+/* a shader effect's post or screen stage (the swapchain's format) or a buffer's pass (FXB_FORMAT), on fx_layout */
+static VkPipeline fx_pipeline(bust_vk *v, VkShaderModule const fs, f32 const *const param) { return cover_pipeline_in(v, v->blit_vs, fs, v->fx_layout, v->swap_format, param); }
 
 /* ── creation ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
@@ -1073,14 +1253,16 @@ static void mesh_setup(bust_vk *v)
 {
 	VkPhysicalDeviceProperties pp;
 	v->vkGetPhysicalDeviceProperties(v->phys, &pp);
-	static VkDeviceSize const size[3] = { BUST_MESH_NODES_MAX * 48, BUST_MESH_NODES_MAX * 48, BUST_MESH_MAX * 96 };
+	static VkDeviceSize const size[3] = { BUST_MESH_NODES_MAX * 48, BUST_MESH_NODES_MAX * 48, BUST_MESH_MAX * 112 };
 	if (pp.limits.maxUniformBufferRange < size[0]) {
 		return;
 	}
-	v->mesh_vs = shader(v, bust_vk_spv_mesh_vert, sizeof bust_vk_spv_mesh_vert);
+	v->mesh_vs = own_shader(v, "mesh.vert", false, bust_vk_spv_mesh_vert, sizeof bust_vk_spv_mesh_vert);
 	if (!v->mesh_vs) {
 		return;
 	}
+	v->mesh_hull_vs = own_shader(v, "mesh.vert", true, bust_vk_spv_mesh_hull_vert, sizeof bust_vk_spv_mesh_hull_vert);
+	v->hull_fs = own_shader(v, "hull.frag", false, bust_vk_spv_hull_frag, sizeof bust_vk_spv_hull_frag);
 	for (int f = 0; f < 2; f++) {   /* each frame's blocks and the set that names them */
 		VkDescriptorSet *const set = f ? &v->other.mesh_set : &v->mesh_set;
 		vk_buffer *const ubo = f ? v->other.mubo : v->mubo;
@@ -1102,7 +1284,7 @@ static void mesh_setup(bust_vk *v)
 		v->vkUpdateDescriptorSets(v->dev, 3, w, 0, NULL);
 	}
 	v->mesh_ok = true;
-	{ char const *const o = getenv("BUST_VK_ORDER"); v->gpu.f.order_on = !(o && o[0] == '0'); }
+	{ char const *const o = getenv("BUST_VK_ORDER"); v->gpu.f.order_on = v->gpu.f.order_scene_on = !(o && o[0] == '0'); }
 }
 
 /* The instance's devices (16 at most; kept until the next call). */
@@ -1375,6 +1557,8 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 	VkFormatProperties fp;
 	v->vkGetPhysicalDeviceFormatProperties(v->phys, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
 	v->depth_format = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+	v->vkGetPhysicalDeviceFormatProperties(v->phys, v->depth_format, &fp);
+	v->depth_sampleable = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
 
 	VkSamplerCreateInfo const smi = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, NULL, 0, VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 		VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -1405,25 +1589,80 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 	if (v->vkCreateDescriptorSetLayout(v->dev, &mci, NULL, &v->mesh_set_layout) != VK_SUCCESS) {
 		FAIL("no descriptor set layout");
 	}
-	VkDescriptorPoolSize const ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * 4096 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 6 },
+	/* set 2: the game's state for the effects' stages (fx_game), the last set of both layouts */
+	VkDescriptorSetLayoutBinding const gb = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
+	VkDescriptorSetLayoutCreateInfo const gci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &gb };
+	if (v->vkCreateDescriptorSetLayout(v->dev, &gci, NULL, &v->g_set_layout) != VK_SUCCESS) {
+		FAIL("no descriptor set layout");
+	}
+	/* the textures' sets, the meshes' (one a frame's set: three uniform blocks and a storage buffer) and the game's (one
+	 * uniform block a frame's set) */
+	VkDescriptorPoolSize const ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * 4096 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * 3 + 2 },
 		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 } };
-	VkDescriptorPoolCreateInfo const dpi = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, 4098, 3, ps };
+	VkDescriptorPoolCreateInfo const dpi = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, 4096 + 2 + 2, 3, ps };
 	if (v->vkCreateDescriptorPool(v->dev, &dpi, NULL, &v->dpool) != VK_SUCCESS) {
 		FAIL("no descriptor pool");
 	}
 	VkPushConstantRange const pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push_consts) };
-	VkDescriptorSetLayout const sets[2] = { v->set_layout, v->mesh_set_layout };
-	VkPipelineLayoutCreateInfo const pli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 2, sets, 1, &pcr };
+	VkDescriptorSetLayout const sets[3] = { v->set_layout, v->mesh_set_layout, v->g_set_layout };
+	VkPipelineLayoutCreateInfo const pli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 3, sets, 1, &pcr };
 	if (v->vkCreatePipelineLayout(v->dev, &pli, NULL, &v->layout) != VK_SUCCESS) {
 		FAIL("no pipeline layout");
 	}
-	v->vs = shader(v, bust_vk_spv_scene_vert, sizeof bust_vk_spv_scene_vert);
-	v->fs = shader(v, bust_vk_spv_scene_frag, sizeof bust_vk_spv_scene_frag);
-	v->blit_vs = shader(v, bust_vk_spv_blit_vert, sizeof bust_vk_spv_blit_vert);
-	v->turn_vs = shader(v, bust_vk_spv_turn_vert, sizeof bust_vk_spv_turn_vert);
-	v->turn_fs = shader(v, bust_vk_spv_turn_frag, sizeof bust_vk_spv_turn_frag);
-	v->picture_fs = shader(v, bust_vk_spv_picture_frag, sizeof bust_vk_spv_picture_frag);
-	if (!v->vs || !v->fs || !v->blit_vs || !v->turn_vs || !v->turn_fs || !v->picture_fs) {
+	for (int f = 0; f < 2; f++) {   /* each frame's block of the game's state and the set that names it */
+		vk_buffer *const ubo = f ? &v->other.gubo : &v->gubo;
+		VkDescriptorSet *const set = f ? &v->other.gset : &v->gset;
+		VkDescriptorSetAllocateInfo const ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, v->dpool, 1, &v->g_set_layout };
+		if (!buffer_make(v, ubo, sizeof(fx_game), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) || v->vkAllocateDescriptorSets(v->dev, &ai, set) != VK_SUCCESS) {
+			FAIL("no game state block");
+		}
+		memset(ubo->map, 0, sizeof(fx_game));
+		VkDescriptorBufferInfo const bi = { ubo->buf, 0, sizeof(fx_game) };
+		VkWriteDescriptorSet const w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, *set, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, NULL, &bi, NULL };
+		v->vkUpdateDescriptorSets(v->dev, 1, &w, 0, NULL);
+	}
+	{   /* the shader effects' post, screen and buffer passes: set 0 the frame's (set_layout), set 1 the buffers' images; their
+		 * own pool, every set made now (two kinds, a pass each and the stage, both frames' sets) */
+		VkDescriptorSetLayoutBinding fb[BUST_VK_FX_BUFFERS];
+		for (int k = 0; k < BUST_VK_FX_BUFFERS; k++) {
+			fb[k] = (VkDescriptorSetLayoutBinding){ (u32)k, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
+		}
+		VkDescriptorSetLayoutCreateInfo const bci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, BUST_VK_FX_BUFFERS, fb };
+		if (v->vkCreateDescriptorSetLayout(v->dev, &bci, NULL, &v->fxb_set_layout) != VK_SUCCESS) {
+			FAIL("no descriptor set layout");
+		}
+		VkDescriptorSetLayout const fsets[3] = { v->set_layout, v->fxb_set_layout, v->g_set_layout };
+		VkPipelineLayoutCreateInfo const fli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 3, fsets, 1, &pcr };
+		if (v->vkCreatePipelineLayout(v->dev, &fli, NULL, &v->fx_layout) != VK_SUCCESS) {
+			FAIL("no pipeline layout");
+		}
+		enum { SETS = 2 * 2 * (BUST_VK_FX_BUFFERS + 1) };
+		VkDescriptorPoolSize const fps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SETS * BUST_VK_FX_BUFFERS };
+		VkDescriptorPoolCreateInfo const fpi = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, SETS, 1, &fps };
+		if (v->vkCreateDescriptorPool(v->dev, &fpi, NULL, &v->fxb_pool) != VK_SUCCESS) {
+			FAIL("no descriptor pool");
+		}
+		VkDescriptorSetLayout lays[SETS];
+		for (int k = 0; k < SETS; k++) {
+			lays[k] = v->fxb_set_layout;
+		}
+		VkDescriptorSet got[SETS];
+		VkDescriptorSetAllocateInfo const fai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, v->fxb_pool, SETS, lays };
+		if (v->vkAllocateDescriptorSets(v->dev, &fai, got) != VK_SUCCESS) {
+			FAIL("no descriptor sets");
+		}
+		memcpy(v->fxb_set, got, sizeof v->fxb_set);
+		memcpy(v->other.fxb_set, got + SETS / 2, sizeof v->other.fxb_set);
+	}
+	v->vs = own_shader(v, "scene.vert", false, bust_vk_spv_scene_vert, sizeof bust_vk_spv_scene_vert);
+	v->fs = own_shader(v, "scene.frag", false, bust_vk_spv_scene_frag, sizeof bust_vk_spv_scene_frag);
+	v->blit_vs = own_shader(v, "blit.vert", false, bust_vk_spv_blit_vert, sizeof bust_vk_spv_blit_vert);
+	v->turn_vs = own_shader(v, "turn.vert", false, bust_vk_spv_turn_vert, sizeof bust_vk_spv_turn_vert);
+	v->turn_fs = own_shader(v, "turn.frag", false, bust_vk_spv_turn_frag, sizeof bust_vk_spv_turn_frag);
+	v->picture_fs = own_shader(v, "picture.frag", false, bust_vk_spv_picture_frag, sizeof bust_vk_spv_picture_frag);
+	v->fx_turn_vs = own_shader(v, "fx_turn.vert", false, bust_vk_spv_fx_turn_vert, sizeof bust_vk_spv_fx_turn_vert);
+	bust_shc_release(false);   /* BUST_VK_SHC compiled them: the compiler's memory back */
+	if (!v->vs || !v->fs || !v->blit_vs || !v->turn_vs || !v->turn_fs || !v->picture_fs || !v->fx_turn_vs) {
 		FAIL("the shaders did not load");
 	}
 	v->swap_format = VK_FORMAT_R8G8B8A8_UNORM;   /* until a window's swapchain names its own (bust_vk_present_read's) */
@@ -1467,6 +1706,8 @@ u32 bust_vk_driver_version(bust_vk const *const v) { return v ? v->driver_versio
 static void swapchain_free(bust_vk *v);
 static void fx_free(bust_vk *v);
 static void screen_fx_free(bust_vk *v);
+static void fx_buffers_free(bust_vk *v, int kind);
+static bool stage_module(bust_vk *v, bust_vk_effect const *fx, bust_vk_fx_stage stage, int buffer, VkShaderModule *m, char *err, size_t err_size);
 
 void bust_vk_destroy(bust_vk *const v)
 {
@@ -1496,7 +1737,10 @@ void bust_vk_destroy(bust_vk *const v)
 			image_free(v, &v->tex[i].index); image_free(v, &v->tex[i].pal); image_free(v, &v->tex[i].direct);
 			bust_texels_free(&v->tex[i].at.tk);
 		}
-		image_free(v, &v->color); image_free(v, &v->depth); image_free(v, &v->frame); image_free(v, &v->out); image_free(v, &v->upright);
+		if (v->depth_sview) {
+			v->vkDestroyImageView(v->dev, v->depth_sview, NULL);
+		}
+		image_free(v, &v->color); image_free(v, &v->depth); image_free(v, &v->frame); image_free(v, &v->out); image_free(v, &v->upright); image_free(v, &v->off);
 		if (v->turn_pipe) {
 			v->vkDestroyPipeline(v->dev, v->turn_pipe, NULL);
 		}
@@ -1511,6 +1755,9 @@ void bust_vk_destroy(bust_vk *const v)
 		}
 		if (v->picture_fs) {
 			v->vkDestroyShaderModule(v->dev, v->picture_fs, NULL);
+		}
+		if (v->fx_turn_vs) {
+			v->vkDestroyShaderModule(v->dev, v->fx_turn_vs, NULL);
 		}
 		fx_free(v);
 		screen_fx_free(v);
@@ -1529,7 +1776,7 @@ void bust_vk_destroy(bust_vk *const v)
 				buffer_free(v, &v->mubo[k]);
 			}
 			buffer_free(v, &v->svbuf); buffer_free(v, &v->sibuf); buffer_free(v, &v->fvbuf); buffer_free(v, &v->fibuf);
-			buffer_free(v, &v->stage);
+			buffer_free(v, &v->stage); buffer_free(v, &v->gubo);
 			if (v->fence) {
 				v->vkDestroyFence(v->dev, v->fence, NULL);
 			}
@@ -1554,6 +1801,15 @@ void bust_vk_destroy(bust_vk *const v)
 		}
 		if (v->mesh_vs) {
 			v->vkDestroyShaderModule(v->dev, v->mesh_vs, NULL);
+		}
+		if (v->hull_pipe) {
+			v->vkDestroyPipeline(v->dev, v->hull_pipe, NULL);
+		}
+		if (v->mesh_hull_vs) {
+			v->vkDestroyShaderModule(v->dev, v->mesh_hull_vs, NULL);
+		}
+		if (v->hull_fs) {
+			v->vkDestroyShaderModule(v->dev, v->hull_fs, NULL);
 		}
 		for (int a = 0; a < 2; a++) {
 			for (int b = 0; b < 6; b++) {
@@ -1580,6 +1836,15 @@ void bust_vk_destroy(bust_vk *const v)
 		if (v->layout) {
 			v->vkDestroyPipelineLayout(v->dev, v->layout, NULL);
 		}
+		if (v->fx_layout) {
+			v->vkDestroyPipelineLayout(v->dev, v->fx_layout, NULL);
+		}
+		if (v->fxb_pool) {
+			v->vkDestroyDescriptorPool(v->dev, v->fxb_pool, NULL);
+		}
+		if (v->fxb_set_layout) {
+			v->vkDestroyDescriptorSetLayout(v->dev, v->fxb_set_layout, NULL);
+		}
 		if (v->dpool) {
 			v->vkDestroyDescriptorPool(v->dev, v->dpool, NULL);
 		}
@@ -1588,6 +1853,9 @@ void bust_vk_destroy(bust_vk *const v)
 		}
 		if (v->mesh_set_layout) {
 			v->vkDestroyDescriptorSetLayout(v->dev, v->mesh_set_layout, NULL);
+		}
+		if (v->g_set_layout) {
+			v->vkDestroyDescriptorSetLayout(v->dev, v->g_set_layout, NULL);
 		}
 		if (v->sampler) {
 			v->vkDestroySampler(v->dev, v->sampler, NULL);
@@ -1986,9 +2254,26 @@ static void mesh_flush(bust_vk *const v)
 		memcpy(v->mubo[0].map, v->mesh_block[0], BUST_MESH_NODES_MAX * 48);
 		memcpy(v->mubo[1].map, v->mesh_block[1], BUST_MESH_NODES_MAX * 48);
 		memcpy(v->mubo[2].map, v->mesh_block[2], BUST_MESH_MAX * 64);
-		memcpy((u8 *)v->mubo[2].map + BUST_MESH_MAX * 64, v->mesh_block[3], BUST_MESH_MAX * 32);
+		memcpy((u8 *)v->mubo[2].map + BUST_MESH_MAX * 64, v->mesh_block[3], BUST_MESH_MAX * 48);
 		v->mesh_block[0] = NULL;
 	}
+}
+
+/* The game's state into this frame's block and its set bound as set 2 of `layout` (the scene's, or the effects' after
+ * their set 1: sets 0 and 2 are alike in both, set 1 differs, so a set 2 bound under one layout is undone by a set 1
+ * bound under the other). The pipelines without a shader effect leave it unused. */
+static void fx_game_bind(bust_vk *const v, VkCommandBuffer const c, VkPipelineLayout const layout)
+{
+	if (!v->gubo.map) {
+		return;
+	}
+	fx_game g;
+	memset(&g, 0, sizeof g);
+	for (int k = 0; k < BUST_VK_FX_STATE; k++) {
+		g.state[k][0] = v->fx_state[k];
+	}
+	memcpy(v->gubo.map, &g, sizeof g);
+	v->vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 2, 1, &v->gset, 0, NULL);
 }
 
 /* gfx_gl.c's draw_batches: the batches of [b0, b1) into the open rendering. depth_test 0 none, 1 less, 2 the dancers'. */
@@ -2026,7 +2311,8 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
 	pc.src_size[0] = v->draw_nudge[0]; pc.src_size[1] = v->draw_nudge[1];
 	pc.fx_time = v->fx_time;
 	memcpy(pc.fx_p, v->fx_param, sizeof pc.fx_p);
-	pc.ordered = depth_test == 3 ? 2 : 0;   /* the scene's depth: the meshes' corners a step nearer (mesh.vert ORDERED 2) */
+	pc.ordered = depth_test == 3 ? 2 : 0;
+	fx_game_bind(v, c, v->layout);   /* the scene's depth: the meshes' corners a step nearer (mesh.vert ORDERED 2) */
 	v->vkCmdSetDepthTestEnable(c, depth_test ? VK_TRUE : VK_FALSE);
 	v->vkCmdSetDepthWriteEnable(c, depth_test ? VK_TRUE : VK_FALSE);
 	bust_gpu_compare last_compare = depth_test == 1 ? BUST_GPU_LEQUAL : BUST_GPU_LESS;
@@ -2072,6 +2358,23 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
 		}
 		if (mask != last_mask) {
 			v->vkCmdSetStencilTestEnable(c, mask ? VK_TRUE : VK_FALSE); last_mask = mask;
+		}
+		if (b->blend & BUST_GPU_HULL) {   /* an outline's hull: the meshes' faces again by the hull's shaders, no texture */
+			VkPipeline const pl = hull_pipeline(v);
+			if (!pl) {
+				continue;
+			}
+			if (pl != bound) {
+				v->vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl); bound = pl;
+			}
+			if (pushed_pass < 0) {
+				v->vkCmdPushConstants(c, v->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+				pushed_pass = pc.pass;
+			}
+			v->vkCmdDrawIndexed(c, (u32)b->count, 1, (u32)b->first, 0, 0);
+			v->stat_draws++;
+			v->stat_vertices += (u32)b->count;
+			continue;
 		}
 		int direct;
 		VkDescriptorSet const set = batch_set(v, b, &direct);
@@ -2130,25 +2433,42 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
  * indices round; the batches are walked from the last): a GPU that tests the depth before it shades then shades little
  * that is hidden. Each polygon has a depth of its own, so a draw at the depth already there is the polygon's own: among
  * the unblended draws the first one wins (LESS: its second triangle, drawn first, over its first), and a blended one
- * passes over its own opaque texels (LESS_OR_EQUAL). The index buffer holds the three lists one after the other. */
+ * passes over its own opaque texels (LESS_OR_EQUAL). The index buffer holds the three lists one after the other.
+ * An ordered scene frame (the scene's depth: gpu_draw.c order_scene, scene_indices) has the same three lists and other
+ * tests. The first two are the tested faces' opaque texels at their own depth (LESS_OR_EQUAL: each face a step nearer
+ * than the one painted before it), each batch writing its wave into the stencil's low seven bits where it is drawn. The
+ * third is every other polygon in the painter's order: drawn where the stencil's wave is under its own (painted after
+ * the tested face that shows there), untested against the depth unless it is a tested one (0x200: not behind what shows),
+ * writing neither; a masked one (the shadows) where no tested face shows and no masked one drew, marking the eighth bit;
+ * a LATE one as the painter's draw paints it. */
 static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 {
+	bool const waves = v->gpu.f.order_state == 3;
 	push_consts pc;
 	memset(&pc, 0, sizeof pc);
 	pc.size[0] = (f32)v->gpu.f.w; pc.size[1] = (f32)v->gpu.f.h;
 	pc.dither = v->no_dither ? 0 : 1;
 	pc.fx_time = v->fx_time;
 	memcpy(pc.fx_p, v->fx_param, sizeof pc.fx_p);
-	pc.ordered = 1;
+	pc.ordered = waves ? 2 : 1;
+	fx_game_bind(v, c, v->layout);
 	v->vkCmdSetDepthTestEnable(c, VK_TRUE);
 	v->vkCmdSetDepthWriteEnable(c, VK_TRUE);
-	v->vkCmdSetDepthCompareOp(c, VK_COMPARE_OP_LESS);
-	v->vkCmdSetStencilTestEnable(c, VK_FALSE);
-	/* the mask: a masked polygon marks its pixels where a nearer polygon hides it too, as it does when painted first */
-	v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_REPLACE, VK_COMPARE_OP_NOT_EQUAL);
-	v->vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
-	v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
-	v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 1);
+	v->vkCmdSetDepthCompareOp(c, waves ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS);
+	v->vkCmdSetStencilTestEnable(c, waves ? VK_TRUE : VK_FALSE);
+	if (waves) {   /* the first two lists: the wave written where the face is drawn */
+		v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+		v->vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
+		v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0x7f);
+		v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+	} else {
+		/* the mask: a masked polygon marks its pixels where a nearer polygon hides it too, as it does when painted first */
+		v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_REPLACE, VK_COMPARE_OP_NOT_EQUAL);
+		v->vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
+		v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
+		v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 1);
+	}
+	int last_ref = 0;
 	bust_gpu_list const main_list = { v->gpu.f.st.idx, v->gpu.f.st.idx_count, v->gpu.f.st.idx_cap, v->gpu.f.st.batches, v->gpu.f.st.batch_count, v->gpu.f.st.batch_cap };
 	bust_gpu_list const *const lists[3] = { &main_list, &v->gpu.f.cut, &v->gpu.f.blended };
 	int const ps1 = v->ps1_colour ? 1 : 0;
@@ -2159,7 +2479,7 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 	bool blocks_bound = false;
 	for (int k = 0; k < 3; k++) {
 		bust_gpu_list const *const l = lists[k];
-		if (k == 2) {
+		if (k == 2 && !waves) {
 			v->vkCmdSetDepthWriteEnable(c, VK_FALSE);
 			v->vkCmdSetDepthCompareOp(c, VK_COMPARE_OP_LESS_OR_EQUAL);
 		}
@@ -2179,8 +2499,54 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 					blocks_bound = true;
 				}
 			}
-			if (mask != last_mask) {
+			if (!waves && mask != last_mask) {
 				v->vkCmdSetStencilTestEnable(c, mask ? VK_TRUE : VK_FALSE); last_mask = mask;
+			}
+			bool const late = waves && (b->blend & BUST_GPU_LATE) != 0, zg = (b->blend & 0x200) != 0;
+			if (waves && k < 2 && bust_gpu_wave(b->blend) != last_ref) {
+				last_ref = bust_gpu_wave(b->blend);
+				v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, (u32)last_ref);
+			}
+			if (waves && k == 2) {
+				int const wave = bust_gpu_wave(b->blend);
+				v->vkCmdSetDepthCompareOp(c, zg ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS);
+				if (late) {
+					v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+					v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, BUST_GPU_WAVE_LAST);
+				} else if (mask && wave == 1) {   /* nothing tested shows here and no masked polygon drew: the stencil is 0 */
+					v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_EQUAL);
+					v->vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0xff);
+					v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0x80);
+					v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+				} else {   /* over the tested faces painted before it: the stencil's wave is under its own */
+					v->vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, mask ? VK_STENCIL_OP_INVERT : VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP,
+						VK_COMPARE_OP_GREATER);
+					v->vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0x7f);
+					v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, mask ? 0x80 : 0);
+					v->vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, (u32)wave);
+				}
+			}
+			if (b->blend & BUST_GPU_HULL) {   /* an outline's hull: the meshes' faces again by the hull's shaders, no texture */
+				VkPipeline const pl = hull_pipeline(v);
+				if (!pl) {
+					continue;
+				}
+				if (pl != bound) {
+					v->vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl); bound = pl;
+				}
+				if (waves && k == 2) {
+					v->vkCmdSetDepthWriteEnable(c, late ? VK_TRUE : VK_FALSE);
+					v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, late ? 0x7f : 0);
+				}
+				if (pushed_pass < 0) {
+					pc.pass = 0;
+					v->vkCmdPushConstants(c, v->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+					pushed_pass = 0;
+				}
+				v->vkCmdDrawIndexed(c, (u32)b->count, 1, (u32)(first0 + first), 0, 0);
+				v->stat_draws++;
+				v->stat_vertices += (u32)b->count;
+				continue;
 			}
 			int direct;
 			VkDescriptorSet const set = batch_set(v, b, &direct);
@@ -2193,10 +2559,17 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 			int p0, p1;
 			bust_gpu_order_passes(b, k, &p0, &p1);
 			for (int pass = p0; pass <= p1; pass++) {
-				int const pb = k == 0 ? PIPE_SOLID : k == 1 || pass == 1 ? BUST_BLEND_OPAQUE : bl;
+				int const pb = k == 0 || (waves && pass != 2 && (b->blend & BUST_GPU_SOLID)) ? PIPE_SOLID : k == 1 || pass == 1 ? BUST_BLEND_OPAQUE : bl;
 				VkPipeline const pl = pipeline_for(v, direct, ps1, pb, false, b->src != 0);
 				if (!pl) {
 					continue;
+				}
+				if (waves && k == 2) {   /* a late tested polygon's opaque pass writes the depth and its wave, as the painter's draw does */
+					bool const writes = late && (pb == PIPE_SOLID || pb == BUST_BLEND_OPAQUE);
+					v->vkCmdSetDepthWriteEnable(c, writes ? VK_TRUE : VK_FALSE);
+					if (late) {
+						v->vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_AND_BACK, writes ? 0x7f : 0);
+					}
 				}
 				if (pl != bound) {
 					v->vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl); bound = pl;
@@ -2231,15 +2604,19 @@ static void rendering_begin_in(bust_vk *const v, VkCommandBuffer const c, bool c
 	if (w <= 0 || h <= 0) {
 		x = y = 0; w = v->gpu.f.w; h = v->gpu.f.h;
 	}
+	/* under a shade stage the alpha is the scene's mark (0.5 off the scene: fx_scene and fx_part 0 where nothing is drawn) */
 	VkClearValue const cc = { .color = { { (f32)((v->gpu.f.clear_color >> 16) & 0xff) / 255.0f, (f32)((v->gpu.f.clear_color >> 8) & 0xff) / 255.0f,
-		(f32)(v->gpu.f.clear_color & 0xff) / 255.0f, 1.0f } } };
+		(f32)(v->gpu.f.clear_color & 0xff) / 255.0f, v->fx_shade_fs ? 0.5f : 1.0f } } };
 	VkClearValue const cd = { .depthStencil = { 1.0f, 0 } };
 	VkRenderingAttachmentInfo const ca = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, v->color.view, VK_IMAGE_LAYOUT_GENERAL,
 		VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
 		VK_ATTACHMENT_STORE_OP_STORE, cc };
+	/* a post stage that reads the depth reads what the frame's renderings leave in it */
+	bool const kept = v->depth_sview != VK_NULL_HANDLE;
 	VkRenderingAttachmentInfo const da = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, v->depth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-		VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, depth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-		VK_ATTACHMENT_STORE_OP_DONT_CARE, cd };
+		VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
+		depth ? VK_ATTACHMENT_LOAD_OP_CLEAR : kept ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+		kept ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE, cd };
 	VkRect2D const sc = { { x, y }, { (u32)w, (u32)h } };
 	VkRenderingInfo const ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, sc, 1, 0, 1, &ca, &da, &da };
 	v->vkCmdBeginRendering(c, &ri);
@@ -2290,8 +2667,9 @@ void bust_vk_end(bust_vk *const v)
 	int const poly_batches = v->gpu.f.st.batch_count;
 	/* the rectangles under the polygons: their own batches after the polygons' (drawn first); in an ordered frame, solid
 	 * and behind every polygon */
-	bool const ordered = v->gpu.f.order_state == 1;
-	v->gpu.f.quad_z = ordered ? BUST_GPU_ORDER_FAR : 0.0f;
+	/* (an ordered scene frame's: at the far plane with wave 0, behind every tested face and under every painted polygon) */
+	bool const waves = v->gpu.f.order_state == 3, ordered = v->gpu.f.order_state == 1 || waves;
+	v->gpu.f.quad_z = waves ? 1.0f : ordered ? BUST_GPU_ORDER_FAR : 0.0f;
 	for (int i = 0; i < v->gpu.f.pre_count; i++) {
 		bust_gpu_frame_quad(&v->gpu.f, v->gpu.f.pre[i].x, v->gpu.f.pre[i].y, v->gpu.f.pre[i].w, v->gpu.f.pre[i].h, v->gpu.f.pre[i].color);
 	}
@@ -2641,12 +3019,16 @@ static bool swapchain_make(bust_vk *v, int const w, int const h, bool const vsyn
 		count = caps.maxImageCount;
 	}
 	/* A panel mounted sideways (a phone's, a handheld's) reports a rotation as the surface's current transform. A swapchain
-	 * made with the identity has the system turn every frame, which can halve the draw rate; one made
-	 * with the current transform takes images that lie on their side (their width and height the window's, exchanged for a
-	 * quarter turn) and shows them as they are. So the present draws the upright picture into an image of its own and
-	 * one more pass draws that, turned, into the swapchain's (turn_draw). Naming the current transform without turning the
-	 * picture would show it on its side, stretched. */
-	VkSurfaceTransformFlagBitsKHR const turn = caps.currentTransform;
+	 * made with the identity has the system turn every frame; one made with the current transform takes images that lie on
+	 * their side (their width and height the window's, exchanged for a quarter turn) and shows them as they are, so the
+	 * present draws the picture turned into them (present_record; under a screen shader upright first, then turn_draw).
+	 * Naming the current transform without turning the picture would show it on its side, stretched.
+	 * BUST_VK_UPRIGHT=1 makes it with the identity whatever the panel reports (where the surface offers it): nothing is
+	 * turned here and the system turns the picture, an A/B test of a compositor or display that turns it. */
+	char const *const up = getenv("BUST_VK_UPRIGHT");
+	bool const upright_forced = up && up[0] == '1' && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
+	VkSurfaceTransformFlagBitsKHR const turn = upright_forced ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+	v->swap_upright = upright_forced && caps.currentTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 	v->turns = turn == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ? 1 : turn == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ? 2
 		: turn == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR ? 3 : 0;
 	VkExtent2D const upright = ext;
@@ -2659,8 +3041,8 @@ static bool swapchain_make(bust_vk *v, int const w, int const h, bool const vsyn
 	}
 	if (!v->swap_logged) {
 		v->swap_logged = true;
-		bust_infof("vulkan: surface %u x %u, transform 0x%x: %d quarter turns, images %u x %u\n", upright.width, upright.height,
-			(unsigned)caps.currentTransform, v->turns, ext.width, ext.height);
+		bust_infof("vulkan: surface %u x %u, transform 0x%x: %d quarter turns, images %u x %u%s\n", upright.width, upright.height,
+			(unsigned)caps.currentTransform, v->turns, ext.width, ext.height, upright_forced ? " (upright: BUST_VK_UPRIGHT)" : "");
 	}
 	VkSwapchainCreateInfoKHR const sci = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, NULL, 0, v->surface, count, fmt.format, fmt.colorSpace,
 		ext, 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL,
@@ -2764,10 +3146,12 @@ static void layer_draw(bust_vk *const v, VkCommandBuffer const c, int const aw, 
 	draw_batches_in(v, c, 0, v->gpu.f.st.batch_count, 0, true, sw, sh);
 }
 
-/* A stage's whole-rectangle draw into the open rendering's image, aw x ah, at (x, y, w, h): its pipeline, its source's
- * set, its parameters, the source's pixels (sw x sh) and the picture's (w x h). */
+/* A stage's whole-rectangle draw into the open rendering's image, aw x ah upright, at (x, y, w, h): its pipeline, its
+ * source's set, its parameters, the source's pixels (sw x sh) and the picture's (w x h). `turns` quarter turns: the image
+ * lies on its side (the pipeline's vertex shader turns the triangle, fx_turn.vert) and the viewport and scissor are
+ * turned with it (turn_rect). */
 static void stage_draw(bust_vk *const v, VkCommandBuffer const c, int const aw, int const ah, VkPipeline const pl, VkDescriptorSet const set, f32 const *const param,
-	int const x, int const y, int const w, int const h)
+	int const x, int const y, int const w, int const h, VkDescriptorSet const bufs, bool const post_like, int const turns)
 {
 	int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > aw ? aw : x + w, y1 = y + h > ah ? ah : y + h;
 	if (x1 < x0) {
@@ -2776,18 +3160,30 @@ static void stage_draw(bust_vk *const v, VkCommandBuffer const c, int const aw, 
 	if (y1 < y0) {
 		y1 = y0;
 	}
-	VkViewport const vp = { (f32)x, (f32)y, (f32)w, (f32)h, 0.0f, 1.0f };
-	VkRect2D const sc = { { x0, y0 }, { (u32)(x1 - x0), (u32)(y1 - y0) } };
+	int vr[4], sr[4];
+	turn_rect(turns, aw, ah, x, y, w, h, vr);
+	turn_rect(turns, aw, ah, x0, y0, x1 - x0, y1 - y0, sr);
+	VkViewport const vp = { (f32)vr[0], (f32)vr[1], (f32)vr[2], (f32)vr[3], 0.0f, 1.0f };
+	VkRect2D const sc = { { sr[0], sr[1] }, { (u32)sr[2], (u32)sr[3] } };
 	v->vkCmdSetViewport(c, 0, 1, &vp);
 	v->vkCmdSetScissor(c, 0, 1, &sc);
 	push_consts pc;
 	memset(&pc, 0, sizeof pc);
+	pc.turns = turns;
 	pc.fx_time = v->fx_time;
 	memcpy(pc.fx_p, param, sizeof pc.fx_p);
 	pc.src_size[0] = (f32)v->gpu.f.w; pc.src_size[1] = (f32)v->gpu.f.h;
 	pc.out_size[0] = (f32)w; pc.out_size[1] = (f32)h;
+	pc.depth = post_like && v->post_depth;
+	if (post_like) {
+		memcpy(pc.view, v->fx_view, sizeof pc.view);
+	}
 	v->vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
 	v->vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, 0, 1, &set, 0, NULL);
+	if (bufs) {   /* set 1: the buffers' images, on the effects' layout (its set 0 and push constants are the scene's) */
+		v->vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, v->fx_layout, 1, 1, &bufs, 0, NULL);
+	}
+	fx_game_bind(v, c, v->fx_layout);   /* after set 1: a set 2 bound before it under the other layout would be undone */
 	v->vkCmdPushConstants(c, v->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
 	v->vkCmdDraw(c, 3, 1, 0, 0);
 }
@@ -2799,16 +3195,97 @@ static void stage_pipelines(bust_vk *const v)
 		if (v->post_pipe) {
 			v->vkDestroyPipeline(v->dev, v->post_pipe, NULL); v->post_pipe = VK_NULL_HANDLE;
 		}
+		if (v->post_turn_pipe) {
+			v->vkDestroyPipeline(v->dev, v->post_turn_pipe, NULL); v->post_turn_pipe = VK_NULL_HANDLE;
+		}
 		if (v->screen_pipe) {
 			v->vkDestroyPipeline(v->dev, v->screen_pipe, NULL); v->screen_pipe = VK_NULL_HANDLE;
 		}
 		v->fxp_format = v->swap_format;
 	}
 	if (v->fx_post_fs && !v->post_pipe) {
-		v->post_pipe = fx_pipeline(v, v->fx_post_fs);
+		v->post_pipe = fx_pipeline(v, v->fx_post_fs, v->fx_param);
+	}
+	if (v->fx_post_fs && !v->post_turn_pipe) {
+		v->post_turn_pipe = cover_pipeline_in(v, v->fx_turn_vs, v->fx_post_fs, v->fx_layout, v->swap_format, v->fx_param);
 	}
 	if (v->fx_screen_fs && !v->screen_pipe) {
-		v->screen_pipe = fx_pipeline(v, v->fx_screen_fs);
+		v->screen_pipe = fx_pipeline(v, v->fx_screen_fs, v->sfx_param);
+	}
+	for (int kind = 0; kind < 2; kind++) {
+		for (int k = 0; k < v->fxb_n[kind]; k++) {
+			vk_fxbuf *const b = &v->fxb[kind][k];
+			if (b->fs && !b->pipe) {
+				b->pipe = cover_pipeline_in(v, v->blit_vs, b->fs, v->fx_layout, FXB_FORMAT, kind ? v->sfx_param : v->fx_param);
+			}
+		}
+	}
+}
+
+/* A kind's buffers (0 the post stage's, 1 the screen stage's) gone: their passes and images. */
+static void fx_buffers_free(bust_vk *const v, int const kind)
+{
+	for (int k = 0; k < BUST_VK_FX_BUFFERS; k++) {
+		vk_fxbuf *const b = &v->fxb[kind][k];
+		if (b->pipe) {
+			v->vkDestroyPipeline(v->dev, b->pipe, NULL);
+		}
+		if (b->fs) {
+			v->vkDestroyShaderModule(v->dev, b->fs, NULL);
+		}
+		image_free(v, &b->img[0]);
+		image_free(v, &b->img[1]);
+		memset(b, 0, sizeof *b);
+	}
+	v->fxb_n[kind] = 0;
+}
+
+/* A kind's buffers' images at `scale` x src_w x src_h, made again (black) when the size changes: the GPU is let finish
+ * first, as the other frame's set may still read them. False when one cannot be made. */
+static bool fx_buffer_images(bust_vk *const v, int const kind, int const src_w, int const src_h)
+{
+	bool ok = true;
+	for (int k = 0; k < v->fxb_n[kind]; k++) {
+		vk_fxbuf *const b = &v->fxb[kind][k];
+		int w = (int)((f32)src_w * b->scale + 0.5f), h = (int)((f32)src_h * b->scale + 0.5f);
+		w = w > 1 ? w : 1;
+		h = h > 1 ? h : 1;
+		if (b->img[0].image && b->img[0].w == w && b->img[0].h == h) {
+			continue;
+		}
+		wait_all(v);
+		for (int i = 0; i < 2; i++) {
+			image_free(v, &b->img[i]);
+			ok = ok && image_make(v, &b->img[i], FXB_FORMAT, w, h,
+				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+		}
+		b->front = 0;
+	}
+	return ok;
+}
+
+/* This frame's sets of a kind's passes and stage (set 1): pass k reads the buffers before it as this frame's (the images
+ * it is about to draw: front ^ 1) and itself and those after as the last frame's (front); the stage reads them all as this
+ * frame's. Then each buffer's front is the image its pass draws now. Bindings past the buffers hold the dummy. */
+static void fxb_sets_write(bust_vk *const v, int const kind)
+{
+	int const n = v->fxb_n[kind];
+	VkDescriptorImageInfo ii[BUST_VK_FX_BUFFERS + 1][BUST_VK_FX_BUFFERS];
+	VkWriteDescriptorSet w[(BUST_VK_FX_BUFFERS + 1) * BUST_VK_FX_BUFFERS];
+	memset(w, 0, sizeof w);
+	int nw = 0;
+	for (int pass = 0; pass <= n; pass++) {
+		for (int j = 0; j < BUST_VK_FX_BUFFERS; j++) {
+			vk_fxbuf const *const b = &v->fxb[kind][j];
+			int const img = j < pass ? b->front ^ 1 : b->front;
+			ii[pass][j] = (VkDescriptorImageInfo){ v->lsampler, j < n && b->img[img].view ? b->img[img].view : v->dummy_rgba.view, VK_IMAGE_LAYOUT_GENERAL };
+			w[nw++] = (VkWriteDescriptorSet){ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, v->fxb_set[kind][pass], (u32)j, 0, 1,
+				VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii[pass][j], NULL, NULL };
+		}
+	}
+	v->vkUpdateDescriptorSets(v->dev, (u32)nw, w, 0, NULL);
+	for (int j = 0; j < n; j++) {
+		v->fxb[kind][j].front ^= 1;
 	}
 }
 
@@ -2943,6 +3420,54 @@ static void turn_draw(bust_vk *const v, VkCommandBuffer const c, VkImageView con
 	v->vkCmdEndRendering(c);
 }
 
+/* The post stage's set for the present (nearest k 0, linear 1), one per frame set (the last present may still read the
+ * other's), written again each time: the colour target changes
+ * places with the last frame's image (frame_swap), and the depth is there only for an effect that reads it. Binding 0
+ * the depth alone (a float picture where there is none, which fx_depth then does not read), 2 the frame. */
+static void post_set_write(bust_vk *const v, int const k)
+{
+	if (!v->post_set[k]) {
+		VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, v->dpool, 1, &v->set_layout };
+		if (v->vkAllocateDescriptorSets(v->dev, &ai, &v->post_set[k]) != VK_SUCCESS) {
+			v->post_set[k] = VK_NULL_HANDLE; return;
+		}
+	}
+	bool const depth = v->depth_sview != VK_NULL_HANDLE;
+	VkDescriptorImageInfo const ii[3] = {
+		{ v->sampler, depth ? v->depth_sview : v->dummy_rgba.view,
+			depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL },
+		{ v->sampler, v->dummy_rgba.view, VK_IMAGE_LAYOUT_GENERAL },
+		{ k ? v->lsampler : v->sampler, v->color.view, VK_IMAGE_LAYOUT_GENERAL },
+	};
+	VkWriteDescriptorSet w[3];
+	for (int b = 0; b < 3; b++) {
+		w[b] = (VkWriteDescriptorSet){ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, v->post_set[k], (u32)b, 0, 1,
+			VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii[b], NULL, NULL };
+	}
+	v->vkUpdateDescriptorSets(v->dev, 3, w, 0, NULL);
+	v->post_depth = depth && !v->soft && v->gpu.f.depth_buffer == BUST_DEPTH_SCENE;
+}
+
+/* A kind's buffers' passes (0 the post stage's, set 0 the frame's; 1 the screen stage's, the composed picture's), each its
+ * own rendering into its image of this frame (front, fxb_sets_write), the images read by the next pass after a barrier. */
+static void fx_passes(bust_vk *const v, VkCommandBuffer const c, int const kind, VkDescriptorSet const set0, f32 const *const param)
+{
+	for (int k = 0; k < v->fxb_n[kind]; k++) {
+		vk_fxbuf const *const b = &v->fxb[kind][k];
+		vk_image const *const im = &b->img[b->front];
+		if (!b->pipe || !im->view || (b->when >= 0 && b->when < BUST_VK_FX_PARAMS && param[b->when] == 0.0f)) {
+			continue;   /* nothing to draw with, or the parameter that switches the pass is 0 */
+		}
+		barrier(v, c);
+		target_begin(v, c, im->view, im->w, im->h, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+		stage_draw(v, c, im->w, im->h, b->pipe, set0, param, 0, 0, im->w, im->h, v->fxb_set[kind][k], kind == 0, 0);
+		v->vkCmdEndRendering(c);
+	}
+	if (v->fxb_n[kind]) {
+		barrier(v, c);
+	}
+}
+
 /* What a present needs made before its commands are recorded (nothing of the last present's still runs: its fence was
  * waited for): the stages' pipelines, the frame's set and, under a screen shader, the composed picture's target. Returns
  * whether the picture is composed. */
@@ -2950,10 +3475,17 @@ static bool present_prepare(bust_vk *const v, bool const linear, int const rw, i
 {
 	stage_pipelines(v);
 	int const k = linear ? 1 : 0;
-	if (v->post_pipe && !v->color_set[k]) {
-		v->color_set[k] = set_make_with(v, k ? v->lsampler : v->sampler, NULL, NULL, &v->color);
+	if (v->post_pipe) {
+		post_set_write(v, k);
+		if (v->fxb_n[0] && fx_buffer_images(v, 0, v->gpu.f.w, v->gpu.f.h)) {
+			fxb_sets_write(v, 0);
+		}
 	}
-	return v->screen_pipe && rw > 0 && rh > 0 && out_target(v, rw, rh);
+	bool const composed = v->screen_pipe && rw > 0 && rh > 0 && out_target(v, rw, rh);
+	if (composed && v->fxb_n[1] && fx_buffer_images(v, 1, rw, rh)) {
+		fxb_sets_write(v, 1);
+	}
+	return composed;
 }
 
 /* A present's commands into an image W x H (in VK_IMAGE_LAYOUT_GENERAL): black, the frame in the picture's rectangle
@@ -2973,7 +3505,7 @@ static void present_record(bust_vk *v, VkCommandBuffer const c, VkImage const im
 	VkImageView const tview = composed ? v->out.view : view;
 	int const tw = composed ? rw : W, th = composed ? rh : H, tx = composed ? 0 : rx, ty = composed ? 0 : ry;
 	int const k = linear ? 1 : 0;
-	bool const post = v->post_pipe && v->color_set[k];
+	bool const post = v->post_pipe && v->post_set[k];
 	bool const flat = v->gpu.f.flat_st.idx_count && v->gpu.f.fu_w > 0 && v->gpu.f.fu_h > 0 && tview && !v->soft;   /* an uploaded picture holds the layer */
 	bool const screen = v->gpu.f.screen_st.idx_count && v->gpu.f.su_w > 0 && v->gpu.f.su_h > 0 && view;
 	bool const covered = tx <= 0 && ty <= 0 && tx + rw >= tw && ty + rh >= th;
@@ -2998,10 +3530,21 @@ static void present_record(bust_vk *v, VkCommandBuffer const c, VkImage const im
 		return;
 	}
 	bool open = false;
+	/* the post stage draws straight into an image on its side, as the picture above does, unless the picture is composed
+	 * first (a screen shader) */
+	int const pt = post && !composed && v->post_turn_pipe ? turns & 3 : 0;
 	if (post) {
-		target_begin(v, c, tview, tw, th, covered ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR);
+		/* the depth, which the frame left as an attachment, is read here and an attachment again at the end */
+		if (v->depth_sview) {
+			layout_to(v, c, v->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT,
+				VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+		}
+		fx_passes(v, c, 0, v->post_set[k], v->fx_param);
+		target_begin(v, c, tview, pt & 1 ? th : tw, pt & 1 ? tw : th, covered ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR);
 		open = true;
-		stage_draw(v, c, tw, th, v->post_pipe, v->color_set[k], v->fx_param, tx, ty, rw, rh);
+		stage_draw(v, c, tw, th, pt ? v->post_turn_pipe : v->post_pipe, v->post_set[k], v->fx_param, tx, ty, rw, rh,
+			v->fxb_n[0] ? v->fxb_set[0][v->fxb_n[0]] : VK_NULL_HANDLE, true, pt);
+		v->draw_turns = pt;   /* the layers after it, turned with it (layer_draw) */
 	} else {
 		if (!covered) {
 			VkClearColorValue const black = { { 0, 0, 0, 1 } };
@@ -3029,17 +3572,24 @@ static void present_record(bust_vk *v, VkCommandBuffer const c, VkImage const im
 			v->vkCmdEndRendering(c);
 		}
 		barrier(v, c);
+		fx_passes(v, c, 1, v->out_set, v->sfx_param);
 		target_begin(v, c, view, W, H, VK_ATTACHMENT_LOAD_OP_CLEAR);
 		open = true;
-		stage_draw(v, c, W, H, v->screen_pipe, v->out_set, v->sfx_param, rx, ry, rw, rh);
+		stage_draw(v, c, W, H, v->screen_pipe, v->out_set, v->sfx_param, rx, ry, rw, rh, v->fxb_n[1] ? v->fxb_set[1][v->fxb_n[1]] : VK_NULL_HANDLE, false, 0);
 	}
 	if (screen) {   /* the screen layer over the whole window */
 		bust_gpu_stream_swap(&v->gpu.f.st, &v->gpu.f.screen_st);
 		layer_draw(v, c, W, H, &v->svbuf, &v->sibuf, 0, 0, W, H, (f32)v->gpu.f.su_w, (f32)v->gpu.f.su_h);
 		bust_gpu_stream_swap(&v->gpu.f.st, &v->gpu.f.screen_st);
 	}
+	v->draw_turns = 0;
+	v->draw_nudge[0] = v->draw_nudge[1] = 0.0f;
 	if (open) {
 		v->vkCmdEndRendering(c);
+	}
+	if (post && v->depth_sview) {
+		layout_to(v, c, v->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT,
+			VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 	}
 	barrier(v, c);
 }
@@ -3077,9 +3627,10 @@ void bust_vk_present(bust_vk *v, int const win_w, int const win_h, bool const li
 		rx = ry = 0; rw = v->swap_w; rh = v->swap_h;
 	}
 	bool const composed = present_prepare(v, linear, rw, rh);
-	/* a turned swapchain's image takes the picture turned in present_record's one rendering; a scene or screen shader's
-	 * picture is composed upright first and then turned into it */
-	bool const direct = !composed && !(v->post_pipe && v->color_set[linear ? 1 : 0]) && picture_ready(v, linear ? 1 : 0);
+	/* a turned swapchain's image takes the picture turned in present_record's one rendering, a scene shader's post stage
+	 * included; a screen shader's picture is composed upright first and then turned into it */
+	bool const post = v->post_pipe && v->post_set[linear ? 1 : 0];
+	bool const direct = !composed && (post ? v->post_turn_pipe != VK_NULL_HANDLE : picture_ready(v, linear ? 1 : 0));
 	bool const turned = v->turns && !direct && turn_target(v, v->swap_w, v->swap_h);
 	v->vkResetFences(v->dev, 1, &v->pfence);
 	VkCommandBuffer c = v->pcmd;
@@ -3153,6 +3704,29 @@ bool bust_vk_present_read_turned(bust_vk *const v, int turns, int const win_w, i
 	return true;
 }
 
+bool bust_vk_present_offscreen(bust_vk *const v, int const win_w, int const win_h, bool const linear)
+{
+	if (!v || win_w <= 0 || win_h <= 0) {
+		return false;
+	}
+	bust_vk_finish(v);
+	wait_all(v);
+	if (v->off.image && (v->off.w != win_w || v->off.h != win_h)) {
+		image_free(v, &v->off);
+	}
+	if (!v->off.image && !image_make(v, &v->off, v->swap_format, win_w, win_h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+			VK_IMAGE_ASPECT_COLOR_BIT)) {
+		return false;
+	}
+	bool const composed = present_prepare(v, linear, win_w, win_h);
+	VkCommandBuffer const c = one_begin(v);
+	barrier(v, c);
+	present_record(v, c, v->off.image, v->off.view, win_w, win_h, linear, composed, 0, 0, win_w, win_h, 0);
+	barrier(v, c);
+	one_end(v);
+	return true;
+}
+
 /* ── shader effects ────────────────────────────────────────────────────────────────────────────────────────── */
 
 void bust_vk_take_stats(bust_vk *const v, u32 *const draws, u32 *const vertices)
@@ -3170,12 +3744,44 @@ void bust_vk_set_time(bust_vk *const v, f32 const seconds)
 		v->fx_time = seconds;
 	}
 }
-bool bust_vk_effect_on(bust_vk const *const v) { return v && (v->fx_shade_fs || v->fx_post_fs); }
+void bust_vk_set_fx_view(bust_vk *const v, f32 const *const view)
+{
+	if (v && view) {
+		memcpy(v->fx_view, view, sizeof v->fx_view);
+	}
+}
+
+void bust_vk_set_fx_state(bust_vk *const v, f32 const *const st)
+{
+	if (v && st) {
+		memcpy(v->fx_state, st, sizeof v->fx_state);
+	}
+}
+void bust_vk_set_outline(bust_vk *const v, bool const on)
+{
+	if (v) {
+		v->hull_on = on;
+	}
+}
+
+bool bust_vk_effect_on(bust_vk const *const v) { return v && (v->fx_shade_fs || v->fx_post_fs || v->fx_vs || v->fx_hull_vs); }
 bool bust_vk_screen_effect_on(bust_vk const *const v) { return v && v->fx_screen_fs; }
 
-static void fx_free(bust_vk *const v)
+/* A scene shader's pipelines dropped (each is made again at its next use, the meshes' with a round's load): its stages'
+ * modules go, or a parameter changed, which the pipelines hold as constants (fx_spec). */
+static void fx_pipes_free(bust_vk *const v)
 {
+	bust_vk_warm_wait(v);   /* the warm thread may be making pipelines with the modules and values of before */
 	wait_all(v);
+	v->fx_gen++;
+	for (int k = 0; k < v->fxb_n[0]; k++) {
+		if (v->fxb[0][k].pipe) {
+			v->vkDestroyPipeline(v->dev, v->fxb[0][k].pipe, NULL); v->fxb[0][k].pipe = VK_NULL_HANDLE;
+		}
+	}
+	if (v->hull_pipe) {   /* made with the effect's own hull module and values, or for the next one's */
+		v->vkDestroyPipeline(v->dev, v->hull_pipe, NULL); v->hull_pipe = VK_NULL_HANDLE;
+	}
 	for (int a = 0; a < 2; a++) {
 		for (int b = 0; b < 2; b++) {
 			for (int c = 0; c < 6; c++) {
@@ -3197,12 +3803,24 @@ static void fx_free(bust_vk *const v)
 	if (v->post_pipe) {
 		v->vkDestroyPipeline(v->dev, v->post_pipe, NULL); v->post_pipe = VK_NULL_HANDLE;
 	}
-	if (v->fx_shade_fs) {
-		v->vkDestroyShaderModule(v->dev, v->fx_shade_fs, NULL); v->fx_shade_fs = VK_NULL_HANDLE;
+	if (v->post_turn_pipe) {
+		v->vkDestroyPipeline(v->dev, v->post_turn_pipe, NULL); v->post_turn_pipe = VK_NULL_HANDLE;
+	}
+}
+
+static void fx_free(bust_vk *const v)
+{
+	fx_pipes_free(v);
+	VkShaderModule *const mods[4] = { &v->fx_shade_fs, &v->fx_vs, &v->fx_mesh_vs, &v->fx_hull_vs };
+	for (int k = 0; k < 4; k++) {
+		if (*mods[k]) {
+			v->vkDestroyShaderModule(v->dev, *mods[k], NULL); *mods[k] = VK_NULL_HANDLE;
+		}
 	}
 	if (v->fx_post_fs) {
 		v->vkDestroyShaderModule(v->dev, v->fx_post_fs, NULL); v->fx_post_fs = VK_NULL_HANDLE;
 	}
+	fx_buffers_free(v, 0);
 	v->fx_params = 0;
 }
 
@@ -3215,29 +3833,115 @@ static void screen_fx_free(bust_vk *const v)
 	if (v->fx_screen_fs) {
 		v->vkDestroyShaderModule(v->dev, v->fx_screen_fs, NULL); v->fx_screen_fs = VK_NULL_HANDLE;
 	}
+	fx_buffers_free(v, 1);
 	v->sfx_params = 0;
 }
 
-/* A stage's module from its SPIR-V words; false when they are not SPIR-V. */
-static bool stage_module(bust_vk *const v, u32 const *const code, size_t const words, VkShaderModule *const m, char const *const what, char *const err, size_t const err_size)
+/* A kind's buffers' passes (bust_vk_effect.buffers). */
+static bool fx_buffers_make(bust_vk *const v, int const kind, bust_vk_effect const *const fx, char *const err, size_t const err_size)
 {
-	*m = VK_NULL_HANDLE;
-	if (!code || !words) {
-		return true;
-	}
-	if (words >= 5 && code[0] == 0x07230203u) {
-		*m = shader(v, code, words * sizeof(u32));
-	}
-	if (!*m) {
+	if (fx->buffers < 0 || fx->buffers > BUST_VK_FX_BUFFERS) {
 		if (err && err_size) {
-			snprintf(err, err_size, "the %s stage is not SPIR-V", what);
+			snprintf(err, err_size, "too many buffers");
 		}
 		return false;
+	}
+	for (int k = 0; k < fx->buffers; k++) {
+		vk_fxbuf *const b = &v->fxb[kind][k];
+		if (!fx->buf_code[k] || !stage_module(v, fx, BUST_VK_FX_BUFFER, k, &b->fs, err, err_size)) {
+			if (err && err_size && !fx->buf_code[k]) {
+				snprintf(err, err_size, "buffer %d has no code", k);
+			}
+			fx_buffers_free(v, kind);
+			return false;
+		}
+		f32 const s = fx->buf_scale[k];
+		b->scale = s <= 0.0f ? 1.0f : s < 0.05f ? 0.05f : s > 1.0f ? 1.0f : s;
+		b->when = fx->buf_when[k] - 1;
+		v->fxb_n[kind] = k + 1;
 	}
 	return true;
 }
 
+/* A build of an effect's stage as a module (vk_fx.h), none when the effect has no such stage; false when its GLSL does
+ * not compile (`err` says where). */
+static bool stage_module(bust_vk *const v, bust_vk_effect const *const fx, bust_vk_fx_stage const stage, int const buffer, VkShaderModule *const m,
+	char *const err, size_t const err_size)
+{
+	char const *const code = stage == BUST_VK_FX_SHADE ? fx->shade : stage == BUST_VK_FX_POST ? fx->post : stage == BUST_VK_FX_SCREEN ? fx->screen
+		: stage == BUST_VK_FX_BUFFER ? fx->buf_code[buffer] : stage == BUST_VK_FX_OUTLINE ? fx->outline : fx->vertex;
+	*m = VK_NULL_HANDLE;
+	if (!code) {
+		return true;
+	}
+	/* the builds made ahead (bust_vk_set_effect_built), else compiled here */
+	if (v->fx_built) {
+		bust_vk_fx_built const *const b = v->fx_built;
+		u32 const *const made = stage == BUST_VK_FX_BUFFER ? b->buf_spv[buffer] : b->spv[stage];
+		size_t const count = stage == BUST_VK_FX_BUFFER ? b->buf_words[buffer] : b->words[stage];
+		*m = made ? shader(v, made, count * sizeof(u32)) : VK_NULL_HANDLE;
+		if (!*m && err && err_size) {
+			snprintf(err, err_size, made ? "the device does not take the stage's module" : "a stage was not built");
+		}
+		return *m != VK_NULL_HANDLE;
+	}
+	size_t words = 0;
+	u32 *const spv = bust_vk_fx_build(fx, stage, buffer, &words, err, err_size);
+	if (!spv) {
+		return false;
+	}
+	*m = shader(v, spv, words * sizeof(u32));
+	bust_free(spv);
+	if (!*m && err && err_size) {
+		snprintf(err, err_size, "the device does not take the stage's module");
+	}
+	return *m != VK_NULL_HANDLE;
+}
+
+static bool set_effect(bust_vk *v, bust_vk_effect const *fx, char *err, size_t err_size);
+static bool set_screen_effect(bust_vk *v, bust_vk_effect const *fx, char *err, size_t err_size);
+
 bool bust_vk_set_effect(bust_vk *const v, bust_vk_effect const *const fx, char *const err, size_t const err_size)
+{
+	bool const ok = set_effect(v, fx, err, err_size);
+	bust_shc_release(false);
+	return ok;
+}
+
+bool bust_vk_set_screen_effect(bust_vk *const v, bust_vk_effect const *const fx, char *const err, size_t const err_size)
+{
+	bool const ok = set_screen_effect(v, fx, err, err_size);
+	bust_shc_release(false);
+	return ok;
+}
+
+bool bust_vk_effect_settable(bust_vk *const v)
+{
+	if (!v || !v->warm_on || atomic_load(&v->warm_finished)) {
+		return true;
+	}
+	atomic_store(&v->warm_stop, true);   /* it ends after the pipeline it is making */
+	v->warm_cut = true;
+	return false;
+}
+
+bool bust_vk_set_effect_built(bust_vk *const v, bust_vk_effect const *const fx, bool const screen, struct bust_vk_fx_built const *const built,
+	char *const err, size_t const err_size)
+{
+	if (!v) {
+		return false;
+	}
+	v->fx_built = built;
+	bool const ok = screen ? set_screen_effect(v, fx, err, err_size) : set_effect(v, fx, err, err_size);
+	v->fx_built = NULL;
+	if (v->warm_cut && !screen) {   /* the load's warm, stopped for this: again, with the effect's pipelines */
+		v->warm_cut = false;
+		bust_vk_warm_begin(v);
+	}
+	return ok;
+}
+
+static bool set_effect(bust_vk *const v, bust_vk_effect const *const fx, char *const err, size_t const err_size)
 {
 	if (err && err_size) {
 		err[0] = 0;
@@ -3246,11 +3950,30 @@ bool bust_vk_set_effect(bust_vk *const v, bust_vk_effect const *const fx, char *
 		return false;
 	}
 	fx_free(v);
-	if (!fx || (!fx->shade && !fx->post)) {
+	/* a post stage that reads the depth keeps the depth image: the target is made again for it, and again without it */
+	bool const want = fx && fx->post && fx->depth;
+	if (want != v->fx_depth) {
+		v->fx_depth = want;
+		if (v->gpu.f.w > 0 && v->gpu.f.h > 0) {
+			make_target(v, v->gpu.f.w, v->gpu.f.h);
+		}
+	}
+	if (!fx || (!fx->shade && !fx->post && !fx->vertex && !fx->outline)) {
 		return true;
 	}
-	if (!stage_module(v, fx->shade, fx->shade_words, &v->fx_shade_fs, "shade", err, err_size)
-		|| !stage_module(v, fx->post, fx->post_words, &v->fx_post_fs, "post", err, err_size)) {
+	bool ok = stage_module(v, fx, BUST_VK_FX_SHADE, 0, &v->fx_shade_fs, err, err_size);
+	ok = ok && stage_module(v, fx, BUST_VK_FX_POST, 0, &v->fx_post_fs, err, err_size);
+	ok = ok && stage_module(v, fx, BUST_VK_FX_VERTEX, 0, &v->fx_vs, err, err_size);
+	ok = ok && stage_module(v, fx, BUST_VK_FX_MESH_VERTEX, 0, &v->fx_mesh_vs, err, err_size);
+	ok = ok && stage_module(v, fx, BUST_VK_FX_OUTLINE, 0, &v->fx_hull_vs, err, err_size);
+	if (!ok) {
+		fx_free(v);
+		return false;
+	}
+	if (fx->buffers > 0 && (!fx->post || !fx_buffers_make(v, 0, fx, err, err_size))) {
+		if (!fx->post && err && err_size) {
+			snprintf(err, err_size, "buffers need a post stage");
+		}
 		fx_free(v);
 		return false;
 	}
@@ -3267,12 +3990,20 @@ void bust_vk_set_effect_params(bust_vk *const v, f32 const *const p, int const n
 	if (!v || !p) {
 		return;
 	}
+	bool changed = false;
+	for (int k = 0; k < n && k < v->fx_params; k++) {
+		changed = changed || v->fx_param[k] != p[k];
+	}
+	if (!changed) {
+		return;
+	}
+	fx_pipes_free(v);   /* the values are the pipelines' constants */
 	for (int k = 0; k < n && k < v->fx_params; k++) {
 		v->fx_param[k] = p[k];
 	}
 }
 
-bool bust_vk_set_screen_effect(bust_vk *const v, bust_vk_effect const *const fx, char *const err, size_t const err_size)
+static bool set_screen_effect(bust_vk *const v, bust_vk_effect const *const fx, char *const err, size_t const err_size)
 {
 	if (err && err_size) {
 		err[0] = 0;
@@ -3284,7 +4015,11 @@ bool bust_vk_set_screen_effect(bust_vk *const v, bust_vk_effect const *const fx,
 	if (!fx || !fx->screen) {
 		return true;
 	}
-	if (!stage_module(v, fx->screen, fx->screen_words, &v->fx_screen_fs, "screen", err, err_size)) {
+	if (!stage_module(v, fx, BUST_VK_FX_SCREEN, 0, &v->fx_screen_fs, err, err_size)) {
+		return false;
+	}
+	if (!fx_buffers_make(v, 1, fx, err, err_size)) {
+		screen_fx_free(v);
 		return false;
 	}
 	v->sfx_params = fx->params < 0 ? 0 : fx->params > BUST_VK_FX_PARAMS ? BUST_VK_FX_PARAMS : fx->params;
@@ -3299,6 +4034,22 @@ void bust_vk_set_screen_effect_params(bust_vk *const v, f32 const *const p, int 
 {
 	if (!v || !p) {
 		return;
+	}
+	bool changed = false;
+	for (int k = 0; k < n && k < v->sfx_params; k++) {
+		changed = changed || v->sfx_param[k] != p[k];
+	}
+	if (!changed) {
+		return;
+	}
+	wait_all(v);   /* the values are the pipelines' constants: the screen stage's and its buffers' are made again */
+	if (v->screen_pipe) {
+		v->vkDestroyPipeline(v->dev, v->screen_pipe, NULL); v->screen_pipe = VK_NULL_HANDLE;
+	}
+	for (int k = 0; k < v->fxb_n[1]; k++) {
+		if (v->fxb[1][k].pipe) {
+			v->vkDestroyPipeline(v->dev, v->fxb[1][k].pipe, NULL); v->fxb[1][k].pipe = VK_NULL_HANDLE;
+		}
 	}
 	for (int k = 0; k < n && k < v->sfx_params; k++) {
 		v->sfx_param[k] = p[k];
@@ -3451,7 +4202,7 @@ void bust_vk_mesh_records(bust_vk *const v, bust_mesh_rec const *const vtx, int 
 	v->mesh_total = total;
 }
 
-void bust_vk_mesh_frame(bust_vk *const v, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[2][4],
+void bust_vk_mesh_frame(bust_vk *const v, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[3][4],
 	bool const whole_pixels)
 {
 	if (!v || !v->mesh_ok) {

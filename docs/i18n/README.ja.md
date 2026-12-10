@@ -144,7 +144,7 @@ Android では、初回起動時にファイル選択画面が開くので、デ
 
 ## 自分でビルドする
 
-C11 コンパイラー、`make`、SDL3、Vulkan のヘッダーが必要です（Vulkan なしでビルドするなら `make VULKAN=0`）。
+C11 コンパイラー、`make`、SDL3、Vulkan のヘッダーが必要です。最初のビルドでは Vulkan レンダラーのシェーダーコンパイラー glslang も取得してビルドするため、CMake、C++17 コンパイラー、Python 3 が要ります（`make VULKAN=0` ならどれも不要です）。
 
 ```sh
 cd engine

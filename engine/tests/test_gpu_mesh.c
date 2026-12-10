@@ -7,6 +7,13 @@
  * a Gouraud tie its interpolation rounds the other way); under the float projection they differ on a few pixels of the
  * polygons' edges, and with a depth buffer on a few more (the meshes' depth is per pixel there, the polygons' per
  * corner). BUST_TEST_PIXELS=1 lists the first differing pixels of each frame.
+ *
+ * The outlines (gfx.h bust_gfx_set_outline) are checked on the same frames under the scene's depth: with a width for
+ * the dancers, or for the stage, the frame differs from the plain one on thin lines of the line's colour alone, and
+ * nowhere under another depth or with no width.
+ *
+ * Under Vulkan the scene's depth is drawn the tested faces first (gpu_draw.c order_scene): the same frames are drawn
+ * that way and in the painter's order, with the meshes on the GPU and on the CPU, and must be the same pixels.
  *   build/test_test_gpu_mesh <disc tree>   (skips without one, and each back end where it does not start) */
 #include <SDL3/SDL.h>
 
@@ -65,6 +72,109 @@ static void draw(bust_battle_setup *s, bust_scene *scn, bust_renderer *r, bust_b
 	}
 	memcpy(out, bust_gfx_pixels(r), (size_t)W * H * sizeof(u32));
 }
+
+/* The outlines on the frame as it stands under the scene's depth: `plain` is the GPU's frame without them. A part with
+ * a width gains pixels of the line's colour and no other change, few enough to be lines (the inside of an open mesh's
+ * hull would be a patch); no width, or another depth mode, changes nothing. */
+static void outline_check(bust_battle_setup *s, bust_scene *scn, bust_renderer *r, bust_battle_state const *b, u32 const *const plain,
+	char const *const back, char const *const stage)
+{
+	static u32 with[W * H];
+	static f32 const rgb[3] = { 1.0f, 0.0f, 1.0f };
+	static char const *const what[2] = { "the dancers", "the stage" };
+	/* a stage that moves by the draw (a scrolled texture, a sprite on a frame count) differs from itself: so many pixels
+	 * between two plain frames, and twice that allowed between any two */
+	size_t moving = 0;
+	draw(s, scn, r, b, true, with, NULL);
+	for (size_t i = 0; i < (size_t)W * H; i++) {
+		moving += (with[i] & 0xffffff) != (plain[i] & 0xffffff);
+	}
+	moving *= 2;
+	for (int part = 0; part < 2; part++) {
+		f32 w[BUST_PART_EFFECTS + 1] = { 0 };
+		if (part == 0) {
+			w[BUST_PART_DANCER1] = w[BUST_PART_DANCER2] = w[BUST_PART_COMPANION1] = w[BUST_PART_COMPANION2] = 2.0f;
+		} else {
+			w[BUST_PART_STAGE] = 2.5f;
+		}
+		bust_gfx_set_outline(r, w, rgb, false);
+		draw(s, scn, r, b, true, with, NULL);
+		size_t line = 0, other = 0;
+		for (size_t i = 0; i < (size_t)W * H; i++) {
+			if ((with[i] & 0xffffff) != (plain[i] & 0xffffff)) {
+				if ((with[i] & 0xffffff) == 0xff00ffu) {
+					line++;
+				} else {
+					other++;
+				}
+			}
+		}
+		printf("  %s %s: outlines on %s: %zu pixels of the line, %zu others changed\n", back, stage, what[part], line, other);
+		/* a see-through face painted over a line blends with it: a few pixels of neither colour */
+		CHECK(other <= moving + line / 8, "%s %s: outlines on %s change nothing but the lines' own pixels (%zu others, %zu the stage's own)", back, stage,
+			what[part], other, moving);
+		if (part == 0) {
+			CHECK(line > 300 && line < (size_t)W * H / 40, "%s %s: the dancers' outlines are lines (%zu pixels)", back, stage, line);
+		} else {
+			CHECK(line < (size_t)W * H / 16, "%s %s: the stage's outlines are lines, not patches (%zu pixels)", back, stage, line);
+		}
+		bust_gfx_set_depth_mode(r, BUST_DEPTH_DANCERS);
+		static u32 a[W * H], c[W * H];
+		draw(s, scn, r, b, true, a, NULL);
+		bust_gfx_set_outline(r, NULL, rgb, false);
+		draw(s, scn, r, b, true, c, NULL);
+		size_t off = 0;
+		for (size_t i = 0; i < (size_t)W * H; i++) {
+			off += (a[i] & 0xffffff) != (c[i] & 0xffffff);
+		}
+		CHECK(off <= moving, "%s %s: no outline outside the scene's depth (%zu pixels differ)", back, stage, off);
+		bust_gfx_set_depth_mode(r, BUST_DEPTH_SCENE);
+	}
+	bust_gfx_set_outline(r, NULL, rgb, false);
+	draw(s, scn, r, b, true, with, NULL);
+	size_t left = 0;
+	for (size_t i = 0; i < (size_t)W * H; i++) {
+		left += (with[i] & 0xffffff) != (plain[i] & 0xffffff);
+	}
+	CHECK(left <= moving, "%s %s: with the outlines off the frame is the plain one (%zu pixels differ)", back, stage, left);
+}
+
+#ifdef BUST_VULKAN
+/* The scene's depth drawn the tested faces first against the painter's draw of the same frame: the same pixels, with the
+ * meshes on the GPU and as the CPU's polygons, without and with outlines. */
+static void order_check(bust_battle_setup *s, bust_scene *scn, bust_renderer *r, bust_battle_state const *b, char const *const back, char const *const stage, int const tick)
+{
+	if (!bust_gfx_vk(r)) {
+		return;
+	}
+	static u32 first[W * H], painted[W * H], again[W * H];
+	static f32 const rgb[3] = { 1.0f, 0.0f, 1.0f };
+	bust_gpu *const g = bust_vk_base(bust_gfx_vk(r));
+	bool const was = g->f.order_scene_on;
+	for (int k = 0; k < 4; k++) {
+		bool const gpu = (k & 1) == 0, lines = k >= 2;
+		f32 w[BUST_PART_EFFECTS + 1] = { 0 };
+		w[BUST_PART_STAGE] = w[BUST_PART_DANCER1] = w[BUST_PART_DANCER2] = w[BUST_PART_COMPANION1] = w[BUST_PART_COMPANION2] = 2.0f;
+		bust_gfx_set_outline(r, lines ? w : NULL, rgb, false);
+		g->f.order_scene_on = true;
+		draw(s, scn, r, b, gpu, first, NULL);
+		draw(s, scn, r, b, gpu, again, NULL);
+		g->f.order_scene_on = false;
+		draw(s, scn, r, b, gpu, painted, NULL);
+		size_t moving = 0, differ = 0;
+		for (size_t i = 0; i < (size_t)W * H; i++) {
+			moving += (first[i] & 0xffffff) != (again[i] & 0xffffff);
+			differ += (again[i] & 0xffffff) != (painted[i] & 0xffffff);
+		}
+		printf("  %s %s tick %d: the tested faces first against the painter's draw, meshes on the %s%s: %zu pixels differ (%zu the stage's own)\n", back, stage,
+			tick, gpu ? "GPU" : "CPU", lines ? ", outlines" : "", differ, moving);
+		CHECK(differ <= 2 * moving, "%s %s tick %d: the scene's depth drawn the tested faces first is the painter's picture (meshes on the %s%s: %zu pixels differ)",
+			back, stage, tick, gpu ? "GPU" : "CPU", lines ? ", outlines" : "", differ);
+	}
+	bust_gfx_set_outline(r, NULL, rgb, false);
+	g->f.order_scene_on = was;
+}
+#endif
 
 /* A round on `stage` drawn through the renderer's back end: each mode at two moments, the CPU's mesh pass against the GPU's. */
 static void round_check(bust_assets *const as, bust_renderer *r, char const *const back, char const *const stage, char const *const dancer)
@@ -138,6 +248,14 @@ static void round_check(bust_assets *const as, bust_renderer *r, char const *con
 			} else {
 				CHECK(d1 <= (size_t)m->exact, "%s %s tick %d, %s: %zu pixels differ (at most %d)", back, stage, t, m->name, d1, m->exact);
 			}
+			if (m->depth == BUST_DEPTH_SCENE && t == 700) {
+				outline_check(&s, &scn, r, &b, gpu, back, stage);
+			}
+#ifdef BUST_VULKAN
+			if (m->depth == BUST_DEPTH_SCENE) {
+				order_check(&s, &scn, r, &b, back, stage, t);
+			}
+#endif
 		}
 	}
 	bust_setup_free(&s);

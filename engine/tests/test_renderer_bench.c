@@ -1,5 +1,6 @@
 /* test_renderer_bench.c — the renderer benchmark's bookkeeping (app/renderer_bench.h): the choice between two frame
- * times, what a measurement holds for, and the file read back as written. No disc, no GPU. */
+ * times, what a measurement holds for, and the file read back as written; the shader effects' cost file and when a cost
+ * is worth the warning. No disc, no GPU. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +65,13 @@ int main(void)
 	}
 	CHECK(!bust_bench_load(path, &back), "a file that is not ours is not loaded");
 	remove(path);
+
+	/* the shader effects' cost (the SHADERS page's BENCHMARK): when it is worth the warning */
+	bust_shader_cost const fast = { 2.0f, 6.0f }, slow = { 2.0f, 20.0f }, slow_anyway = { 30.0f, 31.0f }, slower = { 30.0f, 40.0f };
+	CHECK(!bust_bench_shader_slow(&fast), "6 ms a frame with the effects: under 60 frames a second's 16.7, no warning");
+	CHECK(bust_bench_shader_slow(&slow), "20 ms with them, 2 without: the warning");
+	CHECK(!bust_bench_shader_slow(&slow_anyway), "31 ms with them, 30 without: slow anyway, the effects' share too small to warn of");
+	CHECK(bust_bench_shader_slow(&slower), "40 ms with them, 30 without: the warning");
 	printf(failures ? "FAILED\n" : "OK\n");
 	return failures != 0;
 }

@@ -43,7 +43,8 @@ if [ "$RELEASE" = 1 ]; then
 	[ -n "${KEYSTORE:-}" ] && [ -f "$KEYSTORE" ] || { echo "build.sh: RELEASE=1 needs KEYSTORE, your key store's file" >&2; exit 1; }
 	[ -n "${KEYSTORE_PASS:-}" ] || [ -n "${KEYSTORE_PASS_FILE:-}" ] || { echo "build.sh: RELEASE=1 needs KEYSTORE_PASS or KEYSTORE_PASS_FILE" >&2; exit 1; }
 fi
-KEYSTORE=${KEYSTORE:-$HOME/.android/debug.keystore}
+# the Android tools' debug key, where they keep it: $ANDROID_USER_HOME when set, else ~/.android
+KEYSTORE=${KEYSTORE:-${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore}
 ICONS=${ICONS:-$OUT/icons}
 
 if [ ! -d "$SDL" ]; then
@@ -135,7 +136,7 @@ for abi in $ABIS; do
 		-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
 		-DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$MIN_SDK" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBUST_RELEASE="$([ "$RELEASE" = 1 ] && echo ON || echo OFF)" \
-		-DSDL3_SRC="$SDL" -DSDL_CCACHE=OFF >/dev/null
+		-DSDL3_SRC="$SDL" -DGLSLANG_DEPS="$DEPS" -DSDL_CCACHE=OFF >/dev/null
 	"$CMAKE_BIN/cmake" --build "$b" -j"$(nproc)"
 	mkdir -p "$OUT/apk/lib/$abi"
 	cp "$b/libmain.so" "$OUT/apk/lib/$abi/"
@@ -152,6 +153,12 @@ sh "$ENGINE/tools/fetch_fonts.sh" "$ENGINE/build/fonts" || true
 mkdir -p "$OUT/apk/assets/fonts"
 cp "$ENGINE/build/fonts/"*.ttf "$ENGINE/build/fonts/"*-OFL.txt "$OUT/apk/assets/fonts/" 2>/dev/null || true
 (cd "$OUT/apk/assets/fonts" && ls) > "$OUT/apk/assets/fonts.list"
+# glslang's licence (BSD-3-Clause and others), which a build carrying it must ship: the Vulkan back end's shader compiler
+GLSLANG_LICENSE=$DEPS/glslang-$(sed -n 's/^set(BUST_GLSLANG_VERSION \(.*\))$/\1/p' "$ENGINE/glslang.cmake")/LICENSE.txt
+if [ -f "$GLSLANG_LICENSE" ]; then
+	mkdir -p "$OUT/apk/assets/licenses"
+	cp "$GLSLANG_LICENSE" "$OUT/apk/assets/licenses/glslang.txt"
+fi
 
 javac -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$PLATFORM/android.jar:$(echo $JARS | tr ' ' :)" -d "$OUT/classes" \
 	$(find "$SDL/android-project/app/src/main/java" "$HERE/java" -name '*.java') 2>&1 | grep -v '^warning\|^Note:\|^[0-9]* warning' || true

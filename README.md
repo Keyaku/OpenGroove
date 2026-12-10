@@ -144,7 +144,7 @@ The game writes its log to the terminal it is started from, and `bust_a_groove -
 
 ## Building it yourself
 
-You need a C11 compiler, `make`, SDL3 and the Vulkan headers (or `make VULKAN=0` without them).
+You need a C11 compiler, `make`, SDL3 and the Vulkan headers; the first build also fetches and builds glslang, the Vulkan renderer's shader compiler, which needs CMake, a C++17 compiler and Python 3 (`make VULKAN=0` needs none of these).
 
 ```sh
 cd engine

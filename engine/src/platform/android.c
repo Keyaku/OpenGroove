@@ -740,6 +740,12 @@ void bust_android_setup(void)
 	setenv("XDG_CONFIG_HOME", buf, 0);
 	snprintf(buf, sizeof buf, "%s/data", own);
 	setenv("XDG_DATA_HOME", buf, 0);
+	/* what can be made again (app/paths.h bust_cache_dir): the app's cache directory, which the system's "Clear cache"
+	 * empties and which it may empty itself when storage runs low */
+	char const *const cache = SDL_GetAndroidCachePath();
+	if (cache && *cache) {
+		setenv("XDG_CACHE_HOME", cache, 0);
+	}
 	/* the OBB that bustpack obb writes (main.<version>.io.opengroove.engine.obb), in the app's OBB directory
 	 * (Android/obb/<package>, beside Android/data/<package>; readable by the app without a permission): the newest */
 	struct stat st;

@@ -143,9 +143,9 @@ void bust_calibrate_draw_art(bust_calibrate const *const c, bust_renderer *const
 	int const at = (c->value - BUST_BT_DELAY_MIN) * 1000 / (BUST_BT_DELAY_MAX - BUST_BT_DELAY_MIN);
 	bust_fe_widget const slider = { .kind = BUST_FE_WIDGET_SLIDER, .permille = at };
 	bust_fe_list_row const rows[ROWS] = {
-		{ bust_text("calibrate.delay"), value, true, false, false, &slider },
-		{ bust_text("calibrate.apply"), NULL, true, false, false, 0 },
-		{ bust_text("calibrate.discard"), NULL, true, false, false, 0 },
+		{ bust_text("calibrate.delay"), value, true, false, false, &slider, false },
+		{ bust_text("calibrate.apply"), NULL, true, false, false, 0, false },
+		{ bust_text("calibrate.discard"), NULL, true, false, false, 0, false },
 	};
 	if (!bust_fe_draw_list(art, r, ticks, bust_text("calibrate.title"), rows, ROWS, c->cursor)) {
 		return;

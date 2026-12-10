@@ -143,7 +143,7 @@ static void actor_round_state(bust_battle_setup *const s, int side)
 		blink_apply(s, side, 0x6b);
 	}
 	/* the palette rows the dancer's per-frame copies at the start (HIRO: row 10 over row 2) */
-	bust_texture const *const at = bust_gfx_texture(s->r, a->texture);
+	bust_texture const *const at = bust_gfx_texture_palette(s->r, a->texture);   /* its palette alone */
 	for (int k = 0; cc && at && at->clut && k < cc->palette_copy_count; k++) {
 		u8 const *const pcp = cc->palette_copies[k];
 		if (pcp[0] != 0 || pcp[1] >= at->clut_count || pcp[2] >= at->clut_count) {
@@ -531,6 +531,7 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 		}
 	}
 	bust_stage_anim_init(&s->anim, code, st);
+	bust_stage_anim_keep(&s->anim, st, s->r);
 	load_panorama(s, code);
 
 	/* The stage's sound banks: entry 1 is a SEDT of 7 banks. The loader (stage_load,
@@ -767,6 +768,16 @@ static bool load_actor(bust_battle_setup *s, int side, int id, int costume)
 	{
 		bust_char_def const *const bc = bust_content_character(a->code);
 		s->blink_sheet_attack[side] = bc && !bc->attack_common && bc->attack_tex == atlas + 1 && s->attack_tex[side];
+		/* the blink writes into the dancer's textures during play (blink_apply), and reads its own texture for the source:
+		 * their planes stay in memory, so no write waits for a read back from the GPU */
+		if (bc && bc->blink_count > 0) {
+			u32 const kept[3] = { s->scene->actors[side].texture, s->scene->actors[side].texture2, s->blink_sheet_attack[side] ? s->attack_tex[side] : 0 };
+			for (int k = 0; k < 3; k++) {
+				if (kept[k]) {
+					bust_gfx_texture_keep(s->r, kept[k]);
+				}
+			}
+		}
 	}
 	actor_round_state(s, side);
 	/* The dancer's voice banks: the SEDT entries of the same file, in file order
@@ -1517,6 +1528,7 @@ bool bust_setup_reset_round(bust_battle_setup *const s, bust_battle_state *const
 	}
 	bust_stage_anim_free(&s->anim);
 	bust_stage_anim_init(&s->anim, bust_stage_code(s->stage_id), &s->stage);
+	bust_stage_anim_keep(&s->anim, &s->stage, s->r);
 	for (int k = 0; k < s->stage_anim_count; k++) {
 		bust_anim_free(&s->stage_anims[k]);
 	}
@@ -2373,7 +2385,7 @@ static void pose_actors(bust_battle_setup *s, bust_battle_state const *b, f32 at
 				companion_release(s, b, i, a->hand_cmds[k]);
 			}
 			/* data/dancers `palette_swap`: a row of the dancer's own texture copied over another (MoveImage) */
-			bust_texture const *const pt = cd ? bust_gfx_texture(s->r, a->texture) : NULL;
+			bust_texture const *const pt = cd ? bust_gfx_texture_palette(s->r, a->texture) : NULL;   /* its palette alone */
 			for (int q = 0; pt && pt->clut && q < cd->palette_swap.count; q++) {
 				if (cd->palette_swap.row[q].cmd != (u32)a->hand_cmds[k]) {
 					continue;

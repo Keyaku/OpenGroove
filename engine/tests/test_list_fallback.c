@@ -28,8 +28,8 @@ int main(void)
 	bust_fe_art art;
 	memset(&art, 0, sizeof art);
 	CHECK(bust_ascifont_ready(&art.font), "the open font stands in");
-	bust_fe_list_row const rows[3] = { { "MUSIC VOLUME", "10", true, false, false, NULL }, { "LANGUAGE", "ENGLISH", true, false, false, NULL },
-		{ "SAVES", NULL, true, false, false, NULL } };
+	bust_fe_list_row const rows[3] = { { "MUSIC VOLUME", "10", true, false, false, NULL, false }, { "LANGUAGE", "ENGLISH", true, false, false, NULL, false },
+		{ "SAVES", NULL, true, false, false, NULL, false } };
 	bust_hit_begin();
 	bust_hit_begin();
 	bust_gfx_begin(r, 0);

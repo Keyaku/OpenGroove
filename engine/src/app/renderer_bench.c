@@ -95,6 +95,11 @@ bool bust_bench_load(char const *const path, bust_bench_result *const out)
 	return out->mode[0] && (out->renderer == BUST_RENDERER_GL || out->renderer == BUST_RENDERER_VULKAN);
 }
 
+bool bust_bench_shader_slow(bust_shader_cost const *const c)
+{
+	return c && c->fx_ms > 1000.0f / (f32)BUST_SHADER_FPS_MIN && c->fx_ms > c->base_ms * 1.1f;
+}
+
 bool bust_bench_save(char const *const path, bust_bench_result const *const r)
 {
 	if (!path || !r) {

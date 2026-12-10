@@ -31,7 +31,7 @@ SDK_RELEASE=https://github.com/theos/sdks/releases/download/master-146e41f
 SDK_NAME=iPhoneOS16.5.sdk
 IOS_SDK=${IOS_SDK:-$DEPS/sdk/$SDK_NAME}
 
-for tool in clang ld64.lld llvm-ar llvm-ranlib cmake ninja zip; do
+for tool in clang clang++ ld64.lld llvm-ar llvm-ranlib cmake ninja zip; do
 	command -v "$tool" >/dev/null || { echo "build.sh: $tool is needed" >&2; exit 1; }
 done
 
@@ -60,7 +60,7 @@ SDK_VERSION=$(sed -n 's/.*"Version" *: *"\([0-9.]*\)".*/\1/p' "$IOS_SDK/SDKSetti
 export IOS_SDK IOS_MIN
 PKG_CONFIG_LIBDIR=/nonexistent cmake -S "$HERE" -B "$OUT/native" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$HERE/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
 	-DBUST_RELEASE="$([ "$RELEASE" = 1 ] && echo ON || echo OFF)" \
-	-DSDL3_SRC="$SDL" -DBUST_IOS_VULKAN="$([ "$VULKAN" = 1 ] && echo ON || echo OFF)" -DMOLTENVK="$MVK" >/dev/null
+	-DSDL3_SRC="$SDL" -DGLSLANG_DEPS="$DEPS" -DBUST_IOS_VULKAN="$([ "$VULKAN" = 1 ] && echo ON || echo OFF)" -DMOLTENVK="$MVK" >/dev/null
 cmake --build "$OUT/native" -j"$(nproc)"
 
 APP=$OUT/Payload/OpenGroove.app
@@ -89,6 +89,9 @@ if [ "$VULKAN" = 1 ]; then
 	mkdir -p "$APP/Frameworks"
 	cp -r "$MVK/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework" "$APP/Frameworks/"
 	cp "$MVK/LICENSE" "$APP/Frameworks/MoltenVK.framework/LICENSE"
+	# glslang, its shader compiler, is linked in: its licence (BSD-3-Clause and others) with it
+	mkdir -p "$APP/licenses"
+	cp "$DEPS/glslang-$(sed -n 's/^set(BUST_GLSLANG_VERSION \(.*\))$/\1/p' "$ENGINE/glslang.cmake")/LICENSE.txt" "$APP/licenses/glslang.txt"
 fi
 
 rm -f "$OUT/OpenGroove.ipa"

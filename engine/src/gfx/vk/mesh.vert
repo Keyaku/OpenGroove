@@ -8,10 +8,21 @@
 // ORDERED 1: the frame is drawn in the painter's order through the depth buffer (gfx_vk.c, gfx_gl.c draw_ordered), and a
 // corner's depth is aOrder, its face's place in the order. ORDERED 2 (gfx.h BUST_DEPTH_SCENE): a corner's depth is its own,
 // nearer by aOrder, its face's step for its place among the painted faces
+// HULL (a define ahead of this text: the back ends' second build of it): the faces of an outline's hull (gfx.h
+// bust_gfx_set_outline) in place of the faces themselves: the ones turned from the eye, each corner pushed out along its
+// outline normal by the mesh's line width, in the line's colour, unlit; drawn by vk/hull.frag (gfx_gl.c hull_fs)
 #ifdef VULKAN
 #define UBLOCK(b) layout(std140, set = 1, binding = b) uniform
 #define VOUT(l) layout(location = l) out
+#if defined(FX_VERTEX) || defined(FX_OUTLINE)
+// a shader effect's vertex stage (FX_VERTEX) or its outline's (FX_OUTLINE, with HULL): vk_fx.c's builds
+layout(push_constant) uniform PC { vec2 size; int dither; int pass; float fx_time_; float fx_p[8]; layout(offset = 64) int ordered; } pc;
+layout(set = 2, binding = 0) uniform FxGame { float state[10]; } fx_game_;   // the game's state (gfx_vk.c fx_game)
+#define fx_time pc.fx_time_
+#define fx_state_ fx_game_.state
+#else
 layout(push_constant) uniform PC { vec2 size; int dither; int pass; layout(offset = 64) int ordered; } pc;
+#endif
 #define uSize pc.size
 #define uPass pc.pass
 #define ORDERED pc.ordered
@@ -25,10 +36,22 @@ uniform int uOrdered;
 #endif
 layout(location = 0) in float aOrder;
 
+// What only some pipelines need, left out of the others' code (Vulkan: the pipeline's constants, gfx_vk.c fx_spec; OpenGL
+// builds it all): the dither's rule for an untextured face (the console's colour alone reads it: every corner lit once
+// more), and each corner's light alone (a shader effect's fx_light: the corner lit a second time).
+#ifdef VULKAN
+layout(constant_id = 1) const bool PS1 = false;
+layout(constant_id = 3) const bool LIGHT_ALONE = false;
+#else
+const bool PS1 = true;
+const bool LIGHT_ALONE = true;
+#endif
+
 // The faces' records (gfx.h bust_mesh_rec, 32 words each as eight groups of four): the corners' positions and nodes
 // (groups 0, 1), their normal records and lighting nodes (2, 3), their base colours and squarings (4), their texels (5),
 // the texture's place and its palette as the polygons' aTex and aPal (6), then the face's node and palette row, its
-// corner count and BUST_MVTX_* flags (7). Vulkan reads them from a buffer, OpenGL from a texture 128 faces wide.
+// corner count and BUST_MVTX_* flags, and the corners' outline normals, two bytes each (7). Vulkan reads them from a
+// buffer, OpenGL from a texture 128 faces wide.
 #ifdef VULKAN
 layout(std430, set = 1, binding = 3) readonly buffer Faces { ivec4 fw[]; };
 #define FACE(k) fw[face * 8 + (k)]
@@ -46,10 +69,10 @@ ivec4 pairs(int a, int b) { return ivec4((a << 16) >> 16, a >> 16, (b << 16) >> 
 // transform, or the floats' bits), and its light matrix's rows with, in w, the depth cue's IR0, the hidden flag and its
 // mesh. A mesh: its light's colour matrix rows (w: the back colour), then (kind, h, lit, light model); and (the drawing
 // space's scale x, y, its y at the top, the projection's x shift), (the near plane, the mesh's own colour r | g << 8 |
-// b << 16, 0, 0).
+// b << 16, its part, its outline's mark), (its outline's colour r, g, b and width in pixels of a 720-line picture).
 UBLOCK(0) Nodes { ivec4 nm[1008]; };
 UBLOCK(1) Lights { ivec4 nl[1008]; };
-UBLOCK(2) Meshes { ivec4 mi[64]; vec4 mf[32]; };
+UBLOCK(2) Meshes { ivec4 mi[64]; vec4 mf[48]; };
 
 VOUT(0) vec2 vUV;
 VOUT(1) vec3 vCol;
@@ -57,9 +80,20 @@ flat VOUT(2) vec4 vTexF;
 flat VOUT(3) vec4 vPalF;
 flat VOUT(4) vec2 vKill;
 flat VOUT(5) float vScene;
+VOUT(6) float vLight;   // the corner's light alone (gfx.h bust_poly.light), as the polygons' vertex shader hands it
+flat VOUT(7) float vMark;   // the frame's alpha under a shade stage: the part's mark (scene.vert's)
+#if defined(FX_VERTEX) || defined(FX_OUTLINE)
+// (OpenGL puts the effect's uniforms, fx_time and fx_state_ among them, in front of its code at the marker)
+float fx_part;   // the corner's part, as the shade stage's
+#ifdef FX_VARY
+VOUT(8) vec4 vFx;       // the vertex stage's own values: the shade stage's fx_v
+#define fx_v vFx
+#endif
+//@FX@
+#endif
 
 const int OFX = 256, OFY = 128;
-const int FLAG_DOUBLE = 1, FLAG_LIT = 2, FLAG_BIAS = 4, FLAG_SHADED = 8, FLAG_REC_VARY = 16, FLAG_BASE_VARY = 32, FLAG_MESH_COLOUR = 64;
+const int FLAG_DOUBLE = 1, FLAG_LIT = 2, FLAG_BIAS = 4, FLAG_SHADED = 8, FLAG_REC_VARY = 16, FLAG_BASE_VARY = 32, FLAG_MESH_COLOUR = 64, FLAG_HULL = 128;
 const float DEPTH_UNIT = 4096.0 / 341.0;   // a depth unit (SZ x ZSF >> 12, ZSF 0x155) in view units
 
 // The GTE's MAC1..3 of a vertex under a node: (t + R . v) >> 12, a 64-bit sum on the console, here in two halves.
@@ -160,6 +194,18 @@ ivec3 lit_colour(ivec4 rec, uint word, int mesh, int model)
 	return o - ((o * l0.w) >> 12);
 }
 
+#ifdef HULL
+// A corner's outline normal (gfx.h bust_mesh_rec.onrm, bust_gfx_oct_encode) in its node's model space.
+vec3 oct_decode(int word, int k)
+{
+	vec2 e = vec2(float((word >> (k * 16)) & 255), float((word >> (k * 16 + 8)) & 255)) * (2.0 / 255.0) - 1.0;
+	vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+	float t = max(-n.z, 0.0);
+	n.xy += vec2(n.x >= 0.0 ? -t : t, n.y >= 0.0 ? -t : t);
+	return n;
+}
+#endif
+
 void main()
 {
 	int face = VERTEX >> 2, corner = VERTEX & 3;
@@ -171,9 +217,17 @@ void main()
 	ivec4 own = nl[aNode.x * 3 + 1], inst = nl[aNode.x * 3 + 2];
 	int mesh = inst.w;
 	ivec4 mk = mi[mesh * 4 + 3];   // kind, h, lit, light model
-	vec4 view = mf[mesh * 2];      // scale x, scale y, y at the top, x shift
-	float near = mf[mesh * 2 + 1].x;
+	vec4 view = mf[mesh * 3];      // scale x, scale y, y at the top, x shift
+	float near = mf[mesh * 3 + 1].x;
 	int h = mk.y;
+#ifdef HULL
+	vec4 line = mf[mesh * 3 + 2];   // the mesh's line this frame: its colour and its width
+#ifdef FX_OUTLINE
+	// the effect's own say on it: the colour (0..1) and the width, by the part and the game
+	fx_part = aPal.w == 0u ? 0.0 : max(mf[mesh * 3 + 1].z, 1.0);
+	line = fx_outline(line);
+#endif
+#endif
 	ivec4 P[4];
 	P[0] = pairs(g0.x, g0.y); P[1] = pairs(g0.z, g0.w); P[2] = pairs(g1.x, g1.y); P[3] = pairs(g1.z, g1.w);
 	bool drop = own.w != 0;   // a hidden node's face
@@ -234,10 +288,53 @@ void main()
 			}
 		}
 		area += prev.x * first.y - first.x * prev.y;
-		drop = drop || kept < 3 || hi.x - lo.x > 1023.0 || hi.y - lo.y > 511.0 || (!two_sided && area <= 0.0);
+		drop = drop || kept < 3 || hi.x - lo.x > 1023.0 || hi.y - lo.y > 511.0;
+#ifdef HULL
+		// the hull is the faces turned from the eye, of a mesh with a line this frame
+		drop = drop || two_sided || area >= 0.0 || line.a <= 0.0 || (flags & FLAG_HULL) == 0;
+#else
+		drop = drop || (!two_sided && area <= 0.0);
+#endif
 		// this corner in clip space, w its distance: x and y the projection's, z from the near plane (0) to half the buffer at
 		// the far end (the other half is the layers' that are given a depth past every distance: gfx.h bust_gfx_mesh_depth)
 		vec3 v = V[corner];
+#ifdef HULL
+		if (!drop) {
+			// Each corner pushed out along its outline normal (its node's matrix turns it into the view; the side the face is
+			// turned to, away from the eye) by the line's width, so many of the picture's pixels at the corner's distance.
+			// Only what lies within a line's width of the part's silhouette can show, and the silhouette runs through the
+			// corners whose normal is across the eye's ray: a corner whose normal points well away from the eye (`far`) is
+			// pulled along the face's edge to within three widths of its neighbour that does not, and a face of such corners
+			// alone is dropped. A closed part looks the same; an open one (a lid without its underside, a set piece modelled
+			// from the front) no longer shows the inside of its hull through the opening.
+			vec3 fn = cross(V[1] - V[0], V[2] - V[0]);
+			fn = dot(fn, V[0]) < 0.0 ? -fn : fn;
+			float px = line.a * uSize.y * (1.0 / 720.0) / (fh * view.y);   // the width in view units at distance 1
+			vec3 H[4];
+			bool far[4];
+			bool any = false;
+			for (int i = 0; i < 4; i++) {
+				int e = i < count ? i : 0;
+				int pn = P[e].w;
+				vec3 on = oct_decode(e < 2 ? g7.z : g7.w, e & 1);
+				vec3 nv = vec3(dot(intBitsToFloat(nm[pn * 3]).xyz, on), dot(intBitsToFloat(nm[pn * 3 + 1]).xyz, on), dot(intBitsToFloat(nm[pn * 3 + 2]).xyz, on));
+				nv = dot(nv, fn) < 0.0 ? -nv : nv;
+				nv *= 1.0 / max(length(nv), 1e-6);
+				H[i] = V[e] + nv * (px * max(V[e].z, near));
+				far[i] = dot(nv, V[e]) > 0.6 * length(V[e]);
+				any = any || !far[i];
+			}
+			drop = drop || !any;
+			v = H[corner];
+			if (far[corner] && any) {
+				int prev = corner == 0 ? count - 1 : corner - 1, next = corner + 1 < count ? corner + 1 : 0;
+				int opp = corner + 2 < count ? corner + 2 : corner + 2 - count;
+				vec3 t = !far[prev] && !far[next] ? 0.5 * (H[prev] + H[next]) : !far[prev] ? H[prev] : !far[next] ? H[next] : H[opp];
+				vec3 d = v - t;
+				v = t + d * min(1.0, 3.0 * px * max(t.z, near) / max(length(d), 1e-6));
+			}
+		}
+#endif
 		float sx = 2.0 * view.x / uSize.x, sy = 2.0 * view.y / uSize.y;
 		float zc = 0.5 * (v.z - near - float(bias) * DEPTH_UNIT * near / max(V[0].z, near));
 		if (ORDERED == 2) zc -= aOrder * v.z;
@@ -252,15 +349,26 @@ void main()
 	drop = drop || (aPal.z != 2u && aNode.y >= int(aPal.y));   // a palette row the texture does not have
 	gl_Position = drop ? vec4(2.0, 2.0, 2.0, 1.0) : pos;   // every corner of a dropped face at one point outside the picture
 
+#ifdef HULL
+	if (mk.x == 1) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // no hull under the original's transform
+	vCol = clamp(line.rgb, 0.0, 1.0);
+	vMark = mf[mesh * 3 + 1].w;
+	vUV = vec2(0.0);
+	vTexF = vec4(0.0);
+	vPalF = vec4(0.0);
+	vKill = vec2(0.0);
+	vScene = aPal.w == 0u ? 0.0 : max(mf[mesh * 3 + 1].z, 1.0);
+	vLight = 0.0;
+#else
 	bool lit = (flags & FLAG_LIT) != 0 && mk.z != 0;
 	ivec4 N[4];
 	N[0] = pairs(g2.x, g2.y); N[1] = pairs(g2.z, g2.w); N[2] = pairs(g3.x, g3.y); N[3] = pairs(g3.z, g3.w);
-	uint word = (flags & FLAG_MESH_COLOUR) != 0 ? uint(mf[mesh * 2 + 1].y) : aBase[corner];
+	uint word = (flags & FLAG_MESH_COLOUR) != 0 ? uint(mf[mesh * 3 + 1].y) : aBase[corner];
 	ivec3 col = lit ? lit_colour(N[corner], word, mesh, mk.w)
 		: ivec3(int(word & 255u), int((word >> 8u) & 255u), int((word >> 16u) & 255u));
 	// dithered under the console's colour as a polygon is (gfx.h bust_poly_shaded): textured, or its corners' colours differ
 	bool shaded = (flags & FLAG_SHADED) != 0 || (!lit && (flags & FLAG_BASE_VARY) != 0);
-	if (!shaded && lit && (flags & FLAG_REC_VARY) != 0) {
+	if (PS1 && !shaded && lit && (flags & FLAG_REC_VARY) != 0) {
 		ivec3 c0 = lit_colour(N[0], aBase[0], mesh, mk.w);
 		for (int i = 1; i < count; i++)
 			if (lit_colour(N[i], aBase[i], mesh, mk.w) != c0) shaded = true;
@@ -272,5 +380,30 @@ void main()
 	vTexF = vec4(aTex);
 	vPalF = vec4(1.0 / vec2(max(aTex.zw, uvec2(1u))), float(int(aPal.x) + aNode.y), shaded ? 1.0 : 0.0);
 	vKill = uPass == 2 ? vec2(191.5 / 255.0, 2.0) : vec2(0.25, uPass == 1 ? 0.75 : 2.0);
-	vScene = float(aPal.w);
+	// the scene's part (gfx.h bust_gfx_part): the mesh's, from its frame (bust_gfx_mesh_frame), on a face of the scene's
+	vScene = aPal.w == 0u ? 0.0 : max(mf[mesh * 3 + 1].z, 1.0);
+	// the light alone: the corner lit on a grey base of 128 (its squarings kept) without the depth cue, as scene.c's
+	// emit_face, its brightest channel, 1 + strength x 64
+	vLight = 0.0;
+	if (LIGHT_ALONE && lit) {
+		ivec3 alone = lit_colour(N[corner], (word & 0xff000000u) | 0x808080u, mesh, mk.w);
+		float cue = 1.0 - float(nl[N[corner].w * 3].w) * (1.0 / 4096.0);
+		vLight = 1.0 + min(float(max(alone.r, max(alone.g, alone.b))) / max(cue, 1.0 / 16.0), 255.0) * 0.5;
+	}
+	vMark = vScene != 0.0 ? (192.0 + 4.0 * vScene) * (1.0 / 255.0) : 0.5;
+#ifdef FX_VERTEX
+	// the vertex stage, as the polygons' vertex shader runs it (scene.vert)
+#ifdef FX_VARY
+	vFx = vec4(0.0);
+#endif
+	float light = vLight < 0.5 ? -1.0 : (vLight - 1.0) * (1.0 / 64.0);
+	if (vScene != 0.0) {
+		fx_part = vScene;
+		vec3 shade = vCol * 255.0;
+		fx_vertex(shade, light);
+		vCol = clamp(shade, 0.0, 255.0) * (1.0 / 255.0);
+	}
+	vLight = light;
+#endif
+#endif
 }

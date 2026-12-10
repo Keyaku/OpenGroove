@@ -24,6 +24,7 @@
 #include "paths.h"
 #include "scene.h"
 #include "settings_console.h"
+#include "shaders.h"
 
 static char const *const mod_names[] = { "player_attacks", "cpu_attacks", "player_start", "cpu_start", "player_growth",
 	"cpu_growth", "limit", "broken", "self_attack", "giant" };
@@ -57,6 +58,8 @@ static void say(outbuf *o, char const *const fmt, ...)
 		o->used += (size_t)k < o->n - o->used ? (size_t)k : o->n - o->used - 1;
 	}
 }
+
+static void say_shader(void *const user, bool const ok, char const *line) { say((outbuf *)user, "%s%s", ok ? "" : "warning: ", line); }
 
 /* An on / off argument: 1 on, 0 off, -1 none (flip), -2 not one. */
 static void say_finding(void *const user, int const level, char const *line)
@@ -246,6 +249,17 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 			say(&o, "pause | resume | step [N] | speed [N|max] | live [on|off] | lua CHUNK | errors [on|off] | clear");
 			say(&o, "mod list | check PATH | install PATH | pack DIR [ZIP]");
 			say(&o, "prof [on|off|reset] (the scripts' cost per module and hook)");
+			say(&o, "shaders [reload] (the shader effects; reload reads their files again and compiles the chosen ones anew)");
+		}
+		return true;
+	}
+	if (!strcmp(cmd, "shaders")) {   /* the shader effects: listed, or read again from their files */
+		if (a1 && !strcmp(a1, "reload")) {
+			bust_shaders_reload(say_shader, &o);
+		} else if (a1) {
+			say(&o, "shaders [reload]"); return false;
+		} else {
+			bust_shaders_list(say_shader, &o);
 		}
 		return true;
 	}
@@ -960,7 +974,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 	int n = 0;
 #define ADD(s) do { if (n < COMPLETE_MAX) snprintf(out[n++], 48, "%s", (s)); } while (0)
 	static char const *const commands[] = { "help", "battle", "end", "audio", "system", "cheat", "state", "dancers", "hud",
-		"light", "shadows", "fog", "auto", "freecam", "tier", "level", "reset", "restart", "pause", "resume", "step", "speed", "lua", "mod", "errors", "clear", "sky", "hold", "live", "stage", "prof", "fx" };
+		"light", "shadows", "fog", "auto", "freecam", "tier", "level", "reset", "restart", "pause", "resume", "step", "speed", "lua", "mod", "errors", "clear", "sky", "hold", "live", "stage", "prof", "fx", "shaders" };
 	static char const *const on_off[] = { "on", "off" };
 	if (k == 0) {
 		for (size_t i = 0; i < BUST_ARRAY_LEN(commands); i++) {
@@ -1004,7 +1018,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 			{ "dancers", "on off 1 2" }, { "auto", "on off low good best" }, { "tier", "off 0 1 2" }, { "level", "0 1 2 3 4 5 6" },
 			{ "mod", "list check install pack" }, { "battle", "single p1 p2 announcer" },
 			{ "hud", "on off" }, { "light", "on off" }, { "shadows", "on off" }, { "fog", "on off" }, { "freecam", "on off" },
-			{ "errors", "on off" }, { "sky", "early late auto 0 1 2 3 4 5 6 only all gradient order halves interleave reset help" }, { "hold", "on off" }, { "stage", "on off" }, { "live", "on off" }, { "prof", "on off reset" }, { "speed", "1 2 4 8 16 max" } };
+			{ "errors", "on off" }, { "sky", "early late auto 0 1 2 3 4 5 6 only all gradient order halves interleave reset help" }, { "hold", "on off" }, { "stage", "on off" }, { "live", "on off" }, { "prof", "on off reset" }, { "speed", "1 2 4 8 16 max" }, { "shaders", "reload" } };
 		for (size_t i = 0; i < BUST_ARRAY_LEN(one); i++) {
 			if (strcmp(one[i].cmd, cmd)) {
 				continue;

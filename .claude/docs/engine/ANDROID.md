@@ -49,7 +49,7 @@ OPTIONS > SYSTEM > GAME DATA > IMPORT GAME DATA (the Android section's row; and,
 
 | Path | What |
 |------|------|
-| `android/build.sh` | the build; output `build/android/bust_a_groove.apk` (debuggable, signed with `~/.android/debug.keystore`), unstripped libraries in `build/android/native-<abi>/` for `ndk-stack` |
+| `android/build.sh` | the build; output `build/android/bust_a_groove.apk` (debuggable, signed with the Android tools' debug key, `$ANDROID_USER_HOME/debug.keystore`, else `~/.android/debug.keystore`), unstripped libraries in `build/android/native-<abi>/` for `ndk-stack` |
 | `android/CMakeLists.txt` | `libmain.so`: the engine (all of `src/` but `platform/debugd.c`), Lua, linked to SDL3's shared library; defines `BUST_WITH_SDL BUST_GLES` |
 | `android/AndroidManifest.xml`, `android/res/` | package `io.opengroove.engine`, label OpenGroove (a recreation should not look like an official package), landscape, fullscreen theme, GLES 3.0 required, `appCategory` game and `isGame` (the system's GameManager, Game Mode and game dashboards take it for a game; Android 15 then holds a game that asks no rate of its own at its game default, 60 Hz, so the engine asks for FRAME RATE's rate, MAX the screen's fastest mode, on the game's window: `platform/android.c` `bust_android_set_frame_rate`, `ANativeWindow_setFrameRate`, API 30+, from `bust_platform_set_render_rate` and again when the window is shown; a Game Mode intervention set by the user or the maker still takes precedence); the launcher icons come from `bustpack icons` (`.claude/docs/engine/DISTRIBUTION.md` "Application icons") |
 | `android/java/.../BustActivity.java` | SDLActivity subclass: loads `SDL3` + `main`; the intent's `args` extra is the engine's command line |

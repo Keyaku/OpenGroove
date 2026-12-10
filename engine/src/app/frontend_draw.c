@@ -988,9 +988,11 @@ static bool draw_title_font(bust_fe_art const *const art, bust_renderer *const r
 	if (!art->art_font.tex || !bust_art_font_covers(&art->art_font, t)) {
 		return false;
 	}
-	int const tw = bust_art_font_width(&art->art_font, t);
+	int const tw = bust_art_font_width(&art->art_font, t), x = hx + 256 - tw / 2, y = hy + HEADER_LABEL_DY;
 	title_left_at(256 - tw / 2);
-	art_text(&art->art_font, r, hx + 256 - tw / 2, hy + HEADER_LABEL_DY, t, BUST_ART_FONT_PAL_TITLE, 0x80);
+	if (bust_ui_add(BUST_UI_TEXT, "title", -1, x, y, x + tw, y + art->art_font.height, 4, BUST_ART_FONT_PAL_TITLE, t)) {
+		art_text(&art->art_font, r, x, y, t, BUST_ART_FONT_PAL_TITLE, 0x80);
+	}
 	return true;
 }
 
@@ -1035,6 +1037,10 @@ static bool draw_title_words(bust_fe_art const *const art, bust_renderer *const 
 	}
 	int x = 256 - total / 2;
 	title_left_at(x);
+	/* recorded as one text, the words' run (the record's font 4: the menus' lettering) */
+	if (!bust_ui_add(BUST_UI_TEXT, "title", -1, hx + x, hy + HEADER_LABEL_DY, hx + x + total, hy + HEADER_LABEL_DY + 18, 4, 1, title)) {
+		return true;
+	}
 	for (int k = 0; k < n; k++) {
 		sprite_uv(r, w[k][0] ? art->opt_sheet : art->sheet, w[k][4] ? opt_sheet_swapped_row : 1, hx + x, hy + HEADER_LABEL_DY, w[k][1],
 			w[k][2], w[k][3], w[k][4] ? 17 : 18, false);
@@ -3437,17 +3443,18 @@ void bust_fe_draw_bar_ex(bust_fe_art const *const art, bust_renderer *const r, c
 	bust_ascifont_depth = adepth;
 }
 
-/* APPLY (Start) on the title band's right end, 8 in from the frame's edge: a place of its own, away from the bar's
- * CONFIRM, so a second press or tap meant for a row's value never applies. Shown while a screen has staged changes; its
- * plate pulses. A click or a tap over it in the band's height is Start. */
-static void draw_apply_button(bust_fe_art const *const art, bust_renderer *const r, u32 const ticks)
+/* The title band's button (Start) on its right end, 8 in from the frame's edge: a place of its own, away from the bar's
+ * CONFIRM, so a second press or tap meant for a row's value never presses it. APPLY while a screen has staged changes,
+ * its plate pulsing; BENCHMARK always on the SHADERS page, off (darker, no target) while no effect is chosen. A click or
+ * a tap over it in the band's height is Start. */
+static void draw_band_button(bust_fe_art const *const art, bust_renderer *const r, u32 const ticks, char const *const label,
+	bool const pulse, bool const off)
 {
 	s16 const *const bt = bust_layv("bar.button");
 	int const M = bt[0], w = bust_gfx_width(r), band_h = bust_lay_i("bar.apply_band", 0);
-	char const *const label = bust_text("bar.apply");
 	u16 const depth = fe_depth, adepth = bust_ascifont_depth;
 	fe_depth = bust_ascifont_depth = 0;
-	int const ph = (int)(ticks & 63u), tri = ph < 32 ? ph : 63 - ph;   /* 0..31..0 */
+	int const ph = (int)(ticks & 63u), tri = pulse ? (ph < 32 ? ph : 63 - ph) : 0;   /* 0..31..0 */
 	/* a bar button on the band's right, its margin in, its plate's top at the header label's line */
 	enum { APPLY_BOXES = 4 };
 	bust_ui_box box[APPLY_BOXES];
@@ -3459,9 +3466,11 @@ static void draw_apply_button(bust_fe_art const *const art, bust_renderer *const
 			(bust_ui_box){ .floating = BUST_UI_ON_PARENT, .anchor = BUST_UI_ANCHOR(2, 0), .fx = (s16)-M, .fy = (s16)(HEADER_LABEL_DY + 1) });
 	}
 	bust_ui_tree_run(&t, 0, 0, w, band_h);
+	g_button_off = off;
 	bar_button(art, r, box, b, label, BUST_FE_ICON_APPLY, 0x80 + tri * 2, true, 0, band_h, BUST_PAD_START, false);
+	g_button_off = false;
 	int const bx = box[b].x, bw = box[b].w;
-	g_bar_btn[3] = (bust_fe_bar_button){ "apply", bx, 0, bw, band_h };
+	g_bar_btn[3] = (bust_fe_bar_button){ pulse ? "apply" : "benchmark", bx, 0, bw, band_h };
 	fe_depth = depth;
 	bust_ascifont_depth = adepth;
 }
@@ -3788,6 +3797,10 @@ static void fit_text(char const *const s, int const room, int const font, char *
 
 /* `s` (font_text) broken at spaces into at most `max` lines that each fit `room` pixels in `font` (the last one cut to fit);
  * the number of lines */
+/* The lines a row's label wraps to: two, a question's line (BUST_FE_WIDGET_LINE) as many as this, a paragraph at the
+ * list's line spacing. */
+enum { LIST_LINES_MAX = 6 };
+
 static int wrap_text(char const *s, int room, int font, char out[][48], int max)
 {
 	char t[96];
@@ -4498,8 +4511,11 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 		char t[48];
 		s16 const *const tt = bust_layv("header.title");   /* centred, or (the Japanese band) from x, before its logo quarter */
 		fit_text(title, tt[2] ? bust_lay_i("list.title", 1) : w - 24, 2, t, sizeof t);
-		title_left_at((tt[2] ? ox + tt[0] : w / 2 - bust_ascifont_width(t, 2) / 2) - ox);
-		bust_ascifont_draw(&art->font, r, 0, 0, tt[2] ? ox + tt[0] : w / 2 - bust_ascifont_width(t, 2) / 2, bust_lay_i("list.title", 0), t, 2, 0);
+		int const tx = tt[2] ? ox + tt[0] : w / 2 - bust_ascifont_width(t, 2) / 2, ty = bust_lay_i("list.title", 0);
+		title_left_at(tx - ox);
+		if (bust_ui_add(BUST_UI_TEXT, "title", -1, tx, ty, tx + bust_ascifont_width(t, 2), ty + bust_ascifont_cell(2), 2, 0, t)) {
+			bust_ascifont_draw(&art->font, r, 0, 0, tx, ty, t, 2, 0);
+		}
 	}
 	/* every row in the list's font: the main menu's lettering is the main menu's alone, placed by menu_layout */
 	bust_fe_list_layout_t l;
@@ -4530,8 +4546,9 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 	}
 	key_cells(rows, n);
 	for (int i = 0; i < n; i++) {
-		char lab[2][48];
-		units[i] = styled ? (u8)row_units(&rows[i], look, page_units) : (u8)(wrap_text(rows[i].label, row_label_room(&rows[i], room, vgap), 2, lab, 2) + row_under(&rows[i], room, vgap));
+		char lab[LIST_LINES_MAX][48];
+		int const most = widget_of(&rows[i], BUST_FE_WIDGET_LINE) ? LIST_LINES_MAX : 2;   /* a question's line: a paragraph */
+		units[i] = styled ? (u8)row_units(&rows[i], look, page_units) : (u8)(wrap_text(rows[i].label, row_label_room(&rows[i], room, vgap), 2, lab, most) + row_under(&rows[i], room, vgap));
 		if (i > 0 && widget_of(&rows[i], BUST_FE_WIDGET_ANSWER) && widget_of(&rows[i - 1], BUST_FE_WIDGET_ANSWER)) {
 			units[i] = 0;   /* on the first answer's line */
 		}
@@ -4677,7 +4694,7 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 		}
 		bool const q_line = widget_of(row, BUST_FE_WIDGET_LINE) != NULL;   /* a question's line: the list's colour, no target */
 		int const pal = q_line ? 1 : !row->enabled ? 4 : sel ? 0 : 1;
-		char lab[2][48], val[48];
+		char lab[LIST_LINES_MAX][48], val[48];
 		bool const under = row_under(row, room, vgap);
 		int const lines = wrap_text(row->label, row_label_room(row, room, vgap), 2, lab, units[i] - under);
 		int lw = 0;
@@ -4739,11 +4756,11 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 		 * centred on the frame, each line in the middle, each half rounded down; the menus' lettering a line 16 high at the
 		 * row's top), the mark 9 left of them, the value at the right on the label's line (its cell centred on font 2's, the
 		 * button icon before it centred on its cell) or under the label's lines */
-		enum { ROW_BOXES = 10 };
+		enum { ROW_BOXES = 8 + LIST_LINES_MAX };
 		bust_ui_box rb[ROW_BOXES];
 		bust_ui_tree rt;
 		bust_ui_tree_begin(&rt, rb, ROW_BOXES);
-		int col = -1, line_box[2] = { -1, -1 }, vi = -1, vt = -1;
+		int col = -1, line_box[LIST_LINES_MAX] = { -1, -1, -1, -1, -1, -1 }, vi = -1, vt = -1;
 		BUST_UI_BOX(&rt, { .dir = BUST_UI_ROW, .pad = { (s16)l.x0, 0, 0, 0 }, .role = "row" }) {
 			BUST_UI_BOX(&rt, { .size = BUST_UI_SIZE(BUST_UI_FIXED, BUST_UI_FIXED), .min_w = (s16)(l.x1 - l.x0), .min_h = (s16)rh, .dir = BUST_UI_COLUMN, .role = "list.row" }) {
 				col = bust_ui_open(&rt, (bust_ui_box){ .size = BUST_UI_SIZE(BUST_UI_CONTENT, BUST_UI_CONTENT), .dir = BUST_UI_COLUMN, .gap = (s16)(line_gap - c2),
@@ -4784,6 +4801,18 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 				fill(r, o->x + k, o->y + k, 1, 7 - 2 * k, 0xffd040u);
 			}
 		}
+		if (row->needed && line_box[0] >= 0) {   /* a gold star after the label's first line, 5 x 5: a shader in force needs the value */
+			bust_ui_box const *const o = &rb[line_box[0]];
+			int const sx = o->x + o->w + 3, sy = o->y + (c2 - 5) / 2;
+			if (bust_ui_add(BUST_UI_MARK, "needed", i, sx, sy, sx + 5, sy + 5, 0, 0, NULL)) {
+				static s8 const star[5][2] = { { 2, 1 }, { 0, 5 }, { 1, 3 }, { 1, 1 }, { 0, 1 } };   /* each line's first x and width */
+				for (int k = 0; k < 5; k++) {
+					fill(r, sx + star[k][0], sy + k, star[k][1], 1, 0xffd040u);
+				}
+				fill(r, sx + 3, sy + 3, 1, 1, 0xffd040u);   /* the two legs' right halves */
+				fill(r, sx + 4, sy + 4, 1, 1, 0xffd040u);
+			}
+		}
 		bust_ui_box const *const rw = &rb[1];
 		if (!q_line) {
 			bust_hit_add(BUST_HIT_LIST, i, (row->value ? rw->x : lc->x) - 10, y - 5, (row->value ? rw->x + rw->w : lc->x + lc->w) + 12, y - 5 + rh);
@@ -4817,7 +4846,9 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 		bust_fe_draw_bar(art, r, NULL);
 	}
 	if (flags & BUST_FE_LIST_APPLY) {
-		draw_apply_button(art, r, ticks);
+		draw_band_button(art, r, ticks, bust_text("bar.apply"), true, false);
+	} else if (flags & BUST_FE_LIST_BENCHMARK) {
+		draw_band_button(art, r, ticks, bust_text("bar.benchmark"), false, (flags & BUST_FE_LIST_BAND_OFF) != 0);
 	}
 	fe_depth = depth;
 	return true;

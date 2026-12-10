@@ -13,7 +13,7 @@ make -j8 test-nodata                      # the tests that need no game data
 BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make -j8 test DISC=<disc tree>
 ```
 
-- `make test` builds the game's binary as well as the tests (a build break in `main.c` must fail the suite), then runs every test and fails when any does. It also runs the GL tests twice, with `BUST_GLES=1` and `BUST_GLES=2`. A full run takes about ten minutes.
+- `make test` builds the game's binary as well as the tests (a build break in `main.c` must fail the suite), then runs every test and fails when any does. It also runs the GL tests twice, with `BUST_GLES=1` and `BUST_GLES=2`, and the Vulkan tests once more with `BUST_VK_SHC=1`, which draws with the back end's own shaders compiled by the engine's shader compiler instead of the SPIR-V the build carries. A full run takes about ten minutes.
 - `make test-nodata` runs every test that does not read the disc, its extracted content or the battle RAM. Each of them passes on a machine with no game data at all; this is what CI runs. The data-dependent tests are listed in `DATA_TESTS` in `engine/Makefile`.
 - `DISC` is the disc tree: the directory holding `BIN1/`, `DFS1/`, `PLAYER1E/`, `PLAYER2/`, `PLAYER3E/`, `PLAYER4/`, `STAGEE/`, `XA/`, `STR/` and the boot file. Its `XA/` and `STR/` files must be the raw 2352-byte sectors: `tools/formats/xa_raw_extract.py` writes them from a `.bin`. With the cooked ISO's 2048-byte files the music tests fail or play 1.125 times too fast.
 - A test that lacks its data skips and says so, or fails when the data it was given is wrong. A green run needs the data in place.

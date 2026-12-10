@@ -89,7 +89,8 @@ jobs:
         with:
           msystem: MINGW64
           update: true
-          install: make zip mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-vulkan-headers
+          # cmake, ninja and Python build glslang, the Vulkan back end's shader compiler (engine/tools/glslang.sh)
+          install: make zip mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-vulkan-headers mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-python
       - name: SDL3 (Windows)
         if: runner.os == 'Windows'
         # SDL's own build: MSYS2's SDL3.dll needs libiconv-2.dll beside it
@@ -112,6 +113,9 @@ jobs:
             mkdir -p "dist/$name"
             .github/scripts/macos_app.sh "${VER}" "dist/$name" "$SDL3_FRAMEWORK"
             cp LICENSE README.md "dist/$name/" && mkdir -p "dist/$name/docs" && cp docs/i18n/README.*.md "dist/$name/docs/"
+            mkdir -p "dist/$name/third_party/lua" "dist/$name/third_party/glslang"
+            cp engine/third_party/lua/LICENSE "dist/$name/third_party/lua/LICENSE"
+            cp engine/build/deps/glslang-*/LICENSE.txt "dist/$name/third_party/glslang/LICENSE.txt"
             (cd dist && ditto -c -k --keepParent "$name" "$name.zip")
           else
             .github/scripts/package.sh "${VER}" ${{ matrix.plat }}

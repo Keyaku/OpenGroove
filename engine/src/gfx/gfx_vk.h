@@ -102,26 +102,53 @@ bool bust_vk_present_read(bust_vk *v, int win_w, int win_h, bool linear, int rx,
 /* The same as a swapchain whose images lie on their side would show it (`turns` quarter turns, the surface's current
  * transform; the image drawn turned as bust_vk_present draws it), read back upright: what tests compare with the above. */
 bool bust_vk_present_read_turned(bust_vk *v, int turns, int win_w, int win_h, bool linear, int rx, int ry, int rw, int rh, u32 *out);
+/* The same picture drawn into an image of win_w x win_h the back end keeps, filling it, and nothing read back: a present's
+ * work with no window (a shader effect's cost, main.c shader_cost). Returns once the GPU is done. */
+bool bust_vk_present_offscreen(bust_vk *v, int win_w, int win_h, bool linear);
 
-/* Shader effects (.claude/docs/engine/SHADERS.md "Under Vulkan"), as gfx_gl.h's but from SPIR-V: the stages are compiled ahead
- * (tools/vk_effect.py) from the same GLSL, the parameters fx_p[0..] in the effect's order. A scene shader has a shade
- * stage (the scene pipelines' fragment shader while it is on, for the polygons under the frame's poly_scene) and / or a post
- * stage (in place of the present's blit); a screen shader its one stage over the composed picture. NULL turns one off.
- * False (and `err`) when a stage's words are not SPIR-V. */
-enum { BUST_VK_FX_PARAMS = 8 };
+/* Shader effects (.claude/docs/engine/SHADERS.md "Under Vulkan"), as gfx_gl.h's and from the same GLSL: the back end
+ * compiles each stage to SPIR-V itself when the effect is set (vk_fx.h, the engine's compiler shc.h), the parameters the
+ * pipelines' constants in the effect's order. A scene shader has a shade stage (the scene pipelines' fragment shader
+ * while it is on, for the polygons under the frame's poly_scene) and / or a post stage (in place of the present's blit);
+ * a screen shader its one stage over the composed picture. NULL turns one off. False (and `err`, the compiler's error
+ * with the stage and its line) when a stage does not compile: the plain shaders stay in force. */
+enum { BUST_VK_FX_PARAMS = 8, BUST_VK_FX_STATE = 10, BUST_VK_FX_BUFFERS = 4 };   /* the state: gfx_gl.h BUST_GL_FX_STATE */
 typedef struct {
-	u32 const *shade, *post, *screen;   /* SPIR-V words, or NULL */
-	size_t shade_words, post_words, screen_words;
+	char const *shade, *post, *screen;  /* the stages' GLSL (gfx_gl.h bust_gl_effect's), or NULL */
 	int params;
+	char const *param_name[BUST_VK_FX_PARAMS];   /* fx_<name> in the code */
 	f32 param[BUST_VK_FX_PARAMS];
+	bool depth;                         /* the post stage reads fx_depth: the depth image is kept for it */
+	/* the buffers' passes of the post or the screen stage (gfx_gl.h bust_gl_effect.buffers): their ids, code and scales */
+	int buffers;
+	char const *buf_id[BUST_VK_FX_BUFFERS];
+	char const *buf_code[BUST_VK_FX_BUFFERS];
+	f32 buf_scale[BUST_VK_FX_BUFFERS];
+	int buf_when[BUST_VK_FX_BUFFERS];   /* gfx_gl.h bust_gl_effect.buf_when */
+	/* a vertex stage (built into the polygons' vertex shader and the meshes'; the shade stage is then the build that
+	 * reads its values) and an outline's code in the meshes' hull (gfx_gl.h bust_gl_effect.vertex, .outline) */
+	char const *vertex, *outline;
 } bust_vk_effect;
 bool bust_vk_set_effect(bust_vk *v, bust_vk_effect const *fx, char *err, size_t err_size);
 void bust_vk_set_effect_params(bust_vk *v, f32 const *p, int n);
+/* The same as bust_vk_set_effect (`screen`: bust_vk_set_screen_effect) from builds made ahead, on any thread
+ * (vk_fx.h bust_vk_fx_build_all): nothing is compiled here, the modules are made from the builds' words. */
+struct bust_vk_fx_built;
+/* Whether a scene shader can be set now without waiting: not while a round's load is making the meshes' pipelines on
+ * its thread (bust_vk_warm_begin), which setting it would wait for. Then the thread is told to stop after the pipeline
+ * it is making, and false: ask again at the next pass; bust_vk_set_effect_built begins the warm again, with the
+ * effect's pipelines. */
+bool bust_vk_effect_settable(bust_vk *v);
+bool bust_vk_set_effect_built(bust_vk *v, bust_vk_effect const *fx, bool screen, struct bust_vk_fx_built const *built, char *err, size_t err_size);
 bool bust_vk_set_screen_effect(bust_vk *v, bust_vk_effect const *fx, char *err, size_t err_size);
 void bust_vk_set_screen_effect_params(bust_vk *v, f32 const *p, int n);
+/* Whether outlines are drawn (gfx.h bust_gfx_set_outline): their hull's pipeline is then made with a round's load. */
+void bust_vk_set_outline(bust_vk *v, bool on);
 bool bust_vk_effect_on(bust_vk const *v);
 bool bust_vk_screen_effect_on(bust_vk const *v);
 void bust_vk_set_time(bust_vk *v, f32 seconds);
+void bust_vk_set_fx_state(bust_vk *v, f32 const *st);
+void bust_vk_set_fx_view(bust_vk *v, f32 const *view);   /* gfx_gl.h bust_gl_set_fx_view's four floats */   /* BUST_VK_FX_STATE floats, gfx_gl.h BUST_GL_FX_STATE's order */
 
 /* A picture made on the CPU (0xAARRGGBB, top row first) into the colour target, for bust_vk_present to show: the debug
  * freeze's still and the console over it (main.c), as bust_gl_upload_frame. It holds the whole picture, so a present
@@ -146,7 +173,7 @@ int bust_vk_max_frame(bust_vk const *v);
 /* A NULL `rec`: the meshes are gone, and what waited for the frame's end (the records, the frame's blocks: this back end
  * copies them there) is dropped. */
 void bust_vk_mesh_records(bust_vk *v, bust_mesh_rec const *rec, int first, int count, int total);
-void bust_vk_mesh_frame(bust_vk *v, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[2][4],
+void bust_vk_mesh_frame(bust_vk *v, s32 const (*node_m)[3][4], s32 const (*node_l)[3][4], s32 const (*mesh_i)[4][4], f32 const (*mesh_f)[3][4],
 	bool whole_pixels);
 
 #endif

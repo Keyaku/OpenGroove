@@ -293,6 +293,8 @@ void bust_gpu_frame_begin(bust_gpu_frame *const f, u32 const clear_color)
 	f->order_state = 0;
 	f->order_next = 0;
 	f->rank_next = 0;
+	f->wave = 1;
+	f->wave_writer = false;
 	f->cut.idx_count = f->cut.batch_count = 0;
 	f->blended.idx_count = f->blended.batch_count = 0;
 	f->morder_lo = f->morder_hi = 0;
@@ -368,16 +370,54 @@ void bust_gpu_frame_quad(bust_gpu_frame *const f, int const x, int const y, int 
 
 /* Whether this frame's polygons are drawn in the painter's order through the depth buffer, decided at the frame's first
  * polygon: the sort is the depth (no depth buffer of the settings'), and no vertex has a distance of its own for the GPU
- * to cut at the near plane (the meshes on whole pixels), since a polygon's depth is then its place and not its distance. */
+ * to cut at the near plane (the meshes on whole pixels), since a polygon's depth is then its place and not its distance.
+ * Under the scene's depth the frame is ordered another way (order_state 3, order_scene): the tested faces go first by
+ * their own depth, the rest is painted over them in its order (scene_indices). */
 static bool order_frame(bust_gpu_frame *const f)
 {
 	if (f->in_layer) {
 		return false;
 	}
 	if (!f->order_state) {
-		f->order_state = f->order_on && !f->depth_buffer && !f->order_barred && (!f->mesh_frame || f->mesh_whole) ? 1 : 2;
+		f->order_state = f->order_on && !f->depth_buffer && !f->order_barred && (!f->mesh_frame || f->mesh_whole) ? 1
+			: f->order_scene_on && f->depth_buffer == BUST_DEPTH_SCENE && !f->order_barred ? 3 : 2;
 	}
 	return f->order_state == 1;
+}
+
+static bool order_scene(bust_gpu_frame *const f)
+{
+	if (f->in_layer) {
+		return false;
+	}
+	(void)order_frame(f);
+	return f->order_state == 3;
+}
+
+/* An ordered scene frame's waves. The painter's draw paints a tested polygon (the scene's depth's zgroup) where it is not
+ * behind the tested ones painted before it, and any other polygon untested, over all that was painted before it. Here
+ * the tested polygons' opaque texels are drawn first, by their own depth alone (their order is free: each is a step
+ * nearer than the one painted before it, bust_gfx_rank_bias), and the rest after them in the painter's order. What an
+ * untested polygon may cover is then told by a number instead of by the order: each run of polygons that are not
+ * tested writers starts a wave; a tested polygon writes the wave it was painted in into the stencil with its depth, and
+ * a polygon of wave j is drawn where the stencil holds a wave under j: over the tested ones painted before it, under
+ * those painted after it. Seven bits hold a wave: past BUST_GPU_WAVE_LAST a tested polygon stays in the painter's list
+ * (LATE), painted in its place with the depth test as the painter's draw paints it. */
+static inline int wave_writer(bust_gpu_frame *const f)
+{
+	if (f->wave > BUST_GPU_WAVE_LAST) {
+		return 0;
+	}
+	f->wave_writer = true;
+	return f->wave;
+}
+
+static inline int wave_tester(bust_gpu_frame *const f)
+{
+	if (f->wave_writer) {
+		f->wave_writer = false; f->wave++;
+	}
+	return f->wave;
 }
 
 /* A polygon's indices into the frame's own list (the caller reserved them) and its batch. */
@@ -386,6 +426,56 @@ static inline void add_solid(bust_gpu_frame *const f, u32 const first, int const
 	bust_gpu_poly_indices(&f->st.idx[f->st.idx_count], first, n);
 	f->st.idx_count += n;
 	bust_gpu_stream_batch(&f->st, key, blend, n, mode, src);
+}
+
+/* A polygon of an ordered scene frame (order_scene) into its lists, by whether it is tested (blend | 0x200, not masked)
+ * and the kinds of texel it spans. A tested one's opaque texels: the main list (solid) when it spans no transparent texel,
+ * else `cut`, with its wave; unblended, every texel but the transparent; blended and textured, the ones without the STP
+ * bit (| 0x800), its texels with the bit going to `blended` as a polygon of the next wave. Every other polygon goes to
+ * `blended` whole, in the painter's order, with the wave it is painted in: both passes of a blended textured one
+ * (BUST_GPU_WHOLE), the shader without the test where it spans no transparent texel (BUST_GPU_SOLID). */
+static inline void scene_indices(bust_gpu_frame *const f, u32 const first, int const n, u32 const key, u32 const akey, int const blend, int const mode, int const src,
+	int const texels)
+{
+	int const bl = blend & 0xff, flags = blend & ~0xff;
+	bool const mask = (blend & 0x100) != 0, tested = (blend & 0x200) != 0 && !mask, flat = !mode;
+	bool const opaque = flat || (texels & BUST_TEXELS_OPAQUE), stp = !flat && (texels & BUST_TEXELS_STP), clear = !flat && (texels & BUST_TEXELS_CLEAR);
+	if (bl == BUST_BLEND_OPAQUE && !opaque && !stp) {
+		return;   /* transparent texels alone: nothing is drawn */
+	}
+	if (tested && bl == BUST_BLEND_OPAQUE) {
+		int const w = wave_writer(f);
+		if (!w) {
+			bust_gpu_list_add(&f->blended, first, n, akey, blend | BUST_GPU_LATE | (clear ? 0 : BUST_GPU_SOLID) | BUST_GPU_WAVE_LAST << BUST_GPU_WAVE_SHIFT, mode, src);
+		} else if (!clear) {
+			add_solid(f, first, n, akey, blend | w << BUST_GPU_WAVE_SHIFT, mode, src);
+		} else {
+			bust_gpu_list_add(&f->cut, first, n, akey, blend | w << BUST_GPU_WAVE_SHIFT, mode, src);
+		}
+		return;
+	}
+	if (tested && !flat) {
+		if (opaque) {
+			int const w = wave_writer(f);
+			if (!w) {
+				bust_gpu_list_add(&f->blended, first, n, key, blend | BUST_GPU_WHOLE | BUST_GPU_LATE | BUST_GPU_WAVE_LAST << BUST_GPU_WAVE_SHIFT, mode, src);
+				return;
+			}
+			if (!clear && !stp) {
+				add_solid(f, first, n, akey, flags | BUST_BLEND_OPAQUE | w << BUST_GPU_WAVE_SHIFT, mode, src);
+			} else {
+				bust_gpu_list_add(&f->cut, first, n, akey, flags | BUST_BLEND_OPAQUE | 0x800 | w << BUST_GPU_WAVE_SHIFT, mode, src);
+			}
+		}
+		if (stp) {
+			bust_gpu_list_add(&f->blended, first, n, akey, blend | wave_tester(f) << BUST_GPU_WAVE_SHIFT, mode, src);
+		}
+		return;
+	}
+	/* painted over what was painted before it: untested, or tested against the depth without writing it (flat and blended) */
+	bool const two = !flat && bl != BUST_BLEND_OPAQUE;
+	bust_gpu_list_add(&f->blended, first, n, two ? key : akey, blend | (two ? BUST_GPU_WHOLE : 0) | (bl == BUST_BLEND_OPAQUE && !clear ? BUST_GPU_SOLID : 0)
+		| wave_tester(f) << BUST_GPU_WAVE_SHIFT, mode, src);
 }
 
 /* A polygon of an ordered frame into its lists, by the kinds of texel it spans (BUST_TEXELS_*; a flat polygon's mode
@@ -481,10 +571,9 @@ void bust_gpu_frame_poly(bust_gpu_frame *const f, bust_poly const *const p, bust
 		akey = t->atlas ? BUST_GPU_ATLAS : p->texture;
 		key = (blend & 0xff) == BUST_BLEND_OPAQUE ? akey : p->texture;
 	}
-	bool const ordered = order_frame(f);
+	bool const ordered = order_frame(f), waves = order_scene(f);
 	f32 const oz = ordered ? bust_gpu_order_depth(f->order_next++) : 0.0f;
 	f32 const step = scene && zg ? bust_gfx_rank_bias(f->rank_next++) : 0.0f;   /* nearer than the polygons painted before it */
-	f->cur_pal[3] = f->poly_scene ? 1 : 0;
 	u8 const shaded = bust_poly_shaded(p) ? 255 : 0;
 	bool const persp = bust_poly_perspective(p);
 	for (int i = 0; i < p->nverts; i++) {   /* each corner once; the triangles are 0 1 2 (and 0 2 3) */
@@ -502,15 +591,21 @@ void bust_gpu_frame_poly(bust_gpu_frame *const f, bust_poly const *const p, bust
 				sz = 0.0f;
 			}
 		}
+		/* the vertex's aPal.w: the scene's part (the shade stage's fx_part), and above it the corner's light (fx_light) */
+		f->cur_pal[3] = f->poly_scene ? (u16)(f->poly_scene | p->light[i] << 8) : 0;
 		push_vtx(f, p->x[i], p->y[i],
 			ordered ? oz : scene && zg ? sz : f->depth_buffer == 2 && !zg ? 1.0f   /* the far plane: resets the dancers' depth */
 				: f->mesh_frame ? bust_gfx_mesh_depth(d) : (f32)d / 65535.0f,
 			p->u[i], frame && f->frame_up ? (f32)f->h - p->v[i] : p->v[i], (f32)p->clut_row,
 			p->r[i], p->g[i], p->b[i], shaded, persp ? p->vz[i] : 0.0f);
 	}
-	if (ordered) {
+	if (ordered || waves) {
 		int const texels = mode && !frame ? poly_span_texels(f, p, t) : BUST_TEXELS_ALL;
-		order_indices(f, (u32)(f->st.vtx_count - p->nverts), ni, key, akey, blend, mode, 0, texels);
+		if (waves) {
+			scene_indices(f, (u32)(f->st.vtx_count - p->nverts), ni, key, akey, blend, mode, 0, texels);
+		} else {
+			order_indices(f, (u32)(f->st.vtx_count - p->nverts), ni, key, akey, blend, mode, 0, texels);
+		}
 		return;
 	}
 	bust_gpu_stream_batch(&f->st, key, blend, bust_gpu_stream_tris(&f->st, p->nverts), mode, 0);
@@ -578,10 +673,10 @@ static void morder_range(bust_gpu_frame *const f, u32 lo, u32 hi)
 
 void bust_gpu_frame_mesh_faces(bust_gpu_frame *const f, bust_mesh_pface const *const pool, int const total, u32 const *const face, int const n)
 {
-	if (n <= 0 || total <= 0 || !bust_gpu_stream_reserve(&f->st, 0, 6 * n)) {
+	if (n <= 0 || total <= 0 || !bust_gpu_stream_reserve(&f->st, 0, 12 * n)) {
 		return;
 	}
-	bool const ordered = order_frame(f), scene = f->depth_buffer == BUST_DEPTH_SCENE && !ordered;
+	bool const ordered = order_frame(f), scene = f->depth_buffer == BUST_DEPTH_SCENE && !ordered, waves = order_scene(f);
 	if (!ordered && !scene) {
 		int const zg = f->depth_buffer == 2 ? 0x200 : 0;
 		for (int i = 0; i < n; i++) {
@@ -618,7 +713,30 @@ void bust_gpu_frame_mesh_faces(bust_gpu_frame *const f, bust_mesh_pface const *c
 			if (fi > hi) {
 				hi = fi;
 			}
+			if (waves) {   /* the tested faces' opaque texels first, the rest in the painter's order (scene_indices) */
+				scene_indices(f, first, pf->nverts == 4 ? 6 : 3, pf->key, pf->atlas ? BUST_GPU_ATLAS : pf->key, pf->blend | (pf->zgroup ? 0x200 : 0), pf->mode, 1,
+					pf->key == BUST_GFX_FRAME_TEXTURE ? BUST_TEXELS_ALL : pf->texels);
+				continue;
+			}
 			add_solid(f, first, pf->nverts == 4 ? 6 : 3, pf->key, pf->blend | (pf->zgroup ? 0x200 : 0), pf->mode, 1);
+		}
+		if (waves) {   /* the run's outlines after it, as below: tested faces without a texel */
+			for (int i = 0; i < n; i++) {
+				bust_mesh_pface const *const pf = &pool[face[i]];
+				if (pf->hull) {
+					scene_indices(f, face[i] * 4, pf->nverts == 4 ? 6 : 3, BUST_GPU_ATLAS, BUST_GPU_ATLAS, BUST_BLEND_OPAQUE | 0x200 | BUST_GPU_HULL, 0, 1, BUST_TEXELS_OPAQUE);
+				}
+			}
+			morder_range(f, lo, hi);
+			return;
+		}
+		/* the run's faces of an outlined part again, as its hull (gfx.h bust_gfx_set_outline): tested and written as the
+		 * faces themselves, right after them in the painter's order, so what is painted later treats the line as the part */
+		for (int i = 0; i < n; i++) {
+			bust_mesh_pface const *const pf = &pool[face[i]];
+			if (pf->hull) {
+				add_solid(f, face[i] * 4, pf->nverts == 4 ? 6 : 3, BUST_GPU_ATLAS, BUST_BLEND_OPAQUE | 0x200 | BUST_GPU_HULL, 0, 1);
+			}
 		}
 		morder_range(f, lo, hi);
 		return;

@@ -6,7 +6,7 @@ The original's behaviour is the default. Everything the original could not do (h
 
 ## Requirements
 
-- A C11 compiler (GCC or Clang) and [SDL3](https://libsdl.org). No other library: Lua 5.4 is vendored in `third_party/`, and the PNG, FLAC, font, glTF and archive readers are the engine's own.
+- A C11 compiler (GCC or Clang) and [SDL3](https://libsdl.org). For the Vulkan renderer, its headers and [glslang](https://github.com/KhronosGroup/glslang), which the build fetches and builds once (CMake, a C++17 compiler, Python 3; `make VULKAN=0` leaves both out). No other library: Lua 5.4 is vendored in `third_party/`, and the PNG, FLAC, font, glTF and archive readers are the engine's own.
 - The game: a dump of the PAL (`SCES_013.13`) or NTSC-U (`SCUS_942.63`) disc, as a `.cue`/`.bin` pair, a cooked `.iso` or an extracted disc tree. The Japanese first edition (`SLPS_012.32`) also runs. The engine also starts without a disc, with stand-in art and the engine's own content.
 - Optional, fetched by the build: three open fonts (SIL Open Font License) used where the disc's lettering is missing. Offline, the build goes on without them.
 
