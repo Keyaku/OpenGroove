@@ -670,6 +670,7 @@ int main(int const argc, char **const argv)
 	CHECK(bust_style_ready("game") && bust_style_ready("original"), "a row drawn from its kept drawing is its function's");
 	bust_page_values_set_settings(NULL);
 	bust_settings_destroy(s);
+	bust_assets_close(a);
 	printf("%d drawings; %d failures\n%s\n", drawn, failures, failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;
 }
