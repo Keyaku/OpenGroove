@@ -211,6 +211,8 @@ void bust_platform_inject_mouse(bust_platform *p, int state, int fx, int fy);
  * phone or a tablet; called on a change, not each frame. On the desktop the typed text is always on and this does nothing.
  * The text arrives in `text` as typed or pasted. */
 void bust_platform_name_keyboard(bust_platform *p, bool on);
+/* The same for the debug console's line: plain text, no capitals, no correction. */
+void bust_platform_console_keyboard(bust_platform *p, bool on);
 /* Whether the system's on-screen keyboard is up (a phone's or a tablet's; false on a desktop). */
 bool bust_platform_name_keyboard_shown(bust_platform const *p);
 /* The system's first preferred language as two lower-case letters ("en"); false when it tells none. */

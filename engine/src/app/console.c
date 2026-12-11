@@ -200,6 +200,30 @@ static bool run_lua(bust_console *c, outbuf *o, char const *chunk)
 	return ok;
 }
 
+bool bust_console_ab(bust_console *const c, char *const out, size_t const n)
+{
+	if (n) {
+		out[0] = 0;
+	}
+	if (!c || !c->settings) {
+		snprintf(out, n, "ab: no settings"); return false;
+	}
+	char now[160] = "";
+	if (!c->ab_row[0]) {
+		snprintf(out, n, "ab: no row set yet (system ROW VALUE first)"); return false;
+	}
+	bust_settings_console(c->settings, c->ab_row, NULL, now, sizeof now);
+	char const *const sp = strchr(now, ' ');
+	char was[96];
+	snprintf(was, sizeof was, "%s", sp ? sp + 1 : "");
+	int const r = bust_settings_console(c->settings, c->ab_row, c->ab_other, out, n);
+	if (r < 0) {
+		return false;
+	}
+	snprintf(c->ab_other, sizeof c->ab_other, "%s", was);
+	return true;
+}
+
 bool bust_console_exec(bust_console *c, char const *line, char *const out, size_t const out_size)
 {
 	outbuf o = { out, out_size, 0 };
@@ -244,6 +268,7 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 			say(&o, "cheat [NAME [VALUE]] | audio [music|sfx|crowd|cue ID] [on|off]");
 			say(&o, "system [ROW [VALUE|next|prev]]: OPTIONS > SYSTEM (system lists the rows); for this run only");
 			say(&o, "system changes [apply|revert]: keep the run's changes in the settings, or put the saved ones back");
+			say(&o, "ab: the row last set by system back to its value before (again: forth)");
 		} else {
 			say(&o, "help battle | help menu | battle ... (help menu) | audio ... | cheat ... | system ...");
 			say(&o, "pause | resume | step [N] | speed [N|max] | live [on|off] | lua CHUNK | errors [on|off] | clear");
@@ -522,9 +547,23 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 	if (!strcmp(cmd, "cheat")) {
 		return cheat(c, &o, a1, a2);
 	}
+	if (!strcmp(cmd, "ab")) {
+		char ans[160];
+		bool const ok = bust_console_ab(c, ans, sizeof ans);
+		say(&o, "%s", ans);
+		return ok;
+	}
 	if (!strcmp(cmd, "system")) {   /* OPTIONS > SYSTEM's rows on the live settings, as APPLY would */
-		char ans[2048];
+		char ans[2048], before[160] = "";
+		if (a1 && a2 && strcmp(a1, "changes")) {
+			bust_settings_console(c->settings, a1, NULL, before, sizeof before);   /* "row value": A/B's other value */
+		}
 		int r = bust_settings_console(c->settings, a1, a2, ans, sizeof ans);
+		char const *const sp = strchr(before, ' ');
+		if (r == 1 && sp && sp > before && (size_t)(sp - before) < sizeof c->ab_row) {
+			snprintf(c->ab_row, sizeof c->ab_row, "%.*s", (int)(sp - before), before);
+			snprintf(c->ab_other, sizeof c->ab_other, "%s", sp + 1);
+		}
 		char *row = ans;
 		while (row && *row) {
 			char *nl = strchr(row, '\n');
@@ -801,7 +840,8 @@ void bust_console_key(bust_console *const c, bool const enter, bool const backsp
 bust_console_geom bust_console_geometry(int const w, int const h)
 {
 	bust_console_geom g;
-	g.scale = h >= 256 ? h / 256 : 1;
+	int const side = w < h ? w : h;   /* the shorter side: an upright phone's text as large as held across, not by its height */
+	g.scale = side >= 256 ? side / 256 : 1;
 	g.band_h = h / 2;
 	g.margin = 4 * g.scale;
 	g.row_h = 9 * g.scale;
@@ -904,9 +944,10 @@ bool bust_console_draw(bust_console const *const c, bust_renderer *const r, int 
 	if (!c || !r || w < 1 || h < 1 || !bust_gfx_screen_begin(r, w, h)) {
 		return false;
 	}
-	/* laid out on a window shrunk by `k` (one font pixel k screen pixels: 4 at 1440 lines), the text drawn at that size in a
-	 * small texture and stretched by k: a whole-window texture came out at half its size */
-	int const k = h >= 360 ? h / 360 : 1, lw = w / k, lh = h / k;
+	/* laid out on a window shrunk by `k` (one font pixel k screen pixels: 4 at 1440 lines, by the shorter side, so an upright
+	 * phone's text is as large as held across), the text drawn at that size in a small texture and stretched by k: a
+	 * whole-window texture came out at half its size */
+	int const side = w < h ? w : h, k = side >= 360 ? side / 360 : 1, lw = w / k, lh = h / k;
 	bust_console_geom const g = bust_console_geometry(lw, lh);
 	int const th = g.band_h + g.scale < lh ? g.band_h + g.scale : lh;
 	static u32 tex, tex_serial;
@@ -973,7 +1014,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 {
 	int n = 0;
 #define ADD(s) do { if (n < COMPLETE_MAX) snprintf(out[n++], 48, "%s", (s)); } while (0)
-	static char const *const commands[] = { "help", "battle", "end", "audio", "system", "cheat", "state", "dancers", "hud",
+	static char const *const commands[] = { "help", "battle", "end", "audio", "system", "ab", "cheat", "state", "dancers", "hud",
 		"light", "shadows", "fog", "auto", "freecam", "tier", "level", "reset", "restart", "pause", "resume", "step", "speed", "lua", "mod", "errors", "clear", "sky", "hold", "live", "stage", "prof", "fx", "shaders" };
 	static char const *const on_off[] = { "on", "off" };
 	if (k == 0) {

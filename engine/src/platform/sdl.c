@@ -219,7 +219,7 @@ void bust_platform_set_icon(bust_platform *const p, u8 const *const rgba, int w,
 /* A window of w x h (flags beyond the defaults), centred. A size past BUST_WINDOW_SIDE_MAX a side keeps its shape and
  * fits: no display is that large, and a surface beyond the graphics drivers' largest framebuffer is not refused by all
  * of them (Mesa's GL faults binding a context to one). */
-void bust_platform_name_keyboard(bust_platform *const p, bool const on)
+static void text_keyboard(bust_platform *const p, bool const on, bool const name)
 {
 #if BUST_MOBILE
 	SDL_Window *const win = p ? (SDL_Window *)p->window : NULL;
@@ -228,8 +228,8 @@ void bust_platform_name_keyboard(bust_platform *const p, bool const on)
 	}
 	if (on) {   /* again after the player hid it */
 		SDL_PropertiesID const pr = SDL_CreateProperties();
-		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_TYPE_NUMBER, SDL_TEXTINPUT_TYPE_TEXT_NAME);
-		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_LETTERS);
+		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_TYPE_NUMBER, name ? SDL_TEXTINPUT_TYPE_TEXT_NAME : SDL_TEXTINPUT_TYPE_TEXT);
+		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, name ? SDL_CAPITALIZE_LETTERS : SDL_CAPITALIZE_NONE);
 		SDL_SetBooleanProperty(pr, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
 		SDL_SetBooleanProperty(pr, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
 		SDL_StartTextInputWithProperties(win, pr);
@@ -240,8 +240,12 @@ void bust_platform_name_keyboard(bust_platform *const p, bool const on)
 #else
 	(void)p;
 	(void)on;
+	(void)name;
 #endif
 }
+
+void bust_platform_name_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, true); }
+void bust_platform_console_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, false); }
 
 bool bust_platform_name_keyboard_shown(bust_platform const *const p)
 {

@@ -82,6 +82,7 @@ struct bust_renderer {
 	gfx_entry *ents;
 	u32 ent_count, ent_cap;
 	bool screen;              /* bust_gfx_screen_begin: the polygons go to the GL back end's screen layer */
+	f32 screen_sx, screen_sy; /* the caller's space onto the layer's (bust_gfx_screen_begin; 1 when they are one) */
 	/* The GL back end's block copies waiting for the frame's end: a texture's rectangles merged into one upload (each
 	 * glTexSubImage2D into the atlas costs about 25 us on radeonsi; HAM's counter copies up to eight a frame). */
 	struct { u32 id; int x0, y0, x1, y1; } gl_rects[16];
@@ -1867,8 +1868,17 @@ bool bust_gfx_screen_begin(bust_renderer *const r, int const w, int const h)
 	if (!r || !gpu(r) || w <= 0 || h <= 0) {
 		return false;
 	}
-	r->gpu->f.su_w = w;
-	r->gpu->f.su_h = h;
+	/* the layer has one space a frame: the first that puts polygons in it keeps it, a later caller's are scaled into it
+	 * (the console in window pixels beside the touch buttons' 256-high units) */
+	bust_gpu_frame *const f = &r->gpu->f;
+	if (f->screen_st.vtx_count && f->su_w > 0 && f->su_h > 0) {
+		r->screen_sx = (f32)f->su_w / (f32)w;
+		r->screen_sy = (f32)f->su_h / (f32)h;
+	} else {
+		f->su_w = w;
+		f->su_h = h;
+		r->screen_sx = r->screen_sy = 1.0f;
+	}
 	r->screen = true;
 	return true;
 }
@@ -2092,7 +2102,14 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 		p = &cut_x;
 	}
 	if (r->screen) {
-		if (gpu(r)) {
+		if (gpu(r) && (r->screen_sx != 1.0f || r->screen_sy != 1.0f)) {
+			bust_poly in = *p;
+			for (int i = 0; i < in.nverts; i++) {
+				in.x[i] *= r->screen_sx;
+				in.y[i] *= r->screen_sy;
+			}
+			bust_gpu_layer_poly(r->gpu, &r->gpu->f.screen_st, &in);
+		} else if (gpu(r)) {
 			bust_gpu_layer_poly(r->gpu, &r->gpu->f.screen_st, p);
 		}
 		return;

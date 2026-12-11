@@ -1539,6 +1539,23 @@ static bust_touch_overlay g_touch;
 static bust_touch_edit g_touch_edit;     /* the touch layout's editor (CONTROLS > TOUCH LAYOUT): open over the settings */
 static bool g_touch_upright;             /* the editor's layout is the upright screen's */
 static bool g_touch_swallow;             /* the editor just closed: the pointer's press and release under it are its, not the menu's */
+/* The debug tools' touch buttons (debug_touch): shown this pass, each one's light, the fingers that went down on one (theirs
+ * until they lift: neither the game's buttons nor the menus see them). */
+static bool g_dbg_touch;
+static bool g_dbg_lit[BUST_TOUCH_DEBUG_BUTTONS];
+static bool g_dbg_press_console, g_dbg_press_freeze;   /* pressed, for the next read of the keys (debug_touch_keys) */
+static s64 g_dbg_fingers[BUST_FINGERS_MAX];
+static int g_dbg_finger_count;
+static bool dbg_finger(s64 const id)
+{
+	for (int i = 0; i < g_dbg_finger_count; i++) {
+		if (g_dbg_fingers[i] == id) {
+			return true;
+		}
+	}
+	return false;
+}
+static bool debug_touch_covers(int const x, int const y) { return g_dbg_touch && bust_touch_debug_hit(g_touch.w, g_touch.h, x, y) >= 0; }
 static bool g_title_controller;          /* the controller is shown (upright, EXTEND): the title reads TOUCH SCREEN OR PRESS START */
 static int g_touch_guide[4];             /* its guide in the buttons' space: where the picture's 4:3 middle is */
 static bust_settings const *g_touch_settings;
@@ -1669,7 +1686,7 @@ static void log_pump(void)
 static struct { char text[48]; u64 until; } g_dbgline;
 static void debug_line_set(char const *const text)
 {
-	snprintf(g_dbgline.text, sizeof g_dbgline.text, "%s", text);
+	snprintf(g_dbgline.text, sizeof g_dbgline.text, "%.47s", text);   /* a longer one is cut */
 	g_dbgline.until = bust_platform_micros() + 2000000u;
 }
 
@@ -1718,6 +1735,9 @@ static void end_frame(bust_renderer *r)
 		if (g_touch_settings) {
 			bust_touch_overlay_draw(&g_touch, g_touch_edit.open ? BUST_TOUCH_SHOW : bust_settings_touch_buttons(g_touch_settings), r, g_quit_font);
 		}
+		if (g_dbg_touch && !g_touch_edit.open && !(g_con_screen && g_con.open)) {
+			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit);
+		}
 		if (g_touch_edit.open) {
 			bust_touch_edit_draw_over(&g_touch_edit, r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs);
 		}
@@ -1725,6 +1745,9 @@ static void end_frame(bust_renderer *r)
 	}
 	if (g_con_screen && g_con.open) {
 		bust_console_draw(&g_con, r, g_con_w, g_con_h);
+		if (g_dbg_touch && !controller) {   /* over the drop-down, which covers the top */
+			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit);
+		}
 	}
 	bust_fe_frame_end(r);
 	if (bust_gfx_poly_dump) {   /* the dump holds the frame's closing 2D too (the prompts, the notices, the bar) */
@@ -2432,6 +2455,19 @@ typedef struct app {
 	int lang_loaded;   /* the LANGUAGE setting the running content was loaded for (-1 before the first pass) */
 	int lang_reload;   /* 1: the wait screen is drawn this pass, the language is loaded at the next */
 } app;
+
+static void debug_touch_keys(app *a, bool console, bool freeze);
+
+/* An automation script's finger: drawing space to framebuffer pixels, read by the next pump as the hardware's (the game's
+ * pass and the debug freeze's alike). */
+static void auto_touch(app *const a, bust_auto_input const *const ai)
+{
+	if (ai->touch) {
+		int const gw = bust_gfx_width(a->r), gh = bust_gfx_height(a->r);
+		bust_platform_inject_mouse(&a->plat, ai->touch, gw > 0 ? ai->touch_x * bust_gfx_pixel_width(a->r) / gw : 0,
+			gh > 0 ? (ai->touch_y - bust_gfx_view_top(a->r)) * bust_gfx_pixel_height(a->r) / gh : 0);
+	}
+}
 
 static app *g_prompt_app;   /* for end_frame's prompts_draw */
 
@@ -4644,6 +4680,7 @@ static int debug_freeze(app *a)
 		if (ai.console[0]) {
 			auto_console(ai.console);
 		}
+		auto_touch(a, &ai);
 		for (char const *k = ai.keys; *k; k++) {
 			bust_key_set(a->plat.keys_pressed, (u8)*k, true);
 		}
@@ -4675,6 +4712,7 @@ static int debug_freeze(app *a)
 		}
 	}
 	if (!typing) {
+		debug_touch_keys(a, false, true);   /* FREEZE's tap, as F9 */
 		bust_debug_poll(&a->dbg, a->plat.keys_pressed, (int)sizeof(a->plat.keys_pressed) * 8, &a->paused);
 	}
 	if (g_con.want_pause == 0) {
@@ -4801,6 +4839,7 @@ static bool scene_drawn(app const *a)
 /* A pass's start: the background freeze, the console, the frame wait and the debug freeze. */
 static bool menus_up(app *a);
 
+static void debug_touch(app *a);
 static int loop_pace(app *a, int *const elapsed_out)
 {
 	{
@@ -4870,6 +4909,7 @@ static int loop_pace(app *a, int *const elapsed_out)
 		!bust_platform_input_pending(&a->plat)) {
 		return LOOP_SKIP;   /* the events stay queued: the next drawn pass's present reads them */
 	}
+	debug_touch(a);   /* the debug buttons press their keys before the freeze or the pass reads them */
 	/* The debug freeze (P): nothing of the game runs, the audio device stops, the last picture stays with the debug
 	 * layer drawn over it once; the wall-clock frames that pass are dropped. */
 	if (a->paused && !a->headless) {
@@ -6612,6 +6652,84 @@ static void frame_to_touch(app const *a, int const fx, int const fy, int *const 
 	*ty = fy * bust_gfx_height(a->r) / ph;
 }
 
+/* The debug tools' touch buttons (EXTRA > DEBUG > DEBUG BUTTONS, touch_overlay.h bust_touch_debug_rects): a finger going
+ * down on one presses what the keyboard would, before the freeze's pass or the game's reads the keys: CONSOLE the console's
+ * key (the system's keyboard comes up with the drop-down and goes with it), FREEZE F9, A/B the console's `ab` (its answer on
+ * the debug line). Only on the screen layer: its units are square, the buttons' sizes the overlay's. Run on each event read
+ * once (loop_pace); the keys it presses wait for the pass that reads the debug keys (debug_touch_keys): the freeze's, which
+ * reads this read's, or input_debug, after the pass's present has read the events again. */
+static void debug_touch_keys(app *const a, bool const console, bool const freeze)
+{
+	/* console, freeze: which of the two this read takes (the freeze reads them at two places) */
+	if (console && g_dbg_press_console && g_con.open && !a->paused) {
+		g_con.open = false;   /* the live drop-down closes as its key closes it (console_live_input) */
+		printf("debug: console closed\n");
+	} else if (console && g_dbg_press_console) {
+		a->plat.console_key = true;
+	}
+	if (freeze && g_dbg_press_freeze) {
+		bust_key_set(a->plat.keys_pressed, BUST_DEBUG_KEY_PAUSE, true);
+	}
+	g_dbg_press_console = g_dbg_press_console && !console;
+	g_dbg_press_freeze = g_dbg_press_freeze && !freeze;
+}
+
+static void debug_touch(app *const a)
+{
+	static bool keyboard;   /* the console's keyboard is up, brought by CONSOLE */
+	bool const shown = bust_debug_touch_on(a->settings) && g_touch.screen && g_touch.w > 0 && g_touch.h > 0 && !g_touch_edit.open;
+	if (keyboard && !g_con.open) {
+		bust_platform_console_keyboard(&a->plat, false); keyboard = false;
+	}
+	/* the fingers held by a button: kept while down */
+	int kept = 0;
+	for (int k = 0; k < g_dbg_finger_count; k++) {
+		for (int i = 0; i < a->plat.finger_count; i++) {
+			if (a->plat.fingers[i].id == g_dbg_fingers[k] && !a->plat.fingers[i].ended) {
+				g_dbg_fingers[kept++] = g_dbg_fingers[k]; break;
+			}
+		}
+	}
+	g_dbg_finger_count = kept;
+	g_dbg_touch = shown;
+	if (!shown) {
+		g_dbg_finger_count = 0;
+		return;
+	}
+	for (int i = 0; i < a->plat.finger_count; i++) {
+		if (!a->plat.fingers[i].began || g_dbg_finger_count >= BUST_FINGERS_MAX) {
+			continue;
+		}
+		int tx = 0, ty = 0;
+		frame_to_touch(a, a->plat.fingers[i].x, a->plat.fingers[i].y, &tx, &ty);
+		int const b = bust_touch_debug_hit(g_touch.w, g_touch.h, tx, ty);
+		if (b < 0) {
+			continue;
+		}
+		g_dbg_fingers[g_dbg_finger_count++] = a->plat.fingers[i].id;
+		if (b == BUST_TOUCH_DEBUG_CONSOLE) {
+			g_dbg_press_console = true;
+			if (!g_con.open) {
+				bust_platform_console_keyboard(&a->plat, true); keyboard = true;
+			}
+		} else if (b == BUST_TOUCH_DEBUG_FREEZE) {
+			g_dbg_press_freeze = true;
+		} else {
+			char ans[160];
+			bust_console_ab(&g_con, ans, sizeof ans);
+			debug_line_set(ans);
+			printf("debug: ab %s\n", ans);
+		}
+	}
+	g_dbg_lit[BUST_TOUCH_DEBUG_CONSOLE] = g_con.open;
+	g_dbg_lit[BUST_TOUCH_DEBUG_FREEZE] = a->paused && !(g_con.open && a->con_resume);
+	g_dbg_lit[BUST_TOUCH_DEBUG_AB] = false;
+	if (a->paused && !a->headless) {
+		/* the freeze's pass reads this read's console key, and F9 under the console; F9 alone after its present (debug_freeze) */
+		debug_touch_keys(a, true, g_con.open);
+	}
+}
+
 /* A point of the touch buttons' space in the drawing space (the automation's state().touch). */
 static void touch_to_draw(app const *a, int const tx, int const ty, int *const dx, int *const dy)
 {
@@ -6950,6 +7068,20 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 				av.touch[av.touch_count].w = bb[i].w; av.touch[av.touch_count].h = bb[i].h;
 				av.touch_count++;
 			}
+			if (g_dbg_touch) {   /* the debug buttons (debug_touch) */
+				static char const *const dn[BUST_TOUCH_DEBUG_BUTTONS] = { "debug_console", "debug_freeze", "debug_ab" };
+				int q[BUST_TOUCH_DEBUG_BUTTONS][4];
+				bust_touch_debug_rects(g_touch.w, g_touch.h, q);
+				for (int i = 0; i < BUST_TOUCH_DEBUG_BUTTONS && av.touch_count < BUST_ARRAY_LEN(av.touch); i++) {
+					int x0, y0, x1, y1;
+					touch_to_draw(a, q[i][0], q[i][1], &x0, &y0);
+					touch_to_draw(a, q[i][0] + q[i][2], q[i][1] + q[i][3], &x1, &y1);
+					av.touch[av.touch_count].name = dn[i];
+					av.touch[av.touch_count].x = x0; av.touch[av.touch_count].y = y0;
+					av.touch[av.touch_count].w = x1 - x0; av.touch[av.touch_count].h = y1 - y0;
+					av.touch_count++;
+				}
+			}
 			int sl[8][5];   /* a list's sliders' tracks, top to bottom */
 			int const nsl = bust_fe_list_sliders(sl, 8);
 			for (int i = 0; i < nsl && av.touch_count < BUST_ARRAY_LEN(av.touch); i++) {
@@ -6985,11 +7117,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		if (a->opage.open && ai.page_close) {
 			bust_option_page_abandon(&a->opage);
 		}
-		if (ai.touch) {   /* the script's finger: drawing space to framebuffer pixels, read by the next pump as the hardware's */
-			int const gw = bust_gfx_width(a->r), gh = bust_gfx_height(a->r);
-			bust_platform_inject_mouse(&a->plat, ai.touch, gw > 0 ? ai.touch_x * bust_gfx_pixel_width(a->r) / gw : 0,
-				gh > 0 ? (ai.touch_y - bust_gfx_view_top(a->r)) * bust_gfx_pixel_height(a->r) / gh : 0);
-		}
+		auto_touch(a, &ai);
 		/* an automation run is the script's alone: a connected controller or the keyboard would make it nondeterministic */
 		a->pad_mask = ai.pressed;
 		a->pad_held = ai.held;
@@ -7096,10 +7224,15 @@ static bool touch_buttons(app *a, pass_input *const in)
 			bust_touch_overlay_set_density(ds > 0.0f && sp > 0 ? 256.0f * ds / (float)sp : 0.0f);
 		}
 		bust_touch_finger tf[BUST_FINGERS_MAX];
+		int nf = 0;   /* the fingers on a debug button are its own */
 		for (int i = 0; i < a->plat.finger_count; i++) {
-			tf[i].id = a->plat.fingers[i].id;
-			frame_to_touch(a, a->plat.fingers[i].x, a->plat.fingers[i].y, &tf[i].x, &tf[i].y);
-			tf[i].began = a->plat.fingers[i].began;
+			if (dbg_finger(a->plat.fingers[i].id)) {
+				continue;
+			}
+			tf[nf].id = a->plat.fingers[i].id;
+			frame_to_touch(a, a->plat.fingers[i].x, a->plat.fingers[i].y, &tf[nf].x, &tf[nf].y);
+			tf[nf].began = a->plat.fingers[i].began;
+			nf++;
 		}
 		bool other = a->pad_mask != 0 || a->pad_held != 0;
 		/* the title has no buttons: its PUSH START is the message, a tap anywhere starts (menu_mouse) */
@@ -7143,9 +7276,11 @@ static bool touch_buttons(app *a, pass_input *const in)
 			/* the fingers still down (one lifted this pass is listed once more, for a tap inside a frame: not a place to drag to) */
 			bust_touch_finger ef[BUST_FINGERS_MAX];
 			int en = 0;
-			for (int i = 0; i < a->plat.finger_count; i++) {
-				if (!a->plat.fingers[i].ended) {
-					ef[en++] = tf[i];
+			for (int k = 0; k < nf; k++) {
+				for (int i = 0; i < a->plat.finger_count; i++) {
+					if (a->plat.fingers[i].id == tf[k].id && !a->plat.fingers[i].ended) {
+						ef[en++] = tf[k]; break;
+					}
 				}
 			}
 			bust_touch_edit_update(&g_touch_edit, ef, en, tw, th);
@@ -7215,7 +7350,7 @@ static bool touch_buttons(app *a, pass_input *const in)
 		bool const as_controller = g_extend || (upright && g_touch.screen);
 		bust_touch_overlay_set_on_menu(in->menu_ctx);
 		g_title_controller = as_controller;
-		bust_touch_overlay_update(&g_touch, tmode, tf, editing ? 0 : a->plat.finger_count, a->plat.touch_began, other, tctx,
+		bust_touch_overlay_update(&g_touch, tmode, tf, editing ? 0 : nf, a->plat.touch_began && nf > 0, other, tctx,
 			editing || in->can_pause_now || as_controller, tw, th);   /* the editor shows START too */
 		{   /* the shown battle buttons, in the window's pixels: the system's edge swipes leave them alone */
 			int ex[BUST_TOUCH_BUTTONS_MAX][4], ne = 0;
@@ -7261,8 +7396,8 @@ static bool touch_buttons(app *a, pass_input *const in)
 		}
 		if (touch_log && (a->plat.finger_count || in->touch_btn)) {
 			bust_log("touch: screen %s ctx %d shown %d space %dx%d xs %.3f fingers %d (%d,%d) pressed %x held %x pause %d", in->scr, tctx,
-				bust_touch_overlay_visible(&g_touch, tmode), tw, th, (double)g_touch.xs, a->plat.finger_count, a->plat.finger_count ? tf[0].x : -1,
-				a->plat.finger_count ? tf[0].y : -1, tp, bust_touch_overlay_held(&g_touch), bust_touch_overlay_pause(&g_touch));
+				bust_touch_overlay_visible(&g_touch, tmode), tw, th, (double)g_touch.xs, nf, nf ? tf[0].x : -1,
+				nf ? tf[0].y : -1, tp, bust_touch_overlay_held(&g_touch), bust_touch_overlay_pause(&g_touch));
 		}
 	}
 	return false;
@@ -7359,7 +7494,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 		/* a pointer on a touch button is the button's, not the menu's */
 		int tmx = 0, tmy = 0;
 		frame_to_touch(a, a->plat.mouse_x, a->plat.mouse_y, &tmx, &tmy);
-		if (bust_touch_overlay_covers(&g_touch, bust_settings_touch_buttons(a->settings), tmx, tmy) || in->touch_btn) {
+		if (bust_touch_overlay_covers(&g_touch, bust_settings_touch_buttons(a->settings), tmx, tmy) || debug_touch_covers(tmx, tmy) || in->touch_btn) {
 			if (a->plat.mouse_released & BUST_MOUSE_LEFT) {
 				pressed_here = false;
 			}
@@ -7392,7 +7527,8 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 			click = pressed = held = false;
 			slider_row = -1;
 		}
-		bool hit = !shut && a->plat.mouse_in && bust_hit_find(mx, my, &hk, &hi) && !bust_touch_overlay_covers(&g_touch, bust_settings_touch_buttons(a->settings), tmx, tmy);
+		bool hit = !shut && a->plat.mouse_in && bust_hit_find(mx, my, &hk, &hi) && !bust_touch_overlay_covers(&g_touch, bust_settings_touch_buttons(a->settings), tmx, tmy)
+			&& !debug_touch_covers(tmx, tmy);
 		if (slider_row >= 0 && (held || pressed)) {
 			hit = true;
 			hk = BUST_HIT_SLIDER;
@@ -7907,6 +8043,7 @@ static void input_shortcuts(app *const a, pass_input const *const in)
 /* The debug keys, the autosave and the help box's toggle. */
 static bool input_debug(app *const a, pass_input const *const in)
 {
+	debug_touch_keys(a, true, true);   /* the debug buttons' presses, as the keys' */
 	input_shortcuts(a, in);
 	/* The console's key (the key under Esc, or an unbound `): the drop-down, anywhere, over a frozen game: the debug
 	 * freeze's own state, which takes the next pass (closing it resumes). */

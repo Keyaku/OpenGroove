@@ -122,6 +122,10 @@ int main(void)
 		g = bust_console_geometry(1024, 512);
 		CHECK(g.band_h == 256 && g.scale == 2 && g.cols == 84 && g.rows == 12, "2x: the same rows and columns, doubled (%d %d %d)",
 			g.scale, g.cols, g.rows);
+		/* an upright screen: scaled by its shorter side, the width, so its text is the size it has held across */
+		bust_console_geom const up = bust_console_geometry(360, 808), across = bust_console_geometry(808, 360);
+		CHECK(up.scale == across.scale && up.scale == 1 && up.cols == 58 && up.rows > across.rows,
+			"upright: scale %d (across %d), %d columns, %d rows (across %d)", up.scale, across.scale, up.cols, up.rows, across.rows);
 		g = bust_console_geometry(683, 256);
 		CHECK(g.cols == 112, "a wider frame holds more columns (%d)", g.cols);
 		static u32 px[1024 * 512];
@@ -173,6 +177,24 @@ int main(void)
 	CHECK(c.log_count > before && strstr(c.log[c.log_count - 1], "original") && strstr(c.log[c.log_count - 1], "soft"),
 		"a second Tab lists the values (%s)", c.log_count > before ? c.log[c.log_count - 1] : "");
 	CHECK(bust_settings_lighting(set) == BUST_LIGHTING_SOFT, "listing the values leaves the setting as it was");
+	/* ab: the row last set by system flipped back and forth; before any, nothing */
+	{
+		bust_console ab;
+		bust_console_init(&ab);
+		bust_settings *const s2 = bust_settings_create();
+		ab.settings = s2;
+		int const dither = bust_settings_dither(s2);
+		CHECK(!bust_console_exec(&ab, "ab", out, sizeof out) && strstr(out, "no row"), "ab before any system change: nothing (%s)", out);
+		int const was = bust_settings_lighting(s2);
+		CHECK(bust_console_exec(&ab, "system lighting soft", out, sizeof out) && bust_settings_lighting(s2) == BUST_LIGHTING_SOFT, "set lighting");
+		CHECK(bust_console_exec(&ab, "ab", out, sizeof out) && bust_settings_lighting(s2) == was, "ab: lighting back (%s)", out);
+		CHECK(bust_console_exec(&ab, "ab", out, sizeof out) && bust_settings_lighting(s2) == BUST_LIGHTING_SOFT, "ab: lighting soft again (%s)", out);
+		CHECK(bust_settings_dither(s2) == dither, "ab leaves the other rows");
+		CHECK(!bust_console_exec(&ab, "system lighting nope", out, sizeof out) && bust_console_exec(&ab, "ab", out, sizeof out)
+			&& bust_settings_lighting(s2) == was, "a refused value leaves the pair (%s)", out);
+		ab.settings = NULL;
+		bust_settings_destroy(s2);
+	}
 	c.settings = NULL;
 	bust_settings_destroy(set);
 	if (failures) {

@@ -142,6 +142,36 @@ int main(void)
 	}
 
 
+	{   /* The debug buttons (DEBUG BUTTONS): a row at the top left inside the safe area, none overlapping another or PAUSE, each
+		 * found by a point on it and nothing found beside them; landscape and upright, with and without a notch's inset. */
+		static int const sp[][6] = { { 456, 256, 0, 0, 0, 0 }, { 555, 256, 30, 0, 30, 12 }, { 256, 555, 0, 30, 0, 20 } };
+		for (size_t k = 0; k < sizeof sp / sizeof sp[0]; k++) {
+			int const W = sp[k][0], H = sp[k][1];
+			bust_touch_overlay_set_insets(sp[k][2], sp[k][3], sp[k][4], sp[k][5]);
+			bust_touch_overlay_set_blocks(NULL);
+			int q[BUST_TOUCH_DEBUG_BUTTONS][4];
+			bust_touch_debug_rects(W, H, q);
+			bust_touch_button pb[BUST_TOUCH_BUTTONS_MAX];
+			int const npb = bust_touch_overlay_layout(BUST_TOUCH_CTX_BATTLE, true, W, H, pb);
+			for (int i = 0; i < BUST_TOUCH_DEBUG_BUTTONS; i++) {
+				CHECK(q[i][0] >= sp[k][2] && q[i][1] >= sp[k][3] && q[i][0] + q[i][2] <= W / 2 && q[i][1] + q[i][3] <= H / 4,
+					"%dx%d: debug button %d in the top left inside the insets (%d,%d %dx%d)", W, H, i, q[i][0], q[i][1], q[i][2], q[i][3]);
+				CHECK(bust_touch_debug_hit(W, H, q[i][0] + q[i][2] / 2, q[i][1] + q[i][3] / 2) == i, "%dx%d: debug button %d hit", W, H, i);
+				for (int j = i + 1; j < BUST_TOUCH_DEBUG_BUTTONS; j++) {
+					CHECK(q[i][0] + q[i][2] <= q[j][0], "%dx%d: debug buttons %d and %d apart", W, H, i, j);
+				}
+				for (int j = 0; j < npb; j++) {
+					if (pb[j].bits == BUST_TOUCH_PAUSE) {
+						CHECK(q[i][0] + q[i][2] <= pb[j].x || q[i][1] + q[i][3] <= pb[j].y, "%dx%d: debug button %d clear of PAUSE", W, H, i);
+					}
+				}
+			}
+			CHECK(bust_touch_debug_hit(W, H, W / 2, H / 2) < 0 && bust_touch_debug_hit(W, H, q[2][0] + q[2][2] + 4, q[2][1]) < 0,
+				"%dx%d: nothing beside the debug buttons", W, H);
+		}
+		bust_touch_overlay_set_insets(0, 0, 0, 0);
+	}
+
 	{   /* The placed blocks: the default squares match the corner layout; a placed block moves and sizes its buttons, kept
 		 * between the smallest side and the short side and inside the space. */
 		bust_touch_button drawn[BUST_TOUCH_BUTTONS_MAX], c[BUST_TOUCH_BUTTONS_MAX];

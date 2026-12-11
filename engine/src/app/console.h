@@ -116,12 +116,18 @@ typedef struct {
 	/* Tab's completion: the serial its last press left, whether that press found several choices, whether it listed them */
 	u32 tab_serial;
 	bool tab_ambiguous, tab_listed;
+	/* A/B (bust_console_ab): the SYSTEM row last set by `system ROW VALUE` and the value it had before; empty: none yet */
+	char ab_row[48], ab_other[96];
 } bust_console;
 
 void bust_console_init(bust_console *c);
 /* Runs one command line; the answer (lines separated by '\n', no trailing one) goes into out. Returns false for an unknown
  * command or a bad argument. */
 bool bust_console_exec(bust_console *c, char const *line, char *out, size_t out_size);
+/* A/B, to compare two settings at a touch (`ab`, the debug buttons' A/B): the SYSTEM row last set by `system ROW VALUE` back
+ * to the value it had before, the one it leaves kept for the next press, so the presses flip between the two. The row's new
+ * value as `system` writes it goes into out; false before any such change, or when the row refused (locked here). */
+bool bust_console_ab(bust_console *c, char *out, size_t out_size);
 /* The input line's keys: typed text (UTF-8, only printable ASCII is kept), and the editing keys. Enter runs the line and
  * logs it with its answer. */
 void bust_console_type(bust_console *c, char const *text);
@@ -142,8 +148,9 @@ void bust_console_remote(bust_console *c, char const *line, char *out, size_t ou
 /* Page Up / Page Down: the log scrolled back by `rows` (negative: forward), within what it holds. */
 void bust_console_scroll(bust_console *c, int rows);
 
-/* The drop-down's place on a w x h picture: its band from the top (h / 2), the text scale (h / 256 rounded down, at
- * least 1: the 5x7 font in the 256-line frame's pixels), the margin, the row height and the columns a row holds. */
+/* The drop-down's place on a w x h picture: its band from the top (h / 2), the text scale (the shorter side / 256 rounded
+ * down, at least 1: the 5x7 font in the 256-line frame's pixels; an upright screen's text as large as held across), the
+ * margin, the row height and the columns a row holds. */
 typedef struct { int band_h, scale, margin, row_h, cols, rows; } bust_console_geom;
 bust_console_geom bust_console_geometry(int w, int h);
 /* Draws the drop-down over px (w x h, 0x00RRGGBB): the band darkened over the picture, the log wrapped at the columns

@@ -92,6 +92,7 @@ static char const *row_label_id[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_ALT_SONG] = "page.alt_song",
 	[BUST_SETTING_ROW_DEBUG_TOOLS] = "page.debug_tools",
 	[BUST_SETTING_ROW_ERROR_LINE] = "page.error_line",
+	[BUST_SETTING_ROW_DEBUG_TOUCH] = "page.debug_touch",
 	[BUST_SETTING_ROW_VERSUS_UNLOCK] = "page.versus_unlock",
 };
 
@@ -615,6 +616,7 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 	/* the DEBUG page's; unset: what is in force (the build's default; the error line as the tools) */
 	[BUST_SETTING_ROW_DEBUG_TOOLS] = { .count = 2, .sget = tools_get, .sset = bust_settings_set_debug_tools },
 	[BUST_SETTING_ROW_ERROR_LINE] = { .count = 2, .sget = error_line_get, .sset = bust_settings_set_error_line },
+	[BUST_SETTING_ROW_DEBUG_TOUCH] = { .count = 2, .sget = bust_settings_debug_touch, .sset = bust_settings_set_debug_touch },
 	[BUST_SETTING_ROW_VERSUS_UNLOCK] = { .count = 2, .sget = versus_unlock_get, .sset = bust_settings_set_versus_unlock },
 	[BUST_SETTING_ROW_ORIENTATION] = VALUES(BUST_ORIENT_COUNT, orientation, "settings.landscape", "settings.portrait"),
 	[BUST_SETTING_ROW_DISPLAY_OUT] = VALUES(BUST_DISPLAY_OUT_COUNT, display_out, "settings.mirror", "settings.extend"),

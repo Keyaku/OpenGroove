@@ -804,6 +804,61 @@ void bust_touch_edit_draw_over(bust_touch_edit const *const e, bust_renderer *co
 	bust_gfx_screen_end(r);
 }
 
+static char const *const g_debug_label[BUST_TOUCH_DEBUG_BUTTONS] = { "CONSOLE", "FREEZE", "A/B" };
+static f32 const DEBUG_TEXT_SX = 0.75f;   /* the labels: font 0 (the smallest face), squeezed */
+
+void bust_touch_debug_rects(int const w, int const h, int q[BUST_TOUCH_DEBUG_BUTTONS][4])
+{
+	(void)w;
+	(void)h;
+	int const gap = EDGE / 2, bh = PAUSE_H;
+	int x = g_inset[0] + EDGE;
+	for (int k = 0; k < BUST_TOUCH_DEBUG_BUTTONS; k++) {
+		int const tw = (int)((f32)bust_ascifont_width(g_debug_label[k], 0) * DEBUG_TEXT_SX + 0.5f) + 12;
+		q[k][0] = x;
+		q[k][1] = g_inset[1] + EDGE / 2;
+		q[k][2] = tw > bh ? tw : bh;
+		q[k][3] = bh;
+		x += q[k][2] + gap;
+	}
+}
+
+int bust_touch_debug_hit(int const w, int const h, int const x, int const y)
+{
+	int q[BUST_TOUCH_DEBUG_BUTTONS][4];
+	bust_touch_debug_rects(w, h, q);
+	for (int k = 0; k < BUST_TOUCH_DEBUG_BUTTONS; k++) {
+		if (x >= q[k][0] && y >= q[k][1] && x < q[k][0] + q[k][2] && y < q[k][1] + q[k][3]) {
+			return k;
+		}
+	}
+	return -1;
+}
+
+void bust_touch_debug_draw(bust_renderer *const r, bust_ascifont const *const font, int const w, int const h, f32 const text_xs,
+	bool const lit[BUST_TOUCH_DEBUG_BUTTONS])
+{
+	if (!bust_gfx_screen_begin(r, w, h)) {
+		return;
+	}
+	int q[BUST_TOUCH_DEBUG_BUTTONS][4];
+	bust_touch_debug_rects(w, h, q);
+	for (int k = 0; k < BUST_TOUCH_DEBUG_BUTTONS; k++) {
+		rect(r, q[k][0], q[k][1], q[k][2], q[k][3], lit[k] ? 0x205070u : 0x303030u, BUST_BLEND_AVG);
+		frame(r, q[k][0], q[k][1], q[k][2], q[k][3], 1, lit[k] ? 0x40c0ffu : 0xa0a0a0u, BUST_BLEND_OPAQUE);
+		char const *const t = g_debug_label[k];
+		int const cx = q[k][0] + q[k][2] / 2, cy = q[k][1] + q[k][3] / 2;
+		if (font && bust_ascifont_ready(font)) {   /* on the screen layer, squeezed as the picture's pixels are (text_xs) */
+			f32 const sx = DEBUG_TEXT_SX / (text_xs > 0 ? text_xs : 1.0f);
+			int const tw = (int)((f32)bust_ascifont_width(t, 0) * sx + 0.5f);
+			bust_ascifont_draw_sx(font, r, 0, 0, cx - tw / 2, cy - bust_ascifont_cell(0) / 2, t, 0, 0, sx);
+		} else {
+			bust_hud_text(r, cx - (int)strlen(t) * 3, cy - 4, t, 0x00ffffffu);
+		}
+	}
+	bust_gfx_screen_end(r);
+}
+
 /* The step nibble of a face glyph (hud.h bust_hud_face: 1 triangle, 2 circle, 4 cross, 8 square). */
 static int glyph_nibble(int const g) { return g == G_TRIANGLE ? 1 : g == G_CIRCLE ? 2 : g == G_CROSS ? 4 : 8; }
 

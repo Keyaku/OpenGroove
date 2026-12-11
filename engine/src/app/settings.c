@@ -1640,6 +1640,18 @@ bool bust_error_line_on(bust_settings const *const s)
 }
 
 int bust_settings_debug_tools(bust_settings const *const s) { return s ? s->display.debug_tools : -1; }
+int bust_settings_debug_touch(bust_settings const *const s) { return s ? s->display.debug_touch : 0; }
+bool bust_debug_touch_on(bust_settings const *const s) { return bust_debug_tools_on(s) && bust_settings_debug_touch(s) == 1; }
+
+void bust_settings_set_debug_touch(bust_settings *const s, int const v)
+{
+	int const on = v ? 1 : 0;
+	if (!s || on == s->display.debug_touch) {
+		return;
+	}
+	s->display.debug_touch = on;
+	changed(s, BUST_SETTING_NONE);
+}
 int bust_settings_error_line(bust_settings const *const s) { return s ? s->display.error_line : -1; }
 
 void bust_settings_set_debug_tools(bust_settings *const s, int const v)
@@ -2509,6 +2521,7 @@ static struct {
 	FIELD("attack_button", display.attack_button, 0, 1, FIELD_IGNORE, FIELD_NOT_ZERO),
 	FIELD("debug_tools", display.debug_tools, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
 	FIELD("error_line", display.error_line, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
+	FIELD("debug_touch", display.debug_touch, 0, 1, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("versus_unlock", display.versus_unlock, 0, 1, FIELD_IGNORE, FIELD_NOT_NEGATIVE),
 	FIELD("menu_help", display.menu_help, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("vsync", display.vsync, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),

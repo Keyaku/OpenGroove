@@ -407,7 +407,10 @@ void bust_gfx_set_view_y0(bust_renderer *r, int y0);
 /* The screen layer (the GL back end only): between begin and end every bust_gfx_submit is drawn after the picture is
  * presented, straight into the window at its own pixels, in submission order, in a space w x h units over the whole
  * window. The render resolution, the render aspect, the fit, the console's colour and the filter do not touch it (the
- * touch buttons, app/touch_overlay.c). Begin is false, and nothing changes, without the GL back end. */
+ * touch buttons, app/touch_overlay.c). The layer has one space a frame: the first begin whose polygons go into it sets it,
+ * and a later begin with another w x h has its polygons scaled into that space, so callers in different units (the touch
+ * buttons' 256-high units, the console's window pixels) mix in one frame. Begin is false, and nothing changes, without
+ * the GL back end. */
 bool bust_gfx_screen_layer(bust_renderer const *r);
 /* bust_gfx_end ran for this frame: a polygon submitted now is dropped at the next begin, a rectangle still drawn (over). */
 bool bust_gfx_ended(bust_renderer const *r);

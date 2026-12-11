@@ -100,7 +100,7 @@ int bust_option_page_rows(char const *const name, bust_option_ctx const *const c
 	for (int i = 0; i < count; i++) {
 		bust_page_row *const r = &rows[i];
 #ifdef BUST_RELEASE
-		if (!strcmp(r->option, "debug_tools")) {
+		if (!strcmp(r->option, "debug_tools") || !strcmp(r->option, "debug_touch")) {
 			continue;   /* a release build has no debug tools */
 		}
 #endif

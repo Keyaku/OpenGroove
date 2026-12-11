@@ -352,6 +352,7 @@ typedef struct {
 	int dancer_roam;        /* DANCER WANDERING (the port's, GAME page): the steering's radius halved this many times, 0 (the original's) .. BUST_DANCER_ROAM_MAX */
 	int debug_tools;        /* DEBUG TOOLS (EXTRA > DEBUG): -1 the build's default (on, off in a release build), 0 off, 1 on */
 	int error_line;         /* ERROR LINE: -1 as the debug tools, 0 off, 1 on */
+	int debug_touch;        /* DEBUG BUTTONS (EXTRA > DEBUG): the debug tools' touch buttons, 0 off (the default), 1 on */
 	int versus_unlock;      /* UNLOCK 2 PLAYER: -1 the build's default (off under NDEBUG), 0 off, 1 on */
 	int menu_help;          /* the port's: the menus' description box under the title (Select toggles it) */
 	int vsync;              /* wait for the display's vertical blank */
@@ -611,6 +612,11 @@ bool bust_versus_unlocked(bust_settings const *s);
  * setting, else as the tools). The command line's --debug / --error-line override both for the run
  * (bust_debug_override: -1 none, 0 off, 1 on). */
 bool bust_debug_tools_on(bust_settings const *s);
+/* DEBUG BUTTONS: the debug tools' touch buttons (CONSOLE, FREEZE, A/B: main.c debug_touch), shown on a touch screen while
+ * the debug tools are on; never in a release build, which has no row for it. */
+int bust_settings_debug_touch(bust_settings const *s);
+void bust_settings_set_debug_touch(bust_settings *s, int v);
+bool bust_debug_touch_on(bust_settings const *s);
 bool bust_error_line_on(bust_settings const *s);
 void bust_debug_override(int tools, int error_line);
 /* The menus' description box (the port's accessibility help; off by default). */
