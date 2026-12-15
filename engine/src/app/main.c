@@ -5107,7 +5107,8 @@ enum { BUST_FLAT_SOFTWARE_LINES = 720 };
 
 /* The flat layer for this pass (gfx.h bust_gfx_set_flat_layer): the HUD and the menus at the output's resolution, the
  * picture's rectangle of the last present, under every graphics type but the PS1 ones (their whole picture is the
- * console's frame). None when the frame already has that size. BUST_FLAT_LAYER=0 turns it off, 1 on under the PS1
+ * console's frame). None when the frame already has that size, unless the lettering is scaled: its edges are blended in
+ * the layer's draw alone (gfx_vk.c, gfx_gl.c layer_covers). BUST_FLAT_LAYER=0 turns it off, 1 on under the PS1
  * types too. */
 static void flat_layer_size(app *a)
 {
@@ -5118,7 +5119,11 @@ static void flat_layer_size(app *a)
 	int w = a->plat.pic_w, h = a->plat.pic_h;
 	/* nor with the console's colour (15 bits and the dither are the frame's pixels) */
 	bool const on = env == 1 || (env == 2 && !bust_settings_ps1_look(a->settings) && !bust_gfx_ps1_colour(a->r));
-	if (!on || w <= 0 || h <= 0 || (w == bust_gfx_pixel_width(a->r) && h == bust_gfx_pixel_height(a->r))) {
+	/* the lettering scaled (below), under a back end that scales */
+	int const cap = bust_gfx_upscale_cap(a->r);
+	bool const round = a->dview.active || loading_page.active || (!a->fe_active && !a->credits_active);
+	bool const text = bust_font_smoothed(a->settings, round, bust_gfx_gpu_weak(a->r)) && g_con.up_text >= 0;
+	if (!on || w <= 0 || h <= 0 || (!(text && cap > 1 && bust_gfx_screen_layer(a->r)) && w == bust_gfx_pixel_width(a->r) && h == bust_gfx_pixel_height(a->r))) {
 		w = h = 0;
 	}
 	if (h > BUST_FLAT_SOFTWARE_LINES && !bust_gfx_screen_layer(a->r)) {
@@ -5138,6 +5143,13 @@ static void flat_layer_size(app *a)
 	bust_gfx_set_flat_layer(a->r, w, h);
 	/* the menus' icons as whole pictures where their 11 lines have the pixels (frontend_draw.h) */
 	int const lines = h > 0 ? h : bust_gfx_pixel_height(a->r), units = bust_gfx_height(a->r);
+	/* the lettering's scale, with FONT SMOOTHING on: TEXTURE UPSCALING's AUTO for the pixels the 2D parts are drawn at */
+	int const letters = text ? bust_upscale_auto(w > 0 ? w : bust_gfx_pixel_width(a->r), lines, cap) : 1;
+	static int last_letters = -1;
+	if (letters != last_letters) {
+		bust_log("lettering: %dX, %s", letters, round ? "a round" : "the menus"); last_letters = letters;
+	}
+	bust_gfx_set_upscale_text(a->r, letters, g_con.up_text < 0 ? 0 : g_con.up_text);
 	bust_fe_set_icon_pictures(units > 0 && lines * BUST_FE_ICON_H >= BUST_FE_ICON_PICTURE_PX * units);
 }
 
@@ -6709,6 +6721,19 @@ static bool loop_finish(app *a)
 	if (a->auto_shot[0]) {   /* the automation script's shot(path) */
 		write_png(a->auto_shot, bust_gfx_pixels(a->r), bust_gfx_pixel_width(a->r), bust_gfx_pixel_height(a->r));
 		printf("wrote %s\n", a->auto_shot);
+#ifdef BUST_VULKAN
+		/* BUST_SHOT_SHOWN set: the window's picture as a present draws it beside it, <path>.shown.png */
+		char const *const beside = getenv("BUST_SHOT_SHOWN");
+		if (beside && *beside && bust_gfx_vk(a->r)) {
+			int sw = 0, sh = 0;
+			u32 *const sp = bust_platform_read_vk(&a->plat, bust_gfx_vk(a->r), &sw, &sh);
+			char path[sizeof a->auto_shot + 16];
+			snprintf(path, sizeof path, "%s.shown.png", a->auto_shot);
+			if (sp) {
+				write_png(path, sp, sw, sh); printf("wrote %s (%d x %d)\n", path, sw, sh); bust_free(sp);
+			}
+		}
+#endif
 		a->auto_shot[0] = 0;
 	}
 	if (a->shot && a->frame == (a->shot_frame >= 0 ? a->shot_frame : a->fe_active && a->frames > 0 ? a->frames - 1 : 0)) {

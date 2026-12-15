@@ -775,6 +775,28 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* The lettering's edges blended with the picture under the layer (gfx_scene.h letter_check); desktop OpenGL's filters */
+	if (bust_gl_filters(gl)) {
+		void (*read_px)(int, int, int, int, unsigned, unsigned, void *) =
+			(void (*)(int, int, int, int, unsigned, unsigned, void *))gl_getproc("glReadPixels");
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_gl(hw, gl);
+		bust_gfx_set_flat_layer(hw, 64, 48);
+		u32 const id = letter_upload(hw);
+		for (int scale = 1; scale <= 3; scale += 2) {
+			letter_draw(hw, id, scale);
+			bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+			static u8 rgba[64 * 48][4], px[64 * 48][2];
+			read_px(0, 8, 64, 48, 0x1908, 0x1401, rgba);
+			for (int i = 0; i < 64 * 48; i++) {
+				px[i][0] = rgba[i][0]; px[i][1] = rgba[i][1];
+			}
+			letter_check((u8 const (*)[2])px, 64, 48, scale > 1, scale > 1 ? "lettering, 3X" : "lettering, unscaled");
+		}
+		bust_gfx_attach_gl(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
 	/* The last frame as a texture (BUST_GFX_FRAME_TEXTURE): a quad shows the frame before, eight pixels down and right, over
 	 * three frames (the colour target and the last frame's texture change places each frame), as the software
 	 * rasteriser's; then frames that show none give the texture up (FRAME_IDLE_FREE) and the next that shows one has it. */

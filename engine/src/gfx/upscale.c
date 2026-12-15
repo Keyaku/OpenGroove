@@ -676,11 +676,54 @@ static int contour_place(tensor const *q, int const tw, float fx, float fy)
 	return ((int)(th + 0.5f) % TURNS) * STRETCHES + (int)(one * (STRETCHES - 1) + 0.5f);
 }
 
+/* A letter's softened texel: where the art drew a glyph's edge with a colour between two others beside it, the texel
+ * stands for a part of each, not for a shape of its own colour, which would cut the round of an O into facets. It is a
+ * straight mix of two indices of its 3 x 3 at least SOFT_APART apart; `part`: the second's share, 0 for any other texel. */
+#define SOFT_APART 90.0f
+#define SOFT_STRAIGHT 1.15f
+typedef struct { u8 a, b; float part; } soft_mix;
+
+/* The mixes of the texels x - 2 .. x + w + 1, y - 2 .. y + h + 1; NULL out of memory. */
+static soft_mix *soft_mixes(upscale_ctx *const c, int const x, int const y, int const w, int const h)
+{
+	soft_mix *const out = bust_alloc((size_t)(w + 4) * (size_t)(h + 4) * sizeof *out);
+	for (int at = 0; out && at < (w + 4) * (h + 4); at++) {
+		int const tx = x - 2 + at % (w + 4), ty = y - 2 + at / (w + 4), e = texel(c, tx, ty);
+		dist_use(c, tx, ty);
+		int seen[8], n = 0;
+		for (int k = 0; k < 9; k++) {
+			int const v = texel(c, tx + k % 3 - 1, ty + k / 3 - 1);
+			int m = 0;
+			while (m < n && seen[m] != v) {
+				m++;
+			}
+			if (v != e && m == n) {
+				seen[n++] = v;
+			}
+		}
+		float best = FAR;
+		out[at] = (soft_mix){ (u8)e, (u8)e, 0.0f };
+		for (int i = 0; i < n; i++) {
+			for (int j = i + 1; j < n; j++) {
+				float const ae = dist(c, seen[i], e), eb = dist(c, e, seen[j]), ab = dist(c, seen[i], seen[j]);
+				if (ae < CLASS_NEAR || eb < CLASS_NEAR || ae >= FAR || eb >= FAR || ab >= FAR || ab < SOFT_APART || ae + eb >= SOFT_STRAIGHT * ab || ae + eb - ab >= best) {
+					continue;
+				}
+				best = ae + eb - ab;
+				out[at] = (soft_mix){ (u8)seen[i], (u8)seen[j], ae / (ae + eb) };
+			}
+		}
+	}
+	c->dist = c->tables;
+	return out;
+}
+
 /* A rectangle's scaling, its rows of texels shared out. */
 typedef struct {
 	upscale_ctx const *c;
 	float const *table, *like;   /* like: how far two indices are one class */
 	tensor const *ten;
+	soft_mix const *soft;        /* a letter sheet's (soft_mixes), NULL for any other */
 	int x, y, w, h;
 	u8 *out;
 	size_t stride;
@@ -698,35 +741,39 @@ static void contour_band(void *const ctx, int const band)
 	for (int ty = band * BAND; ty < h && ty < (band + 1) * BAND; ty++) {
 		for (int tx = 0; tx < w; tx++) {
 			u8 *const o = out + (size_t)ty * (size_t)s * stride + (size_t)tx * (size_t)s;
-			int const own = texel(c, x + tx, y + ty);
 			/* the indices around the texel, each once; only its own and its eight neighbours' may take a new texel */
-			int seen[TAPS * TAPS], count = 0, near = 0;
-			u8 of[TAPS * TAPS];
+			int seen[2 * TAPS * TAPS], count = 0, near = 0;
+			u8 of[TAPS * TAPS], of2[TAPS * TAPS];   /* a tap's index, and the second of a softened one */
+			float part[TAPS * TAPS];
 			for (int pass = 0; pass < 2; pass++) {
 				for (int k = 0; k < TAPS * TAPS; k++) {
 					int const i = k % TAPS - 2, j = k / TAPS - 2;
 					if ((i >= -1 && i <= 1 && j >= -1 && j <= 1) != (pass == 0)) {
 						continue;
 					}
-					int const v = texel(c, x + tx + i, y + ty + j);
-					int m = 0;
-					while (m < count && seen[m] != v) {
-						m++;
+					soft_mix const *const mix = job->soft ? &job->soft[(ty + j + 2) * (w + 4) + tx + i + 2] : NULL;
+					part[k] = mix ? mix->part : 0.0f;
+					for (int two = 0; two < (part[k] > 0.0f ? 2 : 1); two++) {
+						int const v = !mix ? texel(c, x + tx + i, y + ty + j) : two ? mix->b : mix->a;
+						int m = 0;
+						while (m < count && seen[m] != v) {
+							m++;
+						}
+						if (m == count) {
+							seen[count++] = v;
+						}
+						*(two ? &of2[k] : &of[k]) = (u8)m;
 					}
-					if (m == count) {
-						seen[count++] = v;
-					}
-					of[k] = (u8)m;
 				}
 				near = pass == 0 ? count : near;
 			}
 			if (near == 1) {
 				for (int j = 0; j < s; j++) {
-					memset(o + (size_t)j * stride, own, (size_t)s);
+					memset(o + (size_t)j * stride, seen[0], (size_t)s);
 				}
 				continue;
 			}
-			float share[9][TAPS * TAPS];   /* each index's likeness to each candidate */
+			float share[18][2 * TAPS * TAPS];   /* each index's likeness to each candidate */
 			bool classes = false;   /* two candidates of one class */
 			for (int a = 0; a < near; a++) {
 				for (int i = 0; i < count; i++) {
@@ -738,9 +785,12 @@ static void contour_band(void *const ctx, int const band)
 			for (int k = 0; k < s * s; k++) {
 				int const place = contour_place(q, tw, ((float)(k % s) + 0.5f) / (float)s, ((float)(k / s) + 0.5f) / (float)s);
 				float const *const wt = table + (size_t)(place * s * s + k) * TAPS * TAPS;
-				float sum[TAPS * TAPS] = { 0 };
+				float sum[2 * TAPS * TAPS] = { 0 };
 				for (int m = 0; m < TAPS * TAPS; m++) {
-					sum[of[m]] += wt[m];
+					sum[of[m]] += wt[m] * (1.0f - part[m]);
+					if (part[m] > 0.0f) {
+						sum[of2[m]] += wt[m] * part[m];
+					}
 				}
 				int best = 0;
 				float top = -1.0f;
@@ -765,34 +815,131 @@ static void contour_band(void *const ctx, int const band)
 	}
 }
 
-static bool contour_rect(upscale_ctx const *const c, bust_texture const *const t, int const x, int const y, int const w, int const h, u8 *const out, size_t const stride)
+/* A letter sheet's plane rounded: each new texel takes the class of colours that weighs most in a Gaussian ROUND texels
+ * wide around it. The wobble a short stair leaves along an edge goes, and the facets of a small O meet in a curve; a line
+ * or a dot one texel wide still outweighs what lies around it. */
+#define ROUND 0.375f
+typedef struct {
+	float const *like;
+	int n, s, w, h;      /* the indices compared; the scale; the rectangle in new texels */
+	u8 const *in;        /* the plane from a texel above and to the left of the rectangle */
+	size_t in_stride;
+	u8 *out;
+	size_t stride;
+} round_job;
+
+static void round_band(void *const ctx, int const band)
 {
+	round_job const *const j = ctx;
+	int const s = j->s, side = 2 * s + 1;
+	float g[2 * BUST_UPSCALE_MAX + 1];
+	for (int k = 0; k < side; k++) {
+		float const d = (float)(k - s) / ((float)s * ROUND);
+		g[k] = expf(-0.5f * d * d);
+	}
+	float sum[256] = { 0 };
+	for (int y = band * BAND * s; y < j->h && y < (band + 1) * BAND * s; y++) {
+		for (int x = 0; x < j->w; x++) {
+			u8 const *const in = j->in + (size_t)y * j->in_stride + (size_t)x;   /* the window's corner */
+			u8 const own = in[(size_t)s * j->in_stride + (size_t)s];
+			bool one = true;   /* a single index: most of a sheet */
+			for (int v = 0; one && v < side; v++) {
+				for (int u = 0; u < side; u++) {
+					one &= in[(size_t)v * j->in_stride + (size_t)u] == own;
+				}
+			}
+			if (one) {
+				j->out[(size_t)y * j->stride + (size_t)x] = own;
+				continue;
+			}
+			u8 seen[(2 * BUST_UPSCALE_MAX + 1) * (2 * BUST_UPSCALE_MAX + 1)];
+			int count = 0;
+			for (int v = 0; v < side; v++) {
+				u8 const *const row = in + (size_t)v * j->in_stride;
+				for (int u = 0; u < side; u++) {
+					if (sum[row[u]] == 0.0f) {
+						seen[count++] = row[u];
+					}
+					sum[row[u]] += g[v] * g[u];
+				}
+			}
+			int best = own, pick;
+			float top = -1.0f;
+			for (int a = 0; a < count; a++) {
+				float v = 0.0f;
+				for (int b = 0; b < count; b++) {
+					v += sum[seen[b]] * j->like[seen[a] * j->n + seen[b]];
+				}
+				if (v > top) {
+					top = v; best = seen[a];
+				}
+			}
+			pick = j->like[best * j->n + own] > 0.5f ? own : best;   /* of the class found: its own index where it is one */
+			for (int a = 0; pick != own && a < count; a++) {
+				if (j->like[best * j->n + seen[a]] > 0.5f && sum[seen[a]] > sum[pick]) {
+					pick = seen[a];
+				}
+			}
+			j->out[(size_t)y * j->stride + (size_t)x] = (u8)pick;
+			for (int a = 0; a < count; a++) {
+				sum[seen[a]] = 0.0f;
+			}
+		}
+	}
+}
+
+static void run_bands(bust_pool *const pool, bust_pool_fn const fn, void *const job, int const bands)
+{
+	if (pool) {
+		bust_pool_run(pool, fn, job, bands);
+		return;
+	}
+	for (int k = 0; k < bands; k++) {
+		fn(job, k);
+	}
+}
+
+static bool contour_rect(upscale_ctx *const c, bust_texture const *const t, int x, int y, int w, int h, u8 *out, size_t stride)
+{
+	bool const letters = t->scene == BUST_SCENE_TEXT;
+	/* a letter sheet's plane is made with a texel more on every side, then rounded into its place */
+	int const s = c->s;
+	u8 *const wide = letters ? bust_alloc((size_t)(w + 2) * (size_t)(h + 2) * (size_t)(s * s)) : NULL;
+	round_job round = { NULL, c->n, s, w * s, h * s, wide, (size_t)(w + 2) * (size_t)s, out, stride };
+	if (letters) {
+		x--; y--; w += 2; h += 2;
+		out = wide;
+		stride = round.in_stride;
+	}
 	float *const table = contour_weights(c->s);
 	tensor *const ten = contour_tensors(c, t, x, y, w, h);
 	float *const like = bust_alloc((size_t)c->n * (size_t)c->n * sizeof(float));
-	bool const ok = table && ten && like;
+	soft_mix *const soft = letters ? soft_mixes(c, x, y, w, h) : NULL;
+	bool const ok = table && ten && like && ((soft && wide) || !letters);
 	for (int i = 0; ok && i < c->n * c->n; i++) {
 		float const d = (c->dist[i] - CLASS_NEAR) * (1.0f / (CLASS_FAR - CLASS_NEAR));
 		like[i] = d <= 0.0f ? 1.0f : d >= 1.0f ? 0.0f : 1.0f - d * d * (3.0f - 2.0f * d);
 	}
 	if (ok) {
-		contour_job job = { c, table, like, ten, x, y, w, h, out, stride };
+		contour_job job = { c, table, like, ten, soft, x, y, w, h, out, stride };
 		int const bands = (h + BAND - 1) / BAND;
 		/* a part made again in a round (a dancer's face cell and its reach): the caller alone, no burst of threads beside the
 		 * game's */
 		bust_pool *const pool = w * h >= 128 * 128 ? bust_pool_create(0) : NULL;
+		run_bands(pool, contour_band, &job, bands);
+		if (letters) {
+			round.like = like;
+			run_bands(pool, round_band, &round, (round.h + BAND * s - 1) / (BAND * s));
+		}
 		if (pool) {
-			bust_pool_run(pool, contour_band, &job, bands);
 			bust_pool_destroy(pool);
-		} else {
-			for (int k = 0; k < bands; k++) {
-				contour_band(&job, k);
-			}
 		}
 	}
 	bust_free(table);
 	bust_free(ten);
 	bust_free(like);
+	bust_free(soft);
+	bust_free(wide);
 	return ok;
 }
 

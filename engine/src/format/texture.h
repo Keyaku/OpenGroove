@@ -11,8 +11,9 @@
 
 #include "../util/bust_a_groove.h"
 
-/* What of the 3D scene draws a texture (bust_texture.scene). */
-enum { BUST_SCENE_NONE = 0, BUST_SCENE_STAGE, BUST_SCENE_DANCER, BUST_SCENE_EFFECT };
+/* What draws a texture (bust_texture.scene): a part of the 3D scene, or the 2D layer's lettering (a font's glyphs, a
+ * sheet of words: gfx.h bust_gfx_lettering). */
+enum { BUST_SCENE_NONE = 0, BUST_SCENE_STAGE, BUST_SCENE_DANCER, BUST_SCENE_EFFECT, BUST_SCENE_TEXT };
 
 typedef struct {
 	u32 id;
@@ -22,7 +23,7 @@ typedef struct {
 	u8  *rgba;          /* 16bpp direct plane, w*h*4 bytes (NULL when indexed) */
 	u32 clut_count;     /* number of CLUT rows */
 	u16 *clut;          /* clut_count * 256 RGB555 entries */
-	u8 scene;           /* BUST_SCENE_*: what of the 3D scene draws it (0 none of it); TEXTURE UPSCALING scales by it */
+	u8 scene;           /* BUST_SCENE_*: what draws it (0: the 2D layer's other art); TEXTURE UPSCALING scales by it */
 	u8 scale;           /* the GPU back ends hold its plane at this many times its size (gfx.c sets it; 0 or 1 as it is) */
 	u8 method;          /* by this upscale.h method (gfx.c sets it with the scale) */
 	u8 *scaled;         /* that plane (its stand-in, the texels repeated, until gfx.c's threads have made it), held a while after its
@@ -51,6 +52,10 @@ typedef struct {
 /* Decodes a TIM image. False when it is not a readable TIM. The buffers are
  * the caller's (free with bust_texture_free). */
 bool bust_tim_decode(void const *tim, size_t tim_size, bust_texture *out);
+
+/* Cuts an indexed texture down to the rectangle x, y, w, h of it. False (the texture as it was) when the rectangle is not
+ * inside it, without memory, or for a direct texture. */
+bool bust_texture_crop(bust_texture *t, u32 x, u32 y, u32 w, u32 h);
 
 void bust_texture_free(bust_texture *t);
 

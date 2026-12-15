@@ -47,6 +47,14 @@ int main(void)
 	}
 	bust_texture want;
 	CHECK(bust_tim_decode(tim, sizeof tim, &want) && want.w == 16 && want.h == 2 && !want.direct, "the TIM decodes (16 x 2, indexed)");
+	bust_texture cut = want;
+	cut.index = bust_alloc(32);
+	if (cut.index) {
+		memcpy(cut.index, want.index, 32);
+		CHECK(!bust_texture_crop(&cut, 10, 0, 7, 1) && cut.w == 16, "a rectangle past the edge is refused");
+		CHECK(bust_texture_crop(&cut, 3, 1, 5, 1) && cut.w == 5 && cut.h == 1 && !memcmp(cut.index, want.index + 16 + 3, 5), "a rectangle of it alone");
+		bust_free(cut.index);
+	}
 	bust_texture_pngs png;
 	CHECK(bust_texture_encode(&want, &png) && png.main_png && png.pal_png, "its PNGs are made");
 

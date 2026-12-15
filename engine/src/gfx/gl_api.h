@@ -45,6 +45,8 @@ enum {
 	GL_ONE = 1,
 	GL_SRC_COLOR = 0x0300,
 	GL_ONE_MINUS_SRC_COLOR = 0x0301,
+	GL_SRC_ALPHA = 0x0302,
+	GL_ONE_MINUS_SRC_ALPHA = 0x0303,
 	GL_CONSTANT_COLOR = 0x8001,
 	GL_DST_COLOR = 0x0306,
 	GL_BLEND = 0x0BE2,
@@ -164,6 +166,7 @@ enum {
 	X(void, glBlendEquation, (GLenum)) \
 	X(void, glBlendFunc, (GLenum, GLenum)) \
 	X(void, glBlendColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
+	X(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
 	X(void, glBufferData, (GLenum, GLsizeiptr, void const *, GLenum)) \
 	X(GLenum, glCheckFramebufferStatus, (GLenum)) \
 	X(void, glClear, (GLbitfield)) \

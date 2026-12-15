@@ -601,7 +601,7 @@ void bust_gpu_frame_poly(bust_gpu_frame *const f, bust_poly const *const p, bust
 	bool const scene = f->depth_buffer == BUST_DEPTH_SCENE;
 	bool const zg = (f->depth_buffer == 2 || scene) && p->zgroup;   /* its own batch, depth-tested */
 	/* | 0x400: a 2D part's under the whole depth buffer, painted untested */
-	int const blend = (int)p->blend | (p->mask ? 0x100 : 0) | (zg ? 0x200 : 0) | (f->depth_buffer == 1 && p->no_depth ? 0x400 : 0);
+	int blend = (int)p->blend | (p->mask ? 0x100 : 0) | (zg ? 0x200 : 0) | (f->depth_buffer == 1 && p->no_depth ? 0x400 : 0);
 	u32 key = BUST_GPU_ATLAS, akey = BUST_GPU_ATLAS;   /* akey: the batch of its texels drawn in one pass, in an ordered frame */
 	int mode = 0;
 	memcpy(f->cur_tex, f->flat_tex, sizeof f->cur_tex);
@@ -621,6 +621,9 @@ void bust_gpu_frame_poly(bust_gpu_frame *const f, bust_poly const *const p, bust
 		tex_place(t, f->cur_tex, f->cur_pal);
 		akey = t->atlas ? BUST_GPU_ATLAS : p->texture;
 		key = (blend & 0xff) == BUST_BLEND_OPAQUE ? akey : p->texture;
+		if (f->in_layer && mode == 1 && t->scale > 1 && t->filter) {
+			blend |= BUST_GPU_FILTERED | (t->filter == BUST_UPSCALE_FILTER_CONTOUR ? BUST_GPU_LETTER : 0);
+		}
 	}
 	bool const ordered = order_frame(f), waves = order_scene(f);
 	f32 const oz = ordered ? bust_gpu_order_depth(f->order_next++) : 0.0f;

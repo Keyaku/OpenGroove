@@ -33,8 +33,11 @@ _Static_assert(sizeof(bust_gpu_vtx) == 48, "the pipelines' attribute offsets ass
 /* More of a batch's flags (bust_gpu_batch.blend). The last four are an ordered scene frame's (gpu_draw.c order_frame,
  * order_state 3): WHOLE, both passes of a blended textured polygon are this batch's; SOLID, no texel it spans is
  * transparent (the shader without the test); LATE, a tested polygon past the last wave, painted in its place as the
- * painter's draw paints it; and its wave in the seven bits from BUST_GPU_WAVE_SHIFT. */
+ * painter's draw paints it; and its wave in the seven bits from BUST_GPU_WAVE_SHIFT. A layer's batches carry two: FILTERED,
+ * its planes are read through the scaled planes' filter, and LETTER, that filter is CONTOUR's (the lettering, blended by its
+ * share of the pixel); the layer's other batches are drawn without the filter's code and without blending. */
 enum { BUST_GPU_HULL = 0x1000, BUST_GPU_WHOLE = 0x2000, BUST_GPU_SOLID = 0x4000, BUST_GPU_LATE = 0x8000, BUST_GPU_WAVE_SHIFT = 16,
+	BUST_GPU_FILTERED = 1 << 23, BUST_GPU_LETTER = 1 << 24,
 	BUST_GPU_WAVE_LAST = 126 };
 static inline int bust_gpu_wave(int blend) { return (blend >> BUST_GPU_WAVE_SHIFT) & 0x7f; }
 
@@ -357,14 +360,15 @@ typedef struct {
 	size_t tex_size;         /* a record's */
 	u32 tex_cap;
 	int filter;              /* the scaled planes' filter the shaders run (upscale.h BUST_UPSCALE_FILTER_*); 0 where they have none */
+	bool letters;            /* that filter is the lettering's alone: the scene's planes are drawn without (a weak GPU) */
 } bust_gpu;
 
 /* The filter a back end's shaders run on t's plane (BUST_UPSCALE_FILTER_*; 0: none): its method's, for a scaled one where
  * the back end has that filter on; ADAPTIVE's only on a plane that holds its texels' blends (bust_texture.classed); and
- * CONTOUR's under ADAPTIVE's shaders too. */
+ * CONTOUR's under ADAPTIVE's shaders too. None on the scene's where the filter is the lettering's alone. */
 static inline int bust_gpu_filtered(bust_gpu const *g, bust_texture const *t)
 {
-	if (!g->filter || bust_gpu_scale_of(t) <= 1) {
+	if (!g->filter || bust_gpu_scale_of(t) <= 1 || (g->letters && t->scene != BUST_SCENE_TEXT)) {
 		return BUST_UPSCALE_FILTER_NONE;
 	}
 	int const f = bust_upscale_filter(t->method);

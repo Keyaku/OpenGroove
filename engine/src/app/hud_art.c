@@ -181,6 +181,7 @@ void bust_hud_art_load(bust_hud_art *const a, bust_assets *const assets, bust_re
 		}
 	}
 	a->tex = bust_gfx_upload_texture(r, &t);
+	bust_gfx_lettering(r, a->tex);   /* the banners, the reactions' words, the plates */
 	a->tex_btn = par ? page_with_palette(par, r, pe[0], pe[1]) : 0;   /* kyotu12 (VRAM (992,64)) */
 	a->tex_fx = par ? page_with_palette(par, r, pe[0], pe[3]) : 0;   /* kyotu10 (VRAM (976,64)) */
 	a->tex_lvl = par ? page_with_palette(par, r, pe[0], pe[2]) : 0;   /* kyotu13 (VRAM (1008,71)) */
@@ -204,7 +205,19 @@ void bust_hud_art_load(bust_hud_art *const a, bust_assets *const assets, bust_re
 		}
 		a->name_u[id] = nb[0]; a->name_v[id] = nb[1]; a->name_row[id] = nb[3];
 		a->name_w[id] = nb[4];
+		/* the name alone, of a sheet of 256 x 256 that holds the face's parts too: its rectangle and, for the scaler to
+		 * read, a few texels around it */
+		enum { AROUND = 4 };
+		int const words = bust_lay_i("hud_art.words", 2), high = words > 0x11 ? words : 0x11;
+		int const x0 = nb[0] > AROUND ? nb[0] - AROUND : 0, y0 = nb[1] > AROUND ? nb[1] - AROUND : 0;
+		int const right = nb[0] + nb[4] + AROUND, low = nb[1] + high + AROUND;
+		int const x1 = right < (int)nt.w ? right : (int)nt.w, y1 = low < (int)nt.h ? low : (int)nt.h;
+		if (bust_texture_crop(&nt, (u32)x0, (u32)y0, (u32)(x1 - x0), (u32)(y1 - y0))) {
+			a->name_u[id] = (u8)(nb[0] - x0);
+			a->name_v[id] = (u8)(nb[1] - y0);
+		}
 		a->name_tex[id] = bust_gfx_upload_texture(r, &nt);
+		bust_gfx_lettering(r, a->name_tex[id]);
 	}
 	for (int i = 0; i < 4; i++) {
 		a->stock_frame[i] = (s8)bust_exe_u8(&exe, 0x80054d94u + (u32)i);

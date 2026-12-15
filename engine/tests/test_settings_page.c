@@ -199,7 +199,7 @@ int main(void)
 #else
 			int const mobile_rend = 0;
 #endif
-			int const phone_adv = 2 + mobile_rend;   /* RENDER RESOLUTION, TEXTURE UPSCALING, and the RENDERER row */
+			int const phone_adv = 3 + mobile_rend;   /* RENDER RESOLUTION, TEXTURE UPSCALING, FONT SMOOTHING, and the RENDERER row */
 			int rend = 0, adv_rows = 0, in_adv = 0;
 			for (int i = 0; i < dn; i++) {
 				if (de[i].row < 0) {

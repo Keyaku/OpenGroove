@@ -6,6 +6,8 @@ layout(constant_id = 1) const bool PS1 = false;      // the console's 15-bit col
 layout(constant_id = 2) const bool SOLID = false;    // no transparency test: every texel the polygon spans is opaque
 layout(constant_id = 4) const int FILTER = 0;        // TEXTURE UPSCALING's filter (upscale.h BUST_UPSCALE_FILTER_*): 1 SMOOTH, 2 CONTOUR, 3 ADAPTIVE
 
+layout(constant_id = 5) const bool COVER = false;    // a layer's opaque draw of CONTOUR's planes alone: the lettering's share of each pixel goes out as the alpha
+
 layout(location = 0) in vec2 vUV;
 layout(location = 1) in vec3 vCol;
 layout(location = 2) flat in vec4 vTexF;    // the texture's place in its plane (x, y) and its size (w, h)
@@ -50,7 +52,8 @@ const float DITHER[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -
 //@FILTER
 // TEXTURE UPSCALING's filters, on an indexed texture's plane held at s times its size (upscale.h): this text is the OpenGL
 // back end's too (tools/vk_spirv.sh writes it to ../filter_glsl.h). Two texels of different kinds (transparent, opaque,
-// STP) are never blended: a fragment is of one kind, and the passes and the transparency test hold as they are.
+// STP) are never blended: a fragment is of one kind, and the passes and the transparency test hold as they are (but in
+// up_letter, whose draw has no passes).
 
 // the palette index of the plane's texel t, wrapped into the texture
 uint up_index(vec2 t)
@@ -149,6 +152,58 @@ vec4 up_contour(vec2 uv, vec2 dx, vec2 dy, float s)
 	return vec4(rgb, a.a);
 }
 
+// a letter sheet's index: up_index for a texel next to one inside the sheet, stopped at its sides (a sheet is never tiled)
+uint up_sheet(vec2 t) { return texelFetch(uIndex, ivec2(clamp(t, vec2(0.0), vTexF.zw - 1.0) + vTexF.xy), 0).r; }
+
+// The lettering of a layer drawn over the finished picture: up_contour's curves, and the share of the pixel inside the
+// glyph as the alpha, which the draw blends by. The outline is where the opaque texels of the plane weigh as much as the
+// transparent ones; the colour is the opaque index that weighs most, also in the half pixel outside the outline, and
+// runs into the next one as up_contour's does, the next one as the palette has it. Written for a GPU that pays for both
+// sides of a branch: the indices looked at are the four of the fragment's quarter, the others of the 3 x 3 count for
+// theirs, and the original texels around are run into the heaviest colour alone.
+vec4 up_letter(vec2 uv, vec2 dx, vec2 dy, float s)
+{
+	uv -= vTexF.zw * floor(uv * vPalF.xy);
+	vec2 c = floor(uv), f = uv - c - 0.5;
+	// the 3 x 3 mirrored so that the quarter is its second and third rows and columns: the weights, their slopes, the indices
+	vec2 m = vec2(f.x < 0.0 ? -1.0 : 1.0, f.y < 0.0 ? -1.0 : 1.0), g = abs(f);
+	vec3 wx = vec3(0.5 * (0.5 - g.x) * (0.5 - g.x), 0.75 - g.x * g.x, 0.5 * (0.5 + g.x) * (0.5 + g.x));
+	vec3 wy = vec3(0.5 * (0.5 - g.y) * (0.5 - g.y), 0.75 - g.y * g.y, 0.5 * (0.5 + g.y) * (0.5 + g.y));
+	vec3 ex = vec3(g.x - 0.5, -2.0 * g.x, g.x + 0.5) * m.x, ey = vec3(g.y - 0.5, -2.0 * g.y, g.y + 0.5) * m.y;
+	uvec3 r0 = uvec3(up_sheet(c - m), up_sheet(c + vec2(0.0, -m.y)), up_sheet(c + vec2(m.x, -m.y)));
+	uvec3 r1 = uvec3(up_sheet(c + vec2(-m.x, 0.0)), up_sheet(c), up_sheet(c + vec2(m.x, 0.0)));
+	uvec3 r2 = uvec3(up_sheet(c + vec2(-m.x, m.y)), up_sheet(c + vec2(0.0, m.y)), up_sheet(c + m));
+	uint n[4] = uint[4](r1.y, r1.z, r2.y, r2.z);
+	vec3 top = vec3(-1.0, 0.0, 0.0), next = vec3(-1.0, 0.0, 0.0), clear = vec3(0.0);   // a weight and its slopes
+	vec4 a = vec4(0.0), o = vec4(0.0);
+	for (int k = 0; k < 4; k++) {
+		if ((k > 0 && n[k] == n[0]) || (k > 1 && n[k] == n[1]) || (k > 2 && n[k] == n[2])) continue;
+		vec3 m0 = vec3(equal(r0, uvec3(n[k]))), m1 = vec3(equal(r1, uvec3(n[k]))), m2 = vec3(equal(r2, uvec3(n[k])));
+		vec3 sx = vec3(dot(m0, wx), dot(m1, wx), dot(m2, wx)), tx = vec3(dot(m0, ex), dot(m1, ex), dot(m2, ex));
+		vec3 h = vec3(dot(sx, wy), dot(tx, wy), dot(sx, ey));
+		vec4 e = up_entry(n[k]);
+		if (e.a < 0.25) {
+			clear += h;
+		} else if (h.x > top.x) {
+			next = top; o = a; top = h; a = e;
+		} else if (h.x > next.x) {
+			next = h; o = e;
+		}
+	}
+	if (top.x < 0.0) return vec4(0.0);
+	// the opaque texels' weight less the transparent ones' is 1 - 2 x clear: 0 on the outline
+	float ink = clamp(0.5 + (0.5 - clear.x) / max(length(vec2(dot(clear.yz, dx), dot(clear.yz, dy))), 1e-5), 0.0, 1.0);
+	vec2 p = uv / s - 0.5, b = floor(p);
+	vec4 q[4];
+	for (int k = 0; k < 4; k++) q[k] = up_entry(up_sheet((b + vec2(float(k & 1), float(k >> 1))) * s + floor(s * 0.5)));
+	vec3 rgb = up_run(a, b, p - b, q);
+	if (next.x >= 0.0) {
+		vec3 d = top - next;
+		rgb = mix(o.rgb, rgb, clamp(0.5 + d.x / max(length(vec2(dot(d.yz, dx), dot(d.yz, dy))), 1e-5), 0.0, 1.0));
+	}
+	return vec4(rgb, ink);
+}
+
 // ADAPTIVE's likeness of two colours: 1 up to the distance under which the scaler cuts no edge between them (upscale.c
 // ALIKE), so every step it left is blended away, falling to 0 at twice that
 float up_like(vec4 a, vec4 b)
@@ -196,12 +251,18 @@ void main() {
 	tf += size * (1.0 - step(0.0, tf));
 	ivec2 t = ivec2(tf + vTexF.xy);
 	vec4 tx;
+	float ink = 1.0;
+	bool letter = false;
 	if (DIRECT) {
 		tx = texelFetch(uDirect, t, 0);
 	} else if (FILTER != 0 && vPalF.w > 1.5) {
 		vec2 dx = dFdx(vUV), dy = dFdy(vUV);
 		float fs = floor(vPalF.w * 0.5);   // the plane's scale, + 8 under CONTOUR's filter (the dancers' sheets under ADAPTIVE)
-		tx = FILTER == 1 ? up_smooth(vUV) : FILTER == 2 || fs >= 8.0 ? up_contour(vUV, dx, dy, mod(fs, 8.0)) : up_adaptive(vUV, fs);
+		letter = COVER;
+		if (letter) {
+			tx = up_letter(vUV, dx, dy, mod(fs, 8.0));
+			ink = tx.a;
+		} else tx = FILTER == 1 ? up_smooth(vUV) : FILTER == 2 || fs >= 8.0 ? up_contour(vUV, dx, dy, mod(fs, 8.0)) : up_adaptive(vUV, fs);
 	} else {
 		uint idx = texelFetch(uIndex, t, 0).r;
 		tx = texelFetch(uPal, ivec2(int(idx), int(vPalF.z)), 0);
@@ -209,7 +270,7 @@ void main() {
 	// the alpha carries the STP bit (0 transparent, 0.5 STP clear, 1 STP set); the pass's range is the vertex shader's
 	// (a shader that can discard is shaded for every layer of a pixel on a tile-based GPU; one that cannot, for the visible
 	// layer alone and nothing behind it)
-	if (!SOLID) { if (tx.a < vKill.x || tx.a > vKill.y) discard; }
+	if (!SOLID) { if (letter ? ink <= 0.0 : tx.a < vKill.x || tx.a > vKill.y) discard; }
 	// Gouraud modulation: texel * vertex_colour / 128, truncated; over 255 the target's 8 bits (or the console's
 	// colour below) stop it
 	vec3 texel = floor(tx.rgb * 255.0 + 0.5);
@@ -233,6 +294,6 @@ void main() {
 	// the alpha marks the scene's pixels and their part for the post stage's fx_scene and fx_part (the vertex shaders' vMark)
 	outColor = vec4(c * (1.0 / 255.0), vMark);
 #else
-	outColor = vec4(c * (1.0 / 255.0), 1.0);
+	outColor = vec4(c * (1.0 / 255.0), ink);
 #endif
 }

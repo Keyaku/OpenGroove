@@ -126,6 +126,7 @@ static char const *scene_fs =
 	"const float DITHER[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -3.0, 1.0, -4.0, 0.0, 3.0, -1.0, 2.0, -2.0);\n"
 	"#ifdef BUST_FILTERS\n"
 	"uniform int uFilter;\n"   /* upscale.h BUST_UPSCALE_FILTER_* */
+	"uniform int uCover;\n"    /* a layer's draw over the picture: the lettering's share of each pixel goes out as the alpha (scene.frag COVER) */
 	BUST_FILTER_GLSL
 	"#endif\n"
 	"void main() {\n"
@@ -141,6 +142,8 @@ static char const *scene_fs =
 	"\ttf -= size * step(size, tf);\n"
 	"\ttf += size * (1.0 - step(0.0, tf));\n"
 	"\tivec2 t = ivec2(tf + vTexF.xy);\n"
+	"\tfloat ink = 1.0;\n"
+	"\tbool letter = false;\n"
 	"#if DIRECT\n"
 	"\tvec4 tx = texelFetch(uDirect, t, 0);\n"
 	"#else\n"
@@ -151,14 +154,18 @@ static char const *scene_fs =
 	"\tif (uFilter != 0 && vPalF.w > 1.5) {\n"
 	"\t\tvec2 dx = dFdx(vUV), dy = dFdy(vUV);\n"
 	"\t\tfloat fs = floor(vPalF.w * 0.5);\n"   /* the plane's scale, + 8 under CONTOUR's filter */
-	"\t\ttx = uFilter == 1 ? up_smooth(vUV) : uFilter == 2 || fs >= 8.0 ? up_contour(vUV, dx, dy, mod(fs, 8.0)) : up_adaptive(vUV, fs);\n"
+	"\t\tletter = uCover != 0 && fs >= 8.0 && vKill.x < 0.5 && vKill.y > 1.0;\n"   /* not a blended batch's passes */
+	"\t\tif (letter) {\n"
+	"\t\t\ttx = up_letter(vUV, dx, dy, mod(fs, 8.0));\n"
+	"\t\t\tink = tx.a;\n"
+	"\t\t} else tx = uFilter == 1 ? up_smooth(vUV) : uFilter == 2 || fs >= 8.0 ? up_contour(vUV, dx, dy, mod(fs, 8.0)) : up_adaptive(vUV, fs);\n"
 	"\t}\n"
 	"#endif\n"
 	"#endif\n"
 	/* The alpha carries the STP bit; the range this pass draws is the vertex shader's. The solid list's variant (SOLID:
 	 * every texel its polygons span is opaque) has no test: a tile-based GPU then shades the visible layer alone. */
 	"#ifndef SOLID\n"
-	"\tif (tx.a < vKill.x || tx.a > vKill.y) discard;\n"
+	"\tif (letter ? ink <= 0.0 : tx.a < vKill.x || tx.a > vKill.y) discard;\n"
 	"#endif\n"
 	/* Gouraud modulation: texel * vertex_colour / 128, truncated; over 255 the target's 8 bits (or the console's colour
 	 * below) stop it. */
@@ -187,7 +194,7 @@ static char const *scene_fs =
 	"#ifdef FX_SHADE\n"
 	"\toutColor = vec4(c * (1.0 / 255.0), vMark);\n"
 	"#else\n"
-	"\toutColor = vec4(c * (1.0 / 255.0), 1.0);\n"
+	"\toutColor = vec4(c * (1.0 / 255.0), ink);\n"
 	"#endif\n"
 	"}\n";
 
@@ -390,7 +397,7 @@ typedef struct {
 	GLuint index, pal, direct;   /* its own textures (0 in the atlas) */
 } gl_tex;
 
-typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, filter, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
+typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, filter, cover, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
 typedef struct { GLuint prog; GLint tex, soft, src_size, out_size, fx_time, fx_state, fx_view, depth, depth_on, fx[BUST_GL_FX_PARAMS], buf[BUST_GL_FX_BUFFERS]; } fx_post_prog;
 /* An effect's buffer (bust_gl_effect.buffers): its pass, and its two targets, the one last drawn (front) and the other */
 typedef struct { fx_post_prog p; GLuint tex[2], fbo[2]; int w, h, front; f32 scale; int when; /* bust_gl_effect.buf_when - 1 */ } gl_fxbuf;
@@ -716,6 +723,7 @@ static void scene_uniforms(bust_gl const *const g, scene_prog *const sp)
 	sp->direct = g->glGetUniformLocation(p, "uDirect");
 	sp->dither = g->glGetUniformLocation(p, "uDither");
 	sp->filter = g->glGetUniformLocation(p, "uFilter");   /* desktop OpenGL's (-1 in the others) */
+	sp->cover = g->glGetUniformLocation(p, "uCover");
 	if (sp->filter >= 0) {
 		g->glUseProgram(p);
 		g->glUniform1i(sp->filter, g->gpu.filter);
@@ -1591,12 +1599,13 @@ void bust_gl_texture_rect(bust_gl *g, u32 const id, bust_texture const *const t,
 
 bool bust_gl_filters(bust_gl const *const g) { return g && !g->es; }
 
-void bust_gl_set_filter(bust_gl *const g, int const filter)
+void bust_gl_set_filter(bust_gl *const g, int const filter, bool const letters)
 {
-	if (!g || g->es || g->gpu.filter == filter) {
+	if (!g || g->es || (g->gpu.filter == filter && g->gpu.letters == letters)) {
 		return;
 	}
 	g->gpu.filter = filter;
+	g->gpu.letters = letters;
 	scene_prog (*const sets[])[2] = { g->scene, g->fx_scene, g->solid, g->mesh, g->fx_mesh, g->mesh_solid };
 	for (size_t k = 0; k < BUST_ARRAY_LEN(sets); k++) {
 		for (int v = 0; v < 4; v++) {
@@ -1857,6 +1866,11 @@ void bust_gl_flat_bake(bust_gl *const g)
 	bust_gpu_stream_swap(&g->gpu.f.st, &g->gpu.f.flat_st);
 }
 
+/* A layer drawn over the finished picture blends its lettering (BUST_GPU_LETTER) by its share of each pixel. */
+static bool layer_covers(bust_gl const *const g) { return g->drawing_screen && g->gpu.filter != 0; }
+
+/* `blend` a bust_blend, or LETTER_BLEND: the lettering's opaque draw in a layer over the picture. */
+enum { LETTER_BLEND = 0x100 };
 static void set_blend(bust_gl const *const g, int const blend)
 {
 	/* under a shade stage a blended draw of the frame leaves its alpha, the scene's part (fx_part), as it is */
@@ -1888,6 +1902,11 @@ static void set_blend(bust_gl const *const g, int const blend)
 		g->glBlendEquation(GL_FUNC_ADD);
 		g->glBlendColor(0.25f, 0.25f, 0.25f, 0.25f);
 		g->glBlendFunc(GL_CONSTANT_COLOR, GL_ONE);
+		break;
+	case LETTER_BLEND:   /* by the shader's alpha: 1 but on the lettering's edges */
+		g->glEnable(GL_BLEND);
+		g->glBlendEquation(GL_FUNC_ADD);
+		g->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 		break;
 	default:
 		g->glDisable(GL_BLEND);
@@ -2102,6 +2121,9 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 				g->glUniform1i(sp->pal, 1);
 				g->glUniform1i(sp->direct, 2);
 				g->glUniform1i(sp->dither, g->no_dither ? 0 : 1);
+				if (sp->cover >= 0) {
+					g->glUniform1i(sp->cover, layer_covers(g) ? 1 : 0);
+				}
 				if (g->fx_scene_on) {
 					g->glUniform1f(sp->fx_time, g->fx_time);
 					g->glUniform1fv(sp->fx_state, BUST_GL_FX_STATE, g->fx_state);
@@ -2152,9 +2174,10 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 			g->glDrawElements(GL_TRIANGLES, b->count, idx_type, (void const *)((size_t)b->first * idx_size)); g->stat_draws++; g->stat_vertices += (u32)b->count;
 			continue;
 		}
-		if (bl != last_blend) {
-			set_blend(g, bl);
-			last_blend = bl;
+		int const want_blend = bl == BUST_BLEND_OPAQUE && (b->blend & BUST_GPU_LETTER) && layer_covers(g) ? LETTER_BLEND : bl;
+		if (want_blend != last_blend) {
+			set_blend(g, want_blend);
+			last_blend = want_blend;
 		}
 		if (last_pass[pv] != 0) {
 			g->glUniform1i(sp->pass, 0); last_pass[pv] = 0;

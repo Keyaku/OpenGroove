@@ -12,18 +12,22 @@
 #endif
 
 #ifdef BUST_VULKAN
-/* a stage's texture at 4X by ADAPTIVE on a renderer of its own, uploaded before the back end is attached or after */
-static void attached_pictures(bust_vk *const vk, bool const before, bool const weak, u32 *const px)
+/* a texture of `scene` at 4X by ADAPTIVE on a renderer of its own, uploaded before the back end is attached or after;
+ * `letters`: the lettering smoothed beside it */
+static void attached_pictures(bust_vk *const vk, u8 const scene, bool const before, bool const weak, bool const letters, u32 *const px)
 {
 	setenv("BUST_WEAK_GPU", weak ? "1" : "0", 1);
 	bust_renderer *const r = bust_gfx_create(W, H);
 	bust_gfx_set_upscale_method(r, BUST_UPSCALE_ADAPTIVE);
 	bust_gfx_set_upscale(r, 4);
-	u32 id = before ? part_upload(r, BUST_SCENE_STAGE) : 0;
+	if (letters) {
+		bust_gfx_set_upscale_text(r, 4, BUST_UPSCALE_CONTOUR);
+	}
+	u32 id = before ? part_upload(r, scene) : 0;
 	bust_gfx_attach_vk(r, vk);
 	CHECK(bust_gfx_gpu_weak(r) == weak, "BUST_WEAK_GPU answers for the GPU");
 	if (!before) {
-		id = part_upload(r, BUST_SCENE_STAGE);
+		id = part_upload(r, scene);
 	}
 	part_pictures(r, id, false, px);
 	bust_gfx_attach_vk(r, NULL);
@@ -35,9 +39,9 @@ static void attached_pictures(bust_vk *const vk, bool const before, bool const w
 static void attach_order_check(bust_vk *const vk)
 {
 	static u32 after[PART_VIEWS * W * H], before[PART_VIEWS * W * H], weak[PART_VIEWS * W * H];
-	attached_pictures(vk, false, false, after);
-	attached_pictures(vk, true, false, before);
-	attached_pictures(vk, false, true, weak);
+	attached_pictures(vk, BUST_SCENE_STAGE, false, false, false, after);
+	attached_pictures(vk, BUST_SCENE_STAGE, true, false, false, before);
+	attached_pictures(vk, BUST_SCENE_STAGE, false, true, false, weak);
 	int bad = 0, plain = 0;
 	for (int i = 0; i < PART_VIEWS * W * H; i++) {
 		bad += after[i] != before[i];
@@ -46,6 +50,18 @@ static void attach_order_check(bust_vk *const vk)
 	printf("  uploaded before the attach: %d pixels differ; a weak GPU: %d unfiltered\n", bad, plain);
 	CHECK(bad == 0, "a texture uploaded before the attach: %d pixels differ", bad);
 	CHECK(plain > 0, "a weak GPU's planes are filtered");
+
+	/* a dancer's plane has the lettering's method: FONT SMOOTHING on a weak GPU leaves it unfiltered */
+	attached_pictures(vk, BUST_SCENE_DANCER, false, false, false, after);
+	attached_pictures(vk, BUST_SCENE_DANCER, false, true, false, weak);
+	attached_pictures(vk, BUST_SCENE_DANCER, false, true, true, before);
+	bad = plain = 0;
+	for (int i = 0; i < PART_VIEWS * W * H; i++) {
+		bad += weak[i] != before[i];
+		plain += after[i] != weak[i];
+	}
+	printf("  a weak GPU's dancer: %d pixels unfiltered, %d changed by the lettering's filter\n", plain, bad);
+	CHECK(plain > 0 && bad == 0, "a weak GPU's dancer: %d unfiltered, %d changed by the lettering", plain, bad);
 }
 #endif
 
@@ -383,6 +399,26 @@ int main(void)
 		bust_gfx_end(hw);
 		fb = bust_gfx_pixels(hw);
 		CHECK((fb[(size_t)(H * 3 / 4) * W + W * 3 / 4] & 0xffffffu) == 0xffffffu, "flat layer: gone with the next frame");
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
+	/* The lettering's edges blended with the picture under the layer (gfx_scene.h letter_check) */
+	{
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		bust_gfx_set_flat_layer(hw, 64, 48);
+		u32 const id = letter_upload(hw);
+		for (int scale = 1; scale <= 3; scale += 2) {
+			letter_draw(hw, id, scale);
+			static u32 win[64 * 64];
+			static u8 px[64 * 48][2];
+			CHECK(bust_vk_present_read(vk, 64, 64, false, 0, 8, 64, 48, win), "lettering: the present is read");
+			for (int i = 0; i < 64 * 48; i++) {
+				px[i][0] = (u8)(win[8 * 64 + i] >> 16); px[i][1] = (u8)(win[8 * 64 + i] >> 8);
+			}
+			letter_check((u8 const (*)[2])px, 64, 48, scale > 1, scale > 1 ? "lettering, 3X" : "lettering, unscaled");
+		}
 		bust_gfx_attach_vk(hw, NULL);
 		bust_gfx_destroy(hw);
 	}

@@ -25,6 +25,8 @@ bool bust_loading_page_open(bust_loading_page *const lp, bust_assets *const a, b
 		lp->art[p] = bust_upload_entry(r, ar, 0, &lp->art_w[p], &lp->art_h[p]);
 		lp->name[p] = bust_upload_entry(r, ar, 1, &lp->name_w[p], &lp->name_h[p]);
 		lp->label[p] = bust_upload_entry(r, ar, 2, NULL, NULL);
+		bust_gfx_lettering(r, lp->name[p]);
+		bust_gfx_lettering(r, lp->label[p]);
 	}
 	lp->dancer[0] = dancer_p1;
 	lp->dancer[1] = dancer_p2;

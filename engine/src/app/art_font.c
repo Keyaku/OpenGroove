@@ -886,6 +886,7 @@ bool bust_art_font_build(bust_art_font *const f, bust_assets *a, bust_renderer *
 	memset(&atlas, 0, sizeof atlas);
 	bool ok = build_atlas(f, a, style, &atlas);
 	f->tex = ok && r ? bust_gfx_upload_texture(r, &atlas) : 0;
+	bust_gfx_lettering(r, f->tex);
 	bust_texture_free(&atlas);
 	return ok;
 }
@@ -1095,6 +1096,7 @@ bool bust_art_font_load(bust_art_font *const f, bust_renderer *const r, char con
 	f->glyph[' '] = (bust_art_glyph){ 0, 0, 0, 0, true, 0, 0, 0 };
 	f->words_cut = -1;   /* loaded, not cut */
 	f->tex = r ? bust_gfx_upload_texture(r, &at) : 0;
+	bust_gfx_lettering(r, f->tex);
 	bust_texture_free(&at);
 	return true;
 }

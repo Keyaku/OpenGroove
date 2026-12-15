@@ -155,6 +155,76 @@ static void upscale_settle(bust_renderer *r, u32 id, int row)
 	upscale_draw(r, id, 1, row);
 }
 
+/* The lettering in the flat layer (gfx.h bust_gfx_set_upscale_text): a red wedge with a stepped slant, transparent beside
+ * it, drawn over the whole of the layer's picture, the frame white. */
+static u32 letter_upload(bust_renderer *hw)
+{
+	u8 index[UP_W * UP_H];
+	for (int y = 0; y < UP_H; y++) {
+		for (int x = 0; x < UP_W; x++) {
+			index[y * UP_W + x] = x < 3 + y / 2 ? 2 : 0;
+		}
+	}
+	bust_texture t;
+	upscale_texture(&t, index, false);
+	u32 const id = bust_gfx_upload_texture(hw, &t);
+	bust_texture_free(&t);
+	bust_gfx_lettering(hw, id);
+	return id;
+}
+
+static void letter_draw(bust_renderer *hw, u32 id, int scale)
+{
+	bust_gfx_set_upscale_text(hw, scale, BUST_UPSCALE_CONTOUR);
+	for (int pass = 0; pass < 2; pass++) {   /* the frame that wants the plane, and the one that shows it */
+		bust_gfx_begin(hw, 0x00ffffffu);
+		bust_gfx_flat_begin(hw);
+		bust_poly q = quad(0, 0, W, H, 1000);
+		q.texture = id;
+		for (int i = 0; i < 4; i++) {
+			q.u[i] = (s16)(i == 1 || i == 2 ? UP_W : 0);
+			q.v[i] = (s16)(i >= 2 ? UP_H : 0);
+		}
+		bust_gfx_submit(hw, &q);
+		bust_gfx_flat_end(hw);
+		bust_gfx_end(hw);
+		if (!pass) {
+			bust_gfx_upscale_finish(hw);
+		}
+	}
+}
+
+/* The picture's w x h pixels as shown (R, G, B, A bytes or the same from a u32 plane, `at` giving the green and the red):
+ * unscaled, every pixel is the wedge's or the frame's; scaled, the slant's are between the two, no row has more than
+ * `most` of them, they grow lighter from the wedge outward, and the wedge keeps its area. */
+static void letter_check(u8 const (*px)[2], int w, int h, bool scaled, char const *what)
+{
+	int between = 0, wide = 0, back = 0;
+	double area = 0.0;
+	for (int y = 0; y < h; y++) {
+		int row = 0;
+		for (int x = 0; x < w; x++) {
+			u8 const *const p = px[y * w + x];
+			CHECK(p[0] > 250, "%s: a pixel neither the wedge's nor the frame's (%d %d)", what, p[0], p[1]);
+			row += p[1] > 4 && p[1] < 251;
+			back += x > 0 && p[1] + 2 < px[y * w + x - 1][1];
+			area += (255 - p[1]) / 255.0;
+		}
+		between += row;
+		wide += row > 3;
+	}
+	double const want = (double)w * h * (3 * UP_H + 30) / (UP_W * UP_H);   /* y / 2 over the rows: 30 texels */
+	printf("  %s: %d pixels between, %d rows over three, area %.0f (%.0f)\n", what, between, wide, area, want);
+	if (!scaled) {
+		CHECK(between == 0, "%s: %d blended pixels", what, between);
+		return;
+	}
+	CHECK(between >= h / 2, "%s: the slant is not blended (%d pixels)", what, between);
+	CHECK(wide == 0, "%s: %d rows blur over more than three pixels", what, wide);
+	CHECK(back == 0, "%s: %d pixels darker again outside the wedge", what, back);
+	CHECK(fabs(area - want) < want * 0.04, "%s: the wedge's area is %.0f, not %.0f", what, area, want);
+}
+
 /* the pixels the two pictures differ in (by more than 2 on a channel) */
 static int upscale_diff(bust_renderer *sw, bust_renderer *hw)
 {

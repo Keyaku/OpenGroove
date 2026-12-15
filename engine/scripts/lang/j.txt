@@ -371,3 +371,4 @@ THEY RUN WELL HERE=この端末で快適に動きます
 THE TEST COULD NOT RUN=テストを実行できませんでした
 OK=OK
 TEXTURE UPSCALING=テクスチャ拡大
+FONT SMOOTHING=フォントスムージング

@@ -680,6 +680,32 @@ int main(void)
 		bust_settings_destroy(ph);
 	}
 
+	/* FONT SMOOTHING: OFF on a fresh file and after a reset; AUTO with TEXTURE UPSCALING and not in a weak GPU's round; ON
+	 * and OFF whatever the rest; no graphics type touches it */
+	{
+		bust_settings *const d = bust_settings_create();
+		CHECK(bust_settings_font_smooth(d) == BUST_FONT_SMOOTH_OFF, "a fresh file: OFF");
+		for (int v = BUST_FONT_SMOOTH_AUTO; v <= BUST_FONT_SMOOTH_OFF; v++) {
+			bust_settings_set_font_smooth(d, v);
+			for (int k = 0; k < 8; k++) {
+				bool const up = (k & 1) != 0, round = (k & 2) != 0, weak = (k & 4) != 0;
+				bust_settings_set_tex_upscale(d, up ? BUST_TEX_UPSCALE_AUTO : BUST_TEX_UPSCALE_OFF);
+				bool const want = v == BUST_FONT_SMOOTH_AUTO ? up && !(round && weak) : v == BUST_FONT_SMOOTH_ON;
+				CHECK(bust_font_smoothed(d, round, weak) == want, "font smoothing %d, upscaling %d, round %d, weak %d", v, up, round, weak);
+			}
+			bust_settings_set_preset(d, BUST_PRESET_ENHANCED);
+			bust_settings_set_preset(d, BUST_PRESET_ORIGINAL);
+			CHECK(bust_settings_font_smooth(d) == v, "the graphics types leave the row at %d", v);
+		}
+		bust_settings_set_font_smooth(d, BUST_FONT_SMOOTH_ON);
+		bust_settings_set_font_smooth(d, BUST_FONT_SMOOTH_OFF + 1);
+		CHECK(bust_settings_font_smooth(d) == BUST_FONT_SMOOTH_ON, "a value past OFF is refused");
+		bust_settings *const r = bust_settings_defaults(d);
+		CHECK(r && bust_settings_font_smooth(r) == BUST_FONT_SMOOTH_OFF, "a reset: OFF");
+		bust_settings_destroy(r);
+		bust_settings_destroy(d);
+	}
+
 	{   /* a weak GPU by its driver's name */
 		static struct { char const *name; bool weak; } const gpus[] = {
 			{ "PowerVR Rogue GX6250 (Vulkan 1.3)", true }, { "OpenGL ES 3.2, PowerVR Rogue GE8320", true }, { "Mali-G52 MC2", true }, { "Mali-T860 (Panfrost)", true },

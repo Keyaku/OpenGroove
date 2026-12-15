@@ -482,6 +482,12 @@ void bust_gfx_upscale_cost(bust_renderer const *r, u64 *ns, u64 *texels);
 /* The most ADAPTIVE scales the dancers' textures by (BUST_UPSCALE_DANCERS by default; 1 leaves them as they are, 4 gives
  * them the scale of the rest). A change sends the scene's textures again. */
 void bust_gfx_set_upscale_dancers(bust_renderer *r, int most);
+/* The 2D layer's lettering (the textures bust_gfx_lettering names) held at `scale` times its size (1: as it is) by
+ * `method` (upscale.h BUST_UPSCALE_*): apart from the scene's scale, since the layer is drawn at the output's
+ * resolution whatever the frame's. A change sends those textures again. */
+void bust_gfx_set_upscale_text(bust_renderer *r, int scale, int method);
+/* Texture `id` (indexed, of the 2D layer) is lettering: a font's glyphs or a sheet of words. */
+void bust_gfx_lettering(bust_renderer *r, u32 id);
 /* How ADAPTIVE draws the detail the size of a texel (noise, dither, small print): each texel whole (`whole`), or run
  * into the texels beside it as plain bilinear filtering does (the default). A change sends the scene's textures again. */
 void bust_gfx_set_upscale_detail(bust_renderer *r, bool whole);
@@ -494,7 +500,8 @@ int bust_gfx_upscale_cap(bust_renderer const *r);
  * name it does not know is not weak. */
 bool bust_gpu_name_weak(char const *name);
 /* The same of the GPU r draws with, asked once (BUST_WEAK_GPU=0 or 1 answers for it); false under the software renderer.
- * A weak one is drawn the scaled planes unfiltered, as OpenGL ES is. */
+ * The scene's
+ * scaled planes are drawn unfiltered on a weak one, as under OpenGL ES; the lettering's keep their filter. */
 bool bust_gfx_gpu_weak(bust_renderer *r);
 bool bust_gfx_ps1_colour(bust_renderer const *r);
 

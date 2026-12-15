@@ -78,9 +78,9 @@ void bust_gl_take_stats(bust_gl *g, u32 *draws, u32 *vertices);
 /* The atlas emptied for a repack (bust_gpu_atlas_repack_wanted): every texture is uploaded again, unchanged, until the
  * atlas's `repacking` is put back. */
 void bust_gl_atlas_clear(bust_gl *g);
-/* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on. Desktop OpenGL's
+/* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on (`letters`: for the lettering's alone). Desktop OpenGL's
  * alone: OpenGL ES draws their planes unfiltered. */
-void bust_gl_set_filter(bust_gl *g, int filter);
+void bust_gl_set_filter(bust_gl *g, int filter, bool letters);
 /* Whether its shaders run the filters (desktop OpenGL). */
 bool bust_gl_filters(bust_gl const *g);
 /* A poly of this frame samples BUST_GFX_FRAME_TEXTURE (its u / v already in the target's pixels): the frame's colour

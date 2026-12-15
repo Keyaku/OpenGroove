@@ -66,9 +66,9 @@ bool bust_vk_texture_palette(bust_vk *v, u32 id, bust_texture const *t);
 bool bust_vk_texture_read(bust_vk *v, u32 id, u8 *out);
 /* As bust_gl_atlas_clear. */
 void bust_vk_atlas_clear(bust_vk *v);
-/* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on: a constant of the
+/* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on (`letters`: for the lettering's alone): a constant of the
  * scene's pipelines, which a change makes again. */
-void bust_vk_set_filter(bust_vk *v, int filter);
+void bust_vk_set_filter(bust_vk *v, int filter, bool letters);
 void bust_vk_frame_used(bust_vk *v);
 /* The draw calls and the vertices sent since the last call (BUST_TIMING_LOG), as bust_gl_take_stats. */
 void bust_vk_take_stats(bust_vk *v, u32 *draws, u32 *vertices);

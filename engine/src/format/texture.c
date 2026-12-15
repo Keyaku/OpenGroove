@@ -130,6 +130,25 @@ bool bust_tim_decode(void const *const tim, size_t const tim_size, bust_texture 
 	return true;
 }
 
+bool bust_texture_crop(bust_texture *const t, u32 const x, u32 const y, u32 const w, u32 const h)
+{
+	if (t->direct || !t->index || !w || !h || x >= t->w || y >= t->h || w > t->w - x || h > t->h - y) {
+		return false;
+	}
+	u8 *const part = bust_alloc((size_t)w * h);
+	if (!part) {
+		return false;
+	}
+	for (u32 row = 0; row < h; row++) {
+		memcpy(part + (size_t)row * w, t->index + (size_t)(y + row) * t->w + x, w);
+	}
+	bust_free(t->index);
+	t->index = part;
+	t->w = w;
+	t->h = h;
+	return true;
+}
+
 void bust_texture_free(bust_texture *const t)
 {
 	if (!t) {

@@ -362,6 +362,7 @@ typedef struct {
 	int lock_rate;          /* draw only when the game clock says so */
 	int ps1_colour;         /* 15-bit colour with the GPU's dither */
 	int tex_upscale;        /* TEXTURE UPSCALING: OFF, AUTO or the scale (BUST_TEX_UPSCALE_*; gfx.h bust_gfx_set_upscale); off by default, AUTO with ENHANCED */
+	int font_smooth;        /* FONT SMOOTHING: AUTO, ON or OFF, the default (BUST_FONT_SMOOTH_*) */
 	int dither;             /* the dither under the 15-bit colour (off: plain truncation, banded); a setting of its own, whatever the graphics type */
 	int aspect;             /* a bust_aspect_mode */
 	int projection;         /* a bust_projection_kind */
@@ -571,6 +572,15 @@ void bust_settings_set_dither(bust_settings *s, int on);
 enum { BUST_TEX_UPSCALE_OFF = 0, BUST_TEX_UPSCALE_AUTO = 1, BUST_TEX_UPSCALE_MAX = 4 };
 int bust_settings_tex_upscale(bust_settings const *s);
 void bust_settings_set_tex_upscale(bust_settings *s, int v);
+/* FONT SMOOTHING, the lettering's scaling (gfx.h bust_gfx_set_upscale_text): AUTO (with TEXTURE UPSCALING on, but not in a
+ * round on a weak GPU: bust_font_smoothed), ON or OFF everywhere. Off on a fresh file; no graphics type sets it. Stored
+ * in the settings file. */
+enum { BUST_FONT_SMOOTH_AUTO = 0, BUST_FONT_SMOOTH_ON = 1, BUST_FONT_SMOOTH_OFF = 2 };
+int bust_settings_font_smooth(bust_settings const *s);
+void bust_settings_set_font_smooth(bust_settings *s, int v);
+/* Whether the lettering is smoothed for the settings: `round`, a battle, practice or the Dance View is up or loading;
+ * `weak`, the GPU is a weak one (gfx.h bust_gfx_gpu_weak). */
+bool bust_font_smoothed(bust_settings const *s, bool round, bool weak);
 int bust_settings_show_prompt(bust_settings const *s);
 void bust_settings_set_show_prompt(bust_settings *s, int on);
 /* The intro poses' timing (GAME > INTRO POSES): PAL's or NTSC-U's. Both start the ready clip 0x1db

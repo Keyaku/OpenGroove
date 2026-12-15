@@ -202,6 +202,7 @@ u32 bust_ui_font_texture(bust_renderer *const r)
 		}
 	}
 	g_tex = bust_gfx_upload_texture(r, &t);
+	bust_gfx_lettering(r, g_tex);
 	g_owner = r;
 	free(t.index); free(t.clut);
 	return g_tex;

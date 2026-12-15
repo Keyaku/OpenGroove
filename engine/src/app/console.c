@@ -37,6 +37,7 @@ void bust_console_init(bust_console *c)
 	c->want_pause = -1;
 	c->speed = 1;
 	c->up_dancers = BUST_UPSCALE_DANCERS;
+	c->up_text = BUST_UPSCALE_CONTOUR;
 	c->cols = 84;
 	c->rows = 12;
 }
@@ -533,10 +534,27 @@ bool bust_console_exec(bust_console *c, char const *line, char *const out, size_
 			say(&o, "upscale detail %s", a2);
 			return true;
 		}
+		if (a1 && !strcmp(a1, "text") && a2) {   /* the lettering's method, or off */
+			int m = !strcmp(a2, "off") ? -1 : -2;
+			for (int i = 0; i < BUST_UPSCALE_METHODS && m == -2; i++) {
+				char const *const name = bust_upscale_name(i);
+				size_t k = 0;
+				while (name[k] && toupper((unsigned char)a2[k]) == name[k]) {
+					k++;
+				}
+				m = !name[k] && !a2[k] ? i : m;
+			}
+			if (m == -2) {
+				say(&o, "upscale text: off, adaptive, edge, scale, mmpx, smooth or contour"); return false;
+			}
+			c->up_text = m;
+			say(&o, "upscale text %s", m < 0 ? "off" : bust_upscale_name(m));
+			return true;
+		}
 		char now[8];
 		snprintf(now, sizeof now, c->up_dancers > 1 ? "%d" : "off", c->up_dancers);
-		say(&o, "upscale method NAME|next|prev | upscale dancers off|2|3|4 | upscale detail whole|soft (now: method %s, dancers %s, detail %s)",
-			bust_upscale_name(c->up_method), now, c->up_whole ? "whole" : "soft");
+		say(&o, "upscale method NAME|next|prev | upscale dancers off|2|3|4 | upscale detail whole|soft | upscale text NAME|off (now: method %s, dancers %s, detail %s, text %s)",
+			bust_upscale_name(c->up_method), now, c->up_whole ? "whole" : "soft", c->up_text < 0 ? "off" : bust_upscale_name(c->up_text));
 		return a1 == NULL;
 	}
 	if (!strcmp(cmd, "stage")) {
@@ -1777,7 +1795,7 @@ static int complete_candidates(bust_console const *c, char **w, int k, char (*ou
 			{ "mod", "list check install pack" }, { "battle", "single p1 p2 announcer" },
 			{ "hud", "on off" }, { "light", "on off" }, { "shadows", "on off" }, { "fog", "on off" }, { "freecam", "on off" },
 			{ "errors", "on off" }, { "sky", "early late auto 0 1 2 3 4 5 6 only all gradient order halves interleave reset help" }, { "hold", "on off" }, { "stage", "on off" }, { "live", "on off" }, { "prof", "on off reset" }, { "speed", "1 2 4 8 16 max" }, { "shaders", "reload" },
-			{ "upscale", "method dancers detail" } };
+			{ "upscale", "method dancers detail text" } };
 		for (size_t i = 0; i < BUST_ARRAY_LEN(one); i++) {
 			if (strcmp(one[i].cmd, cmd)) {
 				continue;

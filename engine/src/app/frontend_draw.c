@@ -202,6 +202,7 @@ static void load_screens(bust_fe_art *const art, bust_assets *const assets, bust
 		bust_archive *const ar = bust_art_entry("sel_sheet", 0, archive, sizeof archive, &e) ? bust_assets_archive(assets, archive) : NULL;
 		if (ar && bust_archive_texture(ar, e, &t)) {
 			art->sel_sheet = bust_gfx_upload_texture(r, &t);
+			bust_gfx_lettering(r, art->sel_sheet);
 			bust_texture_free(&t);
 			u16 row3[16];
 			int const base = bust_font_face[2][2];
@@ -222,6 +223,7 @@ static void load_screens(bust_fe_art *const art, bust_assets *const assets, bust
 	if (!art->vs_sheet) {
 		art->vs_sheet = bust_upload_art(r, assets, "vs_sheet", 0, NULL, NULL);
 	}
+	bust_gfx_lettering(r, art->vs_sheet);
 	for (int i = 0; i < 14; i++) {
 		art->vs_cell[i] = bust_upload_art(r, assets, "vs_cell", i, NULL, NULL);
 	}
@@ -243,6 +245,7 @@ static void load_screens(bust_fe_art *const art, bust_assets *const assets, bust
 		art->logo_h[i] = 256; art->logo[i] = bust_upload_art(r, assets, "logo", i, NULL, &art->logo_h[i]);
 	}
 	art->credit_font = bust_upload_art(r, assets, "credit_font", 0, NULL, NULL);
+	bust_gfx_lettering(r, art->credit_font);
 	for (int i = 0; i < 12; i++) {
 		art->credit_pic[i] = bust_upload_art(r, assets, "credit_pic", i, NULL, NULL);
 	}
@@ -433,7 +436,9 @@ void bust_fe_art_load(bust_fe_art *const art, bust_assets *const assets, bust_re
 	}
 	art->panel = bust_upload_art(r, assets, "menu_panel", 0, NULL, NULL);
 	art->sheet = bust_upload_art(r, assets, "menu_sheet", bust_lang(), NULL, NULL);   /* the language's label sheet */
+	bust_gfx_lettering(r, art->sheet);
 	art->opt_sheet = bust_fe_load_option_labels(assets, r, NULL);
+	bust_gfx_lettering(r, art->opt_sheet);
 	/* the section plate: entry 9's texels through entry 10's palette; and the looks' pairs of the same copies */
 	{
 		char archive[64];

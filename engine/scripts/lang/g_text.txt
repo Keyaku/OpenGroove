@@ -260,3 +260,4 @@ ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already 
 SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=ANGEZEIGT: die Angriffstaste neben den Angriffssymbolen, abgedunkelt, solange kein Angriff möglich ist.
 Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=Bühnen- und Tänzertexturen in 2X bis 4X neu gezeichnet, Kanten entlang ihrer Linien. AUTO: nach Bildgröße. Aus: original.
 Textures redrawn larger. 2X to 4X and the smoothing are off: this device's graphics chip is too slow for them.=Texturen größer neu gezeichnet. 2X bis 4X und die Glättung sind aus: Der Grafikchip dieses Geräts ist dafür zu langsam.
+Smooth edges for the game's own lettering. AUTO: with texture upscaling, except in battles on a slower graphics chip.=Glatte Kanten für die Schrift. AUTO: mit der Texturskalierung, außer in Kämpfen auf langsamem Grafikchip.

@@ -6,9 +6,12 @@
  * (CONTOUR's: one of the eight around it), a block changed reaches no texel past bust_upscale_reach, a stair is not left as
  * blocks, and a rectangle matches the whole plane. ADAPTIVE: like colours are left uncut and hard ones cut by the palette
  * rows a cell is drawn with, specks are detail, the blends ride above the indices of a classed plane alone; live cells are
- * left as they are and decide nothing around them. No disc needed.
+ * left as they are and decide nothing around them. A letter sheet: an edge drawn softened is cut where the softening puts
+ * it, and a gradient keeps its colours. No disc needed.
  */
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/gfx/upscale.h"
@@ -585,6 +588,97 @@ static void check_auto(void)
 	}
 }
 
+/* A letter sheet: a disc drawn with a texel of the colour half way along its edge. The plane holds none of that colour, its
+ * disc has the drawn one's area, and its edge stays near the circle; a rectangle alone is the whole plane's part, and a
+ * texel changed reaches no further than bust_upscale_reach_of. Where the colours step by little (a fill's gradient) every
+ * one stays. */
+static void check_letters(void)
+{
+	printf("test: a letter sheet\n");
+	float const cx = W / 2.0f, cy = H / 2.0f, r = 4.6f;
+	float area = 0.0f;
+	int soft = 0;
+	for (int y = 0; y < H; y++) {
+		for (int x = 0; x < W; x++) {
+			int in = 0;
+			for (int k = 0; k < 64; k++) {
+				float const dx = (float)x + ((float)(k % 8) + 0.5f) / 8.0f - cx, dy = (float)y + ((float)(k / 8) + 0.5f) / 8.0f - cy;
+				in += dx * dx + dy * dy < r * r;
+			}
+			int const v = in < 20 ? 1 : in > 44 ? 3 : 2;
+			g_index[y * W + x] = (u8)v;
+			area += v == 3 ? 1.0f : v == 2 ? 0.5f : 0.0f;
+			soft += v == 2;
+		}
+	}
+	memset(g_clut, 0, sizeof g_clut);
+	g_clut[1] = 0x0842; g_clut[2] = 0x4210; g_clut[3] = 0x7fff;   /* dark, half way, white */
+	bust_texture t;
+	make(&t, 1);
+	t.scene = BUST_SCENE_TEXT;
+	t.method = BUST_UPSCALE_CONTOUR;
+	for (int s = 2; s <= BUST_UPSCALE_MAX; s++) {
+		u8 *const p = bust_upscale_plane(&t, BUST_UPSCALE_CONTOUR, s);
+		CHECK(p != NULL, "%dX: no plane", s);
+		if (!p) {
+			continue;
+		}
+		int half = 0, in = 0, off = 0;
+		for (int y = 0; y < H * s; y++) {
+			for (int x = 0; x < W * s; x++) {
+				int const v = p[(size_t)y * W * s + (size_t)x];
+				float const dx = ((float)x + 0.5f) / (float)s - cx, dy = ((float)y + 0.5f) / (float)s - cy, d = sqrtf(dx * dx + dy * dy);
+				half += v == 2;
+				in += v == 3;
+				off += v == 3 ? d > r + 0.6f : d < r - 0.6f;
+			}
+		}
+		float const got = (float)in / (float)(s * s);
+		CHECK(soft > 0 && !half, "%dX: %d new texels of the softening's colour", s, half);
+		CHECK(fabsf(got - area) < 0.1f * area, "%dX: the disc's area %.1f, drawn %.1f", s, got, area);
+		CHECK(!off, "%dX: %d new texels on the wrong side of the circle", s, off);
+		int const rx = 5, ry = 3, rw = 6, rh = 7;
+		u8 part[6 * 4 * 7 * 4];
+		bool same = bust_upscale_rect(&t, BUST_UPSCALE_CONTOUR, s, rx, ry, rw, rh, part, (size_t)rw * s);
+		for (int y = 0; same && y < rh * s; y++) {
+			same = !memcmp(part + (size_t)y * rw * s, p + (size_t)(ry * s + y) * W * s + (size_t)rx * s, (size_t)rw * s);
+		}
+		CHECK(same, "%dX: a rectangle differs from the whole plane's", s);
+		int const reach = bust_upscale_reach_of(&t), mx = W / 2, my = H / 2;
+		u8 const was = g_index[my * W + mx];
+		int far = 0;
+		g_index[my * W + mx] = 1;
+		u8 *const now = bust_upscale_plane(&t, BUST_UPSCALE_CONTOUR, s);
+		for (int i = 0; now && i < W * s * H * s; i++) {
+			int const x = i % (W * s) / s, y = i / (W * s) / s;
+			far += now[i] != p[i] && (abs(x - mx) > reach || abs(y - my) > reach);
+		}
+		CHECK(now && !far, "%dX: %d new texels past the reach changed", s, far);
+		g_index[my * W + mx] = was;
+		bust_free(now);
+		bust_free(p);
+	}
+	/* a gradient down the sheet, a row a colour */
+	for (int i = 0; i < W * H; i++) {
+		g_index[i] = (u8)(1 + i / W);
+	}
+	for (int k = 0; k < H; k++) {
+		int const v = 8 + k;
+		g_clut[1 + k] = (u16)(v | v << 5 | v << 10);
+	}
+	u8 *const p = bust_upscale_plane(&t, BUST_UPSCALE_CONTOUR, 4);
+	bool seen[H + 1] = { false };
+	for (int i = 0; p && i < W * 4 * H * 4; i++) {
+		seen[p[i]] = true;
+	}
+	int kept = 0;
+	for (int k = 1; k <= H; k++) {
+		kept += seen[k];
+	}
+	CHECK(kept == H, "the gradient keeps %d of its %d colours", kept, H);
+	bust_free(p);
+}
+
 int main(void)
 {
 	check_flat();
@@ -597,6 +691,7 @@ int main(void)
 	check_rims();
 	check_live();
 	check_auto();
+	check_letters();
 	if (failures) {
 		printf("test_upscale: %d failure(s)\n", failures);
 		return 1;

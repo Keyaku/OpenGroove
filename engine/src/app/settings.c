@@ -523,6 +523,7 @@ bust_settings *bust_settings_create(void)
 	s->display.show_score = 0;
 	s->display.show_hud = 1;
 	s->display.dither = 0;   /* the console's dither comes with the PS1 types (bust_settings_set_preset) */
+	s->display.font_smooth = BUST_FONT_SMOOTH_OFF;
 	s->display.show_prompt = 1;
 	s->display.intro_poses = -1;
 	s->display.debug_tools = -1;
@@ -619,7 +620,7 @@ void bust_settings_copy_graphics(bust_settings *const dst, bust_settings const *
 /* The SYSTEM page's other rows (INTERFACE, BACKGROUND, STARTUP, LANGUAGE, the dither): with the picture's, what APPLY
  * carries (nothing on the page applies before it). */
 #define SYSTEM_FIELDS(X) X(dither) X(show_fps) X(touch_buttons) X(bg_active) X(bg_mute) X(display_out) X(menu_lettering) X(menu_confirm) \
-	X(language) X(show_logos) X(show_intro) X(announce) X(show_score) X(show_hud) X(tex_upscale)
+	X(language) X(show_logos) X(show_intro) X(announce) X(show_score) X(show_hud) X(tex_upscale) X(font_smooth)
 
 bool bust_settings_system_equal(bust_settings const *a, bust_settings const *b)
 {
@@ -1518,6 +1519,26 @@ void bust_settings_set_tex_upscale(bust_settings *const s, int v)
 	}
 	s->display.tex_upscale = v;
 	changed(s, BUST_SETTING_NONE);
+}
+
+int bust_settings_font_smooth(bust_settings const *const s) { return s ? s->display.font_smooth : BUST_FONT_SMOOTH_OFF; }
+
+void bust_settings_set_font_smooth(bust_settings *const s, int const v)
+{
+	if (!s || v < BUST_FONT_SMOOTH_AUTO || v > BUST_FONT_SMOOTH_OFF || v == s->display.font_smooth) {
+		return;
+	}
+	s->display.font_smooth = v;
+	changed(s, BUST_SETTING_NONE);
+}
+
+bool bust_font_smoothed(bust_settings const *const s, bool const round, bool const weak)
+{
+	int const v = bust_settings_font_smooth(s);
+	if (v != BUST_FONT_SMOOTH_AUTO) {
+		return v == BUST_FONT_SMOOTH_ON;
+	}
+	return bust_settings_tex_upscale(s) != BUST_TEX_UPSCALE_OFF && !(round && weak);
 }
 
 int bust_settings_difficulty(bust_settings const *const s)
@@ -2568,6 +2589,7 @@ static struct {
 	FIELD("ps1_colour", display.ps1_colour, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("dither", display.dither, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("tex_upscale", display.tex_upscale, 0, BUST_TEX_UPSCALE_MAX, FIELD_IGNORE, FIELD_ALWAYS),
+	FIELD("font_smooth", display.font_smooth, 0, BUST_FONT_SMOOTH_OFF, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("aspect", display.aspect, 0, BUST_ASPECT_4_3, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("projection", display.projection, 0, BUST_PROJECTION_ENHANCED, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("depth", display.depth, 0, BUST_DEPTH_KIND_REFINED, FIELD_IGNORE, FIELD_ALWAYS),

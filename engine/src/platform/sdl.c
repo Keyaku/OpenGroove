@@ -1297,9 +1297,10 @@ void bust_platform_set_window(bust_platform *p, int const fb_w, int const fb_h, 
 			if (p->kind != BUST_WINDOW_WINDOWED) {
 				SDL_SetWindowFullscreen(w, false);
 			}
-			/* a size larger than the usable desktop keeps its shape and fits */
+			/* a size larger than the usable desktop keeps its shape and fits (BUST_WINDOW_ANY: it does not, for a
+			 * capture larger than the off-screen driver's 1024 x 768 desktop) */
 			SDL_Rect usable;
-			if (di && SDL_GetDisplayUsableBounds(di, &usable) && usable.w > 0 && usable.h > 0) {
+			if (!SDL_getenv("BUST_WINDOW_ANY") && di && SDL_GetDisplayUsableBounds(di, &usable) && usable.w > 0 && usable.h > 0) {
 				f32 f = (f32)usable.w * 0.95f / (f32)ww, fh = (f32)usable.h * 0.95f / (f32)wh;
 				if (fh < f) {
 					f = fh;

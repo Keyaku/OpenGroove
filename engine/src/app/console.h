@@ -107,6 +107,7 @@ typedef struct {
 	int up_method;               /* upscale method NAME: upscale.h's BUST_UPSCALE_*, ADAPTIVE (0) until the console says */
 	int up_dancers;              /* upscale dancers N: the most ADAPTIVE scales the dancers' textures by (1: not at all) */
 	bool up_whole;               /* upscale detail whole: ADAPTIVE draws texel-sized detail unblended */
+	int up_text;                 /* upscale text NAME|off: the lettering's method (upscale.h), -1 left as it is */
 	bool hide_stage;             /* stage off: the stage's mesh, floor and scripts' drawing left out (the sky stays) */
 	bool live;                   /* live: the box opens over the running game (no freeze), drawn over each new picture */
 	bool hold;                   /* hold: the round stands as under the pause (its clock, music and dancers), the camera and the

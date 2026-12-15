@@ -19,6 +19,7 @@ bool bust_ascifont_load(bust_ascifont *const f, bust_assets *const a, bust_rende
 		return false;
 	}
 	f->tex = bust_gfx_upload_texture(r, &t);
+	bust_gfx_lettering(r, f->tex);
 	return f->tex != 0;
 }
 

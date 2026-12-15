@@ -116,6 +116,8 @@ struct bust_renderer {
 	int upscale_method; /* TEXTURE UPSCALING's method: upscale.h's (bust_gfx_set_upscale_method) */
 	int weak;           /* bust_gfx_gpu_weak's answer + 1; 0 until asked */
 	int upscale_dancers;  /* the most ADAPTIVE scales the dancers' textures by (bust_gfx_set_upscale_dancers) */
+	int upscale_text;     /* the lettering's scale (bust_gfx_set_upscale_text; 0 or 1: as it is) */
+	int upscale_text_method;
 	u32 up_serial;      /* the last identity given a scaled plane (bust_texture.serial) */
 	bust_jobs *jobs;    /* ADAPTIVE's planes scaled off the drawing thread (up_frame), made at the first one */
 	int up_jobs;        /* the works queued and not yet taken back */
@@ -522,6 +524,9 @@ static void tex_plane(bust_renderer *const r, bust_texture *const t)
  * flat patches (the maintainer's comparison of the methods on the dancers). */
 static int tex_method_for(bust_renderer const *const r, bust_texture const *const t)
 {
+	if (t->scene == BUST_SCENE_TEXT) {
+		return r->upscale_text_method;
+	}
 	return r->upscale_method == BUST_UPSCALE_ADAPTIVE && t->scene == BUST_SCENE_DANCER ? BUST_UPSCALE_CONTOUR : r->upscale_method;
 }
 
@@ -529,6 +534,9 @@ static int tex_method_for(bust_renderer const *const r, bust_texture const *cons
  * dancer's no more than upscale_dancers. */
 static int tex_scale_for(bust_renderer const *const r, bust_texture const *const t)
 {
+	if (t->scene == BUST_SCENE_TEXT) {   /* the lettering: its own scale, the output's */
+		return t->direct || r->upscale_text <= 1 ? 1 : r->upscale_text;
+	}
 	if (!t->scene || t->direct || r->upscale <= 1) {
 		return 1;
 	}
@@ -905,7 +913,7 @@ static bool up_part(bust_texture const *const t, u16 const c[4], s16 at[4])
 	if (t->method == BUST_UPSCALE_SCALE || t->method == BUST_UPSCALE_MMPX) {
 		return false;
 	}
-	int const tw = (int)t->w, th = (int)t->h, reach = bust_upscale_reach(t->method);
+	int const tw = (int)t->w, th = (int)t->h, reach = bust_upscale_reach_of(t);
 	int x0 = c[0] * 4 - reach, x1 = (c[2] * 4 < tw ? c[2] * 4 : tw) + reach;
 	int y0 = c[1] * 4 - reach, y1 = (c[3] * 4 < th ? c[3] * 4 : th) + reach;
 	if (x1 - x0 >= tw) {
@@ -1609,31 +1617,44 @@ void bust_gfx_set_dither(bust_renderer *const r, bool const on)
 /* The back end told of the filter the method's planes are drawn with (none unscaled), before their upload. */
 static void upscale_filter(bust_renderer *const r)
 {
-	int const filter = r->upscale > 1 && up_filters(r) ? bust_upscale_filter(r->upscale_method) : BUST_UPSCALE_FILTER_NONE;
+	/* the scene's filter; ADAPTIVE's shaders run CONTOUR's as well (gpu_draw.h bust_gpu_filtered), the lettering's. With the
+	 * scene unscaled, or drawn unfiltered on a weak GPU, the lettering's alone */
+	bool const weak = bust_gfx_gpu_weak(r);
+	int const filter = r->upscale > 1 && !weak ? bust_upscale_filter(r->upscale_method)
+		: r->upscale_text > 1 ? bust_upscale_filter(r->upscale_text_method) : BUST_UPSCALE_FILTER_NONE;
 	if (r->gl) {
-		bust_gl_set_filter(r->gl, filter);
+		bust_gl_set_filter(r->gl, filter, weak);
 	}
-	VK_CALL(bust_vk_set_filter(r->vk, filter));
+	VK_CALL(bust_vk_set_filter(r->vk, filter, weak));
 }
 
-/* The scene's textures sent again at a new scale or by a new method: each finds a new place (the old one's room goes back
- * at the next repack, which the frame's end makes when one finds none). */
-static void upscale_resend(bust_renderer *const r)
+/* A texture sent again at its scale and by its method as they are now: it finds a new place (the old one's room goes
+ * back at the next repack, which the frame's end makes when one finds none). */
+static void tex_resend(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	tex_scale(r, id);
+	if (r->gl) {
+		gl_rect_drop(r, id);
+		bust_gl_texture(r->gl, id, t);
+	}
+	VK_CALL(bust_vk_texture(r->vk, id, t));
+}
+
+/* The scene's textures (`text` false) or the lettering's sent again at a new scale or by a new method. */
+static void upscale_resend_of(bust_renderer *const r, bool const text)
 {
 	upscale_filter(r);
 	for (u32 id = 1; id <= r->tex_count; id++) {
 		bust_texture *const t = &r->tex[id - 1];
-		if (!t->w || !t->scene || t->direct || !tex_need(r, id)) {
+		if (!t->w || !t->scene || (t->scene == BUST_SCENE_TEXT) != text || t->direct || !tex_need(r, id)) {
 			continue;
 		}
-		tex_scale(r, id);
-		if (r->gl) {
-			gl_rect_drop(r, id);
-			bust_gl_texture(r->gl, id, t);
-		}
-		VK_CALL(bust_vk_texture(r->vk, id, t));
+		tex_resend(r, id);
 	}
 }
+
+static void upscale_resend(bust_renderer *const r) { upscale_resend_of(r, false); }
 
 void bust_gfx_set_upscale(bust_renderer *const r, int scale)
 {
@@ -1646,6 +1667,37 @@ void bust_gfx_set_upscale(bust_renderer *const r, int scale)
 	}
 	r->upscale = scale;
 	upscale_resend(r);
+}
+
+void bust_gfx_set_upscale_text(bust_renderer *const r, int scale, int const method)
+{
+	if (!r) {
+		return;
+	}
+	scale = scale < 2 ? 1 : scale > BUST_UPSCALE_MAX ? BUST_UPSCALE_MAX : scale;
+	if (scale == (r->upscale_text > 1 ? r->upscale_text : 1) && (method == r->upscale_text_method || scale == 1)) {
+		return;
+	}
+	r->upscale_text = scale;
+	r->upscale_text_method = method;
+	upscale_resend_of(r, true);
+}
+
+void bust_gfx_lettering(bust_renderer *const r, u32 const id)
+{
+	if (!r || !id || id > r->tex_count) {
+		return;
+	}
+	bust_texture *const t = &r->tex[id - 1];
+	if (!t->w || t->direct || t->scene) {
+		return;
+	}
+	t->scene = BUST_SCENE_TEXT;
+	tex_dump(t);
+	if (r->upscale_text > 1 && tex_need(r, id)) {
+		upscale_filter(r);
+		tex_resend(r, id);
+	}
 }
 
 void bust_gfx_set_upscale_method(bust_renderer *const r, int method)
@@ -1674,7 +1726,6 @@ int bust_gfx_upscale_cap(bust_renderer const *const r)
 	}
 	return r->gpu->atlas.max_h >= 8192 ? BUST_UPSCALE_MAX : 2;
 }
-
 
 bool bust_gfx_ps1_colour(bust_renderer const *const r) { return r && r->ps1_colour; }
 

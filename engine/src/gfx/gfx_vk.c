@@ -232,7 +232,7 @@ struct bust_vk {
 	VkPipelineLayout layout;
 	VkShaderModule vs, fs;
 	VkPipeline pipes[2][2][6];   /* [direct][ps1][blend: 0 opaque 1 add 2 sub 3 quarter 4 unused 5 avg] */
-	VkPipeline spipes[2][6];     /* the screen layer's: [direct][blend], the swapchain's format, no depth */
+	VkPipeline spipes[4][6];     /* the screen layer's: [kind: 0 indexed 1 direct 2 filtered 3 lettering][blend], the swapchain's format, no depth */
 	VkFormat spipes_format;
 	/* the shader effects (bust_vk_set_effect, bust_vk_set_screen_effect): a scene shader's shade stage is the scene
 	 * pipelines' fragment shader while it is on (fxpipes), its post stage and a screen shader's stage whole-rectangle
@@ -940,13 +940,13 @@ enum {
  * with `fx`), for one texture kind, colour mode and blend. Reads the back end and changes nothing of it (warm_work calls
  * it from its own thread). */
 /* A stage's specialisation constants: the scene's shaders' four (the texture kind, the console's colour, no transparency
- * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3), the scaled planes' filter (constant_id 4) and an
+ * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3), the scaled planes' filter (constant_id 4), whether the lettering goes out with its share of the pixel (constant_id 5) and an
  * effect's parameters (vk_fx.c: constant_id 8 + k, each
  * `fx_<id>`), so that what a parameter's value switches off is not in the pipeline's code at all (a tile-based GPU's
  * shader pays for both sides of a branch on a value it reads). A module without an id takes no notice of its entry. */
 typedef struct {
-	struct { VkBool32 b[4]; s32 filter; f32 p[BUST_VK_FX_PARAMS]; } val;
-	VkSpecializationMapEntry map[5 + BUST_VK_FX_PARAMS];
+	struct { VkBool32 b[4]; s32 filter; VkBool32 cover; f32 p[BUST_VK_FX_PARAMS]; } val;
+	VkSpecializationMapEntry map[6 + BUST_VK_FX_PARAMS];
 	VkSpecializationInfo info;
 } fx_spec;
 
@@ -959,17 +959,21 @@ static void fx_spec_make(fx_spec *const s, int const direct, int const ps1, int 
 	}
 	s->val.filter = filter;
 	s->map[4] = (VkSpecializationMapEntry){ 4, (u32)(offsetof(fx_spec, val.filter) - offsetof(fx_spec, val)), sizeof(s32) };
+	s->map[5] = (VkSpecializationMapEntry){ 5, (u32)(offsetof(fx_spec, val.cover) - offsetof(fx_spec, val)), sizeof(VkBool32) };
 	for (u32 k = 0; k < BUST_VK_FX_PARAMS; k++) {
 		s->val.p[k] = param ? param[k] : 0.0f;
-		s->map[5 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
+		s->map[6 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
 	}
-	s->info = (VkSpecializationInfo){ 5 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
+	s->info = (VkSpecializationInfo){ 6 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
 }
 
-static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, bool const screen, bool const mesh, bool const fx, bool const hull)
+/* `flags`: a batch's (BUST_GPU_FILTERED, BUST_GPU_LETTER), read for the screen layer alone. */
+static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, int const flags, bool const screen, bool const mesh, bool const fx, bool const hull)
 {
 	fx_spec spec;
-	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, screen || hull || direct ? 0 : v->gpu.filter, fx || hull ? v->fx_param : NULL);
+	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, hull || direct || (screen ? !(flags & BUST_GPU_FILTERED) : v->gpu.letters) ? 0 : v->gpu.filter, fx || hull ? v->fx_param : NULL);
+	bool const cover = screen && !direct && blend == BUST_BLEND_OPAQUE && (flags & BUST_GPU_LETTER) && v->gpu.filter;
+	spec.val.cover = (VkBool32)cover;
 	VkPipelineShaderStageCreateInfo const stages[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
 			hull ? (v->fx_hull_vs ? v->fx_hull_vs : v->mesh_hull_vs) : mesh ? (fx && v->fx_mesh_vs ? v->fx_mesh_vs : v->mesh_vs)
@@ -1021,6 +1025,10 @@ static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps
 			VK_BLEND_FACTOR_CONSTANT_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0xf };
 		break;
 	default:
+		if (cover) {   /* by the shader's alpha: 1 but on the lettering's edges */
+			ba = (VkPipelineColorBlendAttachmentState){ VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+				VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0xf };
+		}
 		break;
 	}
 	if (fx && v->fx_shade_fs && ba.blendEnable) {   /* a shade stage's blended draw leaves the frame's alpha, the scene's part (fx_part), as it is */
@@ -1062,17 +1070,17 @@ static void *warm_work(void *const user)
 	for (int k = 0; k < WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
 		int const b = WARM_ORDER[k];
 		if (v->warm_need[b]) {
-			v->warm[b] = pipeline_make(v, 0, v->warm_ps1, b, false, true, false, false);
+			v->warm[b] = pipeline_make(v, 0, v->warm_ps1, b, 0, false, true, false, false);
 		}
 	}
 	for (int k = 0; k < WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
 		int const b = WARM_ORDER[k];
 		if (v->warm_fx_need[b]) {
-			v->warm_fx[b] = pipeline_make(v, 0, v->warm_ps1, b, false, true, true, false);
+			v->warm_fx[b] = pipeline_make(v, 0, v->warm_ps1, b, 0, false, true, true, false);
 		}
 	}
 	if (v->warm_hull_need && !atomic_load(&v->warm_stop)) {
-		v->warm_hull = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, false, true, false, true);
+		v->warm_hull = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, 0, false, true, false, true);
 	}
 	atomic_store(&v->warm_finished, true);
 	return NULL;
@@ -1160,24 +1168,29 @@ bool bust_vk_warm_done(bust_vk *v)
 	return true;
 }
 
-static VkPipeline pipeline_for(bust_vk *v, int const direct, int const ps1, int blend, bool const screen, bool const mesh)
+static void spipes_free(bust_vk *const v)
+{
+	for (int k = 0; k < 4 * 6; k++) {
+		VkPipeline *const p = &v->spipes[k / 6][k % 6];
+		if (*p) {
+			v->vkDestroyPipeline(v->dev, *p, NULL); *p = VK_NULL_HANDLE;
+		}
+	}
+}
+
+static VkPipeline pipeline_for(bust_vk *v, int const direct, int const ps1, int blend, int const flags, bool const screen, bool const mesh)
 {
 	if (blend < 0 || blend > 5) {
 		blend = 0;
 	}
 	if (screen && v->spipes_format != v->swap_format) {   /* made for another format: made again */
-		for (int a = 0; a < 2; a++) {
-			for (int b = 0; b < 6; b++) {
-				if (v->spipes[a][b]) {
-					v->vkDestroyPipeline(v->dev, v->spipes[a][b], NULL); v->spipes[a][b] = VK_NULL_HANDLE;
-				}
-			}
-		}
+		spipes_free(v);
 		v->spipes_format = v->swap_format;
 	}
 	/* a scene shader's shade or vertex stage: the frame's pipelines with its shaders (never the layers') */
 	bool const fx = !screen && (v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE);
-	VkPipeline *const slot = screen ? &v->spipes[direct][blend] : mesh ? (fx ? &v->mfxpipes[direct][ps1][blend] : &v->mpipes[direct][ps1][blend])
+	int const kind = direct ? 1 : (flags & BUST_GPU_LETTER) && blend == BUST_BLEND_OPAQUE ? 3 : flags & BUST_GPU_FILTERED ? 2 : 0;
+	VkPipeline *const slot = screen ? &v->spipes[kind][blend] : mesh ? (fx ? &v->mfxpipes[direct][ps1][blend] : &v->mpipes[direct][ps1][blend])
 		: fx ? &v->fxpipes[direct][ps1][blend] : &v->pipes[direct][ps1][blend];
 	if (*slot != VK_NULL_HANDLE) {
 		return *slot;
@@ -1188,7 +1201,7 @@ static VkPipeline pipeline_for(bust_vk *v, int const direct, int const ps1, int 
 			return *slot;
 		}
 	}
-	*slot = pipeline_make(v, direct, ps1, blend, screen, mesh, fx, false);
+	*slot = pipeline_make(v, direct, ps1, blend, flags, screen, mesh, fx, false);
 	return *slot;
 }
 
@@ -1199,7 +1212,7 @@ static VkPipeline hull_pipeline(bust_vk *v)
 		bust_vk_warm_wait(v);
 	}
 	if (v->hull_pipe == VK_NULL_HANDLE && v->mesh_hull_vs && v->hull_fs) {
-		v->hull_pipe = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, false, true, false, true);
+		v->hull_pipe = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, 0, false, true, false, true);
 	}
 	return v->hull_pipe;
 }
@@ -1814,7 +1827,7 @@ void bust_vk_destroy(bust_vk *const v)
 		if (v->hull_fs) {
 			v->vkDestroyShaderModule(v->dev, v->hull_fs, NULL);
 		}
-		for (int a = 0; a < 2; a++) {
+		for (int a = 0; a < 4; a++) {
 			for (int b = 0; b < 6; b++) {
 				if (v->spipes[a][b]) {
 					v->vkDestroyPipeline(v->dev, v->spipes[a][b], NULL);
@@ -2430,7 +2443,7 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
 		int const passes = b->mode && bl != BUST_BLEND_OPAQUE ? 2 : 1;
 		for (int pass = 0; pass < passes; pass++) {
 			int const pb = passes == 2 && pass == 0 ? BUST_BLEND_OPAQUE : bl;
-			VkPipeline const pl = pipeline_for(v, direct, ps1, pb, screen, b->src != 0);
+			VkPipeline const pl = pipeline_for(v, direct, ps1, pb, passes == 2 ? b->blend & ~BUST_GPU_LETTER : b->blend, screen, b->src != 0);
 			if (!pl) {
 				continue;
 			}
@@ -2601,7 +2614,7 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 			bust_gpu_order_passes(b, k, &p0, &p1);
 			for (int pass = p0; pass <= p1; pass++) {
 				int const pb = k == 0 || (waves && pass != 2 && (b->blend & BUST_GPU_SOLID)) ? PIPE_SOLID : k == 1 || pass == 1 ? BUST_BLEND_OPAQUE : bl;
-				VkPipeline const pl = pipeline_for(v, direct, ps1, pb, false, b->src != 0);
+				VkPipeline const pl = pipeline_for(v, direct, ps1, pb, 0, false, b->src != 0);
 				if (!pl) {
 					continue;
 				}
@@ -3849,9 +3862,9 @@ static void fx_pipes_free(bust_vk *const v)
 	}
 }
 
-void bust_vk_set_filter(bust_vk *const v, int const filter)
+void bust_vk_set_filter(bust_vk *const v, int const filter, bool const letters)
 {
-	if (!v || v->gpu.filter == filter) {
+	if (!v || (v->gpu.filter == filter && v->gpu.letters == letters)) {
 		return;
 	}
 	fx_pipes_free(v);   /* waits for the GPU and the warm thread too */
@@ -3863,7 +3876,9 @@ void bust_vk_set_filter(bust_vk *const v, int const filter)
 			}
 		}
 	}
+	spipes_free(v);
 	v->gpu.filter = filter;
+	v->gpu.letters = letters;
 }
 
 static void fx_free(bust_vk *const v)

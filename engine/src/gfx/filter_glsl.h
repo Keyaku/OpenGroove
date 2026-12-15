@@ -2,7 +2,8 @@
 #define BUST_FILTER_GLSL \
 	"// TEXTURE UPSCALING's filters, on an indexed texture's plane held at s times its size (upscale.h): this text is the OpenGL\n" \
 	"// back end's too (tools/vk_spirv.sh writes it to ../filter_glsl.h). Two texels of different kinds (transparent, opaque,\n" \
-	"// STP) are never blended: a fragment is of one kind, and the passes and the transparency test hold as they are.\n" \
+	"// STP) are never blended: a fragment is of one kind, and the passes and the transparency test hold as they are (but in\n" \
+	"// up_letter, whose draw has no passes).\n" \
 	"\n" \
 	"// the palette index of the plane's texel t, wrapped into the texture\n" \
 	"uint up_index(vec2 t)\n" \
@@ -99,6 +100,58 @@
 	"		if (abs(o.a - a.a) < 0.2) rgb = mix(up_run(o, b, p - b, q), rgb, cover);\n" \
 	"	}\n" \
 	"	return vec4(rgb, a.a);\n" \
+	"}\n" \
+	"\n" \
+	"// a letter sheet's index: up_index for a texel next to one inside the sheet, stopped at its sides (a sheet is never tiled)\n" \
+	"uint up_sheet(vec2 t) { return texelFetch(uIndex, ivec2(clamp(t, vec2(0.0), vTexF.zw - 1.0) + vTexF.xy), 0).r; }\n" \
+	"\n" \
+	"// The lettering of a layer drawn over the finished picture: up_contour's curves, and the share of the pixel inside the\n" \
+	"// glyph as the alpha, which the draw blends by. The outline is where the opaque texels of the plane weigh as much as the\n" \
+	"// transparent ones; the colour is the opaque index that weighs most, also in the half pixel outside the outline, and\n" \
+	"// runs into the next one as up_contour's does, the next one as the palette has it. Written for a GPU that pays for both\n" \
+	"// sides of a branch: the indices looked at are the four of the fragment's quarter, the others of the 3 x 3 count for\n" \
+	"// theirs, and the original texels around are run into the heaviest colour alone.\n" \
+	"vec4 up_letter(vec2 uv, vec2 dx, vec2 dy, float s)\n" \
+	"{\n" \
+	"	uv -= vTexF.zw * floor(uv * vPalF.xy);\n" \
+	"	vec2 c = floor(uv), f = uv - c - 0.5;\n" \
+	"	// the 3 x 3 mirrored so that the quarter is its second and third rows and columns: the weights, their slopes, the indices\n" \
+	"	vec2 m = vec2(f.x < 0.0 ? -1.0 : 1.0, f.y < 0.0 ? -1.0 : 1.0), g = abs(f);\n" \
+	"	vec3 wx = vec3(0.5 * (0.5 - g.x) * (0.5 - g.x), 0.75 - g.x * g.x, 0.5 * (0.5 + g.x) * (0.5 + g.x));\n" \
+	"	vec3 wy = vec3(0.5 * (0.5 - g.y) * (0.5 - g.y), 0.75 - g.y * g.y, 0.5 * (0.5 + g.y) * (0.5 + g.y));\n" \
+	"	vec3 ex = vec3(g.x - 0.5, -2.0 * g.x, g.x + 0.5) * m.x, ey = vec3(g.y - 0.5, -2.0 * g.y, g.y + 0.5) * m.y;\n" \
+	"	uvec3 r0 = uvec3(up_sheet(c - m), up_sheet(c + vec2(0.0, -m.y)), up_sheet(c + vec2(m.x, -m.y)));\n" \
+	"	uvec3 r1 = uvec3(up_sheet(c + vec2(-m.x, 0.0)), up_sheet(c), up_sheet(c + vec2(m.x, 0.0)));\n" \
+	"	uvec3 r2 = uvec3(up_sheet(c + vec2(-m.x, m.y)), up_sheet(c + vec2(0.0, m.y)), up_sheet(c + m));\n" \
+	"	uint n[4] = uint[4](r1.y, r1.z, r2.y, r2.z);\n" \
+	"	vec3 top = vec3(-1.0, 0.0, 0.0), next = vec3(-1.0, 0.0, 0.0), clear = vec3(0.0);   // a weight and its slopes\n" \
+	"	vec4 a = vec4(0.0), o = vec4(0.0);\n" \
+	"	for (int k = 0; k < 4; k++) {\n" \
+	"		if ((k > 0 && n[k] == n[0]) || (k > 1 && n[k] == n[1]) || (k > 2 && n[k] == n[2])) continue;\n" \
+	"		vec3 m0 = vec3(equal(r0, uvec3(n[k]))), m1 = vec3(equal(r1, uvec3(n[k]))), m2 = vec3(equal(r2, uvec3(n[k])));\n" \
+	"		vec3 sx = vec3(dot(m0, wx), dot(m1, wx), dot(m2, wx)), tx = vec3(dot(m0, ex), dot(m1, ex), dot(m2, ex));\n" \
+	"		vec3 h = vec3(dot(sx, wy), dot(tx, wy), dot(sx, ey));\n" \
+	"		vec4 e = up_entry(n[k]);\n" \
+	"		if (e.a < 0.25) {\n" \
+	"			clear += h;\n" \
+	"		} else if (h.x > top.x) {\n" \
+	"			next = top; o = a; top = h; a = e;\n" \
+	"		} else if (h.x > next.x) {\n" \
+	"			next = h; o = e;\n" \
+	"		}\n" \
+	"	}\n" \
+	"	if (top.x < 0.0) return vec4(0.0);\n" \
+	"	// the opaque texels' weight less the transparent ones' is 1 - 2 x clear: 0 on the outline\n" \
+	"	float ink = clamp(0.5 + (0.5 - clear.x) / max(length(vec2(dot(clear.yz, dx), dot(clear.yz, dy))), 1e-5), 0.0, 1.0);\n" \
+	"	vec2 p = uv / s - 0.5, b = floor(p);\n" \
+	"	vec4 q[4];\n" \
+	"	for (int k = 0; k < 4; k++) q[k] = up_entry(up_sheet((b + vec2(float(k & 1), float(k >> 1))) * s + floor(s * 0.5)));\n" \
+	"	vec3 rgb = up_run(a, b, p - b, q);\n" \
+	"	if (next.x >= 0.0) {\n" \
+	"		vec3 d = top - next;\n" \
+	"		rgb = mix(o.rgb, rgb, clamp(0.5 + d.x / max(length(vec2(dot(d.yz, dx), dot(d.yz, dy))), 1e-5), 0.0, 1.0));\n" \
+	"	}\n" \
+	"	return vec4(rgb, ink);\n" \
 	"}\n" \
 	"\n" \
 	"// ADAPTIVE's likeness of two colours: 1 up to the distance under which the scaler cuts no edge between them (upscale.c\n" \

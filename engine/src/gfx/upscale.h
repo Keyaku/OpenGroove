@@ -77,6 +77,8 @@ static inline int bust_upscale_filter(int const method)
 /* How far (in texels) a change of the plane reaches into the scaled one: a texel's new texels depend on the texels this
  * far around it. EDGE's and CONTOUR's; SCALE and MMPX scale the whole plane again for a rectangle. */
 static inline int bust_upscale_reach(int const method) { return method == BUST_UPSCALE_CONTOUR ? 4 : method == BUST_UPSCALE_ADAPTIVE ? 8 : 2; }
+/* A texture's: a letter sheet's plane is rounded after CONTOUR, a texel further. */
+static inline int bust_upscale_reach_of(bust_texture const *const t) { return bust_upscale_reach(t->method) + (t->scene == BUST_SCENE_TEXT && t->method == BUST_UPSCALE_CONTOUR); }
 
 /* TEXTURE UPSCALING's AUTO: the scale for a 3D frame of w x h, by its shorter side, so that a scaled texel still covers
  * about 1.5 to 2 of its pixels: OFF under 720 lines, 2X under 1080, 3X under 1440, 4X from there; never past `cap` (gfx.h
