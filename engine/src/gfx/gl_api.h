@@ -94,6 +94,9 @@ enum {
 	GL_VERTEX_SHADER = 0x8B31,
 	GL_COMPILE_STATUS = 0x8B81,
 	GL_LINK_STATUS = 0x8B82,
+	GL_SHADER_SOURCE_LENGTH = 0x8B88,
+	GL_PROGRAM_BINARY_LENGTH = 0x8741,
+	GL_NUM_PROGRAM_BINARY_FORMATS = 0x87FE,
 	GL_INFO_LOG_LENGTH = 0x8B84,
 	GL_FUNC_ADD = 0x8006,
 	GL_FUNC_REVERSE_SUBTRACT = 0x800B,
@@ -122,8 +125,12 @@ enum {
 /* The entry points that only one kind of context has, loaded when present (gfx_gl.c): OpenGL ES has no double-precision
  * depth clear and desktop 3.3 no float one; glInvalidateFramebuffer is ES 3.0's and desktop 4.3's, glDiscardFramebufferEXT ES 2.0's
  * extension for the same (EXT_discard_framebuffer); the uniform blocks' calls are ES 3.0's and desktop 3.1's (the GPU
- * meshes, which a context without them does not get). */
+ * meshes, which a context without them does not get); a linked program's binary is ES 3.0's and desktop 4.1's (gfx_gl.c
+ * "program binaries": without it an effect's programs are linked where they are set). */
 #define BUST_GL_OPTIONAL_FUNCS(X) \
+	X(void, glGetProgramBinary, (GLuint, GLsizei, GLsizei *, GLenum *, void *)) \
+	X(void, glProgramBinary, (GLuint, GLenum, void const *, GLsizei)) \
+	X(void, glGetShaderSource, (GLuint, GLsizei, GLsizei *, GLchar *)) \
 	X(void, glClearDepth, (double)) \
 	X(void, glClearDepthf, (GLfloat)) \
 	X(void, glDepthRange, (double, double)) \

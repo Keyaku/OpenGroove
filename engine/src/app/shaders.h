@@ -93,6 +93,21 @@ void bust_shaders_forget_backend(void);
 bool bust_shaders_busy(void);
 void bust_shaders_set_blocking(bool on);
 void bust_shaders_shutdown(void);
+/* Under OpenGL an effect's programs are linked by the driver on the thread that asks (half a second for an effect's
+ * dozen where the driver holds no copy yet), so with a worker's context to link them on they are linked on a thread
+ * first, the same way: the back end keeps what it had, bust_shaders_busy says so, and the sync that finds them ready
+ * sets the effect from the programs' binaries (gfx_gl.h bust_gl_prebuild_effect). The app gives the context
+ * (platform/sdl.h bust_platform_work_gl_*): `open` on the main thread, `current` on the worker, `close` on the main
+ * thread once the worker is joined, `getproc` the context's functions. Without one, on a context without program
+ * binaries, and for a blocking sync the programs are linked where they are set. */
+typedef struct {
+	bool (*open)(void *user);
+	bool (*current)(bool on);
+	void (*close)(void);
+	void *(*getproc)(char const *name);
+	void *user;
+} bust_shaders_gl_worker;
+void bust_shaders_set_gl_worker(bust_shaders_gl_worker const *w);   /* NULL: none */
 /* The chosen effects on a back end of a measurement's own (`gl`, else `vk`; main.c, the SHADERS page's BENCHMARK,
  * .claude/docs/engine/SHADERS.md "Cost"): false with the error when one does not load. */
 bool bust_shaders_apply_to(bust_gl *gl, struct bust_vk *vk, char *err, size_t n);

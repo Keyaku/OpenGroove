@@ -396,6 +396,28 @@ static void rect(bust_renderer *const r, int const x, int const y, int w, int h,
 	quad(r, (f32)x, (f32)y, (f32)(x + w), (f32)y, (f32)(x + w), (f32)(y + h), (f32)x, (f32)(y + h), rgb, blend);
 }
 
+/* A text in the built-in 5 x 7 font (6 units a character), as polygons: each run of set rows in a column is one quad.
+ * bust_hud_text draws rectangles, which go into the picture and not onto the screen layer (gfx.h bust_gfx_screen_begin),
+ * so on the layer its text lies under whatever the layer draws there. */
+static void text5x7(bust_renderer *const r, int x, int const y, char const *t, u32 const rgb)
+{
+	for (; *t; t++, x += 6) {
+		u8 const *const g = bust_hud_glyph5x7(*t);
+		for (int col = 0; col < 5; col++) {
+			for (int row = 0; row < 7; row++) {
+				int n = 0;
+				while (row + n < 7 && (g[col] >> (row + n) & 1)) {
+					n++;
+				}
+				if (n) {
+					rect(r, x + col, y + row, 1, n, rgb, BUST_BLEND_OPAQUE);
+					row += n;
+				}
+			}
+		}
+	}
+}
+
 /* A stroke from (x0, y0) to (x1, y1), t wide. */
 static void line(bust_renderer *const r, f32 x0, f32 y0, f32 x1, f32 y1, f32 const t, u32 const rgb)
 {
@@ -798,13 +820,15 @@ void bust_touch_edit_draw_over(bust_touch_edit const *const e, bust_renderer *co
 		if (font && bust_ascifont_ready(font)) {
 			bust_ascifont_draw_sx(font, r, 0, 0, cx - tw / 2, cy - 6, t, 2, 0, tsx);
 		} else {
-			bust_hud_text(r, cx - (int)strlen(t) * 3, cy - 4, t, 0x00ffffffu);
+			text5x7(r, cx - (int)strlen(t) * 3, cy - 4, t, 0xffffffu);
 		}
 	}
 	bust_gfx_screen_end(r);
 }
 
-static char const *const g_debug_label[BUST_TOUCH_DEBUG_BUTTONS] = { "CONSOLE", "FREEZE", "A/B" };
+static char const *const g_debug_label[BUST_TOUCH_DEBUG_BUTTONS] = { "CONSOLE", "FREEZE", "A/B", "METHOD" };
+static u32 g_debug_shown = ~0u;
+void bust_touch_debug_show(u32 const buttons) { g_debug_shown = buttons; }
 static f32 const DEBUG_TEXT_SX = 0.75f;   /* the labels: font 0 (the smallest face), squeezed */
 
 void bust_touch_debug_rects(int const w, int const h, int q[BUST_TOUCH_DEBUG_BUTTONS][4])
@@ -819,6 +843,10 @@ void bust_touch_debug_rects(int const w, int const h, int q[BUST_TOUCH_DEBUG_BUT
 		q[k][1] = g_inset[1] + EDGE / 2;
 		q[k][2] = tw > bh ? tw : bh;
 		q[k][3] = bh;
+		if (!(g_debug_shown >> k & 1u)) {
+			q[k][2] = 0;
+			continue;
+		}
 		x += q[k][2] + gap;
 	}
 }
@@ -835,8 +863,16 @@ int bust_touch_debug_hit(int const w, int const h, int const x, int const y)
 	return -1;
 }
 
+void bust_touch_debug_line_rect(char const *const line, int q[4])
+{
+	q[0] = g_inset[0] + EDGE;
+	q[1] = g_inset[1] + EDGE / 2 + PAUSE_H + EDGE / 2;
+	q[2] = (int)strlen(line) * 6 + 8;   /* the built-in font's cells (text5x7) */
+	q[3] = 12;
+}
+
 void bust_touch_debug_draw(bust_renderer *const r, bust_ascifont const *const font, int const w, int const h, f32 const text_xs,
-	bool const lit[BUST_TOUCH_DEBUG_BUTTONS])
+	bool const lit[BUST_TOUCH_DEBUG_BUTTONS], char const *const line)
 {
 	if (!bust_gfx_screen_begin(r, w, h)) {
 		return;
@@ -844,6 +880,9 @@ void bust_touch_debug_draw(bust_renderer *const r, bust_ascifont const *const fo
 	int q[BUST_TOUCH_DEBUG_BUTTONS][4];
 	bust_touch_debug_rects(w, h, q);
 	for (int k = 0; k < BUST_TOUCH_DEBUG_BUTTONS; k++) {
+		if (q[k][2] == 0) {
+			continue;
+		}
 		rect(r, q[k][0], q[k][1], q[k][2], q[k][3], lit[k] ? 0x205070u : 0x303030u, BUST_BLEND_AVG);
 		frame(r, q[k][0], q[k][1], q[k][2], q[k][3], 1, lit[k] ? 0x40c0ffu : 0xa0a0a0u, BUST_BLEND_OPAQUE);
 		char const *const t = g_debug_label[k];
@@ -853,8 +892,14 @@ void bust_touch_debug_draw(bust_renderer *const r, bust_ascifont const *const fo
 			int const tw = (int)((f32)bust_ascifont_width(t, 0) * sx + 0.5f);
 			bust_ascifont_draw_sx(font, r, 0, 0, cx - tw / 2, cy - bust_ascifont_cell(0) / 2, t, 0, 0, sx);
 		} else {
-			bust_hud_text(r, cx - (int)strlen(t) * 3, cy - 4, t, 0x00ffffffu);
+			text5x7(r, cx - (int)strlen(t) * 3, cy - 4, t, 0xffffffu);
 		}
+	}
+	if (line && *line) {
+		int b[4];
+		bust_touch_debug_line_rect(line, b);
+		rect(r, b[0], b[1], b[2], b[3], 0x101010u, BUST_BLEND_OPAQUE);
+		text5x7(r, b[0] + 4, b[1] + 2, line, 0xffff60u);
 	}
 	bust_gfx_screen_end(r);
 }
@@ -915,7 +960,7 @@ void bust_touch_overlay_draw(bust_touch_overlay const *const ov, int const mode,
 			if (font && bust_ascifont_ready(font)) {
 				bust_ascifont_draw_sx(font, r, 0, 0, (int)cx - tw / 2, (int)cy - 6, t, 2, 0, tsx);
 			} else {
-				bust_hud_text(r, (int)cx - (int)strlen(t) * 3, (int)cy - 4, t, 0x00ffffffu);
+				text5x7(r, (int)cx - (int)strlen(t) * 3, (int)cy - 4, t, 0xffffffu);
 			}
 		} else {
 			disc(r, cx, cy, (f32)k->w * 0.5f, (f32)k->h * 0.5f, body, BUST_BLEND_AVG);

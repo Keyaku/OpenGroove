@@ -24,10 +24,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../format/formats.h"
+#include "../util/jobs.h"
 #include "../util/pool.h"
 #include "gfx_gl.h"
+#include "upscale.h"
 #ifdef BUST_VULKAN
 #include "gfx_vk.h"
 #define VK_CALL(stmt) do { if (r->vk) { stmt; } } while (0)
@@ -109,6 +112,19 @@ struct bust_renderer {
 	bust_pool *pool;    /* the software draw's threads, made at its first frame */
 	bool ps1_colour;    /* 15-bit colour and the dither */
 	bool no_dither;     /* the dither switched off (a zeroed renderer dithers) */
+	int upscale;        /* TEXTURE UPSCALING: the scene's textures' scale under a GPU back end (bust_gfx_set_upscale; 0 or 1 none) */
+	int upscale_method; /* TEXTURE UPSCALING's method: upscale.h's (bust_gfx_set_upscale_method) */
+	int upscale_dancers;  /* the most ADAPTIVE scales the dancers' textures by (bust_gfx_set_upscale_dancers) */
+	u32 up_serial;      /* the last identity given a scaled plane (bust_texture.serial) */
+	bust_jobs *jobs;    /* ADAPTIVE's planes scaled off the drawing thread (up_frame), made at the first one */
+	int up_jobs;        /* the works queued and not yet taken back */
+	int up_planes, up_stale;   /* the planes installed and the stale ones dropped so far (bust_gfx_upscale_counts) */
+	u64 up_ns, up_texels;      /* the workers' time scaling and the new texels sent to the GPU so far (bust_gfx_upscale_cost) */
+	bool up_sync;       /* BUST_UPSCALE_SYNC: no thread, each plane scaled at the frame's end it is wanted in */
+	bool rows_new;      /* some texture has cells whose rows it is not scaled for (bust_texture.dirty) */
+	u64 use_memo[1024]; /* row_use's last boxes, by their hash */
+	bool scaled_held;   /* some texture holds its scaled plane for a repack (tex_scaled) */
+	u32 scaled_frame;   /* the frame the last one was made in */
 	int view_w, view_h; /* the drawing space; 0 = the framebuffer's own */
 	/* the drawing space's scale onto the frame, kept from the sizes (view_scale_update): `viewed` when a view or an origin
 	 * is set, then the pixels a unit takes across and down (1 without a view of that axis) */
@@ -372,11 +388,286 @@ static void tex_give_up(bust_renderer *const r)
 	}
 }
 
+/* A texture's scale under TEXTURE UPSCALING: the scene's indexed ones at the renderer's, the rest as they are. A scaled
+ * texture's own plane stays in memory (as bust_gfx_texture_keep keeps one): the GPU's copy is not the texture's, so it
+ * cannot be read back, and a block written into it is scaled again from it. Its scaled plane (bust_texture.scaled) is
+ * held only a while, for the back end. */
+static void tex_scaled_drop(bust_texture *const t)
+{
+	bust_free(t->scaled);
+	t->scaled = NULL;
+}
+
+/* The scaled planes, under every method. ADAPTIVE's scaler compares a texel's colours in the palette rows it is drawn
+ * with, which only the draws tell (row_use), and every scaler's work is too long for a frame: so a texture goes up as a
+ * stand-in, its texels repeated, and the real plane is made off the drawing thread once its cells'
+ * rows are known, then uploaded over it (up_frame). A round's load draws its first frame behind the loading page and waits
+ * for the planes (bust_gfx_upscale_busy). */
+
+/* Whether the attached back end's shaders run TEXTURE UPSCALING's filters. */
+static bool up_filters(bust_renderer const *const r)
+{
+#ifdef BUST_VULKAN
+	if (r->vk) {
+		return true;
+	}
+#endif
+	return r->gl && bust_gl_filters(r->gl);
+}
+
+/* The stand-in: each texel s x s times, unblended where the plane is classed. */
+static u8 *up_stand_in(bust_texture const *const t)
+{
+	int const s = t->scale, w = (int)t->w, h = (int)t->h;
+	u8 *const p = bust_alloc((size_t)w * s * (size_t)h * s);
+	if (!p) {
+		return NULL;
+	}
+	u8 const blend = t->classed ? BUST_UPSCALE_BLEND_NONE << BUST_UPSCALE_BLEND_SHIFT : 0;
+	for (int y = 0; y < h; y++) {
+		u8 *const row = p + (size_t)y * s * (size_t)w * s;
+		for (int x = 0; x < w; x++) {
+			memset(row + (size_t)x * s, t->index[(size_t)y * w + x] | blend, (size_t)s);
+		}
+		for (int j = 1; j < s; j++) {
+			memcpy(row + (size_t)j * (size_t)w * s, row, (size_t)w * s);
+		}
+	}
+	return p;
+}
+
+static inline int tex_cells_w(bust_texture const *const t) { return ((int)t->w + 3) / 4; }
+static inline int tex_cells_h(bust_texture const *const t) { return ((int)t->h + 3) / 4; }
+
+/* Every cell of t marked as wanting its plane scaled, where any has been drawn. */
+static void up_want(bust_renderer *const r, bust_texture *const t)
+{
+	size_t const cells = (size_t)tex_cells_w(t) * (size_t)tex_cells_h(t);
+	bool drawn = false;
+	for (size_t i = 0; t->row_cells && i < cells && !drawn; i++) {
+		drawn = t->row_cells[i] != 0;
+	}
+	if (drawn) {
+		t->dirty[0] = t->dirty[1] = 0;
+		t->dirty[2] = (u16)tex_cells_w(t);
+		t->dirty[3] = (u16)tex_cells_h(t);
+		r->rows_new = true;
+	}
+}
+
+/* The scaled plane made for the back end and held a while (gpu_draw.h bust_gpu_plane takes it): a round's load sends its
+ * textures to the back end several times (the upload, the back end's attach, the atlas's repack), each scaled once.
+ * None is scaled here, whatever the method: where none is held (the first upload; an attach or a repack after the held
+ * planes were dropped) the stand-in goes up and the plane is wanted again off the thread. */
+static void tex_plane(bust_renderer *const r, bust_texture *const t)
+{
+	if (!t->scaled && t->index) {
+		t->scaled = up_stand_in(t);
+		t->real = false;
+		up_want(r, t);
+	}
+	r->scaled_held |= t->scaled != NULL;
+	r->scaled_frame = r->frame_no;
+}
+
+/* The method t is scaled by: the setting's; under ADAPTIVE a dancer's sheet by CONTOUR, whose curved outlines suit its
+ * flat patches (the maintainer's comparison of the methods on the dancers). */
+static int tex_method_for(bust_renderer const *const r, bust_texture const *const t)
+{
+	return r->upscale_method == BUST_UPSCALE_ADAPTIVE && t->scene == BUST_SCENE_DANCER ? BUST_UPSCALE_CONTOUR : r->upscale_method;
+}
+
+/* The scale TEXTURE UPSCALING gives t (1: as it is): the setting's for the scene's indexed textures; under ADAPTIVE a
+ * dancer's no more than upscale_dancers. */
+static int tex_scale_for(bust_renderer const *const r, bust_texture const *const t)
+{
+	if (!t->scene || t->direct || r->upscale <= 1) {
+		return 1;
+	}
+	if (r->upscale_method == BUST_UPSCALE_ADAPTIVE && t->scene == BUST_SCENE_DANCER && r->upscale > r->upscale_dancers) {
+		return r->upscale_dancers;
+	}
+	return r->upscale;
+}
+
+static void tex_scale(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	t->scale = (u8)tex_scale_for(r, t);
+	t->method = (u8)tex_method_for(r, t);
+	t->serial = ++r->up_serial;
+	t->pending = t->real = false;
+	memset(t->dirty, 0, sizeof t->dirty);
+	t->classed = false;
+	tex_scaled_drop(t);
+	if (t->dump && !t->row_cells) {   /* BUST_TEX_DUMP: the rows of an unscaled texture too */
+		t->row_cells = bust_calloc((size_t)tex_cells_w(t) * (size_t)tex_cells_h(t), sizeof(u32));
+		memset(r->use_memo, 0, sizeof r->use_memo);
+	}
+	if (t->scale > 1) {
+		r->tex_out[id - 1] |= 4;
+		if (t->method == BUST_UPSCALE_ADAPTIVE && t->index && up_filters(r)) {   /* 4-bit art: the blends ride above the indices */
+			size_t const texels = (size_t)t->w * t->h;
+			size_t i = 0;
+			while (i < texels && t->index[i] <= BUST_UPSCALE_INDEX_MASK) {
+				i++;
+			}
+			t->classed = i == texels;
+		}
+		if (!t->row_cells) {   /* kept from one scale or method to the next: they are the texture's */
+			t->row_cells = bust_calloc((size_t)tex_cells_w(t) * (size_t)tex_cells_h(t), sizeof(u32));
+			memset(r->use_memo, 0, sizeof r->use_memo);
+		}
+		if (r->gpu) {
+			tex_plane(r, t);
+		}
+	}
+}
+
+/* Every scaled plane a back end is about to be sent (an attach, a repack) made first, so that it scales each texture once. */
+static void tex_planes(bust_renderer *const r)
+{
+	for (u32 i = 0; i < r->tex_count; i++) {
+		if (r->tex[i].w && r->tex[i].scale > 1 && !r->tex[i].direct) {
+			tex_plane(r, &r->tex[i]);
+		}
+	}
+	r->scaled_frame = r->frame_no;
+}
+
+/* A polygon or a face draws texels u0..u1, v0..v1 of texture `id` with palette row `row`: its cells take the row
+ * (bust_texture.row_cells), and those that had not are to be scaled again by it. A box asked last time is known (the
+ * memo: a frame's draws are the last one's). An end on a texel's edge is the texel before it. */
+static void row_use(bust_renderer *const r, u32 const id, u32 const row, f32 const u0, f32 const v0, f32 const u1, f32 const v1)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	if (!t->row_cells || !t->w) {
+		return;
+	}
+	int const cw = tex_cells_w(t), ch = tex_cells_h(t);
+	int x0 = (int)floorf(u0) >> 2, y0 = (int)floorf(v0) >> 2;
+	int x1 = ((int)ceilf(u1) - 1) >> 2, y1 = ((int)ceilf(v1) - 1) >> 2;
+	x1 = x1 < x0 ? x0 : x1;
+	y1 = y1 < y0 ? y0 : y1;
+	if (x0 < 0 || x1 >= cw) {   /* texels past an edge wrap: every column */
+		x0 = 0; x1 = cw - 1;
+	}
+	if (y0 < 0 || y1 >= ch) {
+		y0 = 0; y1 = ch - 1;
+	}
+	u32 const bit = 1u << (row < 30 ? row : 30);
+	u64 const key = (u64)id | (u64)(row < 30 ? row : 30) << 20 | (u64)x0 << 25 | (u64)y0 << 34 | (u64)x1 << 43 | (u64)y1 << 52;
+	u64 *const memo = &r->use_memo[(key ^ key >> 23 ^ key >> 41) % (sizeof r->use_memo / sizeof r->use_memo[0])];
+	if (*memo == key) {
+		return;
+	}
+	*memo = key;
+	bool changed = false;
+	for (int y = y0; y <= y1; y++) {
+		u32 *const cells = t->row_cells + (size_t)y * (size_t)cw;
+		for (int x = x0; x <= x1; x++) {
+			changed |= !(cells[x] & bit);
+			cells[x] |= bit;
+		}
+	}
+	if (!changed || t->scale <= 1) {
+		return;
+	}
+	if (!t->dirty[2]) {
+		t->dirty[0] = (u16)x0; t->dirty[1] = (u16)y0; t->dirty[2] = (u16)(x1 + 1); t->dirty[3] = (u16)(y1 + 1);
+	} else {
+		t->dirty[0] = (u16)(x0 < t->dirty[0] ? x0 : t->dirty[0]);
+		t->dirty[1] = (u16)(y0 < t->dirty[1] ? y0 : t->dirty[1]);
+		t->dirty[2] = (u16)(x1 + 1 > t->dirty[2] ? x1 + 1 : t->dirty[2]);
+		t->dirty[3] = (u16)(y1 + 1 > t->dirty[3] ? y1 + 1 : t->dirty[3]);
+	}
+	r->rows_new = true;
+}
+
+/* The scaled planes held dropped a second (60 frames) after their last use, with no repack pending. A plane with live
+ * cells is kept while the texture is: a block written into it uploads its texels out of that plane. */
+static void tex_scaled(bust_renderer *const r)
+{
+	if (!r->scaled_held || (r->gpu && bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) || r->frame_no - r->scaled_frame < 60) {
+		return;
+	}
+	for (u32 i = 0; i < r->tex_count; i++) {
+		bust_texture *const t = &r->tex[i];
+		if (!(t->live && t->scale > 1)) {   /* a live one's stays: its writes copy out of it */
+			tex_scaled_drop(t);
+		}
+	}
+	r->scaled_held = false;
+}
+
+/* BUST_TEX_DUMP=DIR: each indexed texture of the scene written there as it is uploaded (NNN_cC_WxH_rR.btx: "BTX1", then
+ * w, h, the palette rows and the BUST_SCENE_* class as u32, the index plane, the rows' RGB555 entries), and when it goes
+ * the palette rows each of its cells was drawn with (NNN.rows: bust_texture.row_cells), for build/upscaledump and
+ * tools/dev/upscale_sheet.py. */
+static char const *tex_dump_dir(void)
+{
+	static char const *dir;
+	static bool read;
+	if (!read) {
+		dir = getenv("BUST_TEX_DUMP");
+		read = true;
+	}
+	return dir && *dir ? dir : NULL;
+}
+
+static void tex_dump(bust_texture *const t)
+{
+	static u32 count;
+	char const *const dir = tex_dump_dir();
+	if (!dir || !t->scene || t->direct || !t->index || !t->clut) {
+		return;
+	}
+	t->dump = ++count;
+	char path[512];
+	snprintf(path, sizeof path, "%s/%03u_c%d_%ux%u_r%u.btx", dir, t->dump - 1, t->scene, t->w, t->h, t->clut_count);
+	FILE *const f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	u8 head[20] = { 'B', 'T', 'X', '1' };
+	wr32(head + 4, t->w); wr32(head + 8, t->h); wr32(head + 12, t->clut_count); wr32(head + 16, t->scene);
+	fwrite(head, 1, sizeof head, f);
+	fwrite(t->index, 1, (size_t)t->w * t->h, f);
+	for (u32 i = 0; i < t->clut_count * 256u; i++) {
+		u8 e[2];
+		wr16(e, t->clut[i]);
+		fwrite(e, 1, 2, f);
+	}
+	fclose(f);
+}
+
+static void tex_dump_rows(bust_texture const *const t)
+{
+	char const *const dir = tex_dump_dir();
+	if (!dir || !t->dump || !t->row_cells) {
+		return;
+	}
+	char path[512];
+	snprintf(path, sizeof path, "%s/%03u.rows", dir, t->dump - 1);
+	FILE *const f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	size_t const cells = (size_t)((t->w + 3) / 4) * ((t->h + 3) / 4);
+	for (size_t i = 0; i < cells; i++) {
+		u8 e[4];
+		wr32(e, t->row_cells[i]);
+		fwrite(e, 1, 4, f);
+	}
+	fclose(f);
+}
+
 u32 bust_gfx_upload_texture(bust_renderer *const r, bust_texture *const t)
 {
 	if (!r || !t || t->w == 0 || t->h == 0) {
 		return 0;
 	}
+	tex_dump(t);
 	u32 const slot = tex_alloc_slot(r);
 	if (!slot) {
 		bust_texture_free(t);
@@ -385,6 +676,7 @@ u32 bust_gfx_upload_texture(bust_renderer *const r, bust_texture *const t)
 	r->tex[slot - 1] = *t;
 	r->tex[slot - 1].id = slot;
 	memset(t, 0, sizeof(*t));   /* the renderer owns the buffers now */
+	tex_scale(r, slot);
 	if (r->gl) {
 		bust_gl_texture(r->gl, slot, &r->tex[slot - 1]);
 	}
@@ -445,6 +737,16 @@ static void orig_keep(bust_renderer *const r, u32 const id)
 	o->h = t->h;
 }
 
+/* Texture `id` is about to go to the back end whole: a scaled one without its plane held goes as its stand-in, the plane
+ * wanted again (tex_plane). */
+static void tex_whole(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	if (t->scale > 1 && !t->direct && r->gpu) {
+		tex_plane(r, t);
+	}
+}
+
 /* A texture whose palette alone changed, to the back end: the rows where it holds the texture as it is, else the whole
  * of it (its plane fetched back). */
 static void tex_send_palette(bust_renderer *const r, u32 const id)
@@ -462,6 +764,7 @@ static void tex_send_palette(bust_renderer *const r, u32 const id)
 	if (done || !tex_need(r, id)) {
 		return;
 	}
+	tex_whole(r, id);
 	if (r->gl) {
 		bust_gl_texture(r->gl, id, t);
 	}
@@ -483,6 +786,7 @@ bool bust_gfx_texture_revert(bust_renderer *const r, u32 const id)
 	}
 	if (o->index && t->index) {
 		memcpy(t->index, o->index, (size_t)t->w * t->h);
+		tex_scaled_drop(t);
 	}
 	if (o->clut && t->clut) {
 		memcpy(t->clut, o->clut, (size_t)t->clut_count * 256 * sizeof(u16));
@@ -492,6 +796,8 @@ bool bust_gfx_texture_revert(bust_renderer *const r, u32 const id)
 	if (!plane) {
 		tex_send_palette(r, id); return true;
 	}
+	t->writes++;   /* a plane being scaled read the texels as they were */
+	tex_whole(r, id);
 	if (r->gl) {
 		bust_gl_texture(r->gl, id, t);
 	}
@@ -506,6 +812,378 @@ static void gl_rect_drop(bust_renderer *const r, u32 const id)
 		if (r->gl_rects[i].id == id) {
 			r->gl_rects[i] = r->gl_rects[--r->gl_rect_n]; return;
 		}
+	}
+}
+
+/* ── ADAPTIVE's planes scaled off the drawing thread ── */
+
+static void upscale_resend(bust_renderer *r);
+static void gl_rect_mark(bust_renderer *r, u32 id, int x, int y, int w, int h);
+static void gl_rects_flush(bust_renderer *r);
+
+/* A plane to scale: copies of what the scaler reads, so the texture can change meanwhile. */
+typedef struct {
+	u32 id, serial;      /* the texture, and its plane's identity when this was queued */
+	u8 writes;           /* its count of block writes then */
+	bust_texture snap;   /* its plane, palette and cells, copied */
+	u16 cells[4];        /* the cells whose rows changed: what to upload of the plane */
+	s16 at[4];           /* a part alone: its first texel and its size in texels, wrapping past the edges (up_part); size 0: the whole plane */
+	u8 *out;             /* the whole plane or the part, scaled */
+	u64 ns;              /* what the scaling took */
+} up_work;
+
+static void up_work_free(void *const work)
+{
+	up_work *const w = work;
+	bust_free(w->snap.index);
+	bust_free(w->snap.clut);
+	bust_free(w->snap.row_cells);
+	bust_free(w->out);
+	bust_free(w);
+}
+
+/* The texels of the cells c[0], c[1] to c[2], c[3] and those in the scaler's reach of them, as a rectangle that may wrap
+ * past the texture's edges (the scaler's texels wrap): at[0], at[1] its first texel, inside the texture, at[2], at[3] its
+ * size. False where that is the whole texture, and under the methods that scale a plane whole for any rectangle of it. */
+static bool up_part(bust_texture const *const t, u16 const c[4], s16 at[4])
+{
+	if (t->method == BUST_UPSCALE_SCALE || t->method == BUST_UPSCALE_MMPX) {
+		return false;
+	}
+	int const tw = (int)t->w, th = (int)t->h, reach = bust_upscale_reach(t->method);
+	int x0 = c[0] * 4 - reach, x1 = (c[2] * 4 < tw ? c[2] * 4 : tw) + reach;
+	int y0 = c[1] * 4 - reach, y1 = (c[3] * 4 < th ? c[3] * 4 : th) + reach;
+	if (x1 - x0 >= tw) {
+		x0 = 0; x1 = tw;
+	}
+	if (y1 - y0 >= th) {
+		y0 = 0; y1 = th;
+	}
+	at[0] = (s16)((x0 % tw + tw) % tw);
+	at[1] = (s16)((y0 % th + th) % th);
+	at[2] = (s16)(x1 - x0);
+	at[3] = (s16)(y1 - y0);
+	return x1 - x0 < tw || y1 - y0 < th;
+}
+
+/* The pieces of the wrapping rectangle `at` that lie in the texture, four at most: each its first texel and size
+ * (pc[k][0..3]) and its place inside the rectangle (pc[k][4], pc[k][5]). Returns how many. */
+static int up_pieces(bust_texture const *const t, s16 const at[4], int pc[4][6])
+{
+	int const tw = (int)t->w, th = (int)t->h;
+	int const xs[2][3] = { { at[0], at[0] + at[2] < tw ? at[2] : tw - at[0], 0 }, { 0, at[0] + at[2] - tw, tw - at[0] } };
+	int const ys[2][3] = { { at[1], at[1] + at[3] < th ? at[3] : th - at[1], 0 }, { 0, at[1] + at[3] - th, th - at[1] } };
+	int n = 0;
+	for (int j = 0; j < 2; j++) {
+		for (int i = 0; i < 2; i++) {
+			if (xs[i][1] <= 0 || ys[j][1] <= 0) {
+				continue;
+			}
+			pc[n][0] = xs[i][0]; pc[n][1] = ys[j][0]; pc[n][2] = xs[i][1]; pc[n][3] = ys[j][1];
+			pc[n][4] = xs[i][2]; pc[n][5] = ys[j][2];
+			n++;
+		}
+	}
+	return n;
+}
+
+/* A work's part scaled: each of its pieces by the scaler's rectangle, which reads the texels around from the copy. */
+static u8 *up_part_scale(up_work const *const w)
+{
+	int const s = w->snap.scale;
+	size_t const stride = (size_t)w->at[2] * (size_t)s;
+	u8 *const out = bust_alloc(stride * (size_t)w->at[3] * (size_t)s);
+	int pc[4][6];
+	int const n = up_pieces(&w->snap, w->at, pc);
+	for (int k = 0; out && k < n; k++) {
+		if (!bust_upscale_rect(&w->snap, w->snap.method, s, pc[k][0], pc[k][1], pc[k][2], pc[k][3],
+			out + (size_t)pc[k][5] * (size_t)s * stride + (size_t)pc[k][4] * (size_t)s, stride)) {
+			bust_free(out);
+			return NULL;
+		}
+	}
+	return out;
+}
+
+static void up_work_run(void *const work)
+{
+	up_work *const w = work;
+	struct timespec t0, t1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);   /* as gfx_vk.c reads it: timespec_get is not in every platform's C library */
+	w->out = w->at[2] ? up_part_scale(w) : bust_upscale_plane(&w->snap, w->snap.method, w->snap.scale);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	w->ns = (u64)((s64)(t1.tv_sec - t0.tv_sec) * 1000000000 + (t1.tv_nsec - t0.tv_nsec));
+}
+
+/* t's live cells in its held plane as they are now: a plane scaled off the thread has them as they were when it was
+ * queued. */
+static void up_live_fill(bust_texture *const t)
+{
+	int const cw = tex_cells_w(t), ch = tex_cells_h(t), s = t->scale;
+	size_t const stride = (size_t)t->w * (size_t)s;
+	for (int cy = 0; cy < ch; cy++) {
+		for (int cx = 0; cx < cw; cx++) {
+			if (!(t->row_cells[(size_t)cy * (size_t)cw + (size_t)cx] & BUST_TEX_CELL_LIVE)) {
+				continue;
+			}
+			int const x = cx * 4, y = cy * 4, w = x + 4 > (int)t->w ? (int)t->w - x : 4, h = y + 4 > (int)t->h ? (int)t->h - y : 4;
+			bust_upscale_live(t, s, x, y, w, h, t->scaled + (size_t)y * (size_t)s * stride + (size_t)x * (size_t)s, stride);
+		}
+	}
+}
+
+/* The cells c[0], c[1] to c[2], c[3] with the cells the scaler's reach takes in around them (two cells at most; the whole
+ * width or height where that passes an edge: the texels wrap). */
+static void up_cells_reach(bust_texture const *const t, u16 c[4])
+{
+	int const cw = tex_cells_w(t), ch = tex_cells_h(t);
+	bool const wide = c[0] < 2 || c[2] + 2 > cw, tall = c[1] < 2 || c[3] + 2 > ch;
+	c[0] = (u16)(wide ? 0 : c[0] - 2);
+	c[2] = (u16)(wide ? cw : c[2] + 2);
+	c[1] = (u16)(tall ? 0 : c[1] - 2);
+	c[3] = (u16)(tall ? ch : c[3] + 2);
+}
+
+/* The plane takes the place of the one held, and its texels of the cells c0..c1 and of those in the scaler's reach of
+ * them go up. */
+static void up_install(bust_renderer *const r, u32 const id, u8 *const plane, u16 const dirty[4])
+{
+	bust_texture *const t = &r->tex[id - 1];
+	bust_free(t->scaled);
+	t->scaled = plane;
+	t->real = true;
+	r->up_planes++;
+	r->scaled_held = true;
+	r->scaled_frame = r->frame_no;
+	if (t->live) {
+		up_live_fill(t);
+	}
+	u16 cells[4];
+	memcpy(cells, dirty, sizeof cells);
+	up_cells_reach(t, cells);
+	int const x = cells[0] * 4, y = cells[1] * 4;
+	int const x1 = cells[2] * 4 < (int)t->w ? cells[2] * 4 : (int)t->w, y1 = cells[3] * 4 < (int)t->h ? cells[3] * 4 : (int)t->h;
+	if (x1 <= x || y1 <= y) {
+		return;
+	}
+	r->up_texels += (u64)(x1 - x) * (u64)(y1 - y) * (u64)(t->scale * t->scale);
+	if (r->gl) {
+		gl_rect_mark(r, id, x, y, x1 - x, y1 - y);
+	}
+	VK_CALL(bust_vk_texture_rect(r->vk, id, t, x, y, x1 - x, y1 - y));
+}
+
+/* A part scaled takes its place in the plane the back end holds: pasted into the plane where gfx.c holds it and sent from
+ * it, else sent as it is (bust_texture.patch), so no whole plane is kept for a block. */
+static void up_install_part(bust_renderer *const r, u32 const id, u8 const *const out, s16 const at[4])
+{
+	bust_texture *const t = &r->tex[id - 1];
+	int const s = t->scale;
+	int pc[4][6];
+	int const n = up_pieces(t, at, pc);
+	r->up_planes++;
+	if (t->scaled) {
+		size_t const stride = (size_t)t->w * (size_t)s, from = (size_t)at[2] * (size_t)s;
+		for (int k = 0; k < n; k++) {
+			for (int row = 0; row < pc[k][3] * s; row++) {
+				memcpy(t->scaled + ((size_t)pc[k][1] * (size_t)s + (size_t)row) * stride + (size_t)pc[k][0] * (size_t)s,
+					out + ((size_t)pc[k][5] * (size_t)s + (size_t)row) * from + (size_t)pc[k][4] * (size_t)s, (size_t)pc[k][2] * (size_t)s);
+			}
+		}
+		if (t->live) {
+			up_live_fill(t);
+		}
+	} else {
+		if (r->gl) {
+			gl_rects_flush(r);   /* the texture's waiting blocks are not this part's texels */
+		}
+		t->patch = out;
+		memcpy(t->patch_at, at, sizeof t->patch_at);
+	}
+	for (int k = 0; k < n; k++) {
+		r->up_texels += (u64)pc[k][2] * (u64)pc[k][3] * (u64)(s * s);
+		if (r->gl) {
+			gl_rect_mark(r, id, pc[k][0], pc[k][1], pc[k][2], pc[k][3]);
+			if (t->patch) {
+				gl_rects_flush(r);   /* a piece at a time: two joined would pass the part */
+			}
+		}
+		VK_CALL(bust_vk_texture_rect(r->vk, id, t, pc[k][0], pc[k][1], pc[k][2], pc[k][3]));
+	}
+	t->patch = NULL;
+}
+
+/* The cells a..b joined into t's dirty ones. */
+static void up_dirty_join(bust_texture *const t, u16 const c[4])
+{
+	if (!t->dirty[2]) {
+		memcpy(t->dirty, c, sizeof t->dirty);
+		return;
+	}
+	t->dirty[0] = c[0] < t->dirty[0] ? c[0] : t->dirty[0];
+	t->dirty[1] = c[1] < t->dirty[1] ? c[1] : t->dirty[1];
+	t->dirty[2] = c[2] > t->dirty[2] ? c[2] : t->dirty[2];
+	t->dirty[3] = c[3] > t->dirty[3] ? c[3] : t->dirty[3];
+}
+
+/* t's plane scaled here and now for its dirty cells. */
+static void up_now(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	u16 cells[4];
+	memcpy(cells, t->dirty, sizeof cells);
+	memset(t->dirty, 0, sizeof t->dirty);
+	u8 *const plane = bust_upscale_plane(t, t->method, t->scale);
+	if (plane) {
+		up_install(r, id, plane, cells);
+	}
+}
+
+/* t's plane queued for its dirty cells; false where it could not be (no thread, no memory). */
+static bool up_queue(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	if (!r->jobs && !r->up_sync) {
+		char const *const e = getenv("BUST_UPSCALE_SYNC");
+		r->up_sync = e && *e && *e != '0';
+		r->jobs = r->up_sync ? NULL : bust_jobs_create(0);
+		r->up_sync |= !r->jobs;
+	}
+	if (!r->jobs) {
+		return false;
+	}
+	size_t const texels = (size_t)t->w * t->h, entries = (size_t)t->clut_count * 256;
+	size_t const cells = (size_t)tex_cells_w(t) * (size_t)tex_cells_h(t);
+	up_work *const w = bust_calloc(1, sizeof *w);
+	if (!w) {
+		return false;
+	}
+	w->snap = *t;
+	w->snap.scaled = NULL;
+	w->snap.rgba = NULL;
+	w->snap.patch = NULL;
+	/* the back end holds the plane: the dirty cells and what they reach alone; a live texture's without its plane held,
+	 * whose live cells' texels could not be put back, whole */
+	if (!(t->real && (t->scaled || !t->live) && up_part(t, t->dirty, w->at))) {
+		memset(w->at, 0, sizeof w->at);
+	}
+	w->snap.index = bust_alloc(texels);
+	w->snap.clut = bust_alloc(entries * sizeof(u16));
+	w->snap.row_cells = bust_alloc(cells * sizeof(u32));
+	if (!w->snap.index || !w->snap.clut || !w->snap.row_cells) {
+		up_work_free(w);
+		return false;
+	}
+	memcpy(w->snap.index, t->index, texels);
+	memcpy(w->snap.clut, t->clut, entries * sizeof(u16));
+	memcpy(w->snap.row_cells, t->row_cells, cells * sizeof(u32));
+	w->id = id;
+	w->serial = t->serial;
+	w->writes = t->writes;
+	memcpy(w->cells, t->dirty, sizeof w->cells);
+	if (!bust_jobs_add(r->jobs, up_work_run, w)) {
+		up_work_free(w);
+		return false;
+	}
+	memset(t->dirty, 0, sizeof t->dirty);
+	t->pending = true;
+	r->up_jobs++;
+	return true;
+}
+
+/* A finished work: its plane installed, unless the texture is another now (dropped) or was written into meanwhile (stale:
+ * its cells wanted again, the written block showing its own texels until a plane comes that has them). */
+static void up_done(bust_renderer *const r, up_work *const w)
+{
+	r->up_jobs--;
+	r->up_ns += w->ns;
+	bust_texture *const t = w->id <= r->tex_count ? &r->tex[w->id - 1] : NULL;
+	if (t && t->w && t->serial == w->serial) {
+		t->pending = false;
+		if (w->out && t->writes == w->writes && w->at[2] && t->real && (t->scaled || !t->live)) {   /* not over a stand-in sent since */
+			up_install_part(r, w->id, w->out, w->at);
+		} else if (w->out && t->writes == w->writes && !w->at[2]) {
+			up_install(r, w->id, w->out, w->cells);
+			w->out = NULL;
+		} else {
+			r->up_stale++;
+			up_dirty_join(t, w->cells);
+			r->rows_new = true;
+		}
+	}
+	up_work_free(w);
+}
+
+/* A frame's end: the finished planes taken in, and the textures whose cells took new rows this frame queued. */
+static void up_frame(bust_renderer *const r)
+{
+	if (r->jobs) {
+		for (up_work *w = bust_jobs_take(r->jobs); w; w = bust_jobs_take(r->jobs)) {
+			up_done(r, w);
+		}
+	}
+	if (!r->rows_new || !r->gpu) {
+		return;
+	}
+	r->rows_new = false;
+	for (u32 id = 1; id <= r->tex_count; id++) {
+		bust_texture *const t = &r->tex[id - 1];
+		if (!t->w || t->scale <= 1 || !t->dirty[2] || !t->index) {
+			continue;
+		}
+		if (t->pending) {
+			r->rows_new = true;   /* after the work it has out */
+		} else if (!up_queue(r, id)) {
+			up_now(r, id);
+		}
+	}
+}
+
+bool bust_gfx_upscale_busy(bust_renderer const *const r) { return r && (r->up_jobs > 0 || r->rows_new); }
+
+void bust_gfx_upscale_counts(bust_renderer const *const r, int *const planes, int *const stale)
+{
+	*planes = r ? r->up_planes : 0;
+	*stale = r ? r->up_stale : 0;
+}
+
+void bust_gfx_upscale_cost(bust_renderer const *const r, u64 *const ns, u64 *const texels)
+{
+	*ns = r ? r->up_ns : 0;
+	*texels = r ? r->up_texels : 0;
+}
+
+void bust_gfx_upscale_finish(bust_renderer *const r)
+{
+	while (r && r->gpu && bust_gfx_upscale_busy(r)) {
+		if (r->jobs) {
+			bust_jobs_wait(r->jobs);
+		}
+		up_frame(r);
+	}
+}
+
+void bust_gfx_set_upscale_dancers(bust_renderer *const r, int most)
+{
+	most = most < 1 ? 1 : most > 4 ? 4 : most;
+	if (!r || r->upscale_dancers == most) {
+		return;
+	}
+	r->upscale_dancers = most;
+	if (r->upscale > 1 && r->upscale_method == BUST_UPSCALE_ADAPTIVE) {
+		upscale_resend(r);
+	}
+}
+
+void bust_gfx_set_upscale_detail(bust_renderer *const r, bool const whole)
+{
+	int const blend = whole ? BUST_UPSCALE_BLEND_NONE : BUST_UPSCALE_BLEND_ALL;
+	if (!r || bust_upscale_detail_blend == blend) {
+		return;
+	}
+	bust_upscale_detail_blend = blend;
+	if (r->upscale > 1 && r->upscale_method == BUST_UPSCALE_ADAPTIVE) {
+		upscale_resend(r);
 	}
 }
 
@@ -568,6 +1246,9 @@ void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
 	bust_free(t->index);
 	bust_free(t->rgba);
 	bust_free(t->clut);
+	bust_free(t->scaled);
+	tex_dump_rows(t);
+	bust_free(t->row_cells);
 	memset(t, 0, sizeof(*t));
 	r->tex_out[id - 1] = 0;
 	t->id = id;   /* the id stays reserved so live handles never shift */
@@ -596,6 +1277,59 @@ bust_texture const *bust_gfx_texture(bust_renderer *const r, u32 const id)
 	return t;
 }
 
+/* A block was written into the texels x, y, w, h of texture `id`; the rectangle becomes the one to upload. No write scales
+ * anything on this thread (a block of CONTOUR's at a sheet's edge took 4 to 12 ms, a stage's animated strip under SCALE or
+ * MMPX 15 to 45 ms of every frame).
+ * A dancer's sheet (a face or a hand swapped in): the block goes up as its texels repeated, and the plane is scaled again
+ * off the thread from the sheet as it is now.
+ * Any other texture (a stage's animation): the block's cells turn live (bust_texture.row_cells) and stay as they are, a
+ * write costing its own texels, repeated. ADAPTIVE's scaler lets a live texel decide nothing around it; the first write
+ * into a cell has the texels around it scaled again off the thread. */
+static void tex_written(bust_renderer *const r, u32 const id, int *const x, int *const y, int *const w, int *const h)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	int const cw = tex_cells_w(t);
+	int const cx0 = *x >> 2, cy0 = *y >> 2, cx1 = (*x + *w + 3) >> 2, cy1 = (*y + *h + 3) >> 2;
+	if (t->scale <= 1 || !t->row_cells) {
+		t->writes++;
+		return;
+	}
+	if (t->scene == BUST_SCENE_DANCER) {
+		t->writes++;
+		u16 const cells[4] = { (u16)cx0, (u16)cy0, (u16)cx1, (u16)cy1 };
+		up_dirty_join(t, cells);
+		r->rows_new = true;
+		if (t->scaled) {
+			size_t const stride = (size_t)t->w * t->scale;
+			bust_upscale_live(t, t->scale, *x, *y, *w, *h, t->scaled + (size_t)*y * t->scale * stride + (size_t)*x * t->scale, stride);
+		}
+		return;
+	}
+	bool fresh = false;
+	for (int cy = cy0; cy < cy1; cy++) {
+		u32 *const cells = t->row_cells + (size_t)cy * (size_t)cw;
+		for (int cx = cx0; cx < cx1; cx++) {
+			fresh |= !(cells[cx] & BUST_TEX_CELL_LIVE);
+			cells[cx] |= BUST_TEX_CELL_LIVE;
+		}
+	}
+	t->live = true;
+	if (fresh) {
+		t->writes++;   /* a plane being scaled read the cells as they were */
+		u16 const cells[4] = { (u16)cx0, (u16)cy0, (u16)cx1, (u16)cy1 };
+		up_dirty_join(t, cells);
+		r->rows_new = true;
+	}
+	*x = cx0 * 4;
+	*y = cy0 * 4;
+	*w = (cx1 * 4 < (int)t->w ? cx1 * 4 : (int)t->w) - *x;
+	*h = (cy1 * 4 < (int)t->h ? cy1 * 4 : (int)t->h) - *y;
+	if (t->scaled) {
+		size_t const stride = (size_t)t->w * t->scale;
+		bust_upscale_live(t, t->scale, *x, *y, *w, *h, t->scaled + (size_t)*y * t->scale * stride + (size_t)*x * t->scale, stride);
+	}
+}
+
 bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const sx, int const sy, int const dx, int const dy, int const w, int const h)
 {
 	if (!r || id == 0 || id > r->tex_count) {
@@ -620,10 +1354,12 @@ bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const
 			memmove(t->index + (size_t)(dy + y) * t->w + dx, t->index + (size_t)(sy + y) * t->w + sx, (size_t)w);
 		}
 	}
+	int ux = dx, uy = dy, uw = w, uh = h;
+	tex_written(r, id, &ux, &uy, &uw, &uh);
 	if (r->gl) {
-		gl_rect_mark(r, id, dx, dy, w, h);
+		gl_rect_mark(r, id, ux, uy, uw, uh);
 	}
-	VK_CALL(bust_vk_texture_rect(r->vk, id, t, dx, dy, w, h));
+	VK_CALL(bust_vk_texture_rect(r->vk, id, t, ux, uy, uw, uh));
 	return true;
 }
 
@@ -643,10 +1379,12 @@ bool bust_gfx_texture_write_block(bust_renderer *const r, u32 const id, int cons
 	for (int y = 0; y < h; y++) {
 		memcpy(t->index + (size_t)(dy + y) * t->w + dx, src + (size_t)y * stride, (size_t)w);
 	}
+	int ux = dx, uy = dy, uw = w, uh = h;
+	tex_written(r, id, &ux, &uy, &uw, &uh);
 	if (r->gl) {
-		gl_rect_mark(r, id, dx, dy, w, h);
+		gl_rect_mark(r, id, ux, uy, uw, uh);
 	}
-	VK_CALL(bust_vk_texture_rect(r->vk, id, t, dx, dy, w, h));
+	VK_CALL(bust_vk_texture_rect(r->vk, id, t, ux, uy, uw, uh));
 	return true;
 }
 
@@ -706,6 +1444,7 @@ bust_renderer *bust_gfx_create(int width, int height)
 		return NULL;
 	}
 	r->depth_mode = BUST_DEPTH_SORT;
+	r->upscale_dancers = BUST_UPSCALE_DANCERS;
 	{ char const *const e = getenv("BUST_TEX_KEEP"); r->tex_keep = e && *e && *e != '0'; }
 	ps1_tab_init();
 	if (width < 1) {
@@ -812,6 +1551,76 @@ void bust_gfx_set_dither(bust_renderer *const r, bool const on)
 	VK_CALL(bust_vk_set_dither(r->vk, on));
 }
 
+/* The back end told of the filter the method's planes are drawn with (none unscaled), before their upload. */
+static void upscale_filter(bust_renderer *const r)
+{
+	int const filter = r->upscale > 1 ? bust_upscale_filter(r->upscale_method) : BUST_UPSCALE_FILTER_NONE;
+	if (r->gl) {
+		bust_gl_set_filter(r->gl, filter);
+	}
+	VK_CALL(bust_vk_set_filter(r->vk, filter));
+}
+
+/* The scene's textures sent again at a new scale or by a new method: each finds a new place (the old one's room goes back
+ * at the next repack, which the frame's end makes when one finds none). */
+static void upscale_resend(bust_renderer *const r)
+{
+	upscale_filter(r);
+	for (u32 id = 1; id <= r->tex_count; id++) {
+		bust_texture *const t = &r->tex[id - 1];
+		if (!t->w || !t->scene || t->direct || !tex_need(r, id)) {
+			continue;
+		}
+		tex_scale(r, id);
+		if (r->gl) {
+			gl_rect_drop(r, id);
+			bust_gl_texture(r->gl, id, t);
+		}
+		VK_CALL(bust_vk_texture(r->vk, id, t));
+	}
+}
+
+void bust_gfx_set_upscale(bust_renderer *const r, int scale)
+{
+	if (!r) {
+		return;
+	}
+	scale = scale < 2 ? 1 : scale > BUST_UPSCALE_MAX ? BUST_UPSCALE_MAX : scale;
+	if (scale == (r->upscale > 1 ? r->upscale : 1)) {
+		return;
+	}
+	r->upscale = scale;
+	upscale_resend(r);
+}
+
+void bust_gfx_set_upscale_method(bust_renderer *const r, int method)
+{
+	if (!r) {
+		return;
+	}
+	method = method < 0 || method >= BUST_UPSCALE_METHODS ? BUST_UPSCALE_ADAPTIVE : method;
+	if (method == r->upscale_method) {
+		return;
+	}
+	r->upscale_method = method;
+	if (r->upscale > 1) {
+		upscale_resend(r);
+	}
+}
+
+int bust_gfx_upscale_method(bust_renderer const *const r) { return r ? r->upscale_method : BUST_UPSCALE_ADAPTIVE; }
+
+int bust_gfx_upscale(bust_renderer const *const r) { return r && r->upscale > 1 ? r->upscale : 1; }
+
+int bust_gfx_upscale_cap(bust_renderer const *const r)
+{
+	if (!r || !r->gpu) {
+		return BUST_UPSCALE_MAX;
+	}
+	return r->gpu->atlas.max_h >= 8192 ? BUST_UPSCALE_MAX : 2;
+}
+
+
 bool bust_gfx_ps1_colour(bust_renderer const *const r) { return r && r->ps1_colour; }
 
 void bust_gfx_destroy(bust_renderer *r)
@@ -819,10 +1628,14 @@ void bust_gfx_destroy(bust_renderer *r)
 	if (!r) {
 		return;
 	}
+	bust_jobs_destroy(r->jobs, up_work_free);
 	for (u32 i = 0; i < r->tex_count; i++) {
+		tex_dump_rows(&r->tex[i]);
+		bust_free(r->tex[i].row_cells);
 		bust_free(r->tex[i].index);
 		bust_free(r->tex[i].rgba);
 		bust_free(r->tex[i].clut);
+		bust_free(r->tex[i].scaled);
 		bust_free(r->orig[i].index);
 		bust_free(r->orig[i].clut);
 		bust_free(r->lut[i]);
@@ -1032,6 +1845,7 @@ static void gpu_set(bust_renderer *const r)
 {
 	r->gpu = r->gl ? bust_gl_base(r->gl) : NULL;
 	VK_CALL(r->gpu = bust_vk_base(r->vk));
+	upscale_filter(r);
 }
 
 void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)
@@ -1046,6 +1860,7 @@ void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)
 	if (!gl) {
 		return;
 	}
+	tex_planes(r);
 	bust_gl_set_ps1_colour(gl, r->ps1_colour);
 	bust_gl_set_dither(gl, !r->no_dither);
 	bust_gl_resize(gl, r->width, r->height);
@@ -1095,6 +1910,7 @@ void bust_gfx_attach_vk(bust_renderer *const r, bust_vk *const vk)
 	if (!vk) {
 		return;
 	}
+	tex_planes(r);
 	bust_vk_set_ps1_colour(vk, r->ps1_colour);
 	bust_vk_set_dither(vk, !r->no_dither);
 	bust_vk_resize(vk, r->width, r->height);
@@ -2082,6 +2898,16 @@ void bust_gfx_submit_front(bust_renderer *const r, bust_poly const *const p) { s
 
 static void submit(bust_renderer *const r, bust_poly const *p, bool const tested)
 {
+	if (p->texture && p->texture <= r->tex_count && r->tex[p->texture - 1].row_cells) {
+		f32 u0 = p->u[0], u1 = u0, v0 = p->v[0], v1 = v0;
+		for (int i = 1; i < p->nverts; i++) {
+			u0 = p->u[i] < u0 ? p->u[i] : u0;
+			u1 = p->u[i] > u1 ? p->u[i] : u1;
+			v0 = p->v[i] < v0 ? p->v[i] : v0;
+			v1 = p->v[i] > v1 ? p->v[i] : v1;
+		}
+		row_use(r, p->texture, p->clut_row, u0, v0, u1, v1);
+	}
 	if (!r || !p) {
 		return;
 	}
@@ -2731,6 +3557,9 @@ static void mesh_texels(bust_renderer *const r)
 		}
 		pf->texels = (u8)bust_gpu_texels(r->gpu, pf->texture, c->row, u0, v0, u1, v1);
 		pf->texels_ver = ver;
+		if (pf->texture && pf->texture <= r->tex_count && c->row >= 0) {
+			row_use(r, pf->texture, (u32)c->row, (f32)u0, (f32)v0, (f32)u1, (f32)v1);
+		}
 	}
 }
 
@@ -3133,36 +3962,74 @@ static void fx_view(bust_renderer const *r, f32 v[4]);
  * every texture given up is fetched back first (tex_need_all: a read back from the GPU, which waits for its work), then
  * all are uploaded again. A round's load asks for it as its textures replace the menus' (round_load_begin's page runs it,
  * main.c draw_loading); left to the frame's end it held the round's first frame (460 ms under a shared GPU at PS1 7X). */
+/* The repack's order: the textures by their height in the atlas, tallest first (ties by id), so the shelves (gpu_draw.h
+ * bust_gpu_shelves_place) fill with textures of one height: in upload order a 4X round left a third of its rows as gaps. */
+typedef struct { u32 h, id; } repack_key;
+
+static int repack_cmp(void const *const pa, void const *const pb)
+{
+	repack_key const *const a = pa, *const b = pb;
+	if (a->h != b->h) {
+		return a->h > b->h ? -1 : 1;
+	}
+	return a->id < b->id ? -1 : a->id > b->id;
+}
+
+/* Every texture to the back end, in the repack's order (id order where the list cannot be made): Vulkan's where it is
+ * attached, else OpenGL's. */
+static void repack_send(bust_renderer *const r, repack_key *const order)
+{
+	bool const vk = bust_gfx_vk(r) != NULL;
+	u32 n = 0;
+	for (u32 i = 0; i < r->tex_count; i++) {
+		bust_texture const *const t = &r->tex[i];
+		if (!t->w) {
+			continue;
+		}
+		if (order) {
+			order[n++] = (repack_key){ t->direct ? 0u : t->h * (t->scale > 1 ? t->scale : 1u), i + 1 };
+		} else {
+			if (!vk) {
+				bust_gl_texture(r->gl, i + 1, &r->tex[i]);
+			}
+			VK_CALL(bust_vk_texture(r->vk, i + 1, &r->tex[i]));
+		}
+	}
+	if (!order) {
+		return;
+	}
+	qsort(order, n, sizeof *order, repack_cmp);
+	for (u32 k = 0; k < n; k++) {
+		u32 const id = order[k].id;
+		if (!vk) {
+			bust_gl_texture(r->gl, id, &r->tex[id - 1]);
+		}
+		VK_CALL(bust_vk_texture(r->vk, id, &r->tex[id - 1]));
+	}
+}
+
 bool bust_gfx_repack(bust_renderer *const r)
 {
 	if (!r || !r->gpu || !bust_gpu_atlas_repack_wanted(&r->gpu->atlas)) {
 		return false;
 	}
-#ifdef BUST_VULKAN
-	if (r->vk) {
-		tex_need_all(r);
-		bust_vk_atlas_clear(r->vk);
-		for (u32 i = 0; i < r->tex_count; i++) {
-			if (r->tex[i].w) {
-				bust_vk_texture(r->vk, i + 1, &r->tex[i]);
-			}
+	tex_need_all(r);
+	tex_planes(r);
+	/* again while the textures still find no room in a grown atlas or leave it short of its spare rows (a few passes at
+	 * most: each grows it) */
+	repack_key *const order = bust_alloc((size_t)(r->tex_count ? r->tex_count : 1) * sizeof *order);
+	for (int pass = 0; pass < 4 && bust_gpu_atlas_repack_wanted(&r->gpu->atlas); pass++) {
+		if (bust_gfx_vk(r)) {
+			VK_CALL(bust_vk_atlas_clear(r->vk));
+		} else {
+			bust_gl_atlas_clear(r->gl);
 		}
+		repack_send(r, order);
 		r->gpu->atlas.repacking = false;
-		return true;
+		bust_gpu_atlas_spare(&r->gpu->atlas);
 	}
-#endif
-	if (r->gl) {
-		tex_need_all(r);
-		bust_gl_atlas_clear(r->gl);
-		for (u32 i = 0; i < r->tex_count; i++) {
-			if (r->tex[i].w) {
-				bust_gl_texture(r->gl, i + 1, &r->tex[i]);
-			}
-		}
-		r->gpu->atlas.repacking = false;
-		return true;
-	}
-	return false;
+	bust_free(order);
+	return true;
 }
 
 void bust_gfx_end(bust_renderer *const r)
@@ -3171,6 +4038,7 @@ void bust_gfx_end(bust_renderer *const r)
 		return;
 	}
 	memcpy(r->meas_last, r->meas, sizeof r->meas_last);
+	up_frame(r);
 	gl_rects_flush(r);   /* the frame's block copies, before any read back, give-up or draw */
 	{   /* the frame's projection for a shader effect's post stage, then none until the next scene gives it again */
 		f32 v[4];
@@ -3186,6 +4054,7 @@ void bust_gfx_end(bust_renderer *const r)
 		r->scene_h = 0;
 	}
 	bust_gfx_repack(r);
+	tex_scaled(r);
 	r->frame_no++;
 	tex_give_up(r);
 	mesh_frame_upload(r);

@@ -9,6 +9,7 @@
 
 #include <dirent.h>
 #include <pthread.h>
+#include <time.h>
 
 #include "lua.h"
 
@@ -42,7 +43,7 @@ static int g_compiled[BUST_SHADER_KINDS] = { -2, -2 };   /* the effect each kind
 static bool g_available;
 static bool g_es2;                 /* the last sync's back end was OpenGL ES 2.0 */
 static bool g_ps1;                 /* the PS1 graphics types are in force (bust_shaders_enforce): no effect runs */
-static bool g_wait;                /* a kind's Vulkan builds are being made on their thread: the next sync looks again */
+static bool g_wait;                /* a kind's builds are being made on their thread: the next sync looks again */
 static bool g_blocking;            /* bust_shaders_set_blocking: the next sync that sets the effects waits for them */
 static unsigned g_scan;            /* bumped by every reading of the files: a build of an older text is not this choice's */
 static bust_gl *g_state_gl;        /* the last sync's back end, which bust_shaders_set_state hands the state to */
@@ -962,6 +963,170 @@ static int vk_set_built(struct bust_vk *const vk, int const kind, bust_shader_de
 }
 #endif
 
+/* ── An OpenGL effect's programs, linked on a thread ──
+ * One job at a time (the one worker context, the one store of binaries: gfx_gl.h); a kind that wants its effect set
+ * while another's programs are being linked waits for them. */
+enum { GL_JOB_STRINGS = 5 + 2 * BUST_GL_FX_BUFFERS + BUST_GL_FX_PARAMS };
+typedef struct {
+	bool running;              /* the thread was started and is not joined yet */
+	int kind, def;             /* which kind's effect, of which reading of the files */
+	unsigned scan;
+	int base;                  /* the back end's own programs it has yet to make, linked with the effect's (gfx_gl.h BUST_GL_BASE_*) */
+	bust_gl_effect fx;         /* the effect, its text the job's own copy (a reload frees the definitions') */
+	char *own[GL_JOB_STRINGS];
+	int owned;
+	bool ok;
+	char err[600];
+	f64 ms;                    /* the worker's time at it */
+	atomic_bool done;
+	pthread_t thread;
+} gl_job;
+static gl_job g_gl_job;
+static bust_shaders_gl_worker g_gl_worker;
+static bool g_gl_worker_set;
+
+void bust_shaders_set_gl_worker(bust_shaders_gl_worker const *const w)
+{
+	g_gl_worker_set = w != NULL;
+	if (w) {
+		g_gl_worker = *w;
+	}
+}
+
+static char const *gl_job_keep(gl_job *const j, char const *const text)
+{
+	if (!text || j->owned == GL_JOB_STRINGS) {
+		return NULL;
+	}
+	size_t const n = strlen(text) + 1;
+	char *const copy = bust_alloc(n);
+	if (copy) {
+		memcpy(copy, text, n);
+		j->own[j->owned++] = copy;
+	}
+	return copy;
+}
+
+static f64 now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (f64)t.tv_sec * 1e3 + (f64)t.tv_nsec / 1e6;
+}
+
+static void *gl_job_run(void *const arg)
+{
+	gl_job *const j = arg;
+	f64 const t0 = now_ms();
+	if (g_gl_worker.current(true)) {
+		j->ok = bust_gl_prebuild_effect(g_gl_worker.getproc, &j->fx, j->kind == BUST_SHADER_SCREEN, j->base, j->err, sizeof j->err);
+		g_gl_worker.current(false);
+		j->ms = now_ms() - t0;
+	} else {
+		j->ok = false;
+		snprintf(j->err, sizeof j->err, "the worker's context cannot be taken");
+	}
+	atomic_store(&j->done, true);
+	return NULL;
+}
+
+/* A job whose thread is joined, or never started: its context closed, what it kept freed. */
+static void gl_job_free(gl_job *const j)
+{
+	g_gl_worker.close();
+	bust_gl_binaries_drop();
+	for (int k = 0; k < j->owned; k++) {
+		bust_free(j->own[k]);
+	}
+	memset(j, 0, sizeof *j);
+}
+
+/* The thread joined (waited for when it is still at it) and the job freed. */
+static void gl_job_end(gl_job *const j)
+{
+	if (j->running) {
+		pthread_join(j->thread, NULL);
+		gl_job_free(j);
+	}
+}
+
+static bool gl_job_begin(gl_job *const j, bust_gl const *const gl, int const kind, bust_shader_def const *const d, bust_gl_effect const *const fx)
+{
+	if (!g_gl_worker.open(g_gl_worker.user)) {
+		return false;
+	}
+	memset(j, 0, sizeof *j);
+	j->kind = kind;
+	j->def = g_current[kind];
+	j->scan = g_scan;
+	/* the hull where the effect draws the engine's outlines; a screen effect makes none of the scene's programs */
+	j->base = kind == BUST_SHADER_SCREEN ? 0 : bust_gl_base_missing(gl) & (BUST_GL_BASE_MESHES | (d->outline.on ? BUST_GL_BASE_HULL : 0));
+	j->fx = *fx;
+	bust_gl_effect *const e = &j->fx;
+	e->shade = gl_job_keep(j, e->shade); e->post = gl_job_keep(j, e->post); e->screen = gl_job_keep(j, e->screen);
+	e->vertex = gl_job_keep(j, e->vertex); e->outline = gl_job_keep(j, e->outline);
+	for (int k = 0; k < e->buffers; k++) {
+		e->buf_id[k] = gl_job_keep(j, e->buf_id[k]);
+		e->buf_code[k] = gl_job_keep(j, e->buf_code[k]);
+	}
+	for (int k = 0; k < e->params; k++) {
+		e->param_name[k] = gl_job_keep(j, e->param_name[k]);
+	}
+	atomic_store(&j->done, false);
+	if (pthread_create(&j->thread, NULL, gl_job_run, j) != 0) {
+		gl_job_free(j);
+		return false;
+	}
+	j->running = true;
+	return true;
+}
+
+/* A kind's chosen effect set on the OpenGL back end from programs linked on the worker: SET_PENDING while they are
+ * being linked (the back end keeps what it had), then whether the effect is set. Set from their text here where there is
+ * no worker, and by a blocking sync. */
+static int gl_set_built(bust_gl *const gl, int const kind, bust_shader_def const *const d, bust_gl_effect const *const fx, char *const err,
+	size_t const n)
+{
+	gl_job *const j = &g_gl_job;
+	bool const screen = kind == BUST_SHADER_SCREEN;
+	bool const mine = j->running && j->kind == kind && j->def == g_current[kind] && j->scan == g_scan;
+	if (g_blocking || !g_gl_worker_set || !bust_gl_binaries(gl)) {
+		gl_job_end(j);   /* nothing is linked here while the worker links */
+		return be_set(gl, NULL, screen, d, fx, err, n) ? SET_OK : SET_FAILED;
+	}
+	if (j->running && !mine) {   /* another choice's: let it end */
+		if (!atomic_load(&j->done)) {
+			return SET_PENDING;
+		}
+		gl_job_end(j);
+	}
+	if (!j->running) {
+		if (!gl_job_begin(j, gl, kind, d, fx)) {
+			return be_set(gl, NULL, screen, d, fx, err, n) ? SET_OK : SET_FAILED;   /* no context or no thread: linked here */
+		}
+		return SET_PENDING;
+	}
+	if (!atomic_load(&j->done)) {
+		return SET_PENDING;
+	}
+	pthread_join(j->thread, NULL);
+	/* the programs from their binaries; one the worker did not link (an effect that does not build: its error comes from
+	 * here) is linked from its text */
+	f64 const t0 = now_ms();
+	int loaded = 0, linked = 0;
+	bust_gl_use_binaries(gl, true);
+	bool const ok = be_set(gl, NULL, screen, d, fx, err, n);
+	if (ok && (j->base & BUST_GL_BASE_HULL)) {
+		bust_gl_hull_prepare(gl);
+	}
+	bust_gl_binaries_used(gl, &loaded, &linked);
+	bust_gl_use_binaries(gl, false);
+	bust_infof("shaders: %s: its programs linked on a thread in %.0f ms; set in %.1f ms, %d from their binaries and %d linked here\n", d->id, j->ms,
+		now_ms() - t0, loaded, linked);
+	gl_job_free(j);
+	return ok ? SET_OK : SET_FAILED;
+}
+
 bool bust_shaders_busy(void) { return g_wait; }
 void bust_shaders_set_blocking(bool const on) { g_blocking = on; }
 
@@ -972,6 +1137,7 @@ void bust_shaders_shutdown(void)
 		job_end(&g_job[kind]);
 	}
 #endif
+	gl_job_end(&g_gl_job);
 	g_wait = false;
 }
 
@@ -999,7 +1165,11 @@ static bust_shader_def const *fill_fx(int const kind, bust_gl_effect *const fx)
 	return d;
 }
 
-void bust_shaders_forget_backend(void) { g_applied_gl = NULL; g_state_gl = NULL; g_state_vk = NULL; }
+void bust_shaders_forget_backend(void)
+{
+	gl_job_end(&g_gl_job);   /* the windows and their contexts may be made again: no worker's left at it */
+	g_applied_gl = NULL; g_state_gl = NULL; g_state_vk = NULL;
+}
 
 bool bust_shaders_runs(int i) { return i >= 0 && i < g_count && g_available; }
 
@@ -1017,6 +1187,11 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 		be = NULL;
 	}
 	g_available = be != NULL;
+	/* an OpenGL worker's programs nobody waits for any more (the effect was taken off, or the back end is another) */
+	if (g_gl_job.running && atomic_load(&g_gl_job.done)
+		&& (!gl || !be || g_current[g_gl_job.kind] != g_gl_job.def || g_gl_job.scan != g_scan)) {
+		gl_job_end(&g_gl_job);
+	}
 	if (!be) {
 		g_applied_gl = NULL; g_state_gl = NULL; g_state_vk = NULL; return;
 	}
@@ -1041,12 +1216,15 @@ void bust_shaders_sync(bust_gl *gl, struct bust_vk *vk, f64 const seconds)
 			}
 			char err[600] = "";
 			int set = SET_FAILED;
-			bool const threaded = vk && runs;   /* Vulkan's builds on a thread; OpenGL, and taking an effect off, here */
+			bool const threaded = runs;   /* an effect's builds on a thread; taking one off, here */
 #ifdef BUST_VULKAN
-			if (threaded) {
+			if (threaded && vk) {
 				set = vk_set_built(vk, kind, d, &fx, err, sizeof err);
 			}
 #endif
+			if (threaded && gl) {
+				set = gl_set_built(gl, kind, d, &fx, err, sizeof err);
+			}
 			if (!threaded) {
 				set = be_set(gl, vk, screen, runs ? d : NULL, runs ? &fx : NULL, err, sizeof err) ? SET_OK : SET_FAILED;
 			}

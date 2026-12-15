@@ -11,6 +11,9 @@
 
 #include "../util/bust_a_groove.h"
 
+/* What of the 3D scene draws a texture (bust_texture.scene). */
+enum { BUST_SCENE_NONE = 0, BUST_SCENE_STAGE, BUST_SCENE_DANCER, BUST_SCENE_EFFECT };
+
 typedef struct {
 	u32 id;
 	u32 w, h;
@@ -19,7 +22,31 @@ typedef struct {
 	u8  *rgba;          /* 16bpp direct plane, w*h*4 bytes (NULL when indexed) */
 	u32 clut_count;     /* number of CLUT rows */
 	u16 *clut;          /* clut_count * 256 RGB555 entries */
+	u8 scene;           /* BUST_SCENE_*: what of the 3D scene draws it (0 none of it); TEXTURE UPSCALING scales by it */
+	u8 scale;           /* the GPU back ends hold its plane at this many times its size (gfx.c sets it; 0 or 1 as it is) */
+	u8 method;          /* by this upscale.h method (gfx.c sets it with the scale) */
+	u8 *scaled;         /* that plane (its stand-in, the texels repeated, until gfx.c's threads have made it), held a while after its
+	                     * last use and while it has live cells (gfx.c tex_scaled) */
+	bool classed;       /* its scaled plane holds each new texel's blend above its index (upscale.h ADAPTIVE; gfx.c sets it) */
+	/* gfx.c's, for the scaled plane, which is made off the drawing thread once its texels' rows are known (gfx.c up_*) */
+	u32 serial;         /* the scaled plane's identity: a work queued under another is dropped */
+	u16 dirty[4];       /* the cells x0, y0 to x1, y1 (the end past the last) whose rows changed since they were scaled; x1 0: none */
+	u8 writes;          /* its blocks written, counted: a plane scaled from an older count is stale */
+	bool pending;       /* a work of it is queued or being run */
+	bool real;          /* the back end holds its scaled plane, not the stand-in (its texels repeated): the dirty cells alone are
+	                     * scaled again */
+	u8 const *patch;    /* while gfx.c sends a part of the scaled plane that it does not hold whole: the part's new texels, rows of
+	                     * patch_at[2] * scale (gpu_draw.c bust_gpu_scaled_part) */
+	s16 patch_at[4];    /* the part's first texel and its size in texels; it wraps past the texture's edges */
+	u32 dump;           /* BUST_TEX_DUMP: its number there + 1 */
+	bool live;          /* some cell of it is live (row_cells BUST_TEX_CELL_LIVE) */
+	u32 *row_cells;     /* for each cell of 4 x 4 texels (rows of (w + 3) / 4), the palette rows it has been drawn with, bit r for
+	                     * row r (rows past 30 as 30), and BUST_TEX_CELL_LIVE where a block was written into it while the texture
+	                     * was up (a blink, a stage's texel animation); NULL while unknown. The scaler compares a cell's colours
+	                     * in those rows, and leaves a live cell's texels as they are. */
 } bust_texture;
+
+#define BUST_TEX_CELL_LIVE 0x80000000u
 
 /* Decodes a TIM image. False when it is not a readable TIM. The buffers are
  * the caller's (free with bust_texture_free). */

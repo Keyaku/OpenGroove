@@ -78,6 +78,11 @@ void bust_gl_take_stats(bust_gl *g, u32 *draws, u32 *vertices);
 /* The atlas emptied for a repack (bust_gpu_atlas_repack_wanted): every texture is uploaded again, unchanged, until the
  * atlas's `repacking` is put back. */
 void bust_gl_atlas_clear(bust_gl *g);
+/* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on. Desktop OpenGL's
+ * alone: OpenGL ES draws their planes unfiltered. */
+void bust_gl_set_filter(bust_gl *g, int filter);
+/* Whether its shaders run the filters (desktop OpenGL). */
+bool bust_gl_filters(bust_gl const *g);
 /* A poly of this frame samples BUST_GFX_FRAME_TEXTURE (its u / v already in the target's pixels): the frame's colour
  * target is copied before the next frame clears it. */
 void bust_gl_frame_used(bust_gl *g);
@@ -194,6 +199,24 @@ void bust_gl_set_effect_params(bust_gl *g, f32 const *v, int n);
  * composed picture, fx_src_size the 3D frame's pixels, fx_out_size the picture's on the window, fx_scene 1. NULL, or no
  * `screen`: none. False with err set when its GLSL does not compile: no screen effect then. */
 bool bust_gl_set_screen_effect(bust_gl *g, bust_gl_effect const *fx, char *err, size_t err_size);
+/* An effect's programs linked ahead of bust_gl_set_effect / bust_gl_set_screen_effect, off the thread that draws
+ * (gfx_gl.c "program binaries"). bust_gl_prebuild_effect runs on a thread whose current context is another one of the
+ * game's kind: it links the effect's programs there and keeps their binaries (false with the reason when the effect does
+ * not build or the context gives no binaries); `base`: the back end's own programs to link with it, those the game's
+ * back end has yet to make (bust_gl_base_missing): the meshes', which a scene effect's set makes, and the outlines' hull,
+ * made at the first outline drawn (bust_gl_hull_prepare makes it at once, for an effect that draws outlines). Once that
+ * thread is done, the game's back end makes its programs from them
+ * between bust_gl_use_binaries(g, true) and (g, false), linking any it does not find; bust_gl_binaries_used then tells
+ * how many came each way, and bust_gl_binaries_drop frees what was not taken. bust_gl_binaries: the back end's context
+ * gives binaries at all. One prebuild at a time; the game's back end sets no effect while one runs. */
+bool bust_gl_binaries(bust_gl const *g);
+enum { BUST_GL_BASE_MESHES = 1, BUST_GL_BASE_HULL = 2 };
+int bust_gl_base_missing(bust_gl const *g);
+void bust_gl_hull_prepare(bust_gl *g);
+bool bust_gl_prebuild_effect(void *(*getproc)(char const *), bust_gl_effect const *fx, bool screen, int base, char *err, size_t err_size);
+void bust_gl_use_binaries(bust_gl *g, bool on);
+void bust_gl_binaries_used(bust_gl const *g, int *loaded, int *linked);
+void bust_gl_binaries_drop(void);
 void bust_gl_set_screen_effect_params(bust_gl *g, f32 const *v, int n);
 bool bust_gl_screen_effect_on(bust_gl const *g);
 void bust_gl_set_time(bust_gl *g, f32 seconds);

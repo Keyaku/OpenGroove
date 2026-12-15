@@ -12,6 +12,8 @@
 #include "fx_lib_glsl.h"
 #include "gl_api.h"
 #include "gpu_draw.h"
+#include "upscale.h"
+#include "filter_glsl.h"
 #include "mesh_glsl.h"
 
 /* ── shaders ───────────────────────────────────────────────────────────────── */
@@ -19,7 +21,7 @@
 /* GLSL 3.30 core on a desktop context, GLSL ES 3.00 on an ES one (a Raspberry Pi 4's V3D, any driver without
  * desktop 3.3): the same shaders, ES needing the precisions. The header is put in front at compile time. */
 static char const *const glsl_header_es = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp usampler2D;\n";
-static char const *const glsl_header_core = "#version 330 core\n";
+static char const *const glsl_header_core = "#version 330 core\n#define BUST_FILTERS 1\n";
 
 static char const *scene_vs =
 	"layout(location = 0) in vec3 aPos;\n"     /* x, y in framebuffer pixels; z = depth 0..1 */
@@ -62,14 +64,20 @@ static char const *scene_vs =
 	/* A palette row its texture does not have draws nothing: every corner at one point outside the picture. */
 	"\tint row = int(aRow + 0.5);\n"
 	"\tgl_Position = aPal.z != 2u && row >= int(aPal.y) ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(ndc * w, w);\n"
-	"\tvUV = aUV;\n"
 	"\tvCol = aCol.rgb;\n"
 	/* What a polygon's fragments share is worked out here, once a corner, not once a pixel: the texture's place and
 	 * size as floats, the size's reciprocal (the texel's wrap), the palette row's line, and the alphas this pass draws.
 	 * The alpha carries the STP bit (0 transparent, 0.5 STP clear, 1 STP set): every texel but the transparent, the
 	 * STP-clear ones alone, or the STP-set ones alone (an 8-bit alpha over 0.75 is over 191.5 / 255). */
-	"\tvTexF = vec4(aTex);\n"
-	"\tvPalF = vec4(1.0 / vec2(max(aTex.zw, uvec2(1u))), float(int(aPal.x) + row), aCol.a);\n"
+	/* TEXTURE UPSCALING: an indexed texture held at s times its size has s - 1 in its width's bits 13 and 14
+	 * (gpu_draw.h BUST_GPU_SCALE_SHIFT), and bit 15 where its method has a filter; its texels are then the scaled plane's */
+	"\tuint scale = aPal.z == 1u ? ((aTex.z >> 13u) & 3u) + 1u : 1u;\n"
+	/* its plane has a filter: twice its scale, and 16 more where the filter is CONTOUR's (the height's top bit) */
+	"\tfloat filtered = aPal.z == 1u && aTex.z >= 0x8000u ? 2.0 * float(scale) + (aTex.w >= 0x8000u ? 16.0 : 0.0) : 0.0;\n"
+	"\tuvec2 size = (aPal.z == 1u ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;\n"
+	"\tvUV = aUV * float(scale);\n"
+	"\tvTexF = vec4(vec2(aTex.xy), vec2(size));\n"
+	"\tvPalF = vec4(1.0 / vec2(max(size, uvec2(1u))), float(int(aPal.x) + row), floor(aCol.a + 0.5) + filtered);\n"
 	"\tvKill = uPass == 2 ? vec2(191.5 / 255.0, 2.0) : vec2(0.25, uPass == 1 ? 0.75 : 2.0);\n"
 	"\tvScene = float(aPal.w & 255u);\n"
 	"\tvLight = float(aPal.w >> 8u);\n"
@@ -116,6 +124,10 @@ static char const *scene_fs =
 	"uniform sampler2D uDirect;\n"
 	"out vec4 outColor;\n"
 	"const float DITHER[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -3.0, 1.0, -4.0, 0.0, 3.0, -1.0, 2.0, -2.0);\n"
+	"#ifdef BUST_FILTERS\n"
+	"uniform int uFilter;\n"   /* upscale.h BUST_UPSCALE_FILTER_* */
+	BUST_FILTER_GLSL
+	"#endif\n"
 	"void main() {\n"
 	/* The Gouraud colour, rounded to 8 bits as the GPU does. */
 	"\tvec3 sh = floor(vCol * 255.0 + 0.5);\n"
@@ -134,6 +146,14 @@ static char const *scene_fs =
 	"#else\n"
 	"\tuint idx = texelFetch(uIndex, t, 0).r;\n"
 	"\tvec4 tx = texelFetch(uPal, ivec2(int(idx), int(vPalF.z)), 0);\n"
+	/* TEXTURE UPSCALING's filters (desktop OpenGL alone: link_program_vs puts their text ahead, vk/scene.frag's) */
+	"#ifdef BUST_FILTERS\n"
+	"\tif (uFilter != 0 && vPalF.w > 1.5) {\n"
+	"\t\tvec2 dx = dFdx(vUV), dy = dFdy(vUV);\n"
+	"\t\tfloat fs = floor(vPalF.w * 0.5);\n"   /* the plane's scale, + 8 under CONTOUR's filter */
+	"\t\ttx = uFilter == 1 ? up_smooth(vUV) : uFilter == 2 || fs >= 8.0 ? up_contour(vUV, dx, dy, mod(fs, 8.0)) : up_adaptive(vUV, fs);\n"
+	"\t}\n"
+	"#endif\n"
 	"#endif\n"
 	/* The alpha carries the STP bit; the range this pass draws is the vertex shader's. The solid list's variant (SOLID:
 	 * every texel its polygons span is opaque) has no test: a tile-based GPU then shades the visible layer alone. */
@@ -158,7 +178,7 @@ static char const *scene_fs =
 	"#endif\n"
 	"\tint px = int(gl_FragCoord.x);\n"
 	"\tint py = int(uSize.y) - 1 - int(gl_FragCoord.y);\n"
-	"\tfloat d = (vPalF.w > 0.5 && uDither != 0) ? DITHER[(py & 3) * 4 + (px & 3)] : 0.0;\n"
+	"\tfloat d = (mod(vPalF.w, 2.0) > 0.5 && uDither != 0) ? DITHER[(py & 3) * 4 + (px & 3)] : 0.0;\n"
 	"\tvec3 c5 = floor(clamp(c + d, 0.0, 255.0) * 0.125);\n"
 	"\tc = c5 * 8.0 + floor(c5 * 0.25);\n"
 	"#endif\n"
@@ -205,11 +225,13 @@ static char const *scene_vs_es2 =
 	"\t\taPos.z * 2.0 - 1.0);\n"
 	"\tfloat w = aW > 0.0 ? aW : 1.0;\n"
 	"\tgl_Position = vec4(ndc * w, w);\n"
-	"\tvUV = aUV;\n"
 	"\tvCol = aCol.rgb;\n"
 	"\tvRow = aRow;\n"
 	"\tvShaded = aCol.a;\n"
-	"\tvTex = aTex;\n"
+	/* TEXTURE UPSCALING's scale in the width's top three bits, as scene_vs reads it */
+	"\tfloat scale = aPal.z > 0.5 && aPal.z < 1.5 ? floor(aTex.z / 8192.0) + 1.0 : 1.0;\n"
+	"\tvUV = aUV * scale;\n"
+	"\tvTex = vec4(aTex.xy, (aTex.z - (scale - 1.0) * 8192.0) * scale, aTex.w * scale);\n"
 	"\tvPal = aPal;\n"
 	"}\n";
 
@@ -368,7 +390,7 @@ typedef struct {
 	GLuint index, pal, direct;   /* its own textures (0 in the atlas) */
 } gl_tex;
 
-typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
+typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, filter, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
 typedef struct { GLuint prog; GLint tex, soft, src_size, out_size, fx_time, fx_state, fx_view, depth, depth_on, fx[BUST_GL_FX_PARAMS], buf[BUST_GL_FX_BUFFERS]; } fx_post_prog;
 /* An effect's buffer (bust_gl_effect.buffers): its pass, and its two targets, the one last drawn (front) and the other */
 typedef struct { fx_post_prog p; GLuint tex[2], fbo[2]; int w, h, front; f32 scale; int when; /* bust_gl_effect.buf_when - 1 */ } gl_fxbuf;
@@ -446,6 +468,11 @@ struct bust_gl {
 	/* the GPU meshes (gfx.h): their vertex shader with the scene's fragment shaders, their corners in a buffer of their
 	 * own, the frame's nodes and meshes in three uniform blocks */
 	char driver[256];            /* bust_gl_driver */
+	/* program binaries (below): the context gives them; this back end is a prebuild's (it links an effect's programs and
+	 * keeps their binaries, and makes none of its own); its programs come from the kept binaries; how many did, and how
+	 * many were linked from their text, since bust_gl_use_binaries */
+	bool bin_ok, prebuild, prebuild_meshes, bin_record, bin_use;   /* prebuild_meshes: BUST_GL_BASE_MESHES asked */
+	int bin_loaded, bin_linked;
 	bool mesh_tried, mesh_ok;
 	GLuint mesh_vs;              /* the compiled vertex shader, kept for a shader effect's programs */
 	scene_prog mesh[2][2], fx_mesh[2][2], mesh_solid[2][2];
@@ -464,6 +491,124 @@ struct bust_gl {
 };
 
 /* ── helpers ───────────────────────────────────────────────────────────────── */
+
+/* ── program binaries ──────────────────────────────────────────────────────────
+ * Linking a program is the driver's compiler at work on the thread that calls: an effect's dozen programs take half a
+ * second where the driver has no copy of them yet. An effect chosen in play is therefore linked beforehand on another
+ * context and thread (bust_gl_prebuild_effect, app/shaders.c), which keeps each program's binary here by the hash of its
+ * shaders' text; the game's back end then makes its programs from them (bust_gl_use_binaries: a millisecond or two
+ * each) through the same code that would link them, and links what it does not find. One prebuild at a time, and the
+ * game's back end reads the binaries only once that thread is done: no lock. */
+enum { BIN_MAX = 32 };
+static struct { u64 key; GLenum format; GLsizei len; u8 *data; } g_bins[BIN_MAX];
+
+static u64 hash_text(u64 h, char const *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		h = (h ^ (u8)s[i]) * 0x100000001b3u;   /* FNV-1a */
+	}
+	return h;
+}
+
+/* A program's key: its vertex shader's text (`shared_vs`'s as the context holds it, else the parts compile() would
+ * give), then its fragment shader's parts. 0: none (no key, no binary). */
+static u64 program_key(bust_gl const *const g, GLuint const shared_vs, char const *const vs, char const *const defines, char const *const pre,
+	char const *const fs)
+{
+	char const *const head = g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core;
+	u64 h = 0xcbf29ce484222325u;
+	if (shared_vs) {
+		GLint len = 0;
+		g->glGetShaderiv(shared_vs, GL_SHADER_SOURCE_LENGTH, &len);
+		char *const text = len > 0 ? bust_alloc((size_t)len) : NULL;
+		if (!text) {
+			return 0;
+		}
+		GLsizei got = 0;
+		g->glGetShaderSource(shared_vs, len, &got, text);
+		h = hash_text(h, text, (size_t)got);
+		bust_free(text);
+	} else {
+		h = hash_text(hash_text(h, head, strlen(head)), vs, strlen(vs));
+	}
+	h = hash_text(h, "\1", 1);
+	char const *const parts[4] = { head, defines, pre ? pre : "", fs };
+	for (int k = 0; k < 4; k++) {
+		h = hash_text(h, parts[k], strlen(parts[k]));
+	}
+	return h ? h : 1;
+}
+
+/* The program kept under `key`, made from its binary and taken out of the store; 0 when none is kept or the context
+ * refuses it. */
+static GLuint bin_load(bust_gl *const g, u64 const key)
+{
+	for (int i = 0; i < BIN_MAX; i++) {
+		if (g_bins[i].key != key || !g_bins[i].data) {
+			continue;
+		}
+		GLuint p = g->glCreateProgram();
+		g->glProgramBinary(p, g_bins[i].format, g_bins[i].data, g_bins[i].len);
+		GLint ok = 0;
+		g->glGetProgramiv(p, GL_LINK_STATUS, &ok);
+		bust_free(g_bins[i].data);
+		memset(&g_bins[i], 0, sizeof g_bins[i]);
+		if (!ok) {
+			g->glDeleteProgram(p);
+			p = 0;
+		}
+		return p;
+	}
+	return 0;
+}
+
+static void bin_keep(bust_gl const *const g, u64 const key, GLuint const p)
+{
+	GLint len = 0;
+	g->glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &len);
+	for (int i = 0; len > 0 && i < BIN_MAX; i++) {
+		if (g_bins[i].data && g_bins[i].key != key) {
+			continue;
+		}
+		bust_free(g_bins[i].data);
+		memset(&g_bins[i], 0, sizeof g_bins[i]);
+		u8 *const data = bust_alloc((size_t)len);
+		GLsizei got = 0;
+		if (data) {
+			g->glGetProgramBinary(p, len, &got, &g_bins[i].format, data);
+		}
+		if (got > 0) {
+			g_bins[i].key = key; g_bins[i].len = got; g_bins[i].data = data;
+		} else {
+			bust_free(data);
+		}
+		return;
+	}
+}
+
+void bust_gl_binaries_drop(void)
+{
+	for (int i = 0; i < BIN_MAX; i++) {
+		bust_free(g_bins[i].data);
+	}
+	memset(g_bins, 0, sizeof g_bins);
+}
+
+bool bust_gl_binaries(bust_gl const *const g) { return g && g->bin_ok; }
+
+void bust_gl_use_binaries(bust_gl *const g, bool const on)
+{
+	if (g) {
+		g->bin_use = on && g->bin_ok;
+		g->bin_loaded = g->bin_linked = 0;
+	}
+}
+
+void bust_gl_binaries_used(bust_gl const *const g, int *const loaded, int *const linked)
+{
+	*loaded = g ? g->bin_loaded : 0;
+	*linked = g ? g->bin_linked : 0;
+}
 
 static GLuint compile_parts(bust_gl const *const g, GLenum const type, char const *const *const parts, GLint const *const lens, GLsizei const count, char *err, size_t const err_size)
 {
@@ -502,8 +647,17 @@ static GLuint compile_at(bust_gl const *const g, char const *const defines, char
 }
 
 /* `shared_vs`: a compiled vertex shader the caller keeps (0: `vs` is compiled for this program alone). */
-static GLuint link_program_vs(bust_gl const *g, char const *const defines, char const *const pre, GLuint const shared_vs, char const *const vs, char const *const fs, char *err, size_t const err_size)
+static GLuint link_program_vs(bust_gl *g, char const *const defines, char const *const pre, GLuint const shared_vs, char const *const vs, char const *const fs, char *err, size_t const err_size)
 {
+	u64 const key = g->bin_use || g->bin_record ? program_key(g, shared_vs, vs, defines, pre, fs) : 0;
+	if (key && g->bin_use) {
+		GLuint const kept = bin_load(g, key);
+		if (kept) {
+			g->bin_loaded++;
+			return kept;
+		}
+	}
+	g->bin_linked++;
 	GLuint v = shared_vs ? shared_vs : compile(g, GL_VERTEX_SHADER, "", NULL, vs, err, err_size);
 	if (!v) {
 		return 0;
@@ -538,10 +692,13 @@ static GLuint link_program_vs(bust_gl const *g, char const *const defines, char 
 		g->glDeleteProgram(p);
 		return 0;
 	}
+	if (key && g->bin_record) {
+		bin_keep(g, key, p);
+	}
 	return p;
 }
 
-static GLuint link_program(bust_gl const *const g, char const *const defines, char const *const pre, char const *const vs, char const *const fs, char *err, size_t const err_size)
+static GLuint link_program(bust_gl *const g, char const *const defines, char const *const pre, char const *const vs, char const *const fs, char *err, size_t const err_size)
 {
 	return link_program_vs(g, defines, pre, 0, vs, fs, err, err_size);
 }
@@ -558,6 +715,11 @@ static void scene_uniforms(bust_gl const *const g, scene_prog *const sp)
 	sp->pal = g->glGetUniformLocation(p, "uPal");
 	sp->direct = g->glGetUniformLocation(p, "uDirect");
 	sp->dither = g->glGetUniformLocation(p, "uDither");
+	sp->filter = g->glGetUniformLocation(p, "uFilter");   /* desktop OpenGL's (-1 in the others) */
+	if (sp->filter >= 0) {
+		g->glUseProgram(p);
+		g->glUniform1i(sp->filter, g->gpu.filter);
+	}
 	sp->ordered = g->glGetUniformLocation(p, "uOrdered");   /* the mesh programs' (mesh.vert ORDERED) */
 	sp->ordered_now = 0;
 }
@@ -763,13 +925,15 @@ static void draw_cover(bust_gl const *g)
 	g->glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
-	char *err, size_t err_size)
+/* `prebuild`: a back end that only links an effect's programs for their binaries (bust_gl_prebuild_effect): none of its
+ * own programs, which nothing would draw with. */
+static bust_gl *gl_create(void *(*getproc)(char const *), int width, int height, bool const prebuild, char *err, size_t err_size)
 {
 	bust_gl *g = bust_calloc(1, sizeof(*g));
 	if (!g) {
 		return NULL;
 	}
+	g->prebuild = prebuild;
 	g->gpu.f.frame_up = true;
 	if (width < 1) {
 		width = 1;
@@ -789,7 +953,9 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 #undef X
 	{
 		char const *const ver = (char const *)g->glGetString(GL_VERSION), *const ren = (char const *)g->glGetString(GL_RENDERER);
-		bust_infof("gl: %s, %s\n", ver ? ver : "(no version)", ren ? ren : "(no renderer)");
+		if (!prebuild) {
+			bust_infof("gl: %s, %s\n", ver ? ver : "(no version)", ren ? ren : "(no renderer)");
+		}
 		snprintf(g->driver, sizeof g->driver, "%s, %s", ver ? ver : "", ren ? ren : "");
 		gl_errors_after(g, "the context's creation (before the back end's first call)");
 		g->es = ver && !strncmp(ver, "OpenGL ES", 9);
@@ -818,8 +984,16 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 		}
 	}
 
+	{
+		GLint formats = 0;
+		if (!g->es2 && g->glGetProgramBinary && g->glProgramBinary && g->glGetShaderSource) {
+			g->glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
+		}
+		g->bin_ok = formats > 0;
+		gl_errors_after(g, "the program binaries' formats");
+	}
 	GLuint p = 0;
-	for (int v = 0; v < 4; v++) {
+	for (int v = 0; !prebuild && v < 4; v++) {
 		scene_prog *const sp = &g->scene[v >> 1][v & 1];
 		p = link_program(g, scene_defines[v >> 1][v & 1], NULL, g->es2 ? scene_vs_es2 : scene_vs, g->es2 ? scene_fs_es2 : scene_fs, err, err_size);
 		if (!p) {
@@ -834,7 +1008,7 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 		char const *const o = getenv("BUST_GL_ORDER");
 		g->gpu.f.order_on = !g->es2 && g->glBufferSubData && (o && *o ? o[0] == '1' : g->es);
 	}
-	for (int v = 0; g->gpu.f.order_on && v < 4; v++) {
+	for (int v = 0; !prebuild && g->gpu.f.order_on && v < 4; v++) {
 		char defs[96];
 		snprintf(defs, sizeof defs, "%s#define SOLID 1\n", scene_defines[v >> 1][v & 1]);
 		scene_prog *const sp = &g->solid[v >> 1][v & 1];
@@ -846,15 +1020,17 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 		scene_uniforms(g, sp);
 	}
 
-	p = link_program(g, "", NULL, g->es2 ? blit_vs_es2 : blit_vs, g->es2 ? blit_fs_es2 : blit_fs, err, err_size);
-	if (!p) {
-		bust_gl_destroy(g); return NULL;
+	if (!prebuild) {
+		p = link_program(g, "", NULL, g->es2 ? blit_vs_es2 : blit_vs, g->es2 ? blit_fs_es2 : blit_fs, err, err_size);
+		if (!p) {
+			bust_gl_destroy(g); return NULL;
+		}
+		g->blit.prog = p;
+		g->blit.tex = g->glGetUniformLocation(p, "uTex");
+		g->blit.rect_y = g->glGetUniformLocation(p, "uRectY");
+		g->blit.rect_h = g->glGetUniformLocation(p, "uRectH");
+		g->blit.soft = g->glGetUniformLocation(p, "uSoft");
 	}
-	g->blit.prog = p;
-	g->blit.tex = g->glGetUniformLocation(p, "uTex");
-	g->blit.rect_y = g->glGetUniformLocation(p, "uRectY");
-	g->blit.rect_h = g->glGetUniformLocation(p, "uRectH");
-	g->blit.soft = g->glGetUniformLocation(p, "uSoft");
 	gl_errors_after(g, "the programs");
 
 	if (!g->es2) {
@@ -884,7 +1060,7 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 		g->frame_max = max_rb > 0 && max_rb < max_size ? max_rb : max_size;
 	}
 	g->gpu.atlas.w = max_size >= 4096 ? 4096 : max_size >= 2048 ? 2048 : 1024;
-	g->gpu.atlas.max_h = max_size >= 4096 ? 3072 : max_size >= 2048 ? 2048 : 1024;
+	g->gpu.atlas.max_h = max_size >= 8192 ? 8192 : max_size >= 4096 ? 4096 : max_size >= 2048 ? 2048 : 1024;
 	g->gpu.atlas.pal_max_h = max_size >= 2048 ? 2048 : 1024;
 	g->gpu.atlas.h = 1024;
 	g->gpu.atlas.pal_h = 512;
@@ -904,6 +1080,11 @@ bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height,
 	}
 	gl_errors_after(g, "the render target");
 	return g;
+}
+
+bust_gl *bust_gl_create(void *(*getproc)(char const *), int width, int height, char *err, size_t err_size)
+{
+	return gl_create(getproc, width, height, false, err, err_size);
 }
 
 void bust_gl_destroy(bust_gl *const g)
@@ -1087,12 +1268,21 @@ static GLuint new_texture(bust_gl const *g, GLint const internal, int const w, i
 	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	return t;
 }
-/* The index plane and the palette rows written at the entry's place in the atlas. */
+/* The index plane (scaled where the texture is: bust_gpu_plane) and the palette rows written at the entry's place in the
+ * atlas. */
 static void atlas_write(bust_gl const *const g, gl_tex const *const e, bust_texture const *const t, u8 const *const pal)
 {
+	bool owned;
+	u8 const *const plane = bust_gpu_plane(&e->at, t, &owned);
+	int const s = e->at.scale > 1 ? e->at.scale : 1;
 	g->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	g->glBindTexture(GL_TEXTURE_2D, g->atlas_index);
-	g->glTexSubImage2D(GL_TEXTURE_2D, 0, e->at.ax, e->at.ay, e->at.w, e->at.h, INDEX_FORMAT(g), GL_UNSIGNED_BYTE, t->index);
+	if (plane) {
+		g->glTexSubImage2D(GL_TEXTURE_2D, 0, e->at.ax, e->at.ay, e->at.w * s, e->at.h * s, INDEX_FORMAT(g), GL_UNSIGNED_BYTE, plane);
+	}
+	if (owned) {
+		bust_free((void *)plane);
+	}
 	if (e->at.rows > 0 && pal) {
 		g->glBindTexture(GL_TEXTURE_2D, g->atlas_pal);
 		g->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, e->at.pbase, 256, e->at.rows, GL_RGBA, GL_UNSIGNED_BYTE, pal);
@@ -1148,9 +1338,11 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 	gl_tex *const e = &g->tex[id - 1];
 	/* the same size again (a block copy, a palette row, the texel animation): rewritten in its place */
 	if (t && bust_gpu_tex_in_place(&e->at, t)) {
-		if (e->at.rows != (int)t->clut_count) {
+		int const filter = bust_gpu_filtered(&g->gpu, t);
+		if (e->at.rows != (int)t->clut_count || e->at.filter != filter) {
 			g->gpu.atlas.layout++;
 		}
+		e->at.filter = filter;
 		e->at.rows = (int)t->clut_count;
 		u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
 		atlas_write(g, e, t, pal);
@@ -1166,7 +1358,9 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 		if (e->at.mode == 2 && t->direct) {
 			return;
 		}
-		if (bust_gpu_tex_same_rows(&e->at, t)) {
+		/* a scaled one's: kept while they are its own texels' and its stand-in is what comes again; its plane's kinds are
+		 * read from the plane, whose cells the back end did not all hold yet */
+		if (bust_gpu_tex_same_rows(&e->at, t) && !e->at.tk.scaled && !(bust_gpu_scale_of(t) > 1 && t->real)) {
 			kept = e->at.tk; memset(&e->at.tk, 0, sizeof e->at.tk); keep = true;
 		}
 	}
@@ -1182,7 +1376,7 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 		g->glDeleteTextures(1, &e->direct);
 	}
 	if (e->at.atlas) {
-		g->gpu.atlas.lost += (long)e->at.w * e->at.h;
+		g->gpu.atlas.lost += (long)e->at.w * e->at.h * (e->at.scale > 1 ? e->at.scale * e->at.scale : 1);
 	}
 	memset(e, 0, sizeof(*e));
 	if (!t || t->w == 0 || t->h == 0) {
@@ -1191,6 +1385,7 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 
 	e->at.w = (int)t->w;
 	e->at.h = (int)t->h;
+	e->at.scale = 1;
 	if (t->direct) {
 		e->at.mode = 2;
 		u8 *const px = bust_gpu_direct_rgba(t);
@@ -1204,6 +1399,8 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 	}
 	e->at.mode = 1;
 	e->at.rows = (int)t->clut_count;
+	e->at.scale = bust_gpu_scale_of(t);
+	e->at.filter = bust_gpu_filtered(&g->gpu, t);
 	u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
 	if (e->at.rows > 0 && !pal) {
 		e->at.mode = 0;
@@ -1216,7 +1413,15 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 		atlas_write(g, e, t, pal);
 	} else {
 		/* no room: a texture of its own (drawn in batches of its own) until a repack */
-		e->index = new_texture(g, INDEX_INTERNAL(g), e->at.w, e->at.h, INDEX_FORMAT(g), t->index);
+		bool owned;
+		u8 const *const plane = bust_gpu_plane(&e->at, t, &owned);
+		int const s = e->at.scale;
+		if (plane) {
+			e->index = new_texture(g, INDEX_INTERNAL(g), e->at.w * s, e->at.h * s, INDEX_FORMAT(g), plane);
+		}
+		if (owned) {
+			bust_free((void *)plane);
+		}
 		if (pal) {
 			e->pal = new_texture(g, RGBA_INTERNAL(g), 256, e->at.rows, GL_RGBA, pal);
 		}
@@ -1269,8 +1474,8 @@ bool bust_gl_texture_read(bust_gl *g, u32 const id, u8 *const out)
 		return false;
 	}
 	gl_tex const *const e = &g->tex[id - 1];
-	if (e->at.mode != 1 && e->at.mode != 2) {
-		return false;
+	if ((e->at.mode != 1 && e->at.mode != 2) || e->at.scale > 1) {
+		return false;   /* a scaled plane is not the texture's (gfx.c keeps those in memory) */
 	}
 	GLuint const tex = e->at.mode == 2 ? e->direct : e->at.atlas ? g->atlas_index : e->index;
 	int const x = e->at.mode == 1 && e->at.atlas ? e->at.ax : 0, y = e->at.mode == 1 && e->at.atlas ? e->at.ay : 0;
@@ -1340,6 +1545,30 @@ void bust_gl_texture_rect_upload(bust_gl const *g, u32 const id, bust_texture co
 	/* only the rectangle's index texels, from the plane's rows (its stride the texture's width) */
 	g->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	g->glBindTexture(GL_TEXTURE_2D, e->at.atlas ? g->atlas_index : e->index);
+	if (e->at.scale > 1) {   /* the rectangle of the scaled plane, in one packed block */
+		int const s = e->at.scale;
+		int rx = x, ry = y, rw = w, rh = h, stride;
+		bool owned;
+		u8 const *const part = bust_gpu_scaled_part(t, s, rx, ry, rw, rh, &stride, &owned);
+		int const px = (e->at.atlas ? e->at.ax : 0) + rx * s, py = (e->at.atlas ? e->at.ay : 0) + ry * s;
+		if (part && (g->es2 || stride != rw * s)) {   /* rows of a wider plane: one at a time where ES 2.0 has no row length */
+			if (g->es2) {
+				for (int r = 0; r < rh * s; r++) {
+					g->glTexSubImage2D(GL_TEXTURE_2D, 0, px, py + r, rw * s, 1, INDEX_FORMAT(g), GL_UNSIGNED_BYTE, part + (size_t)r * stride);
+				}
+			} else {
+				g->glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+				g->glTexSubImage2D(GL_TEXTURE_2D, 0, px, py, rw * s, rh * s, INDEX_FORMAT(g), GL_UNSIGNED_BYTE, part);
+				g->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+			}
+		} else if (part) {
+			g->glTexSubImage2D(GL_TEXTURE_2D, 0, px, py, rw * s, rh * s, INDEX_FORMAT(g), GL_UNSIGNED_BYTE, part);
+		}
+		if (owned) {
+			bust_free((void *)part);
+		}
+		return;
+	}
 	if (g->es2) {   /* no GL_UNPACK_ROW_LENGTH there: a row at a time */
 		for (int r = 0; r < h; r++) {
 			g->glTexSubImage2D(GL_TEXTURE_2D, 0, (e->at.atlas ? e->at.ax : 0) + x, (e->at.atlas ? e->at.ay : 0) + y + r, w, 1, INDEX_FORMAT(g), GL_UNSIGNED_BYTE,
@@ -1357,6 +1586,26 @@ void bust_gl_texture_rect(bust_gl *g, u32 const id, bust_texture const *const t,
 {
 	if (bust_gl_texture_rect_texels(g, id, t, x, y, w, h)) {
 		bust_gl_texture_rect_upload(g, id, t, x, y, w, h);
+	}
+}
+
+bool bust_gl_filters(bust_gl const *const g) { return g && !g->es; }
+
+void bust_gl_set_filter(bust_gl *const g, int const filter)
+{
+	if (!g || g->es || g->gpu.filter == filter) {
+		return;
+	}
+	g->gpu.filter = filter;
+	scene_prog (*const sets[])[2] = { g->scene, g->fx_scene, g->solid, g->mesh, g->fx_mesh, g->mesh_solid };
+	for (size_t k = 0; k < BUST_ARRAY_LEN(sets); k++) {
+		for (int v = 0; v < 4; v++) {
+			scene_prog const *const sp = &sets[k][v >> 1][v & 1];
+			if (sp->prog && sp->filter >= 0) {
+				g->glUseProgram(sp->prog);
+				g->glUniform1i(sp->filter, filter);
+			}
+		}
 	}
 }
 
@@ -1423,7 +1672,7 @@ static void mesh_bind(bust_gl const *const g, scene_prog *const sp)
 
 /* The mesh programs of one set (plain, or a shader effect's): the vertex shader `vs` (the shared one, or an effect's with its
  * vertex stage) with each fragment variant. */
-static bool mesh_programs(bust_gl const *g, scene_prog set[2][2], GLuint const vs, char const *const extra_defs, char const *const pre, char *err, size_t err_size)
+static bool mesh_programs(bust_gl *g, scene_prog set[2][2], GLuint const vs, char const *const extra_defs, char const *const pre, char *err, size_t err_size)
 {
 	for (int v = 0; v < 4; v++) {
 		char defs[96];
@@ -1447,7 +1696,7 @@ static char const *const hull_fs =
 	"void main() { outColor = vec4(vCol, vMark); }\n";
 
 /* An outline's hull program: the meshes' vertex shader `vs` built as the hull (HULL, and an effect's outline code). */
-static bool hull_make(bust_gl const *const g, scene_prog *const sp, GLuint const vs, char *err, size_t const err_size)
+static bool hull_make(bust_gl *const g, scene_prog *const sp, GLuint const vs, char *err, size_t const err_size)
 {
 	GLuint const p = link_program_vs(g, "", NULL, vs, NULL, hull_fs, err, err_size);
 	if (!p) {
@@ -1458,12 +1707,9 @@ static bool hull_make(bust_gl const *const g, scene_prog *const sp, GLuint const
 	return true;
 }
 
-/* The hull program the outlines are drawn with: the effect's own, else the back end's (made at the first call). */
-static scene_prog *hull_program(bust_gl *const g)
+/* The back end's own hull program, made at the first call. */
+static void hull_own(bust_gl *const g)
 {
-	if (g->fx_hull.prog) {
-		return &g->fx_hull;
-	}
 	if (!g->hull.prog && !g->hull_tried && g->mesh_ok) {
 		char err[600] = "";
 		g->hull_tried = true;
@@ -1475,6 +1721,15 @@ static scene_prog *hull_program(bust_gl *const g)
 			g->glDeleteShader(vs);
 		}
 	}
+}
+
+/* The hull program the outlines are drawn with: the effect's own, else the back end's. */
+static scene_prog *hull_program(bust_gl *const g)
+{
+	if (g->fx_hull.prog) {
+		return &g->fx_hull;
+	}
+	hull_own(g);
 	return g->hull.prog ? &g->hull : NULL;
 }
 
@@ -1498,8 +1753,10 @@ static bool mesh_init(bust_gl *g)
 	}
 	char err[600] = "";
 	g->mesh_vs = compile(g, GL_VERTEX_SHADER, "", NULL, bust_mesh_vs_glsl, err, sizeof err);
-	if (!g->mesh_vs || !mesh_programs(g, g->mesh, g->mesh_vs, "", NULL, err, sizeof err)
-		|| (g->gpu.f.order_on && !mesh_programs(g, g->mesh_solid, g->mesh_vs, "#define SOLID 1\n", NULL, err, sizeof err))) {
+	/* a prebuild's: the vertex shader, which an effect's mesh programs are linked with, and the meshes' own programs only
+	 * where the game's back end has yet to make them (bust_gl_prebuild_effect `meshes`) */
+	if (!g->mesh_vs || ((!g->prebuild || g->prebuild_meshes) && (!mesh_programs(g, g->mesh, g->mesh_vs, "", NULL, err, sizeof err)
+		|| (g->gpu.f.order_on && !mesh_programs(g, g->mesh_solid, g->mesh_vs, "#define SOLID 1\n", NULL, err, sizeof err))))) {
 		bust_warnf("gl: no GPU meshes: %s\n", err);
 		return false;
 	}
@@ -1832,8 +2089,8 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 		int iw = 0, ih = 0, ph = 0;
 		if (g->es2 && !direct) {
 			gl_tex const *const own = b->tex != BUST_GPU_ATLAS && b->tex != BUST_GFX_FRAME_TEXTURE && b->tex <= g->gpu.tex_cap && !g->tex[b->tex - 1].at.atlas ? &g->tex[b->tex - 1] : NULL;
-			iw = own ? own->at.w : g->gpu.atlas.w;
-			ih = own ? own->at.h : g->gpu.atlas.h;
+			iw = own ? own->at.w * (own->at.scale > 1 ? own->at.scale : 1) : g->gpu.atlas.w;
+			ih = own ? own->at.h * (own->at.scale > 1 ? own->at.scale : 1) : g->gpu.atlas.h;
 			ph = own ? (own->at.rows > 0 ? own->at.rows : 1) : g->gpu.atlas.pal_h;
 		}
 		if (cur != pv) {
@@ -2494,7 +2751,7 @@ static void buf_decls(bust_gl_effect const *const fx, char *const out, size_t co
 
 /* A post or screen stage's program, or a buffer's pass: the stage's head, its define, the effect's uniforms, the library, the
  * buffers' readers, then its code from line 1. */
-static GLuint fx_stage_prog(bust_gl const *const g, char const *const head, char const *const define, char const *const uni, char const *const decls,
+static GLuint fx_stage_prog(bust_gl *const g, char const *const head, char const *const define, char const *const uni, char const *const decls,
 	char const *const code, char const *const main_fn, char *err, size_t err_size)
 {
 	size_t const n = strlen(define) + strlen(uni) + strlen(bust_fx_lib_glsl) + strlen(decls) + strlen(code) + 32;
@@ -2829,7 +3086,7 @@ bool bust_gl_set_effect(bust_gl *const g, bust_gl_effect const *const fx, char *
 	}
 	if (ok && fx->post) {
 		/* the post stage and its buffers' passes, each with the buffers' readers */
-		static char decls[BUST_GL_FX_BUFFERS * 160];
+		char decls[BUST_GL_FX_BUFFERS * 160];
 		buf_decls(fx, decls, sizeof decls);
 		GLuint const p = fx_stage_prog(g, fx_post_head, "#define FX_IN_POST 1\n", uni, decls, fx->post, fx_post_main, err, err_size);
 		if (!p) {
@@ -2853,6 +3110,40 @@ bool bust_gl_set_effect(bust_gl *const g, bust_gl_effect const *const fx, char *
 		g->fx_param[k] = fx->param[k];
 	}
 	return true;
+}
+
+int bust_gl_base_missing(bust_gl const *const g)
+{
+	return !g ? 0 : (g->mesh_tried ? 0 : BUST_GL_BASE_MESHES) | (g->hull_tried || g->hull.prog ? 0 : BUST_GL_BASE_HULL);
+}
+
+void bust_gl_hull_prepare(bust_gl *const g)
+{
+	if (g && mesh_init(g)) {
+		hull_own(g);
+	}
+}
+
+bool bust_gl_prebuild_effect(void *(*getproc)(char const *), bust_gl_effect const *const fx, bool const screen, int const base, char *const err,
+	size_t const err_size)
+{
+	bust_gl *const g = gl_create(getproc, 16, 16, true, err, err_size);
+	if (!g) {
+		return false;
+	}
+	bool ok = g->bin_ok;
+	if (!ok) {
+		snprintf(err, err_size, "no program binaries");
+	} else {
+		g->bin_record = true;
+		g->prebuild_meshes = (base & BUST_GL_BASE_MESHES) != 0;
+		ok = screen ? bust_gl_set_screen_effect(g, fx, err, err_size) : bust_gl_set_effect(g, fx, err, err_size);
+		if (ok && (base & BUST_GL_BASE_HULL)) {
+			bust_gl_hull_prepare(g);
+		}
+	}
+	bust_gl_destroy(g);
+	return ok;
 }
 
 char const *bust_gl_fx_lib(void) { return bust_fx_lib_glsl; }
@@ -2926,7 +3217,7 @@ bool bust_gl_set_screen_effect(bust_gl *const g, bust_gl_effect const *const fx,
 	for (int k = 0; k < fx->params && u < sizeof uni; k++) {
 		u += (size_t)snprintf(uni + u, sizeof uni - u, "uniform float fx_%.40s;\n", fx->param_name[k]);
 	}
-	static char decls[BUST_GL_FX_BUFFERS * 160];
+	char decls[BUST_GL_FX_BUFFERS * 160];
 	buf_decls(fx, decls, sizeof decls);
 	GLuint const p = fx_stage_prog(g, fx_screen_head, "#define FX_IN_SCREEN 1\n", uni, decls, fx->screen, fx_screen_main, err, err_size);
 	if (!p) {

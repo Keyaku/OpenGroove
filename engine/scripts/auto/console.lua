@@ -1,4 +1,4 @@
--- The debug console's drop-down: the key under Esc (here `) opens it on any screen and freezes the game, the keys type into
+-- The debug console's box: the key under Esc (here `) opens it on any screen and freezes the game, the keys type into
 -- it, Enter runs the line, ` or Esc closes it and the game runs on (.claude/docs/engine/TESTING.md "The debug console").
 --   bust_a_groove --disc <disc> --auto scripts/auto/console.lua (BUST_CONSOLE_SHOTS=<dir>: its pictures)
 

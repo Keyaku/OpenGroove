@@ -11,7 +11,7 @@ rows = graphics_type window_type window_resolution display_aspect fit_mode frame
 label = settings.graphics
 
 [rows]
-rows = render_resolution render_aspect renderer dithering upscale_filter vertex_precision texture_correction depth colour_depth lighting depth_fog
+rows = render_resolution render_aspect renderer dithering texture_upscaling upscale_filter vertex_precision texture_correction depth colour_depth lighting depth_fog
 
 [tab]
 label = settings.interface

@@ -40,13 +40,19 @@ static void check_indexed(void)
 	memset(&k, 0, sizeof k);
 	u32 count = 0;
 	bust_texels_palette(&k, &t, 2, &count);
-	bust_texels_cells(&k, &t, W, H, 2, 0, 0, W, H, &count);
+	bust_texels_cells(&k, &t, W, H, 2, 1, 0, 0, W, H, &count);
 	CHECK(!k.wide && k.ver > 0, "4-bit art keeps the narrow form, a version taken (%u)", k.ver);
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 0, 0, 3, 3) == CLEAR, "the top-left cell is clear (%d)", bust_texels_of(&k, 1, W, H, 2, 0, 0, 0, 3, 3));
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 4, 0, 7, 7) == OPAQUE, "the left half's other cells are opaque");
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 8, 0, 15, 7) == STP, "the right half carries the STP bit under row 0");
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 1, 8, 0, 15, 7) == OPAQUE, "and is opaque under row 1");
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 0, 0, 15, 7) == (CLEAR | OPAQUE | STP), "the whole texture: every kind");
+	/* a box past an edge: the cells on the other side, not the whole texture */
+	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 4, -2, 7, 1) == OPAQUE, "a box over the top edge: the bottom's cells with it (%d)", bust_texels_of(&k, 1, W, H, 2, 0, 4, -2, 7, 1));
+	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, -2, 4, 1, 7) == (OPAQUE | STP), "a box over the left edge: the right edge's cells with it (%d)", bust_texels_of(&k, 1, W, H, 2, 0, -2, 4, 1, 7));
+	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 14, 0, 17, 3) == (CLEAR | STP), "a box over the right edge: the left edge's cells with it (%d)", bust_texels_of(&k, 1, W, H, 2, 0, 14, 0, 17, 3));
+	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, -1, 4, 16, 7) == (OPAQUE | STP), "a box wider than the texture: its rows' cells (%d)", bust_texels_of(&k, 1, W, H, 2, 0, -1, 4, 16, 7));
+	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 5, 3, 4, 3) == (CLEAR | OPAQUE | STP), "a box turned inside out: every cell");
 
 	/* the same kinds in other colours: no new version; a kind changed: a new one */
 	u32 const v = k.ver;
@@ -61,7 +67,7 @@ static void check_indexed(void)
 	index[W * H - 1] = 200;
 	clut[200] = 0x8000;
 	bust_texels_palette(&k, &t, 2, &count);
-	bust_texels_cells(&k, &t, W, H, 2, W - 1, H - 1, 1, 1, &count);
+	bust_texels_cells(&k, &t, W, H, 2, 1, W - 1, H - 1, 1, 1, &count);
 	CHECK(k.wide, "an index over 15 turns the wide form on");
 	CHECK(bust_texels_of(&k, 1, W, H, 2, 0, 12, 4, 15, 7) == STP, "the last cell under row 0 (%d)", bust_texels_of(&k, 1, W, H, 2, 0, 12, 4, 15, 7));
 	CHECK(bust_texels_palette_keeps(&k, &t, 2), "the same palette keeps the wide cells");
@@ -83,7 +89,7 @@ static void check_direct(void)
 	bust_texels k;
 	memset(&k, 0, sizeof k);
 	u32 count = 0;
-	bust_texels_cells(&k, &t, W, H, 0, 0, 0, W, H, &count);
+	bust_texels_cells(&k, &t, W, H, 0, 1, 0, 0, W, H, &count);
 	CHECK(bust_texels_of(&k, 2, W, H, 0, 0, 0, 0, 15, 3) == (CLEAR | STP | OPAQUE), "the top cells: all three kinds");
 	CHECK(bust_texels_of(&k, 2, W, H, 0, 0, 0, 4, 15, 7) == OPAQUE, "the bottom cells: opaque");
 

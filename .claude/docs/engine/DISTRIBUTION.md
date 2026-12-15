@@ -154,6 +154,20 @@ A modern image tool or audio player opens every PNG and FLAC in `bustpack unpack
 
 `<disc path>` is the file under the disc root (`DFS1/G_COMM_E.DFS`, `STAGEE/ST_FRIE.DFS`, `DFS1/ENDING.BPE`); every language's trees are packed (`PLAYER1E..S`, `PLAYER3E..S`, `STAGEE..S`). `.BPE` files are archives like the `.DFS`: the archive layer decodes the byte-pair wrapper. Identical entries share their bytes. The reader also accepts `xa/songNN.raw` / `.iso` (a song's sectors unchunked), `file/XA/DANCEXAn.XA` (the whole files) and FLAC songs.
 
+### Entries the engine does not read
+
+The packer takes every archive whole and the `BIN1` directory whole (`disc_pack.c`). Of the PAL pack's 7899 entries the engine reads all but 340 (`BUST_PACK_LOG` over a battle for each dancer in each language in both costumes, the front end, the Dance View, the endings, the credits and the suite's tests but `disc_setup`; `tools/dev/pack_unused.py`):
+
+| Entries | Count | Raw | Why |
+|---|---|---|---|
+| entry 3 of every dancer archive (`PLAYER1x`, `PLAYER3x`, costumes A and B) | 280 | 2.15 MB | a `DBI_` blob, the dancer's code overlay (`.claude/docs/decomp/overlays.md`); the engine runs the Lua content instead |
+| `DFS1/PRACTI_x.DFS`, whole | 35 | 0.37 MB | no code opens the archive: a picture and a bank of four clips per language |
+| entry 0 (the sound bank) of `MODESEL.DFS`, `OPTION.DFS`, `ST_SEL.BPE` | 15 | 0.08 MB | byte-identical copies of `SELECT_E.BPE` entry 0, the one bank the menus load (`main.c` `load_select_sounds`) |
+| `BIN1/GAME.DBI`, `SELECT.DBI`, `SELECT2P.DBI` | 3 | 0.06 MB | tables are read from `ADVER.DBI`, `VIEW.DBI` and `ENDING.DBI` only (`extract_ui.c`) |
+| `OPTION.DFS` entries 1-3 and 11-13, `DAN_VIEW.DFS` entry 0 | 7 | 0.15 MB | pictures of the original's screens that the engine draws from other entries |
+
+274 of them share their bytes with an entry that is read or with each other (identical entries are stored once), so what only they hold is 0.64 MB raw, 0.44 MB deflated, plus the pictures: about 0.5 MB of a 204 MB pack. A bank is read whole, so a clip no cue names (20 of the 4037 clips, 0.1 MB) is fetched with its bank.
+
 ## Sectors, the songs' sound and the movies' frames
 
 A movie and a song are RAW 2352-byte Mode 2 sectors. Three layers make them smaller and give every byte back; `bustpack verify` compares the result with the disc's.

@@ -65,6 +65,7 @@
 #include "../game/roster.h"
 #include "../game/stage_fx.h"
 #include "../gfx/gfx.h"
+#include "../gfx/upscale.h"
 #include "../gfx/gfx_gl.h"
 #include "../model/floor_tiles.h"
 #include "../model/model.h"
@@ -1690,15 +1691,24 @@ static void debug_line_set(char const *const text)
 	g_dbgline.until = bust_platform_micros() + 2000000u;
 }
 
+/* The line while it is up, NULL after its time. */
+static char const *debug_line(void)
+{
+	if (g_dbgline.until && bust_platform_micros() >= g_dbgline.until) {
+		g_dbgline.until = 0;
+	}
+	return g_dbgline.until ? g_dbgline.text : NULL;
+}
+
 static void error_line_draw(bust_renderer *r)
 {
 	log_pump();
 	s16 const *const nb = bust_layv("notice.box");   /* the notice's font cell and line pitch */
 	int const w = bust_gfx_width(r), cell = nb[5] > 0 ? nb[5] : 6, cols = (w - 8) / cell, h = nb[2] > 0 ? nb[2] : 10;
-	if (g_dbgline.until && !g_con.open) {   /* a debug key's line, one above the error line's place */
-		if (bust_platform_micros() >= g_dbgline.until) {
-			g_dbgline.until = 0;
-		} else {
+	/* a debug key's line, one above the error line's place; with the debug buttons on the screen it goes under their row
+	 * instead (bust_touch_debug_draw): the picture's bottom left is under the D-pad and a thumb */
+	if (!g_con.open && !g_dbg_touch) {
+		if (debug_line()) {
 			int const y = bust_gfx_view_bottom(r) - 2 * (h + 2) - 1;
 			bust_gfx_draw_rect(r, 0, y - 1, (int)strlen(g_dbgline.text) * cell + 8, h + 2, 0x00101010u);
 			bust_hud_text(r, 4, y + 1, g_dbgline.text, 0x00ffff60u);
@@ -1714,8 +1724,8 @@ static void error_line_draw(bust_renderer *r)
 	bust_hud_text(r, 4, y + 1, shown, 0x00ff3030u);
 }
 
-/* The console's `live` drop-down on the renderer's screen layer (console.h bust_console_draw): set each pass while it is
- * open over the running game, with the window's size; drawn as the frame closes. */
+/* The console's box on the renderer's screen layer (console.h bust_console_draw): set each pass while it is open, with
+ * the window's size; drawn as the frame closes. */
 static bool g_con_screen;
 static int g_con_w, g_con_h;
 
@@ -1736,17 +1746,20 @@ static void end_frame(bust_renderer *r)
 			bust_touch_overlay_draw(&g_touch, g_touch_edit.open ? BUST_TOUCH_SHOW : bust_settings_touch_buttons(g_touch_settings), r, g_quit_font);
 		}
 		if (g_dbg_touch && !g_touch_edit.open && !(g_con_screen && g_con.open)) {
-			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit);
+			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit, debug_line());
 		}
 		if (g_touch_edit.open) {
 			bust_touch_edit_draw_over(&g_touch_edit, r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs);
 		}
 		volume_bar(r);
 	}
+	if (!g_con.open) {
+		bust_console_release(r);   /* the closed box holds no pixels */
+	}
 	if (g_con_screen && g_con.open) {
 		bust_console_draw(&g_con, r, g_con_w, g_con_h);
-		if (g_dbg_touch && !controller) {   /* over the drop-down, which covers the top */
-			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit);
+		if (g_dbg_touch && !controller) {   /* over the box */
+			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit, debug_line());
 		}
 	}
 	bust_fe_frame_end(r);
@@ -2049,6 +2062,10 @@ static bust_fe_art *g_fe_art;   /* the menus' art: its screens' part is released
  * Play or versus round and the title's demo battle, the plain NOW LOADING... for a practice and the Dance View (a retry loads nothing: restart_round). */
 static bust_round_loader round_loader;
 static bool round_pending;    /* the reads run, or the round waits to be built */
+/* The built round's first frame drawn behind its loading page: 0 not, 1 to draw, 2 and up drawn, the page's frames since
+ * (draw_loading waits for what the draws gave TEXTURE UPSCALING to scale, at most ROUND_PRIME_FRAMES). */
+static int round_prime;
+enum { ROUND_PRIME_FRAMES = 240 };
 static bool round_line;       /* the ladder's next round: its "round n" line after the build */
 static bust_sfx *page_sfx;    /* the page's player while the round's own is not built: the announcer's bank and both dancers' voices */
 static bust_sound_bank page_voices[4];   /* the dancers' voice banks it plays the name lines from (0x20xx) */
@@ -2067,9 +2084,34 @@ static void drop_page_sfx(void)
 	page_voice_count = 0;
 }
 
+/* TEXTURE UPSCALING's AUTO: the scale for the 3D frame's size (upscale.h bust_upscale_auto), decided once and again as
+ * each round loads, before its textures go up (round_load_begin), so a window resized mid-round sends no texture again; 0
+ * until decided. The settings it reads (boot_renderer sets them). */
+static int g_upscale_auto;
+static bust_settings const *g_upscale_settings;
+
+/* The scale the scene's textures are drawn at for the settings' TEXTURE UPSCALING. */
+static int tex_scale_of(bust_settings const *const s, bust_renderer const *const r)
+{
+	int const v = bust_settings_tex_upscale(s);
+	if (v != BUST_TEX_UPSCALE_AUTO) {
+		return v < 2 ? 1 : v;
+	}
+	if (!g_upscale_auto) {
+		int w = 0, h = 0;
+		bust_settings_resolution(s, &w, &h);
+		g_upscale_auto = bust_upscale_auto(w, h, bust_gfx_upscale_cap(r));
+	}
+	return g_upscale_auto;
+}
+
 static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *battle, bust_assets *assets, bust_renderer *r,
 	bust_platform *plat, bust_music *const music, int const forced_song, int const page_round, bool const announce)
 {
+	g_upscale_auto = 0;   /* AUTO decided again for the frame's size now */
+	if (g_upscale_settings) {
+		bust_gfx_set_upscale(r, tex_scale_of(g_upscale_settings, r));
+	}
 	bust_gfx_begin(r, 0x00000000u);   /* the black frame */
 	controller_under(plat, r);        /* an upright phone's controller stays through it (it flashed off between screens) */
 	volume_bar(r);
@@ -2113,6 +2155,7 @@ static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *
 	bust_round_loader_start(&round_loader, assets, music, ch >= 0 && ch < BUST_XA_SONGS ? ch : -1, files, n);
 	bust_gfx_load_begin(r);   /* the renderer's share of the load, behind the same page */
 	round_pending = true;
+	round_prime = 0;
 	round_actors = -1;
 	round_dview = false;
 }
@@ -2384,7 +2427,7 @@ typedef struct app {
 	int dbg_step;
 	u32 *dbg_clean;   /* the frozen picture without and with the layer (the software renderer's; GL's clean one is read back for the console) */
 	u32 *dbg_info;
-	u32 *con_px;      /* the console's picture: the frozen one with the drop-down drawn over it */
+	u32 *con_px;      /* the console's picture: the frozen one with the box drawn over it */
 	size_t dbg_px;
 	bool dbg_retake;    /* the renderer or the frame's size changed (a setting from the console): the frozen picture is taken again */
 	bool con_resume;   /* the console froze a running game: closing it resumes (opened in the debug freeze: stays frozen) */
@@ -3070,6 +3113,8 @@ static int boot_slots(app *const a)
 	return -1;
 }
 
+static bool work_gl_open(void *const plat) { return bust_platform_work_gl_open(plat); }
+
 /* The renderer, the scene, the projection and the camera, the settings screen. */
 static int boot_renderer(app *const a)
 {
@@ -3077,6 +3122,10 @@ static int boot_renderer(app *const a)
 	a->r = bust_gfx_create(a->scr_w, a->scr_h);
 	if (a->r) {
 		bust_gfx_set_ps1_colour(a->r, bust_settings_ps1_colour(a->settings)); bust_gfx_set_dither(a->r, bust_settings_dither(a->settings));
+		/* before any texture goes up: a scene texture is then scaled once, at its upload behind the loading page */
+		g_upscale_settings = a->settings;
+		bust_gfx_set_upscale_method(a->r, g_con.up_method);
+		bust_gfx_set_upscale(a->r, tex_scale_of(a->settings, a->r));
 	}
 	if (!a->r) {
 		bust_errorf("no renderer\n"); return 1;
@@ -3194,6 +3243,10 @@ static int boot_first_round(app *const a)
 		bust_gfx_load_begin(a->r); bust_gfx_load_wait(a->r);
 	}   /* no page here: waited for */
 	bust_shaders_set_blocking(boot_round);   /* and so are a chosen effect's builds: the round's first frame has it */
+	{   /* an effect chosen later, under OpenGL: its programs linked on a thread, on a context of its own (shaders.h) */
+		bust_shaders_gl_worker const worker = { work_gl_open, bust_platform_work_gl_current, bust_platform_work_gl_close, bust_platform_gl_getproc, &a->plat };
+		bust_shaders_set_gl_worker(a->headless ? NULL : &worker);
+	}
 	bool const boot_round_ok = !boot_round || bust_setup_load_round(&a->setup, &a->battle);
 	if (!boot_round_ok) {
 		bust_errorf("cannot load the first round: %s\n", a->setup.load_error);
@@ -3591,7 +3644,7 @@ static int init_modes(app *a)
 	if (a->speed_arg >= 0) {
 		g_con.speed = a->speed_arg;
 	}
-	/* the drop-down over the running game by default when someone plays; an automated, headless or capture run keeps the
+	/* the box over the running game by default when someone plays; an automated, headless or capture run keeps the
 	 * freeze (its scripts count on the tick standing while the console is open) */
 	{ char const *const ae = getenv("BUST_AUTO"); g_con.live = !a->auto_path && !(ae && *ae) && !a->headless && !a->shot; }
 	{   /* the console's lines kept between runs (not by a headless, automated or capture run) */
@@ -4488,19 +4541,58 @@ static bool debug_round_keys(app *const a, u8 const *const keys)
 	return changed;
 }
 
-/* The console's typing (text, Enter, Backspace, history, Tab, page scroll), from the open drop-down in the freeze and the
- * live one alike. */
-static void console_edit(app const *a)
+/* The console's box is laid out on the window's pixels (the screen layer: g_con_screen) or the picture's (a composed
+ * still): its text's font, the display's density on the window, and whether a touch keyboard takes the space's foot. */
+static void console_space(app *const a, bool const screen, int const w, int const h)
 {
-	bust_console_type(&g_con, a->plat.text);
-	bust_console_key(&g_con, bust_key_on(a->plat.keys_pressed, '\r'), a->plat.edit_repeat & BUST_EDIT_BACKSPACE,
-		a->plat.edit_repeat & BUST_EDIT_UP, a->plat.edit_repeat & BUST_EDIT_DOWN);
-	if (a->plat.edit_repeat & BUST_EDIT_TAB) {
-		bust_console_complete(&g_con);
+	g_con_screen = screen;
+	if (screen) {
+		g_con_w = w; g_con_h = h;
 	}
-	if (a->plat.edit_repeat & (BUST_EDIT_PAGE_UP | BUST_EDIT_PAGE_DOWN)) {
-		int const page = bust_console_geometry(bust_gfx_pixel_width(a->r), bust_gfx_pixel_height(a->r)).rows / 2;
-		bust_console_scroll(&g_con, a->plat.edit_repeat & BUST_EDIT_PAGE_UP ? page : -page);
+	g_con.font = bust_font_text_face(BUST_TF_JAPANESE);   /* DotGothic16: the fixed-pitch face among the engine's */
+	g_con.density = screen ? bust_platform_display_scale(&a->plat) : 0.0f;
+	g_con.keyboard_below = a->plat.touch_first;
+	g_con.keep_top = 0;
+	if (screen && g_dbg_touch && g_touch.h > 0) {   /* the debug buttons are drawn over the box: it stays below their row */
+		int q[BUST_TOUCH_DEBUG_BUTTONS][4];
+		bust_touch_debug_rects(g_touch.w, g_touch.h, q);
+		for (int k = 0; k < BUST_TOUCH_DEBUG_BUTTONS; k++) {
+			int const foot = q[k][2] ? ((q[k][1] + q[k][3]) * h + g_touch.h - 1) / g_touch.h : 0;
+			g_con.keep_top = foot > g_con.keep_top ? foot : g_con.keep_top;
+		}
+	}
+}
+
+/* The open console's input, in the freeze and over the running game alike: the typed text, the editing keys in their
+ * order, Enter, the system's clipboard (Ctrl-C / Ctrl-X out, Ctrl-V in) and the mouse, in the space the box is laid out
+ * on. A click or a wheel notch the box takes is not the game's. */
+static void console_edit(app *const a)
+{
+	bust_console *const c = &g_con;
+	bust_console_type(c, a->plat.text);
+	for (int i = 0; i < a->plat.edit_key_count; i++) {
+		bust_console_edit(c, a->plat.edit_keys[i]);
+	}
+	if (bust_key_on(a->plat.keys_pressed, '\r')) {
+		bust_console_edit(c, BUST_EDIT_ENTER);
+	}
+	if (c->want_paste) {
+		char text[BUST_CONSOLE_LINE];
+		bust_platform_clipboard_get(text, sizeof text);
+		bust_console_type(c, text);
+		c->want_paste = false;
+	}
+	if (c->clip_new) {
+		bust_platform_clipboard_set(c->clip);
+		c->clip_new = false;
+	}
+	int const w = g_con_screen ? g_con_w : bust_gfx_pixel_width(a->r), h = g_con_screen ? g_con_h : bust_gfx_pixel_height(a->r);
+	int const x = g_con_screen ? a->plat.mouse_out_x : a->plat.mouse_x, y = g_con_screen ? a->plat.mouse_out_y : a->plat.mouse_y;
+	if (bust_console_mouse(c, w, h, x, y, a->plat.mouse_pressed & BUST_MOUSE_LEFT, a->plat.mouse_held & BUST_MOUSE_LEFT,
+			a->plat.mouse_released & BUST_MOUSE_LEFT, a->plat.mouse_wheel)) {
+		a->plat.mouse_pressed = a->plat.mouse_released = a->plat.mouse_held = 0;
+		a->plat.mouse_wheel = 0;
+		a->plat.mouse_in = false;
 	}
 }
 
@@ -4536,16 +4628,13 @@ static int debug_freeze(app *a)
 	 * and its pause, not over the debug tools */
 	bool rerender = false;
 	/* Drawn again, not a still (a person's battle freeze on a GPU renderer): each picture is the frozen state drawn again and
-	 * presented, the console on the screen layer by end_frame as when it is live (one drop-down, one code path), and the
+	 * presented, the console on the screen layer by end_frame as when it is live (one box, one code path), and the
 	 * free camera moves at the display's rate with no read-back a step. The stills (read back once: the software renderer,
 	 * the front end, an automation's shots, which compare them) stay for the rest, the console composed over them as the
 	 * live console is on the software renderer. */
 	bool const direct = !a->fe_active && !bust_auto_active() && !a->headless && bust_gfx_screen_layer(a->r)
 		&& a->plat.out_w > 0 && a->plat.out_h > 0;
-	g_con_screen = direct;
-	if (direct) {
-		g_con_w = a->plat.out_w; g_con_h = a->plat.out_h;
-	}
+	console_space(a, direct, a->plat.out_w, a->plat.out_h);
 	bool draw_now = false;   /* direct: the picture is drawn and presented this pass */
 	if (a->frozen && !g_con.open && !a->fe_active) {
 		u8 dkeys[sizeof a->plat.keys_pressed];
@@ -4586,8 +4675,9 @@ static int debug_freeze(app *a)
 	static int dbg_redraw;   /* passes until the still picture is presented again (a newly frozen or changed one: now) */
 	static u32 con_serial;   /* the console's change count at its last present */
 	int const pw = bust_gfx_pixel_width(a->r), ph = bust_gfx_pixel_height(a->r);
-	/* the console's key (the key under Esc, a script's `) opens or closes the drop-down; Esc closes it */
-	bool const con_key = a->plat.console_key || bust_key_on(a->plat.keys_pressed, '`');
+	/* the console's key (the key under Esc, a script's `) opens or closes the box; Esc closes it */
+	bool const con_key = a->plat.console_key || bust_key_on(a->plat.keys_pressed, '`') || g_con.want_close;   /* or its box's x */
+	g_con.want_close = false;
 	if (!a->frozen && direct) {
 		a->frozen = true;
 		dbg_redraw = 0;
@@ -4757,7 +4847,7 @@ static int debug_freeze(app *a)
 	return LOOP_RUN;
 }
 
-/* The console's `live`: the drop-down over the running game. Its keys are read here, before the game maps them (the
+/* The console's `live`: the box over the running game. Its keys are read here, before the game maps them (the
  * keyboard is the console's while it is open; the pads still reach the game): the console's key or Esc closes it. */
 static void console_live_input(app *const a)
 {
@@ -4765,19 +4855,23 @@ static void console_live_input(app *const a)
 		g_con.open = false;
 	} else {
 		console_edit(a);
+		if (g_con.want_close) {   /* its box's x */
+			g_con.open = false;
+		}
 	}
+	g_con.want_close = false;
 	log_pump();
 	a->plat.console_key = false;
-	/* the keyboard is the console's, but for F9: the debug freeze comes up under the drop-down (input_debug) */
+	/* the keyboard is the console's, but for F9: the debug freeze comes up under the box (input_debug) */
 	u8 const f9 = a->plat.keys_pressed[BUST_DEBUG_KEY_PAUSE / 8] & (u8)(1u << (BUST_DEBUG_KEY_PAUSE % 8));
 	memset(a->plat.keys_pressed, 0, sizeof a->plat.keys_pressed);
 	a->plat.keys_pressed[BUST_DEBUG_KEY_PAUSE / 8] = f9;
 	memset(a->plat.keys_down, 0, sizeof a->plat.keys_down);
 	a->plat.text[0] = 0;
-	a->plat.edit_repeat = 0;
+	a->plat.edit_key_count = 0;
 }
 
-/* The live console's present: on a GPU renderer the drop-down is in the frame already (end_frame, the screen layer);
+/* The live console's present: on a GPU renderer the box is in the frame already (end_frame, the screen layer);
  * the software renderer's picture gets it composed over it. */
 static void present_live_console(app *a)
 {
@@ -4810,7 +4904,8 @@ static bool ps1_stepped(app const *a)
 
 static bool scene_between_ticks(app const *a)
 {
-	return !ps1_stepped(a) && !a->headless && !a->shot && !a->paused && a->dbg_step == 0 && g_con.speed == 1;
+	/* dbg_refreeze: the pass of the freeze's last step, whose picture the freeze keeps (dbg_step is 0 by then) */
+	return !ps1_stepped(a) && !a->headless && !a->shot && !a->paused && a->dbg_step == 0 && !a->dbg_refreeze && g_con.speed == 1;
 }
 
 /* A battle's pass the PS1 look holds: on a 60 Hz edition a game frame's second tick (`tick_second`, the console's); on PAL
@@ -4864,8 +4959,9 @@ static int loop_pace(app *a, int *const elapsed_out)
 	/* the system's cursor is hidden over a round and its loading page; a prompt, practice's level select and result and
 	 * the Dance View show it (a mouse that plays as a finger keeps it) */
 	freecam_mouse_look(a);
-	bust_platform_show_cursor(&a->plat, (a->fe_active || a->credits_active || menus_up(a) || a->dview.active || a->plat.touch_sim)
-		&& !a->plat.pointer_idle && !a->plat.mouse_look);
+	bool const buttons = g_dbg_touch && !bust_platform_mobile();   /* a desktop's debug buttons, for the mouse: never hidden */
+	bust_platform_show_cursor(&a->plat, (buttons || ((a->fe_active || a->credits_active || menus_up(a) || a->dview.active || a->plat.touch_sim)
+		&& !a->plat.pointer_idle)) && !a->plat.mouse_look);
 	/* the lists' noise and animation clock: game frames (50 Hz) whatever the draw rate (the loop count made the noise
 	 * jump on every draw, eye-straining at 144 Hz) */
 	tl_loop_start = bust_platform_micros();
@@ -4974,6 +5070,19 @@ static void timing_log(app *a, int elapsed)
 				}
 			if (bust_gfx_mesh_drawn(a->r)) {
 				bust_infof("timing: %d mesh faces on the GPU in the last frame\n", bust_gfx_mesh_drawn(a->r));
+			}
+			if (bust_gfx_upscale(a->r) > 1) {
+				static int planes0, stale0;
+				static u64 ns0, texels0;
+				int planes, stale;
+				u64 ns, texels;
+				bust_gfx_upscale_counts(a->r, &planes, &stale);
+				bust_gfx_upscale_cost(a->r, &ns, &texels);
+				if (planes != planes0 || stale != stale0) {
+					bust_infof("timing: upscaling: %d planes scaled (%d stale) in %.1f ms of the workers' time, %.0f thousand new texels sent\n", planes - planes0, stale - stale0,
+						(f64)(ns - ns0) / 1e6, (f64)(texels - texels0) / 1e3);
+				}
+				planes0 = planes; stale0 = stale; ns0 = ns; texels0 = texels;
 			}
 #ifdef BUST_VULKAN
 			if (bust_gfx_vk(a->r) && tl_draws) {
@@ -5136,6 +5245,10 @@ static void loop_settings(app *const a, int elapsed)
 	 * scaling filter. */
 	bust_gfx_set_ps1_colour(a->r, bust_settings_ps1_colour(a->settings));
 	bust_gfx_set_dither(a->r, bust_settings_dither(a->settings));
+	bust_gfx_set_upscale_method(a->r, g_con.up_method);
+	bust_gfx_set_upscale(a->r, tex_scale_of(a->settings, a->r));
+	bust_gfx_set_upscale_dancers(a->r, g_con.up_dancers);
+	bust_gfx_set_upscale_detail(a->r, g_con.up_whole);
 	/* Perspective-correct textures need the float projection's distance. */
 	a->scene.persp_texture = bust_settings_texturing(a->settings) == BUST_TEXTURING_PERSPECTIVE
 		&& bust_settings_projection(a->settings) == BUST_PROJECTION_ENHANCED;
@@ -5414,6 +5527,25 @@ static void draw_credits(app *a)
 /* The loading page before every round (round_load_begin); the round and its music start when it ends. */
 static void draw_loading(app *a, int elapsed)
 {
+	if (round_prime == 1) {
+		/* The round is built: its first frame, drawn and not shown (the page's frame below follows it). A round's first
+		 * draw costs several times another's (the meshes' faces gathered, their records made for the GPU), which the page
+		 * takes instead of the round's first frame. Under TEXTURE UPSCALING a texture is scaled by the palette rows its
+		 * parts are drawn with, which a frame's draws tell (gfx.h bust_gfx_upscale_busy): the planes are made off this
+		 * thread while the page stays up, and the round opens with them. */
+		pose_dancers(&a->setup, &a->battle);
+		draw_battle_scene(a, false);
+		bust_gfx_end(a->r);
+		round_prime = 2;
+	} else if (round_prime >= 2 && (!bust_gfx_upscale_busy(a->r) || ++round_prime > ROUND_PRIME_FRAMES)) {
+		if (getenv("BUST_TIMING_LOG") && bust_gfx_upscale(a->r) > 1) {
+			int planes, stale;
+			bust_gfx_upscale_counts(a->r, &planes, &stale);
+			bust_infof("timing: the textures' planes waited for %d passes of the loading page (%d scaled so far, %d stale)\n", round_prime - 2, planes, stale);
+		}
+		round_prime = 0;
+		round_pending = false;
+	}
 	bust_gfx_begin(a->r, 0x00000000u);
 	bust_gfx_flat_begin(a->r);
 	bust_loading_page_draw(&loading_page, a->r, &a->fe_art.font);
@@ -5428,7 +5560,7 @@ static void draw_loading(app *a, int elapsed)
 		}
 	}
 	bool const page_done = bust_loading_page_done(&loading_page);
-	if (page_done && round_pending && bust_round_loader_done(&round_loader) && bust_gfx_load_done(a->r) && !bust_shaders_busy()) {
+	if (page_done && round_pending && !round_prime && bust_round_loader_done(&round_loader) && bust_gfx_load_done(a->r) && !bust_shaders_busy()) {
 		/* the reads are in memory: the round is built here, on the drawing thread (its textures upload) */
 		bust_round_loader_join(&round_loader);
 		u64 const tb = bust_platform_micros();
@@ -5486,7 +5618,7 @@ static void draw_loading(app *a, int elapsed)
 			bust_dview_start(&a->dview, &a->battle, &a->setup);
 		}
 		round_line = false;
-		round_pending = false;
+		round_prime = 1;   /* the next pass draws its first frame behind the page, then waits for the planes */
 	}
 	if (page_done && !round_pending) {
 		bust_loading_page_close(&loading_page, a->r);
@@ -6027,11 +6159,15 @@ static void battle_overlays(app *a, bool const in_pause)
 	{
 		char const *hk, *hs = help_target(&a->fe, false, &a->opage, &a->slot_screen,
 			help_prompt(a, in_pause), &hk);
-		if (manual) {
+		/* the HUD off (SHOW HUD): no HELP button over the stage; the console's `hud off` hides the prompt itself, and so its
+		 * help box too. A settings screen over the round keeps both */
+		bool const over = a->opage.open || a->slot_screen.open;
+		if (manual || (g_con.hide_hud && !over)) {
 			hs = NULL;   /* the manual has no rows to describe */
 		}
+		bool const button = hs && (over || bust_settings_show_hud(a->settings));
 		bust_fe_set_help_reserve(hs && bust_settings_menu_help(a->settings) ? bust_fe_help_box_height() + 3 : 0);
-		bust_fe_set_help_button(hs ? bust_settings_menu_help(a->settings) != 0 : -1);
+		bust_fe_set_help_button(button ? bust_settings_menu_help(a->settings) != 0 : -1);
 		/* the pause and the round's own prompts take no BACK (bust_pause_tick: only REALLY QUIT? and the round end's do), nor
 		 * does Practice's result (practice_input: RETRY / QUIT), so their bar has none; the manual over Practice's pause has its BACK */
 		bust_pause const *const up = prompt_up(a);
@@ -6039,7 +6175,7 @@ static void battle_overlays(app *a, bool const in_pause)
 		touch_bar(a->r);
 		bool const bar = bust_fe_bar_drawn();
 		/* a screen over the stage with no band of its own (the pause, the Free Play prompt): the button in the corner */
-		if (hs) {
+		if (button) {
 			bust_fe_draw_help_button(&a->fe_art, a->r, bust_gfx_origin_x(a->r), 0);
 		}
 		if (bust_settings_menu_help(a->settings)) {
@@ -6113,7 +6249,8 @@ static void battle_picture(app *a, bool const in_pause, bool const held)
 	if ((!in_pause || held) && !g_con.hide_hud && fade == 0 && !a->dview.active) {
 		bust_hud_draw(a->r, &a->battle, a->settings);   /* the HUD goes with the fade */
 	}
-	if (a->dbg_auto || a->dbg_freecam || a->dbg_tier >= 0) {   /* the debug keys' state (F5 / F6 / F7) */
+	/* the debug keys' state (F5 / F6 / F7), hidden with the HUD */
+	if ((a->dbg_auto || a->dbg_freecam || a->dbg_tier >= 0) && !g_con.hide_hud && bust_settings_show_hud(a->settings)) {
 		char dl[64];
 		snprintf(dl, sizeof dl, "%s%s%s%s", a->dbg_auto ? bust_text("notice.auto") : "", a->dbg_auto ? auto_level_name(a->dbg_auto_level) : "", a->dbg_freecam ? bust_text("notice.free_cam") : "", a->dbg_tier >= 0 ? bust_text("notice.tier") : "");
 		if (a->dbg_tier >= 0) {
@@ -6600,6 +6737,11 @@ static bool loop_finish(app *a)
 			return true;   /* a capture run ends with its shot */
 		}
 	}
+	if ((a->shot && a->shot_frame >= 0) || g_con.speed == BUST_SPEED_MAX) {
+		/* a capture, or a run of one game frame a loop: every texture plane wanted is in before the next frame, so the
+		 * frames do not depend on the pace of TEXTURE UPSCALING's threads */
+		bust_gfx_upscale_finish(a->r);
+	}
 	gpu_mesh_check(a);
 	mem_log(a);
 	return false;
@@ -6654,7 +6796,7 @@ static void frame_to_touch(app const *a, int const fx, int const fy, int *const 
 
 /* The debug tools' touch buttons (EXTRA > DEBUG > DEBUG BUTTONS, touch_overlay.h bust_touch_debug_rects): a finger going
  * down on one presses what the keyboard would, before the freeze's pass or the game's reads the keys: CONSOLE the console's
- * key (the system's keyboard comes up with the drop-down and goes with it), FREEZE F9, A/B the console's `ab` (its answer on
+ * key (the system's keyboard comes up with the box and goes with it), FREEZE F9, A/B the console's `ab` (its answer on
  * the debug line). Only on the screen layer: its units are square, the buttons' sizes the overlay's. Run on each event read
  * once (loop_pace); the keys it presses wait for the pass that reads the debug keys (debug_touch_keys): the freeze's, which
  * reads this read's, or input_debug, after the pass's present has read the events again. */
@@ -6662,7 +6804,7 @@ static void debug_touch_keys(app *const a, bool const console, bool const freeze
 {
 	/* console, freeze: which of the two this read takes (the freeze reads them at two places) */
 	if (console && g_dbg_press_console && g_con.open && !a->paused) {
-		g_con.open = false;   /* the live drop-down closes as its key closes it (console_live_input) */
+		g_con.open = false;   /* the live box closes as its key closes it (console_live_input) */
 		printf("debug: console closed\n");
 	} else if (console && g_dbg_press_console) {
 		a->plat.console_key = true;
@@ -6672,6 +6814,25 @@ static void debug_touch_keys(app *const a, bool const console, bool const freeze
 	}
 	g_dbg_press_console = g_dbg_press_console && !console;
 	g_dbg_press_freeze = g_dbg_press_freeze && !freeze;
+}
+
+/* A debug button pressed, by a finger or a desktop's mouse. */
+static void debug_touch_press(app *const a, int const b)
+{
+	char ans[160];
+	if (b == BUST_TOUCH_DEBUG_CONSOLE) {
+		g_dbg_press_console = true;
+	} else if (b == BUST_TOUCH_DEBUG_FREEZE) {
+		g_dbg_press_freeze = true;
+	} else if (b == BUST_TOUCH_DEBUG_AB) {
+		bust_console_ab(&g_con, ans, sizeof ans);
+		debug_line_set(ans);
+		printf("debug: ab %s\n", ans);
+	} else {
+		bust_console_exec(&g_con, "upscale method next", ans, sizeof ans);   /* for the run */
+		debug_line_set(ans);
+		printf("debug: method %s\n", ans);
+	}
 }
 
 static void debug_touch(app *const a)
@@ -6696,6 +6857,19 @@ static void debug_touch(app *const a)
 		g_dbg_finger_count = 0;
 		return;
 	}
+	bool const desktop = !bust_platform_mobile();
+	bust_touch_debug_show(desktop ? 1u << BUST_TOUCH_DEBUG_AB | 1u << BUST_TOUCH_DEBUG_METHOD : ~0u);
+	if (desktop && (a->plat.mouse_pressed & BUST_MOUSE_LEFT) && !a->plat.mouse_touch) {   /* a mouse's click, which neither the menus nor a key it is bound to see */
+		int tx = 0, ty = 0;
+		frame_to_touch(a, a->plat.mouse_x, a->plat.mouse_y, &tx, &ty);
+		int const b = bust_touch_debug_hit(g_touch.w, g_touch.h, tx, ty);
+		if (b >= 0) {
+			a->plat.mouse_pressed &= ~BUST_MOUSE_LEFT;
+			bust_key_set(a->plat.keys_pressed, BUST_KEY_MOUSE(0), false);
+			bust_key_set(a->plat.keys_down, BUST_KEY_MOUSE(0), false);
+			debug_touch_press(a, b);
+		}
+	}
 	for (int i = 0; i < a->plat.finger_count; i++) {
 		if (!a->plat.fingers[i].began || g_dbg_finger_count >= BUST_FINGERS_MAX) {
 			continue;
@@ -6707,23 +6881,15 @@ static void debug_touch(app *const a)
 			continue;
 		}
 		g_dbg_fingers[g_dbg_finger_count++] = a->plat.fingers[i].id;
-		if (b == BUST_TOUCH_DEBUG_CONSOLE) {
-			g_dbg_press_console = true;
-			if (!g_con.open) {
-				bust_platform_console_keyboard(&a->plat, true); keyboard = true;
-			}
-		} else if (b == BUST_TOUCH_DEBUG_FREEZE) {
-			g_dbg_press_freeze = true;
-		} else {
-			char ans[160];
-			bust_console_ab(&g_con, ans, sizeof ans);
-			debug_line_set(ans);
-			printf("debug: ab %s\n", ans);
+		if (b == BUST_TOUCH_DEBUG_CONSOLE && !g_con.open) {
+			bust_platform_console_keyboard(&a->plat, true); keyboard = true;
 		}
+		debug_touch_press(a, b);
 	}
 	g_dbg_lit[BUST_TOUCH_DEBUG_CONSOLE] = g_con.open;
 	g_dbg_lit[BUST_TOUCH_DEBUG_FREEZE] = a->paused && !(g_con.open && a->con_resume);
 	g_dbg_lit[BUST_TOUCH_DEBUG_AB] = false;
+	g_dbg_lit[BUST_TOUCH_DEBUG_METHOD] = false;
 	if (a->paused && !a->headless) {
 		/* the freeze's pass reads this read's console key, and F9 under the console; F9 alone after its present (debug_freeze) */
 		debug_touch_keys(a, true, g_con.open);
@@ -6833,9 +6999,8 @@ static void log_screen(app const *a, char const *const scr)
 static bool input_read(app *a, pass_input *const in, int const elapsed)
 {
 	g_trace_held = a->held;
-	bool const con_live = g_con.open && !a->paused;   /* the console's `live` drop-down over the running game */
-	g_con_w = a->plat.out_w; g_con_h = a->plat.out_h;
-	g_con_screen = !a->paused && bust_gfx_screen_layer(a->r) && g_con_w > 0 && g_con_h > 0;
+	bool const con_live = g_con.open && !a->paused;   /* the console's `live` box over the running game */
+	console_space(a, !a->paused && bust_gfx_screen_layer(a->r) && a->plat.out_w > 0 && a->plat.out_h > 0, a->plat.out_w, a->plat.out_h);
 	if (a->held) {
 		bust_platform_poll_input(&a->plat);   /* a held picture: the window shows it still, only the events are read */
 	} else if (con_live) {
@@ -7069,10 +7234,13 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 				av.touch_count++;
 			}
 			if (g_dbg_touch) {   /* the debug buttons (debug_touch) */
-				static char const *const dn[BUST_TOUCH_DEBUG_BUTTONS] = { "debug_console", "debug_freeze", "debug_ab" };
+				static char const *const dn[BUST_TOUCH_DEBUG_BUTTONS] = { "debug_console", "debug_freeze", "debug_ab", "debug_method" };
 				int q[BUST_TOUCH_DEBUG_BUTTONS][4];
 				bust_touch_debug_rects(g_touch.w, g_touch.h, q);
 				for (int i = 0; i < BUST_TOUCH_DEBUG_BUTTONS && av.touch_count < BUST_ARRAY_LEN(av.touch); i++) {
+					if (q[i][2] == 0) {
+						continue;
+					}
 					int x0, y0, x1, y1;
 					touch_to_draw(a, q[i][0], q[i][1], &x0, &y0);
 					touch_to_draw(a, q[i][0] + q[i][2], q[i][1] + q[i][3], &x1, &y1);
@@ -7095,6 +7263,16 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		bust_auto_step(&av, &ai);
 		if (ai.console[0]) {
 			auto_console(ai.console);
+		}
+		if (g_con.open && !a->paused && (ai.keys[0] || ai.text[0])) {
+			/* the live console is open: the keyboard is its own, a script's keys and text too (none reaches the game) */
+			for (char const *k = ai.keys; *k; k++) {
+				bust_key_set(a->plat.keys_pressed, (u8)*k, true);
+			}
+			snprintf(a->plat.text, sizeof a->plat.text, "%s", ai.text);
+			console_live_input(a);
+			ai.keys[0] = 0;
+			ai.text[0] = 0;
 		}
 		if (ai.shot[0]) {
 			snprintf(a->auto_shot, sizeof a->auto_shot, "%s", ai.shot);
@@ -8045,7 +8223,7 @@ static bool input_debug(app *const a, pass_input const *const in)
 {
 	debug_touch_keys(a, true, true);   /* the debug buttons' presses, as the keys' */
 	input_shortcuts(a, in);
-	/* The console's key (the key under Esc, or an unbound `): the drop-down, anywhere, over a frozen game: the debug
+	/* The console's key (the key under Esc, or an unbound `): the box, anywhere, over a frozen game: the debug
 	 * freeze's own state, which takes the next pass (closing it resumes). */
 	if (!bust_debug_tools_on(a->settings)) {
 		a->plat.console_key = false;   /* no console without the debug tools */
@@ -8244,7 +8422,7 @@ static bool input_overlays(app *a)
 	}
 	if (a->slot_screen.open) {
 		if (bust_slot_screen_typing(&a->slot_screen)) {
-			bust_slot_screen_type(&a->slot_screen, a->plat.text, a->plat.edit_repeat & BUST_EDIT_BACKSPACE,
+			bust_slot_screen_type(&a->slot_screen, a->plat.text, bust_platform_edit_key(&a->plat, BUST_EDIT_BACKSPACE),
 				bust_key_on(a->plat.keys_pressed, '\r'), bust_key_on(a->plat.keys_pressed, 27));
 			a->plat.text[0] = 0;
 			if (a->slot_screen.cue) {

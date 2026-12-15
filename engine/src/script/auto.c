@@ -253,6 +253,7 @@ static int l_state(lua_State *const L)
 		bust_battle_state const *const b = v->battle;
 		lua_createtable(L, 0, 8);
 		set_int(L, "tick", b->clock.tick);
+		lua_pushnumber(L, (lua_Number)b->render_sub); lua_setfield(L, -2, "sub");   /* the part of a tick past it the scene was drawn at */
 		set_int(L, "pad", (lua_Integer)b->pad_held);   /* the human's held pad bits the battle samples (game/matcher.h BUST_PAD_*) */
 		set_int(L, "phase", b->phase);
 		set_int(L, "stage", b->stage);

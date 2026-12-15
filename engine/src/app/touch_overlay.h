@@ -121,13 +121,21 @@ void bust_touch_edit_draw_under(bust_touch_edit const *e, bust_renderer *r, int 
 void bust_touch_edit_draw_over(bust_touch_edit const *e, bust_renderer *r, bust_ascifont const *font, int w, int h, f32 text_xs);
 
 /* The debug tools' touch buttons (EXTRA > DEBUG > DEBUG BUTTONS: main.c debug_touch): CONSOLE (the console, with the
- * system's keyboard), FREEZE (F9) and A/B (console.h bust_console_ab), in a row at the top left inside the safe area, PAUSE
+ * system's keyboard), FREEZE (F9), A/B (console.h bust_console_ab) and METHOD (the console's `upscale method next`), in a row at
+ * the top left inside the safe area, PAUSE
  * staying at the top right. Their rectangles (x, y, w, h) in a space w x h, the one under a point (-1 none), and their
  * drawing on the screen layer, a button lit where its state is on. */
-enum { BUST_TOUCH_DEBUG_CONSOLE = 0, BUST_TOUCH_DEBUG_FREEZE, BUST_TOUCH_DEBUG_AB, BUST_TOUCH_DEBUG_BUTTONS };
+enum { BUST_TOUCH_DEBUG_CONSOLE = 0, BUST_TOUCH_DEBUG_FREEZE, BUST_TOUCH_DEBUG_AB, BUST_TOUCH_DEBUG_METHOD, BUST_TOUCH_DEBUG_BUTTONS };
+/* Which are shown, a bit a button (all at first): a desktop, which has the keys, leaves CONSOLE and FREEZE out. One left out
+ * has no width. */
+void bust_touch_debug_show(u32 buttons);
 void bust_touch_debug_rects(int w, int h, int q[BUST_TOUCH_DEBUG_BUTTONS][4]);
 int bust_touch_debug_hit(int w, int h, int x, int y);
-void bust_touch_debug_draw(bust_renderer *r, bust_ascifont const *font, int w, int h, f32 text_xs, bool const lit[BUST_TOUCH_DEBUG_BUTTONS]);
+/* `line` (NULL none): a button's answer (A/B's, METHOD's), in a box under the row's start: there no button of the game and no
+ * thumb covers it. Its rectangle: bust_touch_debug_line_rect. */
+void bust_touch_debug_line_rect(char const *line, int q[4]);
+void bust_touch_debug_draw(bust_renderer *r, bust_ascifont const *font, int w, int h, f32 text_xs, bool const lit[BUST_TOUCH_DEBUG_BUTTONS],
+	char const *line);
 
 /* The layout for a context and a drawing space; returns the count. */
 int bust_touch_overlay_layout(int ctx, bool can_pause, int w, int h, bust_touch_button *out);

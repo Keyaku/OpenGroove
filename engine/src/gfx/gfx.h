@@ -460,6 +460,35 @@ bool bust_gfx_offscreen(bust_renderer const *r, bust_poly const *p);
 void bust_gfx_submit_front(bust_renderer *r, bust_poly const *p);
 /* Whether the 15-bit colour dithers (on by default; off: each channel is truncated to 5 bits as it is, banded). */
 void bust_gfx_set_dither(bust_renderer *r, bool on);
+/* TEXTURE UPSCALING (the GPU back ends): the 3D scene's indexed textures (bust_texture.scene) held at `scale` times their
+ * size (1 none, up to upscale.h BUST_UPSCALE_MAX), their planes scaled by upscale.h's rules at upload. A change sends them
+ * again at once. */
+void bust_gfx_set_upscale(bust_renderer *r, int scale);
+int bust_gfx_upscale(bust_renderer const *r);
+/* TEXTURE UPSCALING's method: upscale.h's, for those planes (BUST_UPSCALE_ADAPTIVE by default). A change sends them again at
+ * once where they are scaled. */
+void bust_gfx_set_upscale_method(bust_renderer *r, int method);
+int bust_gfx_upscale_method(bust_renderer const *r);
+/* Every method's planes are scaled off the drawing thread, once a frame has drawn their texels (ADAPTIVE's scaler compares
+ * colours in the palette rows a part is drawn with), and go up at the end of a later frame: until then a texture shows as
+ * it is.
+ * Busy: a plane is being scaled or waits to be. Finish: waits for them all and uploads them (a test, a screenshot). */
+bool bust_gfx_upscale_busy(bust_renderer const *r);
+void bust_gfx_upscale_finish(bust_renderer *r);
+/* The planes scaled and uploaded so far, and those dropped as stale (their texture written into meanwhile). */
+void bust_gfx_upscale_counts(bust_renderer const *r, int *planes, int *stale);
+/* What the scaling has cost so far: the worker threads' time making planes, and the new texels sent to the GPU out of them. */
+void bust_gfx_upscale_cost(bust_renderer const *r, u64 *ns, u64 *texels);
+/* The most ADAPTIVE scales the dancers' textures by (BUST_UPSCALE_DANCERS by default; 1 leaves them as they are, 4 gives
+ * them the scale of the rest). A change sends the scene's textures again. */
+void bust_gfx_set_upscale_dancers(bust_renderer *r, int most);
+/* How ADAPTIVE draws the detail the size of a texel (noise, dither, small print): each texel whole (`whole`), or run
+ * into the texels beside it as plain bilinear filtering does (the default). A change sends the scene's textures again. */
+void bust_gfx_set_upscale_detail(bust_renderer *r, bool whole);
+/* The largest scale AUTO picks: 4X where the GPU's atlas may grow to 8192 rows, 2X where it stops at 4096 (an OpenGL ES
+ * GPU with 4096 x 4096 textures: a round's textures at 3X and 4X would not fit it and draw from images of their own);
+ * BUST_UPSCALE_MAX before a back end is attached. */
+int bust_gfx_upscale_cap(bust_renderer const *r);
 bool bust_gfx_ps1_colour(bust_renderer const *r);
 
 void bust_gfx_begin(bust_renderer *r, u32 clear_color);

@@ -374,13 +374,20 @@ static void set_drawn(obj_set const *const o, obj_pos const *const p, f64 out[3]
 	}
 }
 
-/* `bins / 3` OT bins nearer (not past bin 0); a set without bins keeps the depth */
+/* The original links a mesh's faces from the ordering table 0x60 slots back (draw_frame's `ot - 0x180`) and the engine sorts a
+ * face on its bucket without that base, so a slot of the table itself lies 0x60 slots farther among the engine's faces
+ * (.claude/docs/Rendering.md "The OT bucket and its ties"). */
+enum { OT_FACE_BASE = 0x60 };
+
+/* A set linked at its otz less `bins` slots of the ordering table: `bins - 0x60` slots nearer than a face of that depth
+ * (three slots a depth unit; not past depth 0). A set without bins keeps the depth. */
 static s32 nearer_bins(s32 const depth, int const bins)
 {
 	if (bins < 0) {
 		return depth;
 	}
-	s32 const b = bins / 3; return depth > b ? depth - b : 0;
+	s32 const d = depth - (bins - OT_FACE_BASE) / 3;
+	return d > 0 ? d : 0;
 }
 static bool otz_visible(f64 const otz) { return otz >= 0x60 && otz < 0x1060; }
 
@@ -718,15 +725,19 @@ static void draw_camera_billboard(obj_set const *const o, bb_rec const *const r,
 	bust_scene_screen_poly(X.s->scene, X.r, 4, x, y, u, v, rgb, depth, r->tim, r->tex, r->row, r->blend);
 }
 
-/* the depth of 0x80035b50: (otz - 0x60) * 4 * 0x155 >> 12, at least bin 1 */
-static s32 depth_ot(s64 const otz) { s64 const d = ((otz - 0x60 > 1 ? otz - 0x60 : 1) * 4 * 0x155) >> 12; return (s32)(d > 1 ? d : 1); }
+/* the depth of 0x80035b50's slot (otz - 0x60, at least slot 1) among the engine's faces */
+static s32 depth_ot(s64 const otz)
+{
+	s64 const slot = otz - 0x60 > 1 ? otz - 0x60 : 1;
+	return (s32)(((slot + OT_FACE_BASE) * 4 * 0x155) >> 12);
+}
 
 /* billboard_draw (0x80036030), 0x80035b50 and the turned 0x80036c08: kept for 0x60 <= otz < 0x1060 (the view z / 4 as the
  * engine's f32) and, unless the set says otherwise, a centre without the GTE's error flag. Half sizes kx / otz by ky / otz,
  * each through f32 and truncated (otz = "floor": over the otz truncated first), or (otz = "int") over the otz truncated, in
  * integers; a turned set's corners
  * ((c w - s h) scale >> 12 << 5) / 5 / otz by ((s w + c h) scale >> 12 << 2) / otz and the same of -w, in integers; a
- * set anchored at the bottom spans 2 ky / otz up from the point. At the centre's depth `bins / 3` nearer, or (depth =
+ * set anchored at the bottom spans 2 ky / otz up from the point. At the centre's depth moved by the set's `bins` (nearer_bins), or (depth =
  * "ot") 0x80035b50's bin of the otz less the billboard's own. */
 static void draw_billboards(obj_set const *const o)
 {
@@ -1020,7 +1031,7 @@ static void draw_quads(obj_set const *const o)
 			f32 const u0 = r->u0 + o->flip_du, u1 = r->u1 + o->flip_du, v0 = r->v0 + o->flip_dv, v1 = r->v1 + o->flip_dv;
 			f32 const u[4] = { u0, u1, u1, u0 }, v[4] = { v0, v0, v1, v1 };
 			bust_scene_world_quad(X.s->scene, X.r, X.view, p, u, v, o->flip_tim >= 0 ? o->flip_tim : r->tim, r->row, r->blend, r->shade,
-				o->bins > 0 ? o->bins : 0);
+				o->bins >= 0 ? o->bins - OT_FACE_BASE : 0);
 			continue;
 		}
 		if (r->faced) {   /* the view's forward axis . the face point, in doubles as the scripts took them */
@@ -1056,7 +1067,7 @@ static void draw_quads(obj_set const *const o)
 		}
 		u8 rgb[4][3];
 		f32 x[4], y[4];
-		if (o->tri) {   /* RotTransPers3's: the third point's otz less `less`, its depth `bins / 3` nearer, one colour */
+		if (o->tri) {   /* RotTransPers3's: the third point's otz less `less`, its depth moved by `bins` (nearer_bins), one colour */
 			f64 const t = trunc(oz3) - o->less;
 			if (t - o->near < 0 || t - o->near >= 0x1000) {
 				continue;
@@ -1149,8 +1160,8 @@ static int f_line_off(lua_State *const L)
 
 /* A thin line: kept for its middle's otz in 0x60 .. 0x1060 (visible = "nearer": the nearer end's), a quad half a pixel to
  * each side of the projected segment (none shorter than half a pixel; f32 = true: each step of it rounded to f32), at the
- * first end's depth `bins / 3` nearer. A taper: kept for the first end's otz, a triangle from the first end widened
- * width / otz + 1 pixels to each side (the otz truncated, in integers) to the second end, at the first end's depth `bins / 3` nearer. A ray
+ * first end's depth moved by `bins` (nearer_bins). A taper: kept for the first end's otz, a triangle from the first end widened
+ * width / otz + 1 pixels to each side (the otz truncated, in integers) to the second end, at the first end's depth moved by `bins`. A ray
  * (ray = true) draws its second end at the first as drawn plus the tick's offset between them. */
 static void draw_lines(obj_set const *const o)
 {
@@ -1228,8 +1239,8 @@ static void draw_lines(obj_set const *const o)
 /* ---- triangles ---- */
 
 /* tris(n[, opts]): a set of n gouraud triangles (all off): their corners projected (none behind or, unless the set says
- * otherwise, with the error flag), kept for the nearest corner's otz less `near` in the ordering table, at its depth `bins /
- * 3` nearer or (depth = "ot") 0x80035b50's bin of it; with an edge colour, also a one-pixel line from the first corner to the
+ * otherwise, with the error flag), kept for the nearest corner's otz less `near` in the ordering table, at its depth moved
+ * by `bins` (nearer_bins) or (depth = "ot") 0x80035b50's bin of it; with an edge colour, also a one-pixel line from the first corner to the
  * second at the same depth */
 static int f_tris(lua_State *const L) { return obj_new(L, OBJ_TRIS); }
 

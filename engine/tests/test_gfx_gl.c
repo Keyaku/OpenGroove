@@ -18,6 +18,7 @@
 #include <SDL3/SDL.h>
 
 #include "../src/app/shaders.h"
+#include "../src/app/touch_overlay.h"
 #include "../src/gfx/gfx.h"
 #include "../src/gfx/gfx_gl.h"
 #include "../src/platform/sdl.h"
@@ -82,6 +83,22 @@ int main(void)
 		CHECK(SDL_GL_GetCurrentContext() == ctx, "context lost");
 		compare(mode ? (ps1 ? "depth buffer + 15-bit colour" : "depth buffer")
 				: (ps1 ? "painter's sort + 15-bit colour" : "painter's sort"), sw, hw);
+		bust_gfx_attach_gl(hw, NULL);
+		bust_gfx_destroy(sw);
+		bust_gfx_destroy(hw);
+	}
+
+	/* TEXTURE UPSCALING: the scaled planes in the atlas (gfx_scene.h upscale_check) */
+	{
+		bust_renderer *const sw = bust_gfx_create(W, H);
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_gl(hw, gl);
+		upscale_check(sw, hw, "texture upscaling");
+		bust_gfx_set_upscale_method(hw, BUST_UPSCALE_SMOOTH);
+		bust_gfx_set_upscale(hw, 2);
+		filter_check(hw, bust_gl_filters(gl), "the filters");
+		part_check(hw, "texture upscaling");
+		kinds_scaled_check(sw, hw, "texture upscaling");
 		bust_gfx_attach_gl(hw, NULL);
 		bust_gfx_destroy(sw);
 		bust_gfx_destroy(hw);
@@ -276,6 +293,46 @@ int main(void)
 		bust_gl_present(gl, 64, 64, false, 0, 0, 64, 64);
 		CHECK(SDL_GL_GetCurrentContext() == ctx, "the post stage presents");
 		bust_gl_effect bad = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return nonsense; }\n", NULL, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+		/* The effect's programs linked beforehand on another context (gfx_gl.h bust_gl_prebuild_effect), as the game links
+		 * an effect chosen in play off the thread that draws: the back end then makes every program from its binary and
+		 * links none, the picture is the same, and an effect that was not prebuilt is linked from its text as before. */
+		if (bust_gl_binaries(gl)) {
+			SDL_GLContext const side = SDL_GL_CreateContext(win);   /* current from here */
+			CHECK(side != NULL, "a second context for the prebuild");
+			bool const built = side && bust_gl_prebuild_effect(gl_getproc, &fx, false, bust_gl_base_missing(gl), err, sizeof err);
+			CHECK(built, "the effect prebuilds: %s", err);
+			char why[256] = "";
+			CHECK(side && !bust_gl_prebuild_effect(gl_getproc, &bad, false, 0, why, sizeof why) && why[0], "broken GLSL does not prebuild");
+			SDL_GL_MakeCurrent(win, ctx);
+			if (side) {
+				SDL_GL_DestroyContext(side);
+			}
+			int loaded = 0, linked = 0;
+			bust_gl_set_effect(gl, NULL, NULL, 0);
+			bust_gl_use_binaries(gl, true);
+			CHECK(bust_gl_set_effect(gl, &fx, err, sizeof err) && bust_gl_effect_on(gl), "the prebuilt effect is set: %s", err);
+			bust_gl_binaries_used(gl, &loaded, &linked);
+			printf("  a prebuilt effect: %d programs from their binaries, %d linked from their text\n", loaded, linked);
+			CHECK(!built || (loaded >= 5 && linked == 0), "the prebuilt effect's programs come from their binaries (%d loaded, %d linked)", loaded, linked);
+			bust_gfx_begin(hw, 0);
+			bust_poly const pa = quad(4, 4, 40, 40, 100), pb = quad(60, 4, 100, 40, 100);
+			bust_gfx_set_scene(hw, true);
+			bust_gfx_submit(hw, &pa);
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_submit(hw, &pb);
+			bust_gfx_end(hw);
+			u32 const in = bust_gfx_pixels(hw)[20 * W + 20] & 0xffffff, out = bust_gfx_pixels(hw)[20 * W + 80] & 0xffffff;
+			CHECK(in == 0xc80700u && out == 0x808080u, "the prebuilt effect draws as the linked one (%06x, %06x)", in, out);
+			/* nothing kept for it: linked here */
+			bust_gl_effect other = { "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return vec3(0.0, 0.0, 9.0); }\n", NULL, 0, { NULL }, { 0 }, NULL, 0, { NULL }, { NULL }, { 0 }, { 0 }, NULL, NULL };
+			CHECK(bust_gl_set_effect(gl, &other, err, sizeof err), "an effect that was not prebuilt is set: %s", err);
+			bust_gl_binaries_used(gl, &loaded, &linked);
+			CHECK(linked > 0, "an effect that was not prebuilt is linked from its text (%d)", linked);
+			bust_gl_use_binaries(gl, false);
+			bust_gl_binaries_drop();
+		} else {
+			printf("  no program binaries on this context: the prebuild's checks are left out\n");
+		}
 		CHECK(!bust_gl_set_effect(gl, &bad, err, sizeof err) && err[0], "broken GLSL is refused");
 		printf("  broken GLSL (its line 1): %s", err);
 		CHECK(!bust_gl_effect_on(gl), "the plain shaders are back after a refusal");
@@ -646,6 +703,39 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* The debug buttons' answer (app/touch_overlay.h) on the screen layer, a unit a window pixel: its text shows over its
+	 * box. A text of rectangles goes into the picture, which the layer's box then covers. */
+	{
+		void (*read_px)(int, int, int, int, unsigned, unsigned, void *) =
+			(void (*)(int, int, int, int, unsigned, unsigned, void *))gl_getproc("glReadPixels");
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_gl(hw, gl);
+		bool const lit[BUST_TOUCH_DEBUG_BUTTONS] = { false };
+		char const *const text = "AB";
+		int q[4];
+		bust_touch_debug_line_rect(text, q);
+		bust_gfx_begin(hw, 0x00ffffffu);
+		bust_touch_debug_draw(hw, NULL, 64, 64, 1.0f, lit, text);
+		bust_gfx_end(hw);
+		bust_gl_present(gl, 64, 64, false, 0, 8, 64, 48);
+		int box = 0, ink = 0, other = 0;
+		for (int y = q[1]; y < q[1] + q[3] && y < 64; y++) {
+			for (int x = q[0]; x < q[0] + q[2] && x < 64; x++) {
+				u8 c[4];
+				read_px(x, 63 - y, 1, 1, 0x1908, 0x1401, c);
+				bool const is_box = c[0] == 0x10 && c[1] == 0x10 && c[2] == 0x10, is_ink = c[0] == 0xff && c[1] == 0xff && c[2] == 0x60;
+				box += is_box;
+				ink += is_ink;
+				other += !is_box && !is_ink;
+			}
+		}
+		/* A and B in the 5 x 7 font: 18 and 20 set pixels */
+		CHECK(q[1] + q[3] <= 64 && q[0] + q[2] <= 64, "debug line: its box (%d,%d %dx%d) is inside the test's window", q[0], q[1], q[2], q[3]);
+		CHECK(ink == 38 && other == 0 && box == q[2] * q[3] - 38, "debug line: %d pixels of text (want 38), %d of the box, %d of neither", ink, box, other);
+		bust_gfx_attach_gl(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
 	/* The flat layer (gfx.h): drawn after the picture is presented, over the picture's rectangle at the window's own
 	 * pixels; a read-back of the frame holds it at the frame's resolution. */
 	{
@@ -774,8 +864,8 @@ int main(void)
 		CHECK(id[0] && id[0] == id[1], "texel kinds: the texture is uploaded (%u, %u)", id[0], id[1]);
 		int const C = BUST_TEXELS_CLEAR, O = BUST_TEXELS_OPAQUE, S = BUST_TEXELS_STP;
 		static int const box[8][4] = { { 0, 7, 0, 15 }, { 8, 11, 0, 15 }, { 12, 15, 0, 7 }, { 12, 15, 8, 15 }, { 4, 9, 0, 3 }, { 0, 15, 0, 15 },
-			{ -1, 3, 0, 3 }, { 0, 3, 12, 16 } };   /* the last two reach past an edge: the texture wraps, every texel counts */
-		int const want[2][8] = { { O, S, C, O, O | S, C | O | S, C | O | S, C | O | S }, { S, O, C, O, O | S, C | O | S, C | O | S, C | O | S } };
+			{ -1, 3, 0, 3 }, { 0, 3, 12, 16 } };   /* the last two reach past an edge: the texture wraps, the far edge's cells count */
+		int const want[2][8] = { { O, S, C, O, O | S, C | O | S, C | O, O }, { S, O, C, O, O | S, C | O | S, C | S, S } };
 		for (int row = 0; row < 2; row++) {
 			for (int b = 0; b < 8; b++) {
 				int const got = bust_gpu_texels(bust_gl_base(gl), id[1], row, box[b][0], box[b][2], box[b][1], box[b][3]);

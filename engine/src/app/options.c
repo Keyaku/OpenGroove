@@ -20,6 +20,7 @@ static char const *row_label_id[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_FRAME_RATE] = "settings.frame_rate",
 	[BUST_SETTING_ROW_VSYNC] = "settings.vsync",
 	[BUST_SETTING_ROW_DITHER] = "settings.dithering",
+	[BUST_SETTING_ROW_TEX_UPSCALE] = "settings.texture_upscaling",
 	[BUST_SETTING_ROW_RESOLUTION] = "settings.render_resolution",
 	[BUST_SETTING_ROW_ASPECT] = "settings.render_aspect",
 	[BUST_SETTING_ROW_RENDERER] = "settings.renderer",
@@ -172,6 +173,19 @@ static void res_set(bust_option_ctx const *const c, int const v)
 		bust_settings_set_render_scale(c->s, res_two(c->s) ? v + 1 : v);
 	}
 }
+/* TEXTURE UPSCALING: OFF, AUTO, then the scale */
+static void upscale_text(bust_option_ctx const *const c, int v, char *const out, size_t const n)
+{
+	v = v < 0 ? bust_settings_tex_upscale(c->s) : v;
+	if (v == BUST_TEX_UPSCALE_OFF) {
+		put(out, n, "settings.off");
+	} else if (v == BUST_TEX_UPSCALE_AUTO) {
+		put(out, n, "settings.auto");
+	} else {
+		snprintf(out, n, "%dX", v);
+	}
+}
+
 static void res_text(bust_option_ctx const *const c, int const v, char *const out, size_t const n)
 {
 	bool const phone = res_phone(c->s);
@@ -581,6 +595,7 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 		.texts = TEXTS("settings.original", "settings.light_soft", "settings.off") },
 	[BUST_SETTING_ROW_FOG] = VALUES(2, fog, "settings.original", "settings.off"),
 	[BUST_SETTING_ROW_DITHER] = SWITCH(dither),
+	[BUST_SETTING_ROW_TEX_UPSCALE] = { .count = BUST_TEX_UPSCALE_MAX + 1, .sget = bust_settings_tex_upscale, .sset = bust_settings_set_tex_upscale, .text = upscale_text },
 	[BUST_SETTING_ROW_ICON_SET] = { .count_of = brand_count, .get = brand_get, .set = brand_set, .text = brand_text },
 	[BUST_SETTING_ROW_ICON_LAYOUT] = { .count_of = layout_count, .get = layout_get, .set = layout_set, .text = layout_text },
 	[BUST_SETTING_ROW_ICON_TEXT] = { .count = 2, .sget = icon_text_get, .sset = icon_text_set, .texts = off_on },

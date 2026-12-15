@@ -32,6 +32,7 @@
 #include "gpu_draw.h"
 #include "vk/spirv.h"
 #include "shc.h"
+#include "upscale.h"
 #include "vk_fx.h"
 
 /* ── the functions, loaded through the caller's vkGetInstanceProcAddr ───────────────────────────────────────── */
@@ -939,34 +940,36 @@ enum {
  * with `fx`), for one texture kind, colour mode and blend. Reads the back end and changes nothing of it (warm_work calls
  * it from its own thread). */
 /* A stage's specialisation constants: the scene's shaders' four (the texture kind, the console's colour, no transparency
- * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3) and an
+ * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3), the scaled planes' filter (constant_id 4) and an
  * effect's parameters (vk_fx.c: constant_id 8 + k, each
  * `fx_<id>`), so that what a parameter's value switches off is not in the pipeline's code at all (a tile-based GPU's
  * shader pays for both sides of a branch on a value it reads). A module without an id takes no notice of its entry. */
 typedef struct {
-	struct { VkBool32 b[4]; f32 p[BUST_VK_FX_PARAMS]; } val;
-	VkSpecializationMapEntry map[4 + BUST_VK_FX_PARAMS];
+	struct { VkBool32 b[4]; s32 filter; f32 p[BUST_VK_FX_PARAMS]; } val;
+	VkSpecializationMapEntry map[5 + BUST_VK_FX_PARAMS];
 	VkSpecializationInfo info;
 } fx_spec;
 
-static void fx_spec_make(fx_spec *const s, int const direct, int const ps1, int const solid, int const light, f32 const *const param)
+static void fx_spec_make(fx_spec *const s, int const direct, int const ps1, int const solid, int const light, int const filter, f32 const *const param)
 {
 	memset(s, 0, sizeof *s);
 	s->val.b[0] = (VkBool32)direct; s->val.b[1] = (VkBool32)ps1; s->val.b[2] = (VkBool32)solid; s->val.b[3] = (VkBool32)light;
 	for (u32 k = 0; k < 4; k++) {
 		s->map[k] = (VkSpecializationMapEntry){ k, (u32)(k * sizeof(VkBool32)), sizeof(VkBool32) };
 	}
+	s->val.filter = filter;
+	s->map[4] = (VkSpecializationMapEntry){ 4, (u32)(offsetof(fx_spec, val.filter) - offsetof(fx_spec, val)), sizeof(s32) };
 	for (u32 k = 0; k < BUST_VK_FX_PARAMS; k++) {
 		s->val.p[k] = param ? param[k] : 0.0f;
-		s->map[4 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
+		s->map[5 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
 	}
-	s->info = (VkSpecializationInfo){ 4 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
+	s->info = (VkSpecializationInfo){ 5 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
 }
 
 static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, bool const screen, bool const mesh, bool const fx, bool const hull)
 {
 	fx_spec spec;
-	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, fx || hull ? v->fx_param : NULL);
+	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, screen || hull || direct ? 0 : v->gpu.filter, fx || hull ? v->fx_param : NULL);
 	VkPipelineShaderStageCreateInfo const stages[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
 			hull ? (v->fx_hull_vs ? v->fx_hull_vs : v->mesh_hull_vs) : mesh ? (fx && v->fx_mesh_vs ? v->fx_mesh_vs : v->mesh_vs)
@@ -1207,7 +1210,7 @@ static VkPipeline cover_pipeline_in(bust_vk *v, VkShaderModule const vs, VkShade
 	f32 const *const param)
 {
 	fx_spec spec;   /* an effect's stage: its parameters (`param`; NULL: the back end's own shader) */
-	fx_spec_make(&spec, 0, 0, 0, 0, param);
+	fx_spec_make(&spec, 0, 0, 0, 0, 0, param);
 	VkPipelineShaderStageCreateInfo const stages[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", param ? &spec.info : NULL },
@@ -1671,14 +1674,14 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 		|| !image_make(v, &v->dummy_rgba, VK_FORMAT_R8G8B8A8_UNORM, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
 		FAIL("no dummy images");
 	}
-	/* the atlas: as gfx_gl.c's, up to 4096 x 3072 index texels and 2048 palette rows, less when the device's limit is */
+	/* the atlas: as gfx_gl.c's, up to 4096 x 8192 index texels and 2048 palette rows, less when the device's limit is */
 	VkPhysicalDeviceProperties pp;
 	v->vkGetPhysicalDeviceProperties(v->phys, &pp);
 	int const lim = (int)pp.limits.maxImageDimension2D;
 	v->image_max = lim;
 	v->subpixel = 1.0f / (f32)(1u << (pp.limits.subPixelPrecisionBits < 12 ? pp.limits.subPixelPrecisionBits : 12));
 	v->gpu.atlas.w = lim < 4096 ? lim : 4096;
-	v->gpu.atlas.max_h = lim < 3072 ? lim : 3072;
+	v->gpu.atlas.max_h = lim < 8192 ? lim : 8192;
 	v->gpu.atlas.pal_max_h = lim < 2048 ? lim : 2048;
 	v->gpu.atlas.h = v->gpu.atlas.max_h < 1024 ? v->gpu.atlas.max_h : 1024;
 	v->gpu.atlas.pal_h = v->gpu.atlas.pal_max_h < 512 ? v->gpu.atlas.pal_max_h : 512;
@@ -1917,9 +1920,18 @@ void bust_vk_set_dither(bust_vk *const v, bool const on)
 
 /* ── textures (gfx_gl.c's atlas, item for item) ────────────────────────────────────────────────────────────── */
 
+/* The plane, scaled where the texture is (bust_gpu_plane), and the palette rows into the atlas at the texture's place. */
 static void atlas_write(bust_vk *const v, vk_tex const *const e, bust_texture const *const t, u8 const *const pal)
 {
-	image_upload(v, &v->atlas_index, e->at.ax, e->at.ay, e->at.w, e->at.h, t->index, 1, e->at.w);
+	bool owned;
+	u8 const *const plane = bust_gpu_plane(&e->at, t, &owned);
+	int const s = e->at.scale > 1 ? e->at.scale : 1;
+	if (plane) {
+		image_upload(v, &v->atlas_index, e->at.ax, e->at.ay, e->at.w * s, e->at.h * s, plane, 1, e->at.w * s);
+	}
+	if (owned) {
+		bust_free((void *)plane);
+	}
 	if (e->at.rows > 0 && pal) {
 		image_upload(v, &v->atlas_pal, 0, e->at.pbase, 256, e->at.rows, pal, 4, 256);
 	}
@@ -1952,7 +1964,7 @@ static void tex_release(bust_vk *v, vk_tex *const e)
 	image_free(v, &e->pal);
 	image_free(v, &e->direct);
 	if (e->at.atlas) {
-		v->gpu.atlas.lost += (long)e->at.w * e->at.h;
+		v->gpu.atlas.lost += (long)e->at.w * e->at.h * (e->at.scale > 1 ? e->at.scale * e->at.scale : 1);
 	}
 	memset(e, 0, sizeof *e);
 }
@@ -1982,9 +1994,11 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 	}
 	vk_tex *const e = &v->tex[id - 1];
 	if (t && bust_gpu_tex_in_place(&e->at, t)) {
-		if (e->at.rows != (int)t->clut_count) {
+		int const filter = bust_gpu_filtered(&v->gpu, t);
+		if (e->at.rows != (int)t->clut_count || e->at.filter != filter) {
 			v->gpu.atlas.layout++;
 		}
+		e->at.filter = filter;
 		e->at.rows = (int)t->clut_count;
 		u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
 		atlas_write(v, e, t, pal);
@@ -2000,7 +2014,9 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 		if (e->at.mode == 2 && t->direct) {
 			return;
 		}
-		if (bust_gpu_tex_same_rows(&e->at, t)) {
+		/* a scaled one's: kept while they are its own texels' and its stand-in is what comes again; its plane's kinds are
+		 * read from the plane, whose cells the back end did not all hold yet */
+		if (bust_gpu_tex_same_rows(&e->at, t) && !e->at.tk.scaled && !(bust_gpu_scale_of(t) > 1 && t->real)) {
 			kept = e->at.tk; memset(&e->at.tk, 0, sizeof e->at.tk); keep = true;
 		}
 	}
@@ -2011,6 +2027,7 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 	}
 	e->at.w = (int)t->w;
 	e->at.h = (int)t->h;
+	e->at.scale = 1;
 	if (t->direct) {
 		e->at.mode = 2;
 		u8 *const px = bust_gpu_direct_rgba(t);
@@ -2026,6 +2043,8 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 	}
 	e->at.mode = 1;
 	e->at.rows = (int)t->clut_count;
+	e->at.scale = bust_gpu_scale_of(t);
+	e->at.filter = bust_gpu_filtered(&v->gpu, t);
 	u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
 	if (e->at.rows > 0 && !pal) {
 		e->at.mode = 0;
@@ -2037,8 +2056,16 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 	if (bust_gpu_atlas_put(&v->gpu.atlas, &e->at)) {
 		atlas_write(v, e, t, pal);
 	} else {
-		if (image_make(v, &e->index, VK_FORMAT_R8_UINT, e->at.w, e->at.h, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
-			image_upload(v, &e->index, 0, 0, e->at.w, e->at.h, t->index, 1, e->at.w);
+		int const s = e->at.scale;
+		if (image_make(v, &e->index, VK_FORMAT_R8_UINT, e->at.w * s, e->at.h * s, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+			bool owned;
+			u8 const *const plane = bust_gpu_plane(&e->at, t, &owned);
+			if (plane) {
+				image_upload(v, &e->index, 0, 0, e->at.w * s, e->at.h * s, plane, 1, e->at.w * s);
+			}
+			if (owned) {
+				bust_free((void *)plane);
+			}
 		}
 		if (pal && image_make(v, &e->pal, VK_FORMAT_R8G8B8A8_UNORM, 256, e->at.rows, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
 				VK_IMAGE_ASPECT_COLOR_BIT)) {
@@ -2087,8 +2114,8 @@ bool bust_vk_texture_read(bust_vk *v, u32 const id, u8 *const out)
 		return false;
 	}
 	vk_tex const *const e = &v->tex[id - 1];
-	if (e->at.mode != 1 && e->at.mode != 2) {
-		return false;
+	if ((e->at.mode != 1 && e->at.mode != 2) || e->at.scale > 1) {
+		return false;   /* a scaled plane is not the texture's (gfx.c keeps those in memory) */
 	}
 	vk_image const *const im = e->at.mode == 2 ? &e->direct : e->at.atlas ? &v->atlas_index : &e->index;
 	int const x = e->at.mode == 1 && e->at.atlas ? e->at.ax : 0, y = e->at.mode == 1 && e->at.atlas ? e->at.ay : 0;
@@ -2127,8 +2154,22 @@ void bust_vk_texture_rect(bust_vk *v, u32 const id, bust_texture const *const t,
 		bust_vk_texture(v, id, t);
 		return;
 	}
-	image_upload(v, e->at.atlas ? &v->atlas_index : &e->index, (e->at.atlas ? e->at.ax : 0) + x, (e->at.atlas ? e->at.ay : 0) + y, w, h,
-		t->index + (size_t)y * t->w + (size_t)x, 1, (int)t->w);
+	vk_image const *const im = e->at.atlas ? &v->atlas_index : &e->index;
+	int const ox = e->at.atlas ? e->at.ax : 0, oy = e->at.atlas ? e->at.ay : 0;
+	if (e->at.scale > 1) {   /* the rectangle of the scaled plane */
+		int const s = e->at.scale;
+		int rx = x, ry = y, rw = w, rh = h, stride;
+		bool owned;
+		u8 const *const part = bust_gpu_scaled_part(t, s, rx, ry, rw, rh, &stride, &owned);
+		if (part) {
+			image_upload(v, im, ox + rx * s, oy + ry * s, rw * s, rh * s, part, 1, stride);
+		}
+		if (owned) {
+			bust_free((void *)part);
+		}
+	} else {
+		image_upload(v, im, ox + x, oy + y, w, h, t->index + (size_t)y * t->w + (size_t)x, 1, (int)t->w);
+	}
 	bust_gpu_tex_keep(&v->gpu.atlas, &e->at, t, x, y, w, h, false);
 }
 
@@ -3806,6 +3847,23 @@ static void fx_pipes_free(bust_vk *const v)
 	if (v->post_turn_pipe) {
 		v->vkDestroyPipeline(v->dev, v->post_turn_pipe, NULL); v->post_turn_pipe = VK_NULL_HANDLE;
 	}
+}
+
+void bust_vk_set_filter(bust_vk *const v, int const filter)
+{
+	if (!v || v->gpu.filter == filter) {
+		return;
+	}
+	fx_pipes_free(v);   /* waits for the GPU and the warm thread too */
+	for (int k = 0; k < 2 * 2 * 6; k++) {
+		VkPipeline *const p[2] = { &v->pipes[k / 12][k / 6 % 2][k % 6], &v->mpipes[k / 12][k / 6 % 2][k % 6] };
+		for (int i = 0; i < 2; i++) {
+			if (*p[i]) {
+				v->vkDestroyPipeline(v->dev, *p[i], NULL); *p[i] = VK_NULL_HANDLE;
+			}
+		}
+	}
+	v->gpu.filter = filter;
 }
 
 static void fx_free(bust_vk *const v)

@@ -361,6 +361,7 @@ typedef struct {
 	int render_rate;        /* frames a second, BUST_RENDER_RATE_MAX for no cap */
 	int lock_rate;          /* draw only when the game clock says so */
 	int ps1_colour;         /* 15-bit colour with the GPU's dither */
+	int tex_upscale;        /* TEXTURE UPSCALING: OFF, AUTO or the scale (BUST_TEX_UPSCALE_*; gfx.h bust_gfx_set_upscale); off by default, AUTO with ENHANCED */
 	int dither;             /* the dither under the 15-bit colour (off: plain truncation, banded); a setting of its own, whatever the graphics type */
 	int aspect;             /* a bust_aspect_mode */
 	int projection;         /* a bust_projection_kind */
@@ -560,6 +561,12 @@ void bust_settings_set_show_score(bust_settings *s, int on);
 void bust_settings_set_show_hud(bust_settings *s, int on);
 int bust_settings_dither(bust_settings const *s);
 void bust_settings_set_dither(bust_settings *s, int on);
+/* TEXTURE UPSCALING: OFF, AUTO (the scale the 3D frame's size calls for: upscale.h bust_upscale_auto, decided as a round
+ * loads, main.c tex_scale_of) or the scale itself, 2X to BUST_TEX_UPSCALE_MAX. Off on a fresh file; the graphics types
+ * set it (AUTO with ENHANCED, OFF with the others; CUSTOM keeps it), the row stays free. Stored in the settings file. */
+enum { BUST_TEX_UPSCALE_OFF = 0, BUST_TEX_UPSCALE_AUTO = 1, BUST_TEX_UPSCALE_MAX = 4 };
+int bust_settings_tex_upscale(bust_settings const *s);
+void bust_settings_set_tex_upscale(bust_settings *s, int v);
 int bust_settings_show_prompt(bust_settings const *s);
 void bust_settings_set_show_prompt(bust_settings *s, int on);
 /* The intro poses' timing (GAME > INTRO POSES): PAL's or NTSC-U's. Both start the ready clip 0x1db

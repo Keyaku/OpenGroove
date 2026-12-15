@@ -6,6 +6,7 @@
 #include "../game/beat.h"
 #include "../game/matcher.h"   /* the pad's buttons come from the game rules, so the two cannot drift */
 #include "../util/bust_a_groove.h"
+#include "../util/edit_keys.h"
 #include "pad.h"
 
 enum { BUST_FINGERS_MAX = 10 };
@@ -39,14 +40,7 @@ static inline void bust_key_set(u8 *keys, int k, bool on)
 	}
 }
 
-enum {
-	BUST_EDIT_BACKSPACE = 1,
-	BUST_EDIT_UP = 2,
-	BUST_EDIT_DOWN = 4,
-	BUST_EDIT_PAGE_UP = 8,
-	BUST_EDIT_PAGE_DOWN = 16,
-	BUST_EDIT_TAB = 32,
-};
+enum { BUST_EDIT_KEYS_MAX = 32 };
 
 typedef struct {
 	void *window;
@@ -79,7 +73,11 @@ typedef struct {
 	 * the display mode id asked for (0 the display's own, -1 none) */
 	bool extend;
 	int extend_mode;
-	u8 edit_repeat;
+	/* The editing keys pressed since the last read, in their order, the system's repeats of a held one included
+	 * (util/edit_keys.h BUST_EDIT_*: the arrows, Home, End, Backspace, Delete, the pages, Tab, and a letter held with Ctrl);
+	 * Enter is not among them (keys_pressed's '\r', which a script presses too) */
+	u16 edit_keys[BUST_EDIT_KEYS_MAX];
+	int edit_key_count;
 	bool console_key;   /* the key under Esc pressed this read (by its place, not its symbol): the debug console */
 	/* The controllers' logical buttons now and at the previous frame, per pad. */
 	u32 ctrl_held[4], ctrl_prev[4];
@@ -137,6 +135,7 @@ typedef struct {
 	 * since the last frame (BUST_MOUSE_*), the wheel's notches (positive away from the player). The picture's rectangle in
 	 * the window's drawable pixels and the drawable / window ratio map the events. */
 	int mouse_x, mouse_y;
+	int mouse_out_x, mouse_out_y;   /* the same place in the output's drawable pixels (the screen layer's), the picture's bars included */
 	bool mouse_in, mouse_moved;
 	/* Mouse look (bust_platform_set_mouse_look): the pointer held by the window, hidden, its motion summed here since the last
 	 * frame (window points) instead of moving the pointer */
@@ -213,6 +212,11 @@ void bust_platform_inject_mouse(bust_platform *p, int state, int fx, int fy);
 void bust_platform_name_keyboard(bust_platform *p, bool on);
 /* The same for the debug console's line: plain text, no capitals, no correction. */
 void bust_platform_console_keyboard(bust_platform *p, bool on);
+/* Whether the editing key `key` (BUST_EDIT_*, held with anything or nothing) was pressed since the last read. */
+bool bust_platform_edit_key(bust_platform const *p, int key);
+/* The system's clipboard: its text into out (cut at n - 1 bytes; "" when it holds none), and `text` put on it. */
+void bust_platform_clipboard_get(char *out, size_t n);
+void bust_platform_clipboard_set(char const *text);
 /* Whether the system's on-screen keyboard is up (a phone's or a tablet's; false on a desktop). */
 bool bust_platform_name_keyboard_shown(bust_platform const *p);
 /* The system's first preferred language as two lower-case letters ("en"); false when it tells none. */
@@ -289,6 +293,14 @@ bool bust_platform_gl_device(char const *mesa_device, bool nvidia_offload);
  * Vulkan loader's vkGetInstanceProcAddr whatever the game's window is (NULL without a loader), given back with _close. */
 bool bust_platform_side_gl_open(bust_platform *p);
 void bust_platform_side_gl_close(bust_platform *p);
+/* For work on a thread beside the one that draws (an effect's programs linked ahead: app/shaders.c): a context of the
+ * game's kind on a hidden window of its own. _open, on the main thread, makes it and leaves the game's own current there
+ * (false where the system gives none: a phone, a driver with one context); the worker thread takes it with
+ * _current(true) and lets it go with (false) before it ends; _close, on the main thread once that thread is joined,
+ * destroys it. */
+bool bust_platform_work_gl_open(bust_platform *p);
+bool bust_platform_work_gl_current(bool on);
+void bust_platform_work_gl_close(void);
 void *bust_platform_side_vk_open(void);
 void bust_platform_side_vk_close(void);
 char const *const *bust_platform_vk_extensions(unsigned *n);

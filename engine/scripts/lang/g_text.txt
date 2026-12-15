@@ -258,3 +258,4 @@ hud.practice.pause=Nochmal oder Handbuch lesen
 ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=ORIGINAL: die Befehlszeilen wie im Original. GEDIMMT: bereits eingegebene Schritte werden abgedunkelt, die übrigen fallen auf.
 # the GAME page's ATTACK BUTTON row (help)
 SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=ANGEZEIGT: die Angriffstaste neben den Angriffssymbolen, abgedunkelt, solange kein Angriff möglich ist.
+Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=Bühnen- und Tänzertexturen in 2X bis 4X neu gezeichnet, Kanten entlang ihrer Linien. AUTO: nach Bildgröße. Aus: original.

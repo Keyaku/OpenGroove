@@ -210,7 +210,7 @@ Nodes are numbered from 0, in the stage mesh's order. The pose functions apply t
 
 ### `bust.scene`
 
-A stage's retained sets. Each kind has a constructor that returns a handle and record functions taking `(set, i, ...)`, records numbered from 1. A constructor's options are a number (the depth bins) or a table: `bins`, `otz`, `error`, `depth`, `turn`, `extent`, `anchor`, `rig`, `follow`, `whole`, `after`, `late`, and per kind `near`, `cull`, `tri`, `style` (`"colour"`, `"world"`, `"taper"`), `width`, `camera`, `swing`, `ray`, `visible`, `f32`.
+A stage's retained sets. Each kind has a constructor that returns a handle and record functions taking `(set, i, ...)`, records numbered from 1. A constructor's options are a number (the `bins`: the slots below its depth the set takes in the executable's ordering table, `0x60` a mesh face's own depth) or a table: `bins`, `otz`, `error`, `depth`, `turn`, `extent`, `anchor`, `rig`, `follow`, `whole`, `after`, `late`, and per kind `near`, `cull`, `tri`, `style` (`"colour"`, `"world"`, `"taper"`), `width`, `camera`, `swing`, `ray`, `visible`, `f32`.
 
 | kind | constructor | records |
 |---|---|---|

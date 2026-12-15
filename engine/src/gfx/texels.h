@@ -26,6 +26,7 @@ typedef struct {
 	int kind_rows, trans_rows;   /* the rows `kinds` and `trans` were made for */
 	u64 *trans;
 	u32 ver;
+	bool scaled;                 /* some cell holds a scaled plane's new texels' kinds (bust_texels_cells) */
 } bust_texels;
 
 void bust_texels_free(bust_texels *k);
@@ -35,15 +36,20 @@ void bust_texels_free(bust_texels *k);
 void bust_texels_palette(bust_texels *k, bust_texture const *t, int rows, u32 *count);
 
 /* The cells the texels x, y, w, h of a tw x th texture touch, from its index plane (all of them the first time, or once
- * an index over 15 turns up) or a direct texture's alpha (0 transparent, 254 the STP bit, else opaque). */
-void bust_texels_cells(bust_texels *k, bust_texture const *t, int tw, int th, int rows, int x, int y, int w, int h, u32 *count);
+ * an index over 15 turns up) or a direct texture's alpha (0 transparent, 254 the STP bit, else opaque). `scale`: what the
+ * back end holds the plane at (1 as it is). A scaled plane's cell holds the kinds of its new texels, which may be a
+ * neighbour's (upscale.h), read from what the back end is being sent: the part or the plane gfx.c holds, the texels
+ * themselves where they go up repeated (a stand-in, bust_texture.real unset: a sixteenth of the reading at 4X). Called
+ * beside each upload, with the texture as it is uploaded. */
+void bust_texels_cells(bust_texels *k, bust_texture const *t, int tw, int th, int rows, int scale, int x, int y, int w, int h, u32 *count);
 
 /* Whether a new palette leaves every entry of the rows its kind: the cells of 8-bit art hold their texels' kinds under
  * the palette as it was, so one that changes them needs the plane again. */
 bool bust_texels_palette_keeps(bust_texels const *k, bust_texture const *t, int rows);
 
 /* The kinds a tw x th texture (mode 1 indexed, 2 direct) holds in u0..u1, v0..v1 under palette row `row`; every kind
- * when it cannot tell. Texels past an edge wrap: every cell then. */
+ * when it cannot tell. Texels past an edge wrap, as the shaders' do: the cells on the other side (a box grown by a scaled
+ * texture's margin at the sheet's edge asks for a strip of the far edge, not for the whole sheet). */
 int bust_texels_of(bust_texels const *k, int mode, int tw, int th, int rows, int row, int u0, int v0, int u1, int v1);
 
 /* A back end's memo of bust_texels_of's answers: a frame's polygons ask for the same boxes frame after frame (a floor's

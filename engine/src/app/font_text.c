@@ -60,6 +60,7 @@ static bust_font *face_of(bust_typeface f)
 }
 
 bool bust_font_text_available(bust_typeface const face) { return face_of(face) != NULL; }
+bust_font const *bust_font_text_face(bust_typeface const face) { return face_of(face); }
 
 static u32 next_cp(unsigned char const **s)
 {

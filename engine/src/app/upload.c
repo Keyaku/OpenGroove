@@ -6,12 +6,13 @@
 #include "../pack/jpeg.h"
 #include "../script/page.h"
 
-u32 bust_upload_entry(bust_renderer *const r, bust_archive *const ar, u32 const entry, int *const w, int *const h)
+static u32 entry_upload(bust_renderer *const r, bust_archive *const ar, u32 const entry, int *const w, int *const h, int const scene)
 {
 	bust_texture t;
 	if (!ar || !bust_archive_texture(ar, entry, &t)) {
 		return 0;
 	}
+	t.scene = (u8)scene;
 	if (w) {
 		*w = (int)t.w;
 	}
@@ -21,6 +22,16 @@ u32 bust_upload_entry(bust_renderer *const r, bust_archive *const ar, u32 const 
 	u32 const id = bust_gfx_upload_texture(r, &t);
 	bust_texture_free(&t);   /* what the renderer did not take */
 	return id;
+}
+
+u32 bust_upload_entry(bust_renderer *const r, bust_archive *const ar, u32 const entry, int *const w, int *const h)
+{
+	return entry_upload(r, ar, entry, w, h, BUST_SCENE_NONE);
+}
+
+u32 bust_upload_scene_entry(bust_renderer *const r, bust_archive *const ar, u32 const entry)
+{
+	return entry_upload(r, ar, entry, NULL, NULL, BUST_SCENE_DANCER);
 }
 
 u32 bust_upload_art(bust_renderer *const r, bust_assets *const a, char const *const key, int i, int *const w, int *const h)

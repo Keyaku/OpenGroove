@@ -17,8 +17,8 @@ The repository holds structure, addresses, reconstructed logic and code, never g
 
 ## The engine
 
-- Build: `cd engine && make -j8` (SDL3 and Vulkan; `VULKAN=0` without the Vulkan headers); `cmake -B build && cmake --build build` also works.
-- Tests: `BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make -j8 test DISC=<disc tree>` (about a minute: the tests run side by side; `make test-nodata` without data; a failure's log in `engine/build/test-run/NAME/log`). `.claude/docs/engine/TESTING.md` covers the suite, automation (`--auto`), tracing and the debug console.
+- Build: `cd engine && make` (a job a processor on its own; the game and its tools, not the tests' binaries: `make tests`, `make build/test_test_NAME`; SDL3 and Vulkan; `VULKAN=0` without the Vulkan headers); `cmake -B build && cmake --build build` also works.
+- Tests: `BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make test DISC=<disc tree>` (about a minute: the tests run side by side; `make test-nodata` without data; a failure's log in `engine/build/test-run/NAME/log`). `.claude/docs/engine/TESTING.md` covers the suite, automation (`--auto`), tracing and the debug console.
 - Android installs: `ANDROID_SERIAL=<serial> engine/android/install.sh`, never a bare `adb install`: without `--user` it installs for every user on the device, clone and work profiles too.
 - Automated runs: `SDL_AUDIODRIVER=dummy`, scratch `XDG_*` directories, a `timeout`. Compare frames by numbers (`--shot` PNGs read as data), not by looking at them.
 - Behaviour comes from `.claude/docs/` and `decomp/`, never guessed. The original's behaviour is the default; enhancements are settings. Port against an oracle: the frozen battle RAM (FRIE against FRIE on stage 2; `tests/test_camera_oracle.c` and `test_chart_oracle.c` show the pattern), the executable's own tables, recordings of the real game (`tools/trace/battle_dump.lua` and the `*_replay` tests).

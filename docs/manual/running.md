@@ -213,7 +213,7 @@ The tabs are DISPLAY, GRAPHICS, INTERFACE (with BACKGROUND and STARTUP) and GAME
 | Group | Rows |
 |---|---|
 | DISPLAY | GRAPHICS TYPE; WINDOW TYPE (windowed, borderless, full screen); WINDOW RESOLUTION; DISPLAY ASPECT (4:3, 16:9, 16:10, 21:9, 32:9); FIT MODE (fit or stretch); FRAME RATE (30, the display's rates, and unlimited); VSYNC |
-| GRAPHICS | RENDER RESOLUTION (match the window, or 1X to 8X the console's picture); RENDER ASPECT; RENDERER (software, OpenGL, Vulkan); DITHERING; UPSCALE FILTER; VERTEX PRECISION (the console's wobble or precise); TEXTURE CORRECTION; DEPTH (sorted or refined); COLOUR DEPTH (15-bit or 24-bit); LIGHTING (original, soft, off); DEPTH FOG |
+| GRAPHICS | RENDER RESOLUTION (match the window, or 1X to 8X the console's picture); RENDER ASPECT; RENDERER (software, OpenGL, Vulkan); DITHERING; TEXTURE UPSCALING (off, AUTO by the picture's size, or 2X, 3X or 4X the stage's and dancers' textures; ENHANCED sets AUTO); UPSCALE FILTER; VERTEX PRECISION (the console's wobble or precise); TEXTURE CORRECTION; DEPTH (sorted or refined); COLOUR DEPTH (15-bit or 24-bit); LIGHTING (original, soft, off); DEPTH FOG |
 | INTERFACE | SHOW HUD; SHOW SCORE; SHOW FPS |
 | BACKGROUND | ACTIVE IN BACKGROUND; MUTE IN BACKGROUND |
 | STARTUP | LOGOS; INTRO MOVIE |

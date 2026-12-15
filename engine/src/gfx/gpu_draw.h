@@ -9,6 +9,7 @@
 #include "gfx.h"
 #include "mesh_face.h"
 #include "texels.h"
+#include "upscale.h"
 
 /* A batch's key: BUST_GPU_ATLAS for the flat and atlas-held polygons that share the atlas's binding (the mode, the place
  * and the palette are the vertices'), else the engine texture id (a direct one, the frame, or one the atlas had no room
@@ -165,8 +166,20 @@ typedef struct {
 	int mode;    /* 0 unused, 1 indexed, 2 direct */
 	bool atlas;  /* indexed, held in the atlas at ax, ay, its palette rows from pbase (pcap of them reserved) */
 	int ax, ay, pbase, pcap;
+	int scale;   /* TEXTURE UPSCALING: an indexed plane held at this many times its size (upscale.h), w x h as it is */
+	int filter;  /* the filter the shaders run on it (upscale.h BUST_UPSCALE_FILTER_*; 0: none) */
 	bust_texels tk;   /* what kinds of texel it holds where (its ver from the atlas's texels_count) */
 } bust_gpu_tex;
+
+/* A scaled texture's scale - 1 goes to the shaders in two high bits of its width (aTex.z, the face record's tex[2]), and the
+ * top bit is set where they filter it; its height's top bit (aTex.w, tex[3]) where that filter is CONTOUR's (the dancers'
+ * sheets under ADAPTIVE, whose shaders run both). */
+#define BUST_GPU_SCALE_SHIFT 13
+#define BUST_GPU_FILTER_BIT 0x8000
+#define BUST_GPU_CONTOUR_BIT 0x8000
+
+/* The scale a back end holds t's plane at: t->scale for an indexed texture, else 1. */
+static inline int bust_gpu_scale_of(bust_texture const *const t) { return !t->direct && t->scale > 1 ? t->scale : 1; }
 
 /* The atlas's bookkeeping. Every indexed texture's index plane lies on shelves of one 8-bit integer texture, its palette
  * rows in one RGBA8 texture 256 wide, so a frame's opaque polygons draw in a few batches, not one a texture (about 450 a
@@ -175,8 +188,8 @@ typedef struct {
  *
  * The atlas starts small and grows with what is held: a placement that fails for want of rows asks for more (grow,
  * pal_grow), and the next repack (gfx.c bust_gfx_end) makes the larger image before the textures go up again. 4096 x 1024
- * index texels and 512 palette rows at first, to 4096 x 3072 and 2048: 4.7 MB for the menus' art where the whole of it is
- * 14.6 MB. */
+ * index texels and 512 palette rows at first, doubled to 2048 rows, then by halves to 8192 (TEXTURE UPSCALING's scaled
+ * planes; 3072 without), and 2048 palette rows: 4.7 MB for the menus' art. */
 typedef struct {
 	int w, h, pal_h, max_h, pal_max_h;
 	bool grow, pal_grow;
@@ -185,24 +198,54 @@ typedef struct {
 	int pal_next;
 	long lost;                  /* texels of regions no texture uses any more */
 	bool no_room;               /* a texture found none */
+	long want;                  /* texels the textures that found none would take (their scaled size), since the last repack */
 	u32 layout;                 /* changes whenever a texture's place, palette or kind does (mesh_layout) */
 	u32 texels_count;           /* counts the changes of the kinds of texel the textures hold (bust_gpu_tex tk.ver) */
 } bust_gpu_atlas;
 
-/* A place for e's plane (e->w x e->h) and its e->rows palette rows, into e; false without room: the texture is then one of
+/* A place for e's plane (e->w x e->h times e->scale) and its e->rows palette rows, into e; false without room: the texture is then one of
  * its own until a repack. */
 bool bust_gpu_atlas_put(bust_gpu_atlas *a, bust_gpu_tex *e);
 /* Whether a repack would make room for a texture that found none. */
 static inline bool bust_gpu_atlas_repack_wanted(bust_gpu_atlas const *a) { return a->no_room && (a->lost > 0 || a->grow || a->pal_grow); }
+/* The rows an atlas grown past 2048 keeps free after a repack, for the textures a round's first frames bring (about 180
+ * rows of the HUD's and the results'): a repack that leaves fewer asks for another at once (bust_gpu_atlas_spare), during
+ * the load, not in the round's first frame. */
+enum { BUST_GPU_ATLAS_SPARE = 512 };
+static inline void bust_gpu_atlas_spare(bust_gpu_atlas *a)
+{
+	if (a->h > 2048 && a->h < a->max_h && a->h - a->packer.top < BUST_GPU_ATLAS_SPARE) {
+		a->no_room = true;
+		a->grow = true;
+	}
+}
 /* The sizes the next repack grows to. */
-static inline int bust_gpu_atlas_next_h(bust_gpu_atlas const *a) { return !a->grow ? a->h : a->h * 2 < a->max_h ? a->h * 2 : a->max_h; }
+static inline int bust_gpu_atlas_next_h(bust_gpu_atlas const *a)
+{
+	if (!a->grow) {
+		return a->h;
+	}
+	/* doubled to 2048 rows, then by 512 (TEXTURE UPSCALING), as many steps at once as the rows packed and those wanted take
+	 * (an eighth more for the shelves' gaps: the repack packs the tallest first, gfx.c repack_send) and, past 2048,
+	 * BUST_GPU_ATLAS_SPARE */
+	long need = a->packer.top - a->lost / a->w + (a->want + a->want / 8) / a->w;
+	need += need > 2048 ? BUST_GPU_ATLAS_SPARE : 0;
+	int n = a->h;
+	do {
+		n = n < 2048 ? n * 2 : n + 512;
+	} while (n < need && n < a->max_h);
+	return n < a->max_h ? n : a->max_h;
+}
 static inline int bust_gpu_atlas_next_pal_h(bust_gpu_atlas const *a) { return !a->pal_grow ? a->pal_h : a->pal_h * 2 < a->pal_max_h ? a->pal_h * 2 : a->pal_max_h; }
 /* Emptied for a repack (the textures' `atlas` is the caller's to clear). */
 void bust_gpu_atlas_empty(bust_gpu_atlas *a);
 
 /* Whether t is the texture e holds, as it stands: its size, and whether it can be rewritten in its place in the atlas
  * (bust_gpu_tex_in_place), or is an indexed one with the same palette rows (bust_gpu_tex_same_rows). */
-static inline bool bust_gpu_tex_same_size(bust_gpu_tex const *e, bust_texture const *t) { return e->w == (int)t->w && e->h == (int)t->h; }
+static inline bool bust_gpu_tex_same_size(bust_gpu_tex const *e, bust_texture const *t)
+{
+	return e->w == (int)t->w && e->h == (int)t->h && (e->mode != 1 || e->scale == bust_gpu_scale_of(t));
+}
 static inline bool bust_gpu_tex_in_place(bust_gpu_tex const *e, bust_texture const *t)
 {
 	return e->atlas && !t->direct && bust_gpu_tex_same_size(e, t) && (int)t->clut_count <= e->pcap;
@@ -216,6 +259,15 @@ static inline bool bust_gpu_tex_rect_ok(bust_gpu_tex const *e, bust_texture cons
 {
 	return e->mode == 1 && !t->direct && bust_gpu_tex_same_size(e, t) && x >= 0 && y >= 0 && x + w <= e->w && y + h <= e->h;
 }
+/* The rectangle x, y, w, h of t's scaled plane at scale s: from the part gfx.c is sending (t->patch) where the rectangle
+ * lies in it, from t->scaled where it is held (*stride its rows'), else its
+ * texels repeated in a new block (*owned; rows w * s apart): no back end scales, gfx.c's threads do (gfx.c up_*) and send
+ * what the scaled plane changes themselves. NULL out of memory. */
+u8 const *bust_gpu_scaled_part(bust_texture const *t, int s, int x, int y, int w, int h, int *stride, bool *owned);
+/* t's plane as a back end holds it: scaled by e->scale (t->scaled where gfx.c holds it, else its texels repeated in a new
+ * block, the caller's to free, *owned set), else t's own; NULL out of memory. */
+u8 const *bust_gpu_plane(bust_gpu_tex const *e, bust_texture const *t, bool *owned);
+
 /* e's kinds of texel in a rectangle of it, and with `palette` its rows' entries. */
 void bust_gpu_tex_keep(bust_gpu_atlas *a, bust_gpu_tex *e, bust_texture const *t, int x, int y, int w, int h, bool palette);
 
@@ -304,7 +356,23 @@ typedef struct {
 	void const *tex;         /* the back end's texture records by id - 1, each beginning with its bust_gpu_tex */
 	size_t tex_size;         /* a record's */
 	u32 tex_cap;
+	int filter;              /* the scaled planes' filter the shaders run (upscale.h BUST_UPSCALE_FILTER_*); 0 where they have none */
 } bust_gpu;
+
+/* The filter a back end's shaders run on t's plane (BUST_UPSCALE_FILTER_*; 0: none): its method's, for a scaled one where
+ * the back end has that filter on; ADAPTIVE's only on a plane that holds its texels' blends (bust_texture.classed); and
+ * CONTOUR's under ADAPTIVE's shaders too. */
+static inline int bust_gpu_filtered(bust_gpu const *g, bust_texture const *t)
+{
+	if (!g->filter || bust_gpu_scale_of(t) <= 1) {
+		return BUST_UPSCALE_FILTER_NONE;
+	}
+	int const f = bust_upscale_filter(t->method);
+	if (f == g->filter) {
+		return f == BUST_UPSCALE_FILTER_ADAPTIVE && !t->classed ? BUST_UPSCALE_FILTER_NONE : f;
+	}
+	return g->filter == BUST_UPSCALE_FILTER_ADAPTIVE && f == BUST_UPSCALE_FILTER_CONTOUR ? f : BUST_UPSCALE_FILTER_NONE;
+}
 
 /* The texture `id`; NULL when there is none (0, the last frame). */
 static inline bust_gpu_tex const *bust_gpu_tex_of(bust_gpu const *g, u32 id)
@@ -316,13 +384,23 @@ static inline void bust_gpu_layer_poly(bust_gpu *g, bust_gpu_stream *layer, bust
 {
 	bust_gpu_frame_layer_poly(&g->f, layer, p, bust_gpu_tex_of(g, p->texture));
 }
-/* The kinds of texel a texture holds in u0..u1, v0..v1 under a palette row (texels.h BUST_TEXELS_*): every kind when it
- * cannot tell. A polygon is drawn by the kinds it spans (gpu_draw.c order_indices). The version changes when a texture's
- * answers may have (an upload, a palette whose entries change kind), the atlas's texels_count when any texture's did. */
+/* How many texels past a polygon's box its fragments' kinds may come from: one under CONTOUR's filter (the fragment is
+ * the heaviest index of the new texels around it, so a new texel's beside its own), else none. A scaled texture's cells
+ * hold the kinds of their new texels (texels.h bust_texels_cells), a neighbour's index among them; SMOOTH's and
+ * ADAPTIVE's filters blend colours into the fragment's own new texel and keep its kind (vk/scene.frag FILTER). A margin on
+ * every scaled texture put the polygons a texel from a transparent one on the lists that test for it, in twice the
+ * batches. */
+static inline int bust_gpu_texel_margin(bust_gpu_tex const *e) { return e->scale > 1 && e->filter == BUST_UPSCALE_FILTER_CONTOUR ? 1 : 0; }
+
+/* The kinds of texel a texture holds in u0..u1, v0..v1 under a palette row (texels.h BUST_TEXELS_*), the margin around it
+ * in: every kind when it cannot tell. A polygon is drawn by the kinds it spans (gpu_draw.c order_indices). The version
+ * changes when a texture's answers may have (an upload, a palette whose entries change kind), the atlas's texels_count when
+ * any texture's did. */
 static inline int bust_gpu_texels(bust_gpu const *g, u32 id, int row, int u0, int v0, int u1, int v1)
 {
 	bust_gpu_tex const *e = bust_gpu_tex_of(g, id);
-	return e ? bust_texels_of(&e->tk, e->mode, e->w, e->h, e->rows, row, u0, v0, u1, v1) : BUST_TEXELS_ALL;
+	int const m = e ? bust_gpu_texel_margin(e) : 0;
+	return e ? bust_texels_of(&e->tk, e->mode, e->w, e->h, e->rows, row, u0 - m, v0 - m, u1 + m, v1 + m) : BUST_TEXELS_ALL;
 }
 static inline u32 bust_gpu_texels_version(bust_gpu const *g, u32 id) { bust_gpu_tex const *e = bust_gpu_tex_of(g, id); return e ? e->tk.ver : 0; }
 

@@ -340,3 +340,4 @@ hud.practice.pause=
 ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already entered are dimmed, so the ones left stand out.=
 # the GAME page's ATTACK BUTTON row (help)
 SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=
+Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=

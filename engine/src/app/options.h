@@ -29,6 +29,7 @@ typedef enum {
 	BUST_SETTING_ROW_LIGHTING,
 	BUST_SETTING_ROW_FOG,
 	BUST_SETTING_ROW_DITHER,         /* DITHERING: after the graphics rows, so the PS1 type neither stages nor locks it */
+	BUST_SETTING_ROW_TEX_UPSCALE,    /* TEXTURE UPSCALING: OFF, AUTO, 2X..4X; applied at once, on a phone too */
 	BUST_SETTING_ROW_ICON_SET,       /* CONTROLLER ICONS: AUTO, ORIGINAL, the manifest's brands (app/pad_icons.h) */
 	BUST_SETTING_ROW_ICON_LAYOUT,    /* ICON LAYOUT: the brand's pad; under AUTO the pad in hand, locked */
 	BUST_SETTING_ROW_ICON_TEXT,      /* ICONS AS TEXT: the buttons' names in place of their pictures */

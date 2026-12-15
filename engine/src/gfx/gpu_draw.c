@@ -1,6 +1,8 @@
 /* gpu_draw.c — see gpu_draw.h. */
 #include "gpu_draw.h"
 
+#include "upscale.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -204,7 +206,8 @@ bool bust_gpu_shelves_place(bust_gpu_shelves *const p, int const atlas_w, int co
 bool bust_gpu_atlas_put(bust_gpu_atlas *const a, bust_gpu_tex *const e)
 {
 	int ox, oy;
-	if (a->pal_next + e->rows <= a->pal_h && bust_gpu_shelves_place(&a->packer, a->w, a->h, e->w, e->h, &ox, &oy)) {
+	int const s = e->scale > 1 ? e->scale : 1;
+	if (a->pal_next + e->rows <= a->pal_h && bust_gpu_shelves_place(&a->packer, a->w, a->h, e->w * s, e->h * s, &ox, &oy)) {
 		e->atlas = true;
 		e->ax = ox;
 		e->ay = oy;
@@ -214,6 +217,7 @@ bool bust_gpu_atlas_put(bust_gpu_atlas *const a, bust_gpu_tex *const e)
 		return true;
 	}
 	a->no_room = true;
+	a->want += (long)e->w * s * e->h * s;
 	if (a->pal_next + e->rows > a->pal_h) {
 		a->pal_grow = a->pal_h < a->pal_max_h;
 	} else {
@@ -229,9 +233,53 @@ void bust_gpu_atlas_empty(bust_gpu_atlas *a)
 	a->packer.top = 0;
 	a->pal_next = 0;
 	a->lost = 0;
+	a->want = 0;
 	a->no_room = false;
 	a->layout++;
 	a->repacking = true;
+}
+
+u8 const *bust_gpu_scaled_part(bust_texture const *const t, int const s, int const x, int const y, int const w, int const h, int *const stride, bool *const owned)
+{
+	if (t->patch && t->scale == s) {
+		int const tw = (int)t->w, th = (int)t->h;
+		int const ox = ((x - t->patch_at[0]) % tw + tw) % tw, oy = ((y - t->patch_at[1]) % th + th) % th;
+		if (ox + w <= t->patch_at[2] && oy + h <= t->patch_at[3]) {
+			*owned = false;
+			*stride = t->patch_at[2] * s;
+			return t->patch + (size_t)oy * (size_t)s * (size_t)*stride + (size_t)ox * (size_t)s;
+		}
+	}
+	if (t->scaled && t->scale == s) {
+		*owned = false;
+		*stride = (int)t->w * s;
+		return t->scaled + (size_t)y * s * t->w * s + (size_t)x * s;
+	}
+	u8 *const part = bust_alloc((size_t)w * h * s * s);
+	*owned = part != NULL;
+	*stride = w * s;
+	if (part) {
+		bust_upscale_live(t, s, x, y, w, h, part, (size_t)w * s);
+	}
+	return part;
+}
+
+u8 const *bust_gpu_plane(bust_gpu_tex const *const e, bust_texture const *const t, bool *const owned)
+{
+	*owned = e->scale > 1 && !t->scaled;
+	if (e->scale > 1 && t->scaled) {
+		return t->scaled;   /* gfx.c tex_plane's */
+	}
+	if (!*owned) {
+		return t->index;
+	}
+	u8 *const p = bust_alloc((size_t)t->w * e->scale * (size_t)t->h * e->scale);
+	if (p) {
+		bust_upscale_live(t, e->scale, 0, 0, (int)t->w, (int)t->h, p, (size_t)t->w * e->scale);
+	} else {
+		bust_errorf("gfx: texture of %d x %d not scaled %dX: out of memory\n", e->w, e->h, e->scale);
+	}
+	return p;
 }
 
 void bust_gpu_tex_keep(bust_gpu_atlas *a, bust_gpu_tex *const e, bust_texture const *const t, int const x, int const y, int w, int h, bool const palette)
@@ -239,7 +287,7 @@ void bust_gpu_tex_keep(bust_gpu_atlas *a, bust_gpu_tex *const e, bust_texture co
 	if (palette) {
 		bust_texels_palette(&e->tk, t, e->rows, &a->texels_count);
 	}
-	bust_texels_cells(&e->tk, t, e->w, e->h, e->rows, x, y, w, h, &a->texels_count);
+	bust_texels_cells(&e->tk, t, e->w, e->h, e->rows, e->mode == 1 ? e->scale : 1, x, y, w, h, &a->texels_count);
 }
 
 u8 *bust_gpu_direct_rgba(bust_texture const *const t)
@@ -528,15 +576,18 @@ static int poly_span_texels(bust_gpu_frame *const f, bust_poly const *const p, b
 			v1 = pv;
 		}
 	}
+	int const m = bust_gpu_texel_margin(t);
 	return bust_texels_memo_of(&f->tmemo, p->texture, &t->tk, t->mode, t->w, t->h, t->rows, (int)p->clut_row,
-		(int)floorf(u0), (int)floorf(v0), (int)floorf(u1), (int)floorf(v1));
+		(int)floorf(u0) - m, (int)floorf(v0) - m, (int)floorf(u1) + m, (int)floorf(v1) + m);
 }
 
 /* A texture's place as the vertices address it: aTex, and aPal's first three. */
 static void tex_place(bust_gpu_tex const *const t, u16 tex[4], u16 pal[4])
 {
 	tex[0] = (u16)(t->atlas ? t->ax : 0); tex[1] = (u16)(t->atlas ? t->ay : 0);
-	tex[2] = (u16)t->w; tex[3] = (u16)t->h;
+	bool const scaled = t->mode == 1 && t->scale > 1;
+	tex[2] = (u16)(t->w | (scaled ? (t->scale - 1) << BUST_GPU_SCALE_SHIFT | (t->filter ? BUST_GPU_FILTER_BIT : 0) : 0));
+	tex[3] = (u16)(t->h | (scaled && t->filter == BUST_UPSCALE_FILTER_CONTOUR ? BUST_GPU_CONTOUR_BIT : 0));
 	pal[0] = (u16)(t->atlas ? t->pbase : 0); pal[1] = (u16)t->rows; pal[2] = (u16)t->mode;
 }
 

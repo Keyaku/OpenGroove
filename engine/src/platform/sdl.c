@@ -679,6 +679,8 @@ static void gl_kind_order(int order[3], bool const es2_first)
 	}
 }
 
+static int gl_kind_made = -1;   /* the kind of the game's own context (gl_attributes): a worker's context is of the same */
+
 static bool make_gl_window(bust_platform *p, char const *const title, int w, int h)
 {
 	before_gl();
@@ -695,6 +697,7 @@ static bool make_gl_window(bust_platform *p, char const *const title, int w, int
 		}
 		p->gl_context = SDL_GL_CreateContext((SDL_Window *)p->window);
 		if (p->gl_context) {
+			gl_kind_made = kind;
 			SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
 			return true;
 		}
@@ -907,6 +910,47 @@ void bust_platform_side_gl_close(bust_platform *p)
 		SDL_GL_MakeCurrent((SDL_Window *)p->window, (SDL_GLContext)p->gl_context);
 		SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
 	}
+}
+
+static SDL_Window *work_window;
+static SDL_GLContext work_context;
+
+bool bust_platform_work_gl_open(bust_platform *p)
+{
+	if (work_context) {
+		return true;
+	}
+	if (!p || !p->window || !p->gl_context || gl_kind_made < 0 || bust_platform_mobile()) {
+		return false;   /* a phone has the one window */
+	}
+	gl_attributes(gl_kind_made);
+	work_window = SDL_CreateWindow("", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+	if (work_window) {
+		work_context = SDL_GL_CreateContext(work_window);   /* current on this thread: given back just below */
+	}
+	if (!work_context && work_window) {
+		SDL_DestroyWindow(work_window); work_window = NULL;
+	}
+	SDL_GL_MakeCurrent((SDL_Window *)p->window, (SDL_GLContext)p->gl_context);
+	SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
+	return work_context != NULL;
+}
+
+bool bust_platform_work_gl_current(bool const on)
+{
+	return work_context && SDL_GL_MakeCurrent(on ? work_window : NULL, on ? work_context : NULL);
+}
+
+void bust_platform_work_gl_close(void)
+{
+	if (work_context) {
+		SDL_GL_DestroyContext(work_context);
+	}
+	if (work_window) {
+		SDL_DestroyWindow(work_window);
+	}
+	work_context = NULL;
+	work_window = NULL;
 }
 
 void *bust_platform_side_vk_open(void)
@@ -1540,8 +1584,69 @@ static bool window_to_frame(bust_platform const *p, float const wx, float const 
 	return dx >= 0 && dy >= 0 && *fx < p->width && *fy < p->height;
 }
 
+/* A key down as a text field's editing key (util/edit_keys.h), onto the read's list: the editing keys with Ctrl and Shift
+ * as held, the system's repeats too (Tab's aside), and a letter held with Ctrl alone. */
+static void edit_key_event(bust_platform *const p, SDL_KeyboardEvent const *const k)
+{
+	static struct { SDL_Keycode sdl; int key; } const keys[] = {
+		{ SDLK_BACKSPACE, BUST_EDIT_BACKSPACE }, { SDLK_DELETE, BUST_EDIT_DELETE }, { SDLK_LEFT, BUST_EDIT_LEFT },
+		{ SDLK_RIGHT, BUST_EDIT_RIGHT }, { SDLK_HOME, BUST_EDIT_HOME }, { SDLK_END, BUST_EDIT_END }, { SDLK_UP, BUST_EDIT_UP },
+		{ SDLK_DOWN, BUST_EDIT_DOWN }, { SDLK_PAGEUP, BUST_EDIT_PAGE_UP }, { SDLK_PAGEDOWN, BUST_EDIT_PAGE_DOWN },
+		{ SDLK_TAB, BUST_EDIT_TAB },
+	};
+	if (k->mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) {
+		return;   /* the system's shortcuts (Alt+Tab) */
+	}
+	int key = 0;
+	for (size_t i = 0; i < BUST_ARRAY_LEN(keys); i++) {
+		if (keys[i].sdl == k->key) {
+			key = keys[i].key;
+		}
+	}
+	bool const ctrl = (k->mod & SDL_KMOD_CTRL) != 0;
+	if (!key && ctrl && k->key >= SDLK_A && k->key <= SDLK_Z) {
+		key = 'a' + (int)(k->key - SDLK_A);
+	}
+	if (!key || (key == BUST_EDIT_TAB && k->repeat) || p->edit_key_count >= BUST_EDIT_KEYS_MAX) {
+		return;
+	}
+	p->edit_keys[p->edit_key_count++] = (u16)(key | (ctrl ? BUST_EDIT_CTRL : 0) | (k->mod & SDL_KMOD_SHIFT ? BUST_EDIT_SHIFT : 0));
+}
+
+bool bust_platform_edit_key(bust_platform const *const p, int const key)
+{
+	for (int i = 0; i < p->edit_key_count; i++) {
+		if ((p->edit_keys[i] & BUST_EDIT_KEY) == key) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void bust_platform_clipboard_get(char *const out, size_t const n)
+{
+	if (!n) {
+		return;
+	}
+	out[0] = 0;
+	char *const text = SDL_GetClipboardText();   /* SDL's: an empty string when there is none */
+	if (text) {
+		snprintf(out, n, "%s", text);
+		SDL_free(text);
+	}
+}
+
+void bust_platform_clipboard_set(char const *const text)
+{
+	if (text && !SDL_SetClipboardText(text)) {
+		bust_warnf("clipboard: %s\n", SDL_GetError());
+	}
+}
+
 static void mouse_at(bust_platform *p, float const wx, float const wy)
 {
+	p->mouse_out_x = (int)(wx * p->px_ratio_x);
+	p->mouse_out_y = (int)(wy * p->px_ratio_y);
 	p->mouse_in = window_to_frame(p, wx, wy, &p->mouse_x, &p->mouse_y);
 }
 
@@ -1691,7 +1796,7 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 	SDL_Event ev;
 	memset(p->keys_pressed, 0, sizeof(p->keys_pressed));
 	p->text[0] = 0;
-	p->edit_repeat = 0;
+	p->edit_key_count = 0;
 	p->console_key = false;
 	p->mouse_moved = false;
 	p->look_dx = p->look_dy = 0.0f;
@@ -1948,24 +2053,7 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 			p->text[n + k] = 0;
 		}
 		if (t == SDL_EVENT_KEY_DOWN) {
-			if (ev.key.key == SDLK_BACKSPACE) {
-				p->edit_repeat |= BUST_EDIT_BACKSPACE;
-			}
-			if (ev.key.key == SDLK_UP) {
-				p->edit_repeat |= BUST_EDIT_UP;
-			}
-			if (ev.key.key == SDLK_DOWN) {
-				p->edit_repeat |= BUST_EDIT_DOWN;
-			}
-			if (ev.key.key == SDLK_PAGEUP) {
-				p->edit_repeat |= BUST_EDIT_PAGE_UP;
-			}
-			if (ev.key.key == SDLK_PAGEDOWN) {
-				p->edit_repeat |= BUST_EDIT_PAGE_DOWN;
-			}
-			if (ev.key.key == SDLK_TAB && !ev.key.repeat) {
-				p->edit_repeat |= BUST_EDIT_TAB;
-			}
+			edit_key_event(p, &ev.key);
 			/* the console's key: the one under Esc whatever it types (` US, \ Portuguese, ^ German, ² French) */
 			if (ev.key.scancode == SDL_SCANCODE_GRAVE && !ev.key.repeat && !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
 				p->console_key = true;

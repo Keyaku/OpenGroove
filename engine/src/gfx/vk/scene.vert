@@ -28,7 +28,7 @@ layout(push_constant) uniform PC { vec2 size; int dither; int pass; layout(offse
 layout(location = 0) out vec2 vUV;
 layout(location = 1) out vec3 vCol;
 layout(location = 2) flat out vec4 vTexF;   // the texture's place in its plane (x, y) and its size (w, h)
-layout(location = 3) flat out vec4 vPalF;   // 1 / w, 1 / h, the palette row's line in the palette texture, 1 shaded
+layout(location = 3) flat out vec4 vPalF;   // 1 / w, 1 / h, the palette row's line in the palette texture, 1 shaded + 2 x a filtered plane's scale + 16 CONTOUR's filter
 layout(location = 4) flat out vec2 vKill;   // a texel is drawn with its alpha from the first to the second
 layout(location = 5) flat out float vScene; // the 3D scene's part (gfx.h bust_gfx_part), 0 off it: a shader effect's fx_part
 layout(location = 6) out float vLight;      // the corner's light alone (gfx.h bust_poly.light: 0 none, 1 + strength x 64)
@@ -53,11 +53,18 @@ void main() {
 	else if (pc.turns == 2) gl_Position.xy = -gl_Position.xy;
 	else if (pc.turns == 3) gl_Position.xy = vec2(gl_Position.y, -gl_Position.x);
 	gl_Position.xy += pc.nudge * gl_Position.w;
-	vUV = aUV;
 	vCol = aCol.rgb;
 	// what a polygon's fragments share is worked out here, once a corner, not once a pixel
-	vTexF = vec4(aTex);
-	vPalF = vec4(1.0 / vec2(max(aTex.zw, uvec2(1u))), float(int(aPal.x) + row), aCol.a);
+	// TEXTURE UPSCALING: an indexed texture held at s times its size has s - 1 in its width's bits 13 and 14
+	// (gpu_draw.h BUST_GPU_SCALE_SHIFT), and bit 15 where its method has a filter (its height's bit 15: CONTOUR's); its
+	// texels are then the scaled plane's
+	uint scale = aPal.z == 1u ? ((aTex.z >> 13u) & 3u) + 1u : 1u;
+	// its plane has a filter (scene.frag FILTER): twice its scale, and 16 more where the filter is CONTOUR's (the height's top bit)
+	float filtered = aPal.z == 1u && aTex.z >= 0x8000u ? 2.0 * float(scale) + (aTex.w >= 0x8000u ? 16.0 : 0.0) : 0.0;
+	uvec2 size = (aPal.z == 1u ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;
+	vUV = aUV * float(scale);
+	vTexF = vec4(vec2(aTex.xy), vec2(size));
+	vPalF = vec4(1.0 / vec2(max(size, uvec2(1u))), float(int(aPal.x) + row), floor(aCol.a + 0.5) + filtered);
 	// the alpha carries the STP bit (0 transparent, 0.5 STP clear, 1 STP set): every texel but the transparent, the
 	// STP-clear ones alone, or the STP-set ones alone (an 8-bit alpha over 0.75 is over 191.5 / 255)
 	vKill = pc.pass == 2 ? vec2(191.5 / 255.0, 2.0) : vec2(0.25, pc.pass == 1 ? 0.75 : 2.0);

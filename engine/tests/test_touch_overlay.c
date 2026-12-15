@@ -168,6 +168,23 @@ int main(void)
 			}
 			CHECK(bust_touch_debug_hit(W, H, W / 2, H / 2) < 0 && bust_touch_debug_hit(W, H, q[2][0] + q[2][2] + 4, q[2][1]) < 0,
 				"%dx%d: nothing beside the debug buttons", W, H);
+			/* a button's answer: under the row, inside the insets and the screen, under no button of the game */
+			int ln[4];
+			bust_touch_debug_line_rect("upscale method ADAPTIVE", ln);
+			CHECK(ln[0] >= sp[k][2] && ln[1] >= q[0][1] + q[0][3] && ln[0] + ln[2] <= W - sp[k][4] && ln[1] + ln[3] <= H / 4,
+				"%dx%d: the debug line under the row, on the screen (%d,%d %dx%d)", W, H, ln[0], ln[1], ln[2], ln[3]);
+			for (int j = 0; j < npb; j++) {
+				CHECK(ln[0] + ln[2] <= pb[j].x || pb[j].x + pb[j].w <= ln[0] || ln[1] + ln[3] <= pb[j].y || pb[j].y + pb[j].h <= ln[1],
+					"%dx%d: the debug line clear of the game's button %d", W, H, j);
+			}
+			/* a desktop's: CONSOLE and FREEZE left out, A/B in their place */
+			int d[BUST_TOUCH_DEBUG_BUTTONS][4];
+			bust_touch_debug_show(1u << BUST_TOUCH_DEBUG_AB | 1u << BUST_TOUCH_DEBUG_METHOD);
+			bust_touch_debug_rects(W, H, d);
+			CHECK(d[BUST_TOUCH_DEBUG_CONSOLE][2] == 0 && d[BUST_TOUCH_DEBUG_FREEZE][2] == 0, "%dx%d: CONSOLE or FREEZE still has a width", W, H);
+			CHECK(d[BUST_TOUCH_DEBUG_AB][0] == q[0][0] && d[BUST_TOUCH_DEBUG_METHOD][0] > d[BUST_TOUCH_DEBUG_AB][0], "%dx%d: A/B and METHOD not at the row's start", W, H);
+			CHECK(bust_touch_debug_hit(W, H, d[2][0] + d[2][2] / 2, d[2][1] + d[2][3] / 2) == BUST_TOUCH_DEBUG_AB, "%dx%d: A/B hit at the row's start", W, H);
+			bust_touch_debug_show(~0u);
 		}
 		bust_touch_overlay_set_insets(0, 0, 0, 0);
 	}

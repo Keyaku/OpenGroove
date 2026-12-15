@@ -14,7 +14,7 @@ The original's behaviour is the default. Everything the original could not do (h
 
 ```sh
 cd engine
-make -j8                                  # or: cmake -B build && cmake --build build
+make                                      # or: cmake -B build && cmake --build build
 ./build/bust_a_groove --disc "Bust a Groove.cue"
 ```
 

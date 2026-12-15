@@ -11,7 +11,11 @@
  * A third frame (BUST_FLOOR_RAM_UNDER, default proprietary/re/floor/FRIE_under.bin: FRIE's stage, player 1's score held at
  * 20000 from battle frame 400 and 50000 from 1200, the RAM at frame 2470, inside a turn cut whose eye is at y -383) has no
  * floor packet in either OT: the overlay skips its floor while the eye is below it, which the floor's extracted eye_above
- * says (app/scene.c). Skips when a dump is absent. */
+ * says (app/scene.c).
+ * ROBO (BUST_FLOOR_RAM_ROBO, default proprietary/re/floor/ROBO_900.bin: a battle on ROBO's stage, the RAM at a vsync with
+ * a still camera): its tiles are turned and mirrored windows, so every tile of the table is held against the overlay's
+ * own packet, drawn or not (check_grid: the setup's run of POLY_FT4s, the tiles once for each draw buffer), then the
+ * frame's drawn tiles as the others'. Skips when a dump is absent. */
 #include "../src/app/projection.h"
 #include "../src/format/assets.h"
 #include "../src/model/floor_tiles.h"
@@ -196,6 +200,82 @@ static int check_stage(char const *code, bust_stage const *st, blob const *const
 	return matched;
 }
 
+/* Whether a POLY_FT4 on texture page `tpage` lies at `a`: 9 words, the code 0x2c..0x2f. */
+static bool grid_packet(blob const *const b, u32 const a, u16 const tpage)
+{
+	return R32(b, a) >> 24 == 9 && (R32(b, a + 4) >> 24 & 0xfc) == 0x2c && (R32(b, a + 0x14) >> 16 & 0x1f) == (u32)(tpage & 0x1f);
+}
+
+/* The overlay's own tiles. Its setup writes every tile's packet, drawn in a frame or not, into one run of POLY_FT4s
+ * 0x28 bytes apart, the tiles once for each draw buffer. Every tile of the table against its packet in both halves of
+ * the run: the (u, v) at each corner and the CLUT row. The run holds the tiles row by row or column by column; the
+ * order that agrees is taken. Returns the tiles that agree, of both halves. */
+static int check_grid(char const *code, bust_stage const *st, blob const *const b)
+{
+	bust_floor_table const *ft = bust_floor_tiles_for(code);
+	CHECK(ft != NULL, "%s has a floor table", code);
+	if (!ft) {
+		return 0;
+	}
+	u16 tpage = 0;
+	int clut_y = 0;
+	CHECK(tim_place(st, ft->tim, &tpage, &clut_y), "%s TIM %d placement", code, ft->tim);
+	int tiles = 0;
+	for (int k = 0; k < ft->cols * ft->rows; k++) {
+		tiles += ft->clut_rows[k] != BUST_FLOOR_SKIP;
+	}
+	u32 run = 0, count = 0;
+	for (u32 a = 0x80010000u; a + 0x28 <= 0x80200000u; a += 4) {
+		if (!grid_packet(b, a, tpage) || grid_packet(b, a - 0x28, tpage)) {
+			continue;
+		}
+		u32 n = 1;
+		while (grid_packet(b, a + n * 0x28, tpage)) {
+			n++;
+		}
+		if (n > count) {
+			run = a;
+			count = n;
+		}
+	}
+	printf("  %s: %d x %d, %d tiles drawn; the packets' run at 0x%08x, %u packets\n", code, ft->cols, ft->rows, tiles, run, count);
+	CHECK(count == 2 * (u32)tiles, "%s: the run holds the tiles twice (%u packets, %d tiles)", code, count, tiles);
+	if (count != 2 * (u32)tiles) {
+		return 0;
+	}
+	int best = -1, best_order = 0, best_rows = 0;
+	for (int order = 0; order < 2; order++) {
+		int same = 0, rows = 0;
+		for (int half = 0; half < 2; half++) {
+			int i = 0;
+			for (int n = 0; n < ft->cols * ft->rows; n++) {
+				int const k = order ? (n % ft->rows) * ft->cols + n / ft->rows : n;
+				bust_floor_quad q;
+				if (!bust_floor_quad_at(ft, k, NULL, 0, &q)) {
+					continue;
+				}
+				u32 const a = run + (u32)(half * tiles + i++) * 0x28;
+				bool uv = true;
+				for (int c = 0; c < 4; c++) {
+					u32 const w = R32(b, a + 0xc + 8 * (u32)c);
+					uv = uv && (w & 0xff) == q.u[c] && (w >> 8 & 0xff) == q.v[c];
+				}
+				same += uv;
+				rows += (int)(R32(b, a + 0xc) >> 22) - clut_y == q.clut_row;
+			}
+		}
+		if (same > best) {
+			best = same;
+			best_order = order;
+			best_rows = rows;
+		}
+	}
+	printf("  %s: %d of %d packets hold the table's (u, v) at every corner (%s), %d its CLUT row\n", code, best, 2 * tiles, best_order ? "column by column" : "row by row", best_rows);
+	CHECK(best == 2 * tiles, "%s: %d of %d packets' (u, v) = the table's", code, best, 2 * tiles);
+	CHECK(best_rows == 2 * tiles, "%s: %d of %d packets' CLUT row = the table's", code, best_rows, 2 * tiles);
+	return best;
+}
+
 static bool load_stage(bust_assets *const a, char const *const code, bust_stage *const st)
 {
 	bust_archive *const ar = bust_assets_archive(a, bust_assets_stage_path(a, code));
@@ -321,6 +401,34 @@ int main(int const argc, char **const argv)
 		bust_stage_free(&st);
 	} else {
 		printf("no battle RAM; FRIE skipped\n");
+	}
+
+	{
+		/* ROBO's tiles are turned and mirrored windows: every one of them against the overlay's packets */
+		char const *const rp = getenv("BUST_FLOOR_RAM_ROBO");
+		blob rb;
+		if (blob_read_file(&rb, rp && *rp ? rp : "../proprietary/re/floor/ROBO_900.bin")) {
+			printf("test: ROBO's tiles (frame %u)\n", R32(&rb, 0x80077534));
+			static bust_stage st;
+			CHECK(load_stage(a, "ROBO", &st), "ROBO loads");
+			check_grid("ROBO", &st, &rb);
+			/* the frame's drawn tiles under the stage context's light, read as FRIE's below */
+			u32 const stage = R32(&rb, 0x80097a2c), llm = R32(&rb, 0x800693c0);
+			bust_light l;
+			memset(&l, 0, sizeof l);
+			for (int i = 0; i < 9; i++) {
+				u32 const w = R32(&rb, (llm + (u32)i * 2) & ~3u), c = R32(&rb, (stage + 0x40 + (u32)i * 2) & ~3u);
+				l.dir[i / 3][i % 3] = (s16)((i & 1) ? w >> 16 : w & 0xffff);
+				l.lcm[i / 3][i % 3] = (s16)((i & 1) ? c >> 16 : c & 0xffff);
+			}
+			for (int k = 0; k < 3; k++) {
+				l.bk[k] = rb.data[((stage + 0x60) & 0x1fffff) + (u32)k];
+			}
+			check_stage("ROBO", &st, &rb, NULL, &l);
+			bust_stage_free(&st);
+		} else {
+			printf("no ROBO dump; its tiles skipped\n");
+		}
 	}
 
 	bust_assets_close(a);

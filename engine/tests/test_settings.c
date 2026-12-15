@@ -639,5 +639,46 @@ int main(void)
 		bust_settings_destroy(ph);
 	}
 
+	/* TEXTURE UPSCALING follows the graphics type: OFF on a fresh file (a phone's too), AUTO under ENHANCED, OFF under the
+	 * others; CUSTOM keeps it; the row stays free; a reset gives the type's; the settings screen's choice of a type sets it
+	 * as a choice outside it does. */
+	{
+		bust_settings *d = bust_settings_create();
+		CHECK(bust_settings_tex_upscale(d) == BUST_TEX_UPSCALE_OFF, "a fresh file: no upscaling");
+		int const order[] = { BUST_PRESET_ENHANCED, BUST_PRESET_ORIGINAL, BUST_PRESET_ENHANCED, BUST_PRESET_PERFORMANCE, BUST_PRESET_PS1_CUSTOM, BUST_PRESET_ENHANCED };
+		int const want[] = { BUST_TEX_UPSCALE_AUTO, BUST_TEX_UPSCALE_OFF, BUST_TEX_UPSCALE_AUTO, BUST_TEX_UPSCALE_OFF, BUST_TEX_UPSCALE_OFF, BUST_TEX_UPSCALE_AUTO };
+		for (int i = 0; i < 6; i++) {
+			bust_settings_set_preset(d, order[i]);
+			CHECK(bust_settings_tex_upscale(d) == want[i], "type %d: upscaling %d (want %d)", order[i], bust_settings_tex_upscale(d), want[i]);
+		}
+		bust_settings_set_preset(d, BUST_PRESET_CUSTOM);
+		CHECK(bust_settings_tex_upscale(d) == BUST_TEX_UPSCALE_AUTO, "CUSTOM keeps the upscaling it had");
+		bust_settings_set_preset(d, BUST_PRESET_ENHANCED);
+		bust_settings_set_tex_upscale(d, 3);
+		CHECK(bust_settings_preset(d) == BUST_PRESET_ENHANCED && bust_settings_tex_upscale(d) == 3, "the row stays free: ENHANCED at 3X");
+		bust_settings *r = bust_settings_defaults(d);
+		CHECK(r && bust_settings_preset(r) == BUST_PRESET_CUSTOM && bust_settings_tex_upscale(r) == BUST_TEX_UPSCALE_OFF, "a reset: the fresh file's CUSTOM, no upscaling");
+		bust_settings_destroy(r);
+		bust_settings *opened = bust_settings_clone(d), *staged = bust_settings_clone(d);
+		bust_settings_choose_preset(staged, opened, BUST_PRESET_ENHANCED);
+		CHECK(staged && bust_settings_tex_upscale(staged) == 3, "the screen opened under ENHANCED at 3X: ENHANCED again keeps 3X");
+		bust_settings_destroy(opened);
+		bust_settings_destroy(staged);
+		bust_settings_set_preset(d, BUST_PRESET_ORIGINAL);
+		opened = bust_settings_clone(d);
+		staged = bust_settings_clone(d);
+		bust_settings_choose_preset(staged, opened, BUST_PRESET_ENHANCED);
+		CHECK(staged && bust_settings_tex_upscale(staged) == BUST_TEX_UPSCALE_AUTO, "the screen opened under PS1 (ORIGINAL): ENHANCED gives AUTO");
+		bust_settings_choose_preset(staged, opened, BUST_PRESET_PERFORMANCE);
+		CHECK(staged && bust_settings_tex_upscale(staged) == BUST_TEX_UPSCALE_OFF, "and PERFORMANCE no upscaling");
+		bust_settings_destroy(opened);
+		bust_settings_destroy(staged);
+		bust_settings_destroy(d);
+		bust_settings *ph = bust_settings_create();
+		bust_settings_set_device(ph, BUST_OS_ANDROID, false);
+		CHECK(bust_settings_tex_upscale(ph) == BUST_TEX_UPSCALE_OFF, "a phone's fresh file: no upscaling");
+		bust_settings_destroy(ph);
+	}
+
 	return failures ? 1 : 0;
 }

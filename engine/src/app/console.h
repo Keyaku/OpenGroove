@@ -1,6 +1,12 @@
-/* console.h — the debug console: one command a line, from its drop-down (the key under Esc opens it anywhere; with `live` (the default when someone plays) over the running game, else it freezes
- * the game as the debug freeze does) or the control socket (platform/debugd.h, tools/dev/bustctl.py); both run the same
- * commands and the socket's lines show in the drop-down's log. Not in the original.
+/* console.h — the debug console: one command a line, from its box (the key under Esc opens it anywhere; with `live` (the
+ * default when someone plays) over the running game, else it freezes the game as the debug freeze does) or the control
+ * socket (platform/debugd.h, tools/dev/bustctl.py); both run the same commands and the socket's lines show in the box's
+ * log. Not in the original.
+ *
+ * The box is a window of its own over the picture, apart from the game's screens and their layout: a title bar (dragged,
+ * it moves the box; its x closes it), the log with a scroll bar, the input line, a grip at the bottom right corner that
+ * sizes it. Its text is a fixed-pitch font's (`font`), a cell a character. The line editor's keys are a window's and a
+ * shell's (bust_console_edit); the mouse scrolls, selects and places the cursor (bust_console_mouse).
  *
  * Commands (help lists them: `help` the general ones, `help menu`, `help battle`; a battle's command refuses elsewhere):
  *   battle [N|CODE] [p1 CODE] [p2 CODE] [single] [announcer on|off]
@@ -35,7 +41,7 @@
  *   stage [on|off]             the stage's mesh, floor and scripts' drawing (off leaves the sky and the dancers)
  *   hold [on|off]              the round stands still as under the pause (the beat, the music, the voices, the dancers'
  *                              moves) while the camera and the stage go on, with no prompt; off goes on from where it stood
- *   live [on|off]              the drop-down opens over the running game instead of freezing it, drawn over each new
+ *   live [on|off]              the box opens over the running game instead of freezing it, drawn over each new
  *                              picture (the keyboard is the console's while it is open; pads still reach the game)
  *   sky early|late|auto | [N [top|body] [on|off]] | only N | all | gradient [on|off] | order orig|flip|N N N N N N N
  *       | halves orig|flip | interleave [on|off] | reset
@@ -55,17 +61,25 @@
 #define BUST_APP_CONSOLE_H
 
 #include "../util/bust_a_groove.h"
+#include "../util/edit_keys.h"
 #include "battle.h"
 
 struct lua_State;
+struct bust_font;
 
 enum {
 	BUST_CONSOLE_LINE = 120,
-	BUST_CONSOLE_LOG = 64,
+	BUST_CONSOLE_LOG = 256,
 	BUST_CONSOLE_HISTORY = 64,
+	BUST_CONSOLE_ROWS = 200,   /* the most rows of the log the box shows */
+	BUST_CONSOLE_CLIP = 8192,
 	BUST_SPEED_MAX = 0,   /* speed max: one game frame a loop */
 	BUST_SPEED_TOP = 16,
 };
+
+/* What a held mouse button is doing to the box. */
+enum { BUST_CONSOLE_DRAG_NONE, BUST_CONSOLE_DRAG_MOVE, BUST_CONSOLE_DRAG_SIZE, BUST_CONSOLE_DRAG_BAR, BUST_CONSOLE_DRAG_INPUT,
+	BUST_CONSOLE_DRAG_LOG };
 
 typedef struct {
 	/* the debug view the main loop applies each frame */
@@ -90,8 +104,11 @@ typedef struct {
 	bool want_mods;              /* a mod was installed: the main loop loads the mods again */
 	int want_end;                /* end: 1 win, 2 lose, 3 fever (a win at level 6) */
 	bool mute_music, mute_sfx, mute_crowd;
+	int up_method;               /* upscale method NAME: upscale.h's BUST_UPSCALE_*, ADAPTIVE (0) until the console says */
+	int up_dancers;              /* upscale dancers N: the most ADAPTIVE scales the dancers' textures by (1: not at all) */
+	bool up_whole;               /* upscale detail whole: ADAPTIVE draws texel-sized detail unblended */
 	bool hide_stage;             /* stage off: the stage's mesh, floor and scripts' drawing left out (the sky stays) */
-	bool live;                   /* live: the drop-down opens over the running game (no freeze), drawn over each new picture */
+	bool live;                   /* live: the box opens over the running game (no freeze), drawn over each new picture */
 	bool hold;                   /* hold: the round stands as under the pause (its clock, music and dancers), the camera and the
 	                              * stage going on, no prompt drawn */
 	int speed;                   /* speed: game frames per wall-clock frame (1 the game's own), BUST_SPEED_MAX one a loop */
@@ -102,12 +119,31 @@ typedef struct {
 	bust_mods *mods;            /* the current save's cheats */
 	struct bust_settings *settings;   /* the live settings (system) */
 	struct lua_State *lua;
-	/* the drop-down */
+	/* the box */
 	bool open;
-	u32 serial;   /* counts every change to what the drop-down shows (its redraw) */
-	int scroll;   /* log rows scrolled back from the newest (Page Up / Page Down) */
+	u32 serial;   /* counts every change to what the box shows or where (its redraw) */
+	u32 moves;    /* those of them that only moved it: its pixels are painted again when serial - moves changes */
+	int scroll;   /* the log's rows scrolled back from the newest (the wheel, the bar, Page Up / Page Down) */
 	char input[BUST_CONSOLE_LINE];
 	int len;
+	int cur, sel;   /* the cursor (the character it stands before) and the selection's other end (cur: nothing selected) */
+	int in_first;   /* the first character the input field shows (a line longer than the field) */
+	char draft[BUST_CONSOLE_LINE];   /* the line as typed when Up left it: what Up and Down search the history by, and Down's last stop */
+	char kill[BUST_CONSOLE_LINE];    /* the text last cut by Ctrl-U, Ctrl-K, Ctrl-W, Ctrl-Backspace or Ctrl-Delete (Ctrl-Y's) */
+	char clip[BUST_CONSOLE_CLIP];    /* text copied or cut for the system's clipboard; clip_new: the caller has yet to take it */
+	bool clip_new;
+	bool want_paste;   /* Ctrl-V: the caller types the system's clipboard in (bust_console_type) */
+	bool want_close;   /* the title bar's x was clicked: the caller closes the box as the console's key does */
+	struct bust_font const *font;   /* the text's font, a fixed-pitch one (NULL, or under 12 pixels: the built-in 5 x 7) */
+	f32 density;       /* the space's pixels a point of the display where the box is laid out on the window (0: unknown, or a picture) */
+	bool keyboard_below;   /* a touch keyboard takes the space's foot while the box is open: the box is placed in its top 44 % */
+	int keep_top;      /* the space's rows from its top the box stays below (the debug touch buttons', drawn there) */
+	int box[4];        /* the box on the space it was last laid out on: x, y, w, h */
+	int box_for[2], box_px;   /* that space's size and the text's: another one places the box anew */
+	int cols, rows;    /* the log's columns and rows in the box, at its last layout */
+	int drag, grab[2]; /* BUST_CONSOLE_DRAG_*, and where in the dragged part the button went down */
+	bool picked;       /* the log holds a selection: from pick_a to pick_b, a line and a column each */
+	int pick_a[2], pick_b[2];
 	char log[BUST_CONSOLE_LOG][BUST_CONSOLE_LINE];
 	int log_count;
 	char history[BUST_CONSOLE_HISTORY][BUST_CONSOLE_LINE];
@@ -125,43 +161,76 @@ void bust_console_init(bust_console *c);
  * command or a bad argument. */
 bool bust_console_exec(bust_console *c, char const *line, char *out, size_t out_size);
 /* A/B, to compare two settings at a touch (`ab`, the debug buttons' A/B): the SYSTEM row last set by `system ROW VALUE` back
- * to the value it had before, the one it leaves kept for the next press, so the presses flip between the two. The row's new
- * value as `system` writes it goes into out; false before any such change, or when the row refused (locked here). */
+ * to the value it had before, the one it leaves kept for the next press, so the presses flip between the two. Before any
+ * such change: TEXTURE UPSCALING between OFF and AUTO. The row's new value as `system` writes it goes into out; false when
+ * the row refused (locked here). */
 bool bust_console_ab(bust_console *c, char *out, size_t out_size);
-/* The input line's keys: typed text (UTF-8, only printable ASCII is kept), and the editing keys. Enter runs the line and
- * logs it with its answer. */
+/* Typed or pasted text into the input line at the cursor, over the selection (UTF-8: only printable ASCII is kept, a tab
+ * as a space, up to the first line's end). */
 void bust_console_type(bust_console *c, char const *text);
+/* An editing key (util/edit_keys.h: a BUST_EDIT_* key or a letter, with BUST_EDIT_CTRL / BUST_EDIT_SHIFT):
+ *   Enter                    runs the line, logs it with its answer and keeps it in the history; an empty line runs
+ *                            nothing and says once how to get help
+ *   Left, Right, Home, End   move the cursor (with Ctrl: by a word; Ctrl-Home / Ctrl-End: the log's oldest / newest row);
+ *                            with Shift they select
+ *   Backspace, Delete        the character before / at the cursor, or the selection; with Ctrl the word before / after
+ *                            (a word: letters, digits and '_'; the symbols and spaces before it go with it)
+ *   Up, Down                 the history's lines that begin with what was typed, older / newer; the typed line is kept
+ *                            and Down comes back to it
+ *   Page Up, Page Down       the log by a page; Tab: bust_console_complete
+ *   Ctrl-C, Ctrl-X, Ctrl-V   copy (the log's selection, else the line's, else the whole line), cut the line's selection,
+ *                            paste (clip / clip_new, want_paste: the caller holds the system's clipboard)
+ *   Ctrl-U, Ctrl-K, Ctrl-W   cut the whole line, the line from the cursor, the word before it; Ctrl-Y puts the last cut
+ *                            back at the cursor
+ *   Ctrl-A, Ctrl-E           the line's start and end; Ctrl-L empties the log */
+void bust_console_edit(bust_console *c, int key);
+/* The mouse over the box laid out on a w x h space, (x, y) there: whether the left button went down, is down or went up
+ * since the last call, and the wheel's notches (positive: back through the log). The title bar drags the box and its x
+ * asks to close it (want_close), the corner grip sizes it, the scroll bar's thumb drags and its track pages, a drag
+ * over the log selects its text, a click or a drag on the input line places the cursor or selects. True while the mouse
+ * is the console's (over the box, or a drag begun on it): the click is not the game's. */
+bool bust_console_mouse(bust_console *c, int w, int h, int x, int y, bool pressed, bool held, bool released, int wheel);
 /* The mod at `path` (a directory or a .zip, unpacked under the state directory) checked, a line a finding to say; false
  * when it is not a mod. */
 bool bust_console_mod_check(char const *path, void (*say)(void *user, int level, char const *line), void *user, int *errors);
-/* A line of the engine's log (bust_log_at) into the drop-down's log. */
+/* A line of the engine's log (bust_log_at) into the box's log. */
 void bust_console_log(bust_console *c, char const *line);
-void bust_console_key(bust_console *c, bool enter, bool backspace, bool up, bool down);
-/* Tab: the word being typed completed as far as its choices agree (the commands, their arguments, `system`'s rows and
- * values, `cheat`'s names); a second Tab with nothing more to complete lists the choices in the log. */
+/* Tab: the word before the cursor completed as far as its choices agree (the commands, their arguments, `system`'s rows
+ * and values, `cheat`'s names); a second Tab with nothing more to complete lists the choices in the log, in order (the
+ * numbers by value, then the words by their letters). */
 void bust_console_complete(bust_console *c);
 /* The history kept between runs, as a shell's: `path` read now (a line a command, the newest last), and every line run
  * appended to it (the file cut back to BUST_CONSOLE_HISTORY lines when it is read). NULL: not kept. */
 void bust_console_history_file(bust_console *c, char const *path);
 /* A line from the control socket: run as a typed one and logged with its answer, the line marked "net>". */
 void bust_console_remote(bust_console *c, char const *line, char *out, size_t out_size);
-/* Page Up / Page Down: the log scrolled back by `rows` (negative: forward), within what it holds. */
+/* The log scrolled back by `rows` (negative: forward), within what it holds past the box's rows. */
 void bust_console_scroll(bust_console *c, int rows);
 
-/* The drop-down's place on a w x h picture: its band from the top (h / 2), the text scale (the shorter side / 256 rounded
- * down, at least 1: the 5x7 font in the 256-line frame's pixels; an upright screen's text as large as held across), the
- * margin, the row height and the columns a row holds. */
-typedef struct { int band_h, scale, margin, row_h, cols, rows; } bust_console_geom;
-bust_console_geom bust_console_geometry(int w, int h);
-/* Draws the drop-down over px (w x h, 0x00RRGGBB): the band darkened over the picture, the log wrapped at the columns
- * (newest at the bottom), the input line and the band's edge. The CPU's own drawing, so it is the same under either
- * renderer (the caller presents the pixels). */
-void bust_console_compose(bust_console const *c, u32 *px, int w, int h);
-/* The drop-down as the renderer's polygons, on its screen layer (gfx.h bust_gfx_screen_begin: the window's own w x h
- * pixels, over the presented picture): the band dimmed by blending (two halvings with black and the blue cast added, as
- * bust_console_compose's quarter), its text one texture made again only when what the drop-down shows changes. False
- * without the screen layer (the software renderer: compose over the read picture). */
+/* The box on a w x h space (the window's pixels on the renderer's screen layer, else the picture's), placed there the
+ * first time (62 % of the width or 90 columns, 60 % of the height, across the middle near the top) and kept inside it:
+ * the box, and inside it from its own corner the text's size and cell, the title bar's height and the close button's
+ * left edge, the log's pane with its text's first cell, columns and rows, the scroll bar and its thumb, the input field
+ * with its text's left edge, the corner grip's side; the log's rows in all and the first one shown. `unit` is the
+ * text's size / 8: the edge's width and the measure of the margins. */
+typedef struct {
+	int x, y, w, h;
+	int text_px, unit, cw, ch, pad, title_h, close_x;
+	int pane_x, pane_y, pane_w, pane_h, log_x, log_y, cols, rows;
+	int bar_x, bar_w, thumb_y, thumb_h;
+	int in_x, in_y, in_w, in_h, in_text_x, in_cols;
+	int grip, total, top;
+} bust_console_geom;
+bust_console_geom bust_console_layout(bust_console *c, int w, int h);
+/* Draws the box over px (w x h, 0x00RRGGBB), opaque: the CPU's own drawing, so it is the same under either renderer
+ * (the caller presents the pixels). */
+void bust_console_compose(bust_console *c, u32 *px, int w, int h);
+/* The box on the renderer's screen layer (gfx.h bust_gfx_screen_begin: the window's own w x h pixels, over the presented
+ * picture): the same pixels bust_console_compose draws, held as textures made again only when what the box shows
+ * changes. False without the screen layer (the software renderer: compose over the read picture). */
 struct bust_renderer;
-bool bust_console_draw(bust_console const *c, struct bust_renderer *r, int w, int h);
+bool bust_console_draw(bust_console *c, struct bust_renderer *r, int w, int h);
+/* The closed box holds nothing: its painted pixels, its textures on `r` (NULL: none there) and its glyphs are freed. */
+void bust_console_release(struct bust_renderer *r);
 
 #endif

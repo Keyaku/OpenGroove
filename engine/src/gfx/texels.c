@@ -1,5 +1,6 @@
 /* texels.c — the kinds of texel a texture holds where (texels.h). */
 #include "texels.h"
+#include "upscale.h"
 
 #include <string.h>
 
@@ -66,7 +67,32 @@ bool bust_texels_palette_keeps(bust_texels const *const k, bust_texture const *c
 	return same;
 }
 
-void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int const tw, int const th, int const rows, int x, int y, int w, int h, u32 *const count)
+/* The texels the back end holds of the cell x0..x1, y0..y1 (the ends past the last) of a tw x th texture it keeps at
+ * `scale` times its size: the cell's new texels from the part gfx.c is sending (bust_texture.patch) or from the scaled plane
+ * it holds (not its stand-in, whose texels are the texture's repeated), *s a texel, rows *stride apart, an index under
+ * *mask; where neither has the whole cell, and for a texture kept as it is, its own texels (*s 1). What gpu_draw.c bust_gpu_scaled_part and bust_gpu_plane hand the back end. */
+static u8 const *cell_texels(bust_texture const *const t, int const tw, int const th, int const scale, int const x0, int const y0, int const x1, int const y1,
+	size_t *const stride, int *const s, u8 *const mask)
+{
+	*s = 1; *stride = (size_t)tw; *mask = 0xff;
+	if (scale > 1 && scale == t->scale && tw == (int)t->w && th == (int)t->h) {
+		if (t->patch) {
+			int const ox = ((x0 - t->patch_at[0]) % tw + tw) % tw, oy = ((y0 - t->patch_at[1]) % th + th) % th;
+			if (ox + (x1 - x0) <= t->patch_at[2] && oy + (y1 - y0) <= t->patch_at[3]) {
+				*s = scale; *stride = (size_t)t->patch_at[2] * (size_t)scale; *mask = t->classed ? BUST_UPSCALE_INDEX_MASK : 0xff;
+				return t->patch + (size_t)oy * (size_t)scale * *stride + (size_t)ox * (size_t)scale;
+			}
+		}
+		if (t->scaled && t->real) {
+			*s = scale; *stride = (size_t)tw * (size_t)scale; *mask = t->classed ? BUST_UPSCALE_INDEX_MASK : 0xff;
+			return t->scaled + (size_t)y0 * (size_t)scale * *stride + (size_t)x0 * (size_t)scale;
+		}
+	}
+	return t->index + (size_t)y0 * (size_t)tw + (size_t)x0;
+}
+
+void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int const tw, int const th, int const rows, int const scale, int x, int y, int w, int h,
+	u32 *const count)
 {
 	int const cw = (tw + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT, ch = (th + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT;
 	size_t const nc = (size_t)cw * ch;
@@ -97,6 +123,13 @@ void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int co
 	if (wide && k->kinds && k->kind_rows != rows) {
 		bust_free(k->kinds); k->kinds = NULL; fresh = true;
 	}
+	/* a scaled texture's cells outside the rectangle, when its plane is not at hand: what the back end holds there is not
+	 * known here */
+	bool const all = x <= 0 && y <= 0 && x + w >= tw && y + h >= th;
+	bool const blind = scale > 1 && !t->direct && t->real && !(t->scaled && scale == t->scale) && !all;
+	if (all) {
+		k->scaled = false;
+	}
 	if (fresh) {
 		k->wide = wide;
 		k->kind_rows = wide ? rows : 0;
@@ -105,7 +138,13 @@ void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int co
 		} else {
 			k->cells16 = bust_calloc(nc, sizeof(u16));
 		}
-		x = y = 0; w = tw; h = th;
+		if (!blind) {
+			x = y = 0; w = tw; h = th;
+		} else if (wide && k->kinds) {   /* every kind there, until an upload of the whole texture tells */
+			memset(k->kinds, BUST_TEXELS_ALL, nc * (size_t)rows);
+		} else if (k->cells16) {
+			memset(k->cells16, 0xff, nc * sizeof(u16));
+		}
 		changed = true;
 	}
 	if (wide ? !k->kinds : !k->cells16) {
@@ -114,14 +153,37 @@ void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int co
 	for (int cy = y >> CELL_SHIFT; cy <= (y + h - 1) >> CELL_SHIFT; cy++) {
 		for (int cx = x >> CELL_SHIFT; cx <= (x + w - 1) >> CELL_SHIFT; cx++) {
 			size_t const c = (size_t)cy * cw + cx;
+			int const y0 = cy << CELL_SHIFT, x0 = cx << CELL_SHIFT;
 			int const y1 = (cy + 1) << CELL_SHIFT < th ? (cy + 1) << CELL_SHIFT : th, x1 = (cx + 1) << CELL_SHIFT < tw ? (cx + 1) << CELL_SHIFT : tw;
+			if (t->direct) {
+				u16 m = 0;
+				for (int ty = y0; ty < y1; ty++) {
+					for (int tx = x0; tx < x1; tx++) {
+						u8 const a = t->rgba[((size_t)ty * tw + tx) * 4 + 3];
+						m |= a == 0 ? BUST_TEXELS_CLEAR : a == 254 ? BUST_TEXELS_STP : BUST_TEXELS_OPAQUE;
+					}
+				}
+				if (k->cells16[c] != m) {
+					k->cells16[c] = m; changed = true;
+				}
+				continue;
+			}
+			size_t stride;
+			int s;
+			u8 mask;
+			u8 const *const src = cell_texels(t, tw, th, scale, x0, y0, x1, y1, &stride, &s, &mask);
+			int const nx = (x1 - x0) * s, ny = (y1 - y0) * s;
+			/* a scaled texture's cell that the rectangle only crosses, its plane not at hand: the back end keeps the rest of
+			 * it as it was, so its kinds join the cell's */
+			bool const joins = scale > 1 && s == 1 && t->real && !(x0 >= x && y0 >= y && x1 <= x + w && y1 <= y + h);
+			k->scaled |= s > 1;
 			if (wide) {
 				for (int r = 0; r < rows; r++) {
 					u16 const *const pal = t->clut + (size_t)r * 256;
-					u8 kk = 0;
-					for (int ty = cy << CELL_SHIFT; ty < y1; ty++) {
-						for (int tx = cx << CELL_SHIFT; tx < x1; tx++) {
-							kk |= (u8)entry_kind(pal[t->index[(size_t)ty * tw + tx]]);
+					u8 kk = joins ? k->kinds[(size_t)r * nc + c] : 0;
+					for (int ty = 0; ty < ny; ty++) {
+						for (int tx = 0; tx < nx; tx++) {
+							kk |= (u8)entry_kind(pal[src[(size_t)ty * stride + (size_t)tx] & mask]);
 						}
 					}
 					if (k->kinds[(size_t)r * nc + c] != kk) {
@@ -130,20 +192,11 @@ void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int co
 				}
 				continue;
 			}
-			u16 m = 0;
-			if (t->direct) {
-				for (int ty = cy << CELL_SHIFT; ty < y1; ty++) {
-					for (int tx = cx << CELL_SHIFT; tx < x1; tx++) {
-						u8 const a = t->rgba[((size_t)ty * tw + tx) * 4 + 3];
-						m |= a == 0 ? BUST_TEXELS_CLEAR : a == 254 ? BUST_TEXELS_STP : BUST_TEXELS_OPAQUE;
-					}
-				}
-			} else {
-				for (int ty = cy << CELL_SHIFT; ty < y1; ty++) {
-					u8 const *const row = t->index + (size_t)ty * tw;
-					for (int tx = cx << CELL_SHIFT; tx < x1; tx++) {
-						m |= (u16)(1u << row[tx]);
-					}
+			u16 m = joins ? k->cells16[c] : 0;
+			for (int ty = 0; ty < ny; ty++) {
+				u8 const *const row = src + (size_t)ty * stride;
+				for (int tx = 0; tx < nx; tx++) {
+					m |= (u16)(1u << ((row[tx] & mask) & 15));
 				}
 			}
 			if (k->cells16[c] != m) {
@@ -156,48 +209,56 @@ void bust_texels_cells(bust_texels *const k, bust_texture const *const t, int co
 	}
 }
 
+/* The texels a0..a1 of an axis n long, wrapped into it: the one or two ranges of it they are, r[i][0]..r[i][1]; all of it
+ * when they span it. */
+static int axis_ranges(int const a0, int const a1, int const n, int r[2][2])
+{
+	if (a1 - a0 + 1 >= n) {
+		r[0][0] = 0; r[0][1] = n - 1;
+		return 1;
+	}
+	int const s = ((a0 % n) + n) % n, e = s + (a1 - a0);
+	r[0][0] = s; r[0][1] = e < n ? e : n - 1;
+	if (e < n) {
+		return 1;
+	}
+	r[1][0] = 0; r[1][1] = e - n;
+	return 2;
+}
+
 int bust_texels_of(bust_texels const *const k, int const mode, int const tw, int const th, int const rows, int const row, int u0, int v0, int u1, int v1)
 {
 	/* the cells a mode reads: a direct texture's and the narrow form's in cells16, the wide form's in kinds */
-	if (!mode || (mode != 2 && k->wide ? !k->kinds : !k->cells16)) {
+	if (!mode || (mode != 2 && k->wide ? !k->kinds : !k->cells16) || tw <= 0 || th <= 0) {
 		return BUST_TEXELS_ALL;
 	}
-	if (u0 < 0 || v0 < 0 || u1 >= tw || v1 >= th || u1 < u0 || v1 < v0) {
+	if (u1 < u0 || v1 < v0) {
 		u0 = v0 = 0; u1 = tw - 1; v1 = th - 1;
 	}
-	int const cw = (tw + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT, ch = (th + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT;
-	int const cx0 = u0 >> CELL_SHIFT, cx1 = u1 >> CELL_SHIFT, cy0 = v0 >> CELL_SHIFT, cy1 = v1 >> CELL_SHIFT;
-	int kinds = 0;
-	if (mode == 2) {
-		for (int cy = cy0; cy <= cy1; cy++) {
-			for (int cx = cx0; cx <= cx1; cx++) {
-				kinds |= k->cells16[(size_t)cy * cw + cx];
-			}
-		}
-		return kinds;
-	}
-	if (row < 0 || row >= rows || row >= k->trans_rows || !k->trans) {
+	if (mode != 2 && (row < 0 || row >= rows || row >= k->trans_rows || !k->trans || (k->wide && row >= k->kind_rows))) {
 		return BUST_TEXELS_ALL;
 	}
-	if (k->wide) {
-		if (row >= k->kind_rows) {
-			return BUST_TEXELS_ALL;
-		}
-		u8 const *const kr = k->kinds + (size_t)row * cw * ch;
-		for (int cy = cy0; cy <= cy1; cy++) {
-			for (int cx = cx0; cx <= cx1; cx++) {
-				kinds |= kr[(size_t)cy * cw + cx];
+	int const cw = (tw + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT, ch = (th + (1 << CELL_SHIFT) - 1) >> CELL_SHIFT;
+	int xr[2][2], yr[2][2];
+	int const nx = axis_ranges(u0, u1, tw, xr), ny = axis_ranges(v0, v1, th, yr);
+	bool const bytes = mode != 2 && k->wide;   /* the wide form's kinds, a byte a cell; else cells16 */
+	u8 const *const kr = bytes ? k->kinds + (size_t)row * cw * ch : NULL;
+	u32 m = 0;
+	for (int iy = 0; iy < ny; iy++) {
+		for (int ix = 0; ix < nx; ix++) {
+			int const cx0 = xr[ix][0] >> CELL_SHIFT, cx1 = xr[ix][1] >> CELL_SHIFT;
+			for (int cy = yr[iy][0] >> CELL_SHIFT; cy <= yr[iy][1] >> CELL_SHIFT; cy++) {
+				for (int cx = cx0; cx <= cx1; cx++) {
+					m |= bytes ? kr[(size_t)cy * cw + cx] : k->cells16[(size_t)cy * cw + cx];
+				}
 			}
 		}
-		return kinds;
+	}
+	if (mode == 2 || bytes) {
+		return (int)m;   /* the kinds themselves */
 	}
 	/* the entries the cells use, against the row's transparent ones and its STP ones */
-	u16 m = 0;
-	for (int cy = cy0; cy <= cy1; cy++) {
-		for (int cx = cx0; cx <= cx1; cx++) {
-			m |= k->cells16[(size_t)cy * cw + cx];
-		}
-	}
+	int kinds = 0;
 	u16 const tr = (u16)k->trans[(size_t)row * 8], st = (u16)k->trans[(size_t)row * 8 + 4];
 	if (m & tr) {
 		kinds |= BUST_TEXELS_CLEAR;

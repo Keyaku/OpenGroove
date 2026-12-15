@@ -30,7 +30,8 @@ end
 
 -- the stand's sprites at a data node's points (scaled by 0x600 / 4096): 24 x 48 tall ones (u 0x28, row 1) at the first and
 -- the fourth, 40 x 32 (row 0) at the others, half width (w x 0x40 x 0x20 / 5) / otz, 2 (h x 0x40 x 4) / otz tall up from the
--- point; opaque, 0x80 OT slots nearer (0x80036730 links at otz - 0x60 in the OT given 0x20 slots back, 0x801e27a0 and 0x801e27e8)
+-- point; opaque, at otz - 0x80 in the ordering table, 0x20 slots nearer than a face of that depth (0x80036730 links at
+-- otz - 0x60 in the OT given 0x20 slots back, 0x801e27a0 and 0x801e27e8)
 local function stand(self)
 	local st = self.params.stand
 	local d = st and bust.mesh.node_vertices(st.node)

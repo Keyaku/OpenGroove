@@ -19,8 +19,11 @@
 #include "../util/slow_io.h"
 #include "assets.h"
 
-/* The ring buffer holds a few seconds of stereo 16-bit audio. */
-#define MUSIC_RING_FRAMES (BUST_XA_RATE_37800 * 4)
+/* The ring holds the decoded frames a read has not taken yet: half a second of stereo 16-bit audio, two of the most a
+ * sector or a step of a decoded song gives (MUSIC_CHUNK_FRAMES). It is filled a sector at a time, as far as a read needs
+ * (music_fill): a ring of seconds filled whenever it ran empty decoded seventy sectors in one audio callback, which
+ * held the audio lock for milliseconds every few seconds while the game's thread waited for it. */
+#define MUSIC_RING_FRAMES (BUST_XA_RATE_37800 / 2)
 #define MUSIC_CHUNK_FRAMES (BUST_XA_RATE_37800 / 4)   /* a quarter second */
 
 /* The five .XA files, in the EXE's order. */
@@ -1292,14 +1295,15 @@ static bool ring_put(bust_music *const m, s16 l, s16 r, bool const rejoin)
 	return m->loop_on && f + 1 == m->loop_end;
 }
 
-static void music_fill(bust_music *const m)
+/* The ring filled until it holds `want` frames, as far as it has room for a sector's. */
+static void music_fill(bust_music *const m, u32 const want)
 {
 	if (!m->playing || m->eof) {
 		return;
 	}
 	s16 chunk[MUSIC_CHUNK_FRAMES * 2];
 	if (m->pcm) {
-		while (m->ring_frames + MUSIC_CHUNK_FRAMES <= MUSIC_RING_FRAMES) {
+		while (m->ring_frames < want && m->ring_frames + MUSIC_CHUNK_FRAMES <= MUSIC_RING_FRAMES) {
 			u32 got = m->pcm_frames - m->pcm_pos;
 			if (got == 0) {
 				m->eof = true; break;
@@ -1322,7 +1326,7 @@ static void music_fill(bust_music *const m)
 	bool const raw = m->data && m->data->raw;
 	bool rejoin = m->loop_rejoin;
 
-	while (m->ring_frames + MUSIC_CHUNK_FRAMES <= MUSIC_RING_FRAMES) {
+	while (m->ring_frames < want && m->ring_frames + MUSIC_CHUNK_FRAMES <= MUSIC_RING_FRAMES) {
 		/* the decoder before the sector that holds the loop's start: where a jump back takes it up again */
 		if (m->loop_on && !m->loop_snap_on && m->dec_frame + MUSIC_CHUNK_FRAMES > m->loop_start) {
 			m->loop_snap_on = true; m->loop_snap_sector = m->sector; m->loop_snap_frame = m->dec_frame; m->loop_snap_dec = m->dec;
@@ -1398,11 +1402,8 @@ u32 bust_music_read(bust_music *const m, s16 *const out, u32 const frames)
 	u32 written = 0;
 	while (written < frames) {
 		if (m->ring_frames == 0) {
-			/* The ring is empty: refill it. The ring is a true
-			 * ring, so the write position continues where it
-			 * left off - resetting it would drop the frames
-			 * the fill had already put in. */
-			music_fill(m);
+			/* the ring is empty: what this read still needs. The write position goes on where it left off (a true ring) */
+			music_fill(m, frames - written);
 			if (m->ring_frames == 0) {
 				break;   /* the song ended */
 			}

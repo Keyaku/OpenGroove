@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../game/region.h"
+#include "../gfx/upscale.h"
 #include "../util/sink.h"
 #include "paths.h"
 
@@ -617,7 +618,7 @@ void bust_settings_copy_graphics(bust_settings *const dst, bust_settings const *
 /* The SYSTEM page's other rows (INTERFACE, BACKGROUND, STARTUP, LANGUAGE, the dither): with the picture's, what APPLY
  * carries (nothing on the page applies before it). */
 #define SYSTEM_FIELDS(X) X(dither) X(show_fps) X(touch_buttons) X(bg_active) X(bg_mute) X(display_out) X(menu_lettering) X(menu_confirm) \
-	X(language) X(show_logos) X(show_intro) X(announce) X(show_score) X(show_hud)
+	X(language) X(show_logos) X(show_intro) X(announce) X(show_score) X(show_hud) X(tex_upscale)
 
 bool bust_settings_system_equal(bust_settings const *a, bust_settings const *b)
 {
@@ -1494,6 +1495,21 @@ void bust_settings_set_dither(bust_settings *const s, int on)
 	changed(s, BUST_SETTING_NONE);
 }
 
+int bust_settings_tex_upscale(bust_settings const *const s) { return s ? s->display.tex_upscale : 0; }
+
+void bust_settings_set_tex_upscale(bust_settings *const s, int v)
+{
+	if (!s) {
+		return;
+	}
+	v = v < 0 ? 0 : v > BUST_TEX_UPSCALE_MAX ? BUST_TEX_UPSCALE_MAX : v;
+	if (v == s->display.tex_upscale) {
+		return;
+	}
+	s->display.tex_upscale = v;
+	changed(s, BUST_SETTING_NONE);
+}
+
 int bust_settings_difficulty(bust_settings const *const s)
 {
 	return s ? s->difficulty : BUST_DIFFICULTY_DEFAULT;
@@ -2298,6 +2314,9 @@ static void store_values(bust_settings *s, preset_values const *v)
 /* A PS1 type: the console's look, ORIGINAL or CUSTOM. */
 static bool ps1_preset(int const preset) { return preset == BUST_PRESET_ORIGINAL || preset == BUST_PRESET_PS1_CUSTOM; }
 
+/* TEXTURE UPSCALING as a graphics type gives it: AUTO with ENHANCED, OFF with the others. */
+static int type_upscale(int const preset) { return preset == BUST_PRESET_ENHANCED ? BUST_TEX_UPSCALE_AUTO : BUST_TEX_UPSCALE_OFF; }
+
 void bust_settings_set_preset(bust_settings *s, int const preset)
 {
 	if (!s || preset < 0 || preset >= BUST_PRESET_COUNT) {
@@ -2342,6 +2361,9 @@ void bust_settings_set_preset(bust_settings *s, int const preset)
 	if (preset != BUST_PRESET_CUSTOM) {
 		s->display.dither = ps1_now;
 	}
+	if (preset != BUST_PRESET_CUSTOM) {   /* TEXTURE UPSCALING: the type's (AUTO with ENHANCED, OFF with the others); CUSTOM keeps it */
+		s->display.tex_upscale = type_upscale(preset);
+	}
 	/* the PS1 types bring the disc's own button icons with them (the row stays free); leaving them gives back the icons
 	 * they replaced */
 	if (ps1_now && !ps1_was) {
@@ -2377,6 +2399,9 @@ void bust_settings_choose_preset(bust_settings *const dst, bust_settings const *
 	capture_values(t, &v);
 	store_values(dst, &v);
 	dst->display.preset = t->display.preset;
+	if (preset != BUST_PRESET_CUSTOM) {
+		dst->display.tex_upscale = t->display.tex_upscale;   /* TEXTURE UPSCALING, as bust_settings_set_preset sets it */
+	}
 	memcpy(&dst->before_preset, &t->before_preset, sizeof dst->before_preset);
 	memcpy(dst->ps1_custom, t->ps1_custom, sizeof dst->ps1_custom);
 	dst->ps1_custom_valid = t->ps1_custom_valid;
@@ -2532,6 +2557,7 @@ static struct {
 	FIELD("lock_rate", display.lock_rate, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("ps1_colour", display.ps1_colour, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("dither", display.dither, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
+	FIELD("tex_upscale", display.tex_upscale, 0, BUST_TEX_UPSCALE_MAX, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("aspect", display.aspect, 0, BUST_ASPECT_4_3, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("projection", display.projection, 0, BUST_PROJECTION_ENHANCED, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("depth", display.depth, 0, BUST_DEPTH_KIND_REFINED, FIELD_IGNORE, FIELD_ALWAYS),
@@ -2578,6 +2604,7 @@ bust_settings *bust_settings_defaults(bust_settings const *const like)
 		}
 		bust_settings_copy_system(d, fresh);
 		d->display.dither = ps1_preset(d->display.preset);   /* the default the type gives */
+		d->display.tex_upscale = d->display.preset == BUST_PRESET_CUSTOM ? BUST_TEX_UPSCALE_OFF : type_upscale(d->display.preset);
 		if (bust_settings_mobile(like)) {
 			d->mobile_renderer = fresh->mobile_renderer;
 		}

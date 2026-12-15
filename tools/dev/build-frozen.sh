@@ -21,7 +21,7 @@ readonly SRC="$DIST/frozen-src"
 
 mkdir -p "$SRC"
 rsync -a --delete --exclude build/ \
-	"$ENGINE/Makefile" "$ENGINE/src" "$ENGINE/third_party" "$ENGINE/tools" "$ENGINE/scripts" "$SRC/"
+	"$ENGINE/Makefile" "$ENGINE/glslang.cmake" "$ENGINE/src" "$ENGINE/third_party" "$ENGINE/tools" "$ENGINE/scripts" "$SRC/"
 
 # the Vulkan back end too where its headers are installed (.claude/docs/engine/VULKAN.md)
 VULKAN=0

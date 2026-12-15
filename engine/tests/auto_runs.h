@@ -36,7 +36,7 @@ static int auto_runs_main(auto_runs const *const t, int const argc, char **const
 	enum { RUNS = 2 };
 	static struct { int renderer; char const *name; } const runs[RUNS] = { { 2, "OpenGL" }, { 3, "Vulkan" } };
 	/* both runs side by side, each game's output and exit status in its directory */
-	char cmd[8192] = "", dir[RUNS][1024];
+	char cmd[24576] = "", dir[RUNS][1024];
 	int failed = 0;
 	for (int k = 0; k < RUNS; k++) {
 		char path[2200];
@@ -51,9 +51,11 @@ static int auto_runs_main(auto_runs const *const t, int const argc, char **const
 		fprintf(f, "renderer %d\n%s", runs[k].renderer, t->settings);
 		fclose(f);
 		size_t const n = strlen(cmd);
-		snprintf(cmd + n, sizeof cmd - n, "( SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy BUST_STRICT_DATA=1 timeout %d ./build/bust_a_groove "
-			"--disc '%s' --settings '%s' --auto scripts/auto/%s.lua > '%s/out.txt' 2>&1; echo $? > '%s/rc.txt' ) & ",
-			t->timeout_s, argv[1], path, t->script, dir[k], dir[k]);
+		/* the driver's shader cache in the run's own directory: empty at each run, so a program linked on the thread
+		 * that draws shows as a long pass every time, not only on a machine that never ran the game */
+		snprintf(cmd + n, sizeof cmd - n, "( SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy BUST_STRICT_DATA=1 MESA_SHADER_CACHE_DIR='%s/driver-cache' "
+			"timeout %d ./build/bust_a_groove --disc '%s' --settings '%s' --auto scripts/auto/%s.lua > '%s/out.txt' 2>&1; echo $? > '%s/rc.txt' ) & ",
+			dir[k], t->timeout_s, argv[1], path, t->script, dir[k], dir[k]);
 	}
 	snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "wait");
 	if (system(cmd) == -1) {

@@ -149,7 +149,7 @@ You need a C11 compiler, `make`, SDL3 and the Vulkan headers; the first build al
 
 ```sh
 cd engine
-make -j                          # build/bust_a_groove
+make                             # build/bust_a_groove
 ./build/bust_a_groove            # run it
 make test-nodata                 # the tests that need no game data
 ```

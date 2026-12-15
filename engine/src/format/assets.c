@@ -36,6 +36,7 @@ struct bust_archive {
 	u32 *tim_flags;   /* a pack's TEXTURE entries: the TIM's flags and VRAM rectangle (index fields 4..8) */
 	u16 (*tim_rect)[4];
 	u8 *tim_have;
+	u8 *logged;       /* BUST_PACK_LOG on a disc tree: the entries handed out so far (tree_fetched) */
 	int keeps;        /* holders of pointers into its entries (bust_archive_keep): a release leaves it open while any remain */
 };
 
@@ -369,6 +370,7 @@ static void archive_free(bust_archive *ar)
 		bust_free(ar->tim_rect);
 		bust_free(ar->tim_have);
 	}
+	bust_free(ar->logged);
 	bust_free(ar);
 }
 
@@ -545,6 +547,30 @@ bust_entry_kind bust_archive_kind(bust_archive const *ar, u32 index)
 	return classify(d, sz);
 }
 
+/* BUST_PACK_LOG on a disc tree: an entry's name as a pack holds it, less its extension, appended to the log the first
+ * time this archive hands the entry out, so a run on a tree counts as one on a pack does (tools/dev/pack_unused.py; the
+ * pack's own log is pack.c's). A texture's placement alone (bust_archive_tim_place) is no fetch: a pack answers it from
+ * its index. */
+static void tree_fetched(bust_archive *const ar, u32 const index)
+{
+	char const *const log = getenv("BUST_PACK_LOG");
+	if (!log || !*log) {
+		return;
+	}
+	if (!ar->logged) {
+		ar->logged = bust_calloc(ar->count ? ar->count : 1, 1);
+	}
+	if (!ar->logged || ar->logged[index]) {
+		return;
+	}
+	ar->logged[index] = 1;
+	FILE *const f = fopen(log, "a");
+	if (f) {
+		fprintf(f, "arc/%s/%03u\n", ar->path, index);
+		fclose(f);
+	}
+}
+
 u8 const *bust_archive_raw(bust_archive *ar, u32 index, size_t *const size)
 {
 	if (!ar || index >= ar->count) {
@@ -556,6 +582,7 @@ u8 const *bust_archive_raw(bust_archive *ar, u32 index, size_t *const size)
 		if (size) {
 			*size = sz;
 		}
+		tree_fetched(ar, index);
 		return d;
 	}
 	if (ar->kind[index] != BUST_ENTRY_RAW) {
@@ -603,7 +630,12 @@ bool bust_archive_tim_place(bust_archive *ar, u32 index, u32 *const flags, u16 r
 	if (!ar || index >= ar->count) {
 		return false;
 	}
-	if (ar->on_disc || ar->kind[index] == BUST_ENTRY_RAW) {
+	if (ar->on_disc) {
+		u32 sz = 0;
+		u8 const *d = dfs_entry_data(&ar->dfs, index, &sz);
+		return bust_tim_place(d, sz, flags, rect);
+	}
+	if (ar->kind[index] == BUST_ENTRY_RAW) {
 		size_t sz = 0;
 		u8 const *d = bust_archive_raw(ar, index, &sz);
 		return bust_tim_place(d, sz, flags, rect);
@@ -646,6 +678,7 @@ static bool archive_texture(bust_archive *ar, u32 index, bust_texture *const out
 	if (ar->on_disc) {
 		u32 sz = 0;
 		u8 const *d = dfs_entry_data(&ar->dfs, index, &sz);
+		tree_fetched(ar, index);
 		return d && bust_tim_decode(d, sz, out);
 	}
 	if (ar->kind[index] != BUST_ENTRY_TEXTURE) {
@@ -680,6 +713,7 @@ bool bust_archive_sounds(bust_archive *ar, u32 index, bust_sound_bank *const out
 	if (ar->on_disc) {
 		u32 sz = 0;
 		u8 const *d = dfs_entry_data(&ar->dfs, index, &sz);
+		tree_fetched(ar, index);
 		return d && bust_sound_decode_sedt(out, d, sz);
 	}
 	if (ar->kind[index] != BUST_ENTRY_SOUNDS) {

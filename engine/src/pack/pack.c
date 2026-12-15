@@ -75,7 +75,33 @@ struct bust_pack {
 	atomic_flag pre_lock;
 	struct { int index; u8 *data; size_t size; } pre[PREFETCH_MAX];
 	int pre_count;
+	/* BUST_PACK_LOG: the entries fetched so far and the file their names go to; under `log_lock` */
+	u8 *used;
+	char const *log;
+	atomic_flag log_lock;
 };
+
+/* BUST_PACK_LOG=FILE: each entry's name appended to FILE the first time it is fetched (bust_pack_get, a stream's
+ * bust_pack_stored_range), for finding the entries nothing reads (tools/dev/pack_unused.py). */
+static void fetched(bust_pack const *const p, int const i)
+{
+	bust_pack *const mp = (bust_pack *)p;
+	if (!mp->used) {
+		return;
+	}
+	while (atomic_flag_test_and_set(&mp->log_lock)) {
+		/* wait for the lock */
+	}
+	if (!mp->used[i]) {
+		mp->used[i] = 1;
+		FILE *const f = fopen(mp->log, "a");
+		if (f) {
+			fprintf(f, "%s\n", mp->e[i].name);
+			fclose(f);
+		}
+	}
+	atomic_flag_clear(&mp->log_lock);
+}
 
 static u64 rd64(u8 const *const p) { return (u64)rd32(p) | ((u64)rd32(p + 4) << 32); }
 static void wr64(u8 *const p, u64 const v) { wr32(p, (u32)v); wr32(p + 4, (u32)(v >> 32)); }
@@ -222,6 +248,12 @@ bust_pack *bust_pack_open_io(bust_io const *const io)
 		bust_pack_close(p);
 		return NULL;
 	}
+	char const *const log = getenv("BUST_PACK_LOG");
+	if (log && *log) {
+		atomic_flag_clear(&p->log_lock);
+		p->log = log;
+		p->used = bust_calloc(p->count ? p->count : 1, 1);
+	}
 	return p;
 }
 
@@ -231,6 +263,7 @@ void bust_pack_close(bust_pack *const p)
 		return;
 	}
 	bust_pack_prefetch_drop(p);
+	bust_free(p->used);
 	if (p->e) {
 		for (u32 i = 0; i < p->count; i++) {
 			bust_free(p->e[i].name);
@@ -277,6 +310,7 @@ u8 *bust_pack_get(bust_pack const *const p, char const *const name, size_t *cons
 	if (i < 0) {
 		return NULL;
 	}
+	fetched(p, i);
 	bust_pack *const mp = (bust_pack *)p;   /* the read-ahead store is the reader's own state */
 	u8 *got = NULL;
 	while (atomic_flag_test_and_set(&mp->pre_lock)) {
@@ -321,6 +355,7 @@ bool bust_pack_stored_range(bust_pack const *const p, char const *const name, u6
 	if (i < 0 || p->e[i].codec != 0 || p->e[i].packed != p->e[i].raw || p->e[i].offset + p->e[i].raw > p->io.size) {
 		return false;
 	}
+	fetched(p, i);
 	*offset = p->e[i].offset;
 	*size = p->e[i].raw;
 	return true;

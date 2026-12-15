@@ -21,9 +21,11 @@ There is no other library: the PNG, FLAC, DEFLATE, font, glTF and archive reader
 
 ```sh
 cd engine
-make -j8
+make
 ./build/bust_a_groove --version
 ```
+
+`make` runs a job per processor on its own; a `-j N` on the command line overrides that.
 
 The program is `engine/build/bust_a_groove`. It finds its content scripts in `scripts/` beside the build directory (`engine/scripts/`), and the open fonts in `build/fonts/`. A binary copied out of the tree falls back to the source tree's scripts, whose path is compiled in.
 
@@ -31,17 +33,21 @@ Targets:
 
 | Target | What it builds or does |
 |---|---|
-| `all` (default) | Every binary: `build/bust_a_groove`, the tools (`build/bustpack`, `build/labeldump`, `build/fontdump`) and the tests' binaries, then `help-check` and `fonts`. No binary is left older than the sources. |
+| `game` (default) | `build/bust_a_groove` and the tools (`build/bustpack`, `build/labeldump`, `build/fontdump`, `build/upscaledump`), then `help-check`, `fonts` and the compilation database. |
+| `tests` | The tests' binaries, each the engine linked with one test. They are not part of the default build: after a change to the engine a test binary is stale until `make tests`, `make test` or `make build/test_test_NAME` links it again. |
+| `all` | `game` and `tests`. |
 | `pack` | `build/bustpack` alone, the tool that turns a disc into an asset pack ([running.md](running.md), "Asset packs"). |
 | `build/labeldump`, `build/fontdump` | Research tools that write the disc's label sheets and a line of text through the engine's font reader as PNGs. |
 | `fonts` | Fetches the open fonts into `build/fonts/` (kept when already present with the right hash). |
-| `help-check` | Fits the menus' help texts to the help box in every language; an overflow is a warning, not an error. |
+| `help-check` | Fits the menus' help texts to the help box in every language; an overflow is a warning, not an error. Runs again when the checker, the help data or a language's texts change. |
 | `test` | Builds and runs every test, and the OpenGL back end's test once more for each OpenGL ES setting. `make test DISC=<disc tree>` adds the tests that read the disc. |
 | `test-nodata` | Runs the tests that need no game data. |
 | `flags` | Writes `build/.flags`, the record of the build flags. |
 | `clean` | Removes `build/`. |
 
 Every object depends on `build/.flags`, which holds the compiler, flags and libraries of the last build. A change of any of them rebuilds everything, so switching `RELEASE`, `VULKAN` or `DEBUGD` needs no `make clean`.
+
+Two optional tools shorten a build where they are installed, and are left out of a release build's link. `ccache` goes in front of the compiler, so a file already compiled with the same text and flags (after a change of branch, a `make clean` or a return to an earlier flag set) is taken from its cache; `make CCACHE=` builds without it. `lld` links development builds on Linux in place of the compiler's default linker; `make LLD=` or `RELEASE=1` keeps the default.
 
 Every build of the program also writes `engine/build/compile_commands.json`, the compilation database that clangd and similar tools read: each source file with the compiler and the flags this build gives it (`make compile-commands` writes it alone; `tools/compile_commands.sh`). The CMake build writes its own in its build directory.
 

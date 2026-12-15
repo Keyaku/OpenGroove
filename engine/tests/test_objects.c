@@ -97,7 +97,12 @@ static void rect_at(vec3 const p, f64 dx, f64 const dy, u8 const rgb[4][3], s32 
 	flat_poly(4, x, y, rgb, d < 0 ? pr.depth : d);
 }
 
-static s32 nearer(s32 const depth, int const bins) { return depth > bins / 3 ? depth - bins / 3 : 0; }
+/* objects.c nearer_bins: a slot `bins` below the otz in the ordering table, the faces' own 0x60 slots below theirs */
+static s32 nearer(s32 const depth, int const bins)
+{
+	s32 const d = depth - (bins - 0x60) / 3;
+	return d > 0 ? d : 0;
+}
 static s32 depth_of(vec3 const p) { bust_projected pr; bust_scene_project(&sc, &view, p, &pr); return pr.depth; }
 /* the effects' projection in the tests: a camera on the z axis 4000 back */
 static bool fx_project(void *const user, s32 const w[3], s32 *const sx, s32 *const sy, s32 *const otz)
@@ -132,7 +137,7 @@ int main(void)
 	grey(c, 200, 100, 50);
 	poly_begin();
 	rect_at(v3(30, -20, 1000), truncf((f32)(6553.0 / 250.0)), truncf((f32)(4096.0 / 250.0)), c, nearer(depth_of(v3(30, -20, 1000)), 0x60));
-	CHECK(poly_same("float rule"), "half sizes w * scale * 0x20 / 5 / otz by h * scale * 4 / otz, 0x60 bins nearer");
+	CHECK(poly_same("float rule"), "half sizes w * scale * 0x20 / 5 / otz by h * scale * 4 / otz, at otz - 0x60: a face's depth");
 	/* otz 250.5: 6500 / otz is 25 through f32, 26 over the otz truncated */
 	bust_objects_reset();
 	at(10, 0, false);
@@ -171,7 +176,7 @@ int main(void)
 		bust_scene_project(&sc, &view, v3(0, 0, 1000), &pr);
 		f64 const dx = 6553 / 250, dy = 4096 / 250;
 		f64 const x[4] = { pr.x - dx, pr.x + dx, pr.x + dx, pr.x - dx }, y[4] = { pr.y - 2 * dy, pr.y - 2 * dy, pr.y, pr.y };
-		flat_poly(4, x, y, c, (((250 - 0x60) * 4 * 0x155) >> 12) - 3);
+		flat_poly(4, x, y, c, ((250 * 4 * 0x155) >> 12) - 3);   /* slot 250 - 0x60, the faces' base 0x60 back */
 	}
 	CHECK(poly_same("ot depth, bottom"), "depth = \"ot\" and anchor = \"bottom\"");
 

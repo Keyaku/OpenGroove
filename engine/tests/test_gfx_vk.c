@@ -132,6 +132,20 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* TEXTURE UPSCALING: the scaled planes in the atlas (gfx_scene.h upscale_check) */
+	{
+		bust_renderer *const sw = bust_gfx_create(W, H);
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		upscale_check(sw, hw, "texture upscaling");
+		filter_check(hw, true, "the filters");
+		part_check(hw, "texture upscaling");
+		kinds_scaled_check(sw, hw, "texture upscaling");
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(sw);
+		bust_gfx_destroy(hw);
+	}
+
 	/* The last frame as a texture (BUST_GFX_FRAME_TEXTURE): a quad shows the frame before, eight pixels down and right, over
 	 * three frames (the colour target and the last frame's image change places each frame), as the software rasteriser's.
 	 * The first frame's quad is outside the picture: it asks for the frame and shows nothing of a frame that is not there. */
@@ -225,8 +239,8 @@ int main(void)
 		CHECK(id[0] && id[0] == id[1], "texel kinds: the texture is uploaded (%u, %u)", id[0], id[1]);
 		int const C = BUST_TEXELS_CLEAR, O = BUST_TEXELS_OPAQUE, S = BUST_TEXELS_STP;
 		static int const box[8][4] = { { 0, 7, 0, 15 }, { 8, 11, 0, 15 }, { 12, 15, 0, 7 }, { 12, 15, 8, 15 }, { 4, 9, 0, 3 }, { 0, 15, 0, 15 },
-			{ -1, 3, 0, 3 }, { 0, 3, 12, 16 } };   /* the last two reach past an edge: the texture wraps, every texel counts */
-		int const want[2][8] = { { O, S, C, O, O | S, C | O | S, C | O | S, C | O | S }, { S, O, C, O, O | S, C | O | S, C | O | S, C | O | S } };
+			{ -1, 3, 0, 3 }, { 0, 3, 12, 16 } };   /* the last two reach past an edge: the texture wraps, the far edge's cells count */
+		int const want[2][8] = { { O, S, C, O, O | S, C | O | S, C | O, O }, { S, O, C, O, O | S, C | O | S, C | S, S } };
 		for (int row = 0; row < 2; row++) {
 			for (int b = 0; b < 8; b++) {
 				int const got = bust_gpu_texels(bust_vk_base(vk), id[1], row, box[b][0], box[b][2], box[b][1], box[b][3]);

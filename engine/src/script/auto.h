@@ -12,7 +12,7 @@
  *                         it stays down through waits; lift() raises it. With --touch-sim this is a touch screen's finger,
  *                         through the platform's own event path (the touch buttons, the menus' taps)
  *   lift()                the finger up
- *   state()               a read-only snapshot: { loop, screen, battle = {...}, camera = {...}, touch = { shown, {name, x, y, w, h}...,
+ *   state()               a read-only snapshot: { loop, screen, battle = {...} (sub: the part of a tick past it the scene was drawn at), camera = {...}, touch = { shown, {name, x, y, w, h}...,
  *                         screen = {x, y, w, h} (the whole output in the drawing space, while the buttons are on the screen layer) },
  *                         draw = { <group> = { x0, y0, x1, y1, cx, cy, n } ... } (the last frame's draw groups, gfx.h bust_gfx_group:
  *                         stage floor shadow1 shadow2 dancer1 dancer2 companion1 companion2 effects hud; the box and the corners'
@@ -38,7 +38,7 @@
  *   state().micros        the wall clock in microseconds (bust_platform_micros), for a load's whole time
  * The screens: "title" "menu" "select" "versus" "options" "loading" "battle" "pause" "dance_view" "practice_result"
  * "credits" "movie" (the boot's movies too, outside the main loop: state() has the screen alone) "logos" (the boot's, likewise) "quit" (the Esc dialog) "free_prompt" (Free Play's end), "loss_prompt" (ON LOSS PROMPT's), "frozen" (the debug freeze) "console" (its
- * drop-down open). */
+ * box open). */
 #ifndef BUST_SCRIPT_AUTO_H
 #define BUST_SCRIPT_AUTO_H
 

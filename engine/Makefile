@@ -1,10 +1,11 @@
 # Makefile — the Bust a Groove engine.
 #
-#   make            build build/bust_a_groove (needs SDL3: the window, the sound, the input, the clock and the threads;
-#                   `SDL=1` is accepted and ignored)
+#   make            build build/bust_a_groove and its tools (needs SDL3: the window, the sound, the input, the clock and
+#                   the threads; `SDL=1` is accepted and ignored), on every processor unless -j says otherwise
+#   make all        the tests' binaries too
 #   make DEBUGD=1   the debuggable build (src/platform/debugd.h)
 #   make RELEASE=1  a release build (the debug tools off by default)
-#   make test       build and run the self-tests
+#   make test       build and run the self-tests (one alone: make build/test_test_NAME)
 #   make test DISC=/path/to/disc/tree
 #   make clean
 #
@@ -14,6 +15,13 @@
 
 CC      ?= cc
 DISC    ?= $(BUST_DISC)
+# A job a processor when the command line gives no -j: the objects compile side by side and the tools link beside the game
+ifeq (,$(filter -j% --jobserver%,$(MAKEFLAGS)))
+MAKEFLAGS += -j$(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+endif
+# ccache, where it is installed, in front of the compiler: a file whose text and flags it has compiled before (another
+# branch checked out and back, a `make clean`, a flag set returned to) is not compiled again. `make CCACHE=` goes without.
+CCACHE  ?= $(shell command -v ccache 2>/dev/null)
 CFLAGS  ?= -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -g -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?=
 LDLIBS  ?= -lm
@@ -38,6 +46,16 @@ else
 # MinGW's threads runtime linked in: the release zip ships SDL3.dll alone, and without libwinpthread-1.dll beside it the
 # program does not start
 LDLIBS += -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+endif
+# lld, where it is installed, links a development build on Linux: a fifth of the default linker's time on the game and on
+# each of the tests' binaries. A release build keeps the compiler's own linker; `make LLD=` does too.
+LLD ?= $(shell command -v ld.lld 2>/dev/null)
+ifneq ($(LLD),)
+ifeq ($(IS_MACOS)$(IS_WINDOWS)$(filter 1,$(RELEASE)),)
+ifneq ($(findstring linux,$(TARGET)),)
+LDFLAGS += -fuse-ld=lld
+endif
+endif
 endif
 # RELEASE=1: a release build: no debug tools (neither EXTRA > DEBUG nor --debug turns them on), the error line off until switched on
 # (src/app/settings.h bust_debug_tools_on)
@@ -110,31 +128,39 @@ TEST_DEP := $(TEST_OBJ:.o=.d)
 # holds the flag set and is rewritten only when it changes; every object
 # depends on it, so a change rebuilds them.
 FLAG_SET := $(CC) $(CFLAGS) $(LDFLAGS) $(LDLIBS)
-.PHONY: all pack test test-nodata clean distclean flags FORCE fonts setup
+.PHONY: all game tests pack test test-nodata clean distclean flags FORCE fonts setup
 
-# everything the Makefile builds: the game, its tools and the tests' binaries, so none is left stale
-all: build/bust_a_groove build/bustpack build/labeldump build/fontdump $(TESTS) help-check fonts compile-commands
+# `make`: the game and its tools. The tests' binaries (234 of them, each the whole engine linked again) are built by
+# `make test`, `make tests` or `make all`, or one by name (`make build/test_test_NAME`): a binary run by hand after a
+# change to the engine is stale until then.
+.DEFAULT_GOAL := game
+game: build/bust_a_groove build/bustpack build/labeldump build/fontdump build/upscaledump help-check fonts compile-commands
+tests: $(TESTS)
+all: game tests
 
 # The open fonts (tools/fetch_fonts.sh: pinned, hash-checked, never in git; offline the build goes on without them).
 .PHONY: fonts
 fonts:
 	@sh tools/fetch_fonts.sh build/fonts
 
-# The menus' help texts against the help box (tools/check_help): an overflow is a warning, not an error.
+# The menus' help texts against the help box (tools/check_help): an overflow is a warning, not an error. Run again when
+# the checker, the help data or a language's texts change.
 .PHONY: help-check
-help-check: build/check_help
+help-check: build/.help-check
+build/.help-check: build/check_help scripts/data/menus/help.bdat $(wildcard scripts/lang/[a-z]_text.txt) | fonts
 	@BUST_FONTS=build/fonts build/check_help scripts/data/menus/help.bdat $(wildcard scripts/lang/[a-z]_text.txt)
+	@touch $@
 
 build/check_help: build/tools/check_help.o $(filter-out build/app/main.o,$(OBJ))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 build/tools/check_help.o: tools/check_help/main.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # The compilation database (build/compile_commands.json, for clangd and other tools): every source with the compiler and
 # flags this build gives it. Made again with every build of the program; rewritten only when it changes.
-TOOL_SRC := tools/check_help/main.c tools/spirv/main.c tools/fontdump/main.c tools/labeldump/main.c tools/bustpack/main.c tools/bustpack/bundle.c
+TOOL_SRC := tools/check_help/main.c tools/spirv/main.c tools/fontdump/main.c tools/labeldump/main.c tools/upscaledump/main.c tools/bustpack/main.c tools/bustpack/bundle.c
 compile-commands: build/.flags
 	@CC='$(CC)' CFLAGS='$(subst ','\'',$(CFLAGS))' LUA_CFLAGS='$(LUA_CFLAGS)' TEST_CFLAGS='$(TEST_CFLAGS)' sh tools/compile_commands.sh build/compile_commands.json \
 		CFLAGS $(SRC) $(TOOL_SRC) -- LUA_CFLAGS $(LUA_SRC) -- TEST_CFLAGS $(wildcard tests/*.c)
@@ -183,7 +209,7 @@ build/bustpack: build/tools/bustpack.o build/tools/bustpack_bundle.o $(filter-ou
 
 build/tools/bustpack_bundle.o: tools/bustpack/bundle.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # The installer at the head of a prepared package (tools/setup, `bustpack bundle`): `make setup` builds it for this
 # system and, with a MinGW-w64 cross compiler, for Windows. Plain C with no library beyond the system's.
@@ -209,25 +235,33 @@ build/labeldump: build/tools/labeldump.o $(filter-out build/app/main.o,$(OBJ))
 build/fontdump: build/tools/fontdump.o $(filter-out build/app/main.o,$(OBJ))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# A dumped texture through TEXTURE UPSCALING's scaler (.claude/docs/engine/SETTINGS.md "Texture upscaling"): `make build/upscaledump`.
+build/upscaledump: build/tools/upscaledump.o $(filter-out build/app/main.o,$(OBJ))
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+build/tools/upscaledump.o: tools/upscaledump/main.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
 # The Vulkan back end's own shaders to SPIR-V with the engine's compiler (glslang), for tools/vk_spirv.sh: `make build/spirv`.
 build/spirv: build/tools/spirv.o $(filter-out build/app/main.o,$(OBJ))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 build/tools/spirv.o: tools/spirv/main.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/tools/fontdump.o: tools/fontdump/main.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/tools/labeldump.o: tools/labeldump/main.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/tools/bustpack.o: tools/bustpack/main.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # glslang's headers and libraries before anything of the engine's compiles
 build/deps/glslang/lib/libglslang.a: tools/glslang.sh glslang.cmake
@@ -239,17 +273,17 @@ endif
 
 build/%.o: src/%.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/third_party/lua/%.o: third_party/lua/%.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(LUA_CFLAGS) -c $< -o $@
+	$(CCACHE) $(CC) $(LUA_CFLAGS) -c $< -o $@
 
 # the POSIX calls the tests use that Windows lacks
 TEST_CFLAGS := $(if $(IS_WINDOWS),-include tests/win_posix.h)
 build/%.t.o: tests/%.c build/.flags
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(TEST_CFLAGS) -MMD -MP -c $< -o $@
+	$(CCACHE) $(CC) $(CFLAGS) $(TEST_CFLAGS) -MMD -MP -c $< -o $@
 
 # The test binaries supply their own main(), so app/main.o is left out.
 build/test_%: build/%.t.o $(filter-out build/app/main.o,$(OBJ))
@@ -309,4 +343,4 @@ clean:
 distclean:
 	rm -rf build
 
--include $(DEP) $(TEST_DEP)
+-include $(DEP) $(TEST_DEP) $(wildcard build/tools/*.d)

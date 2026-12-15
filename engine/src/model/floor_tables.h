@@ -14,8 +14,9 @@
  *     flat (FT4): one colour per tile.
  * The packets' corner order is xy0 = (x0, z1), xy1 = (x1, z1), xy2 = (x0, z0), xy3 = (x1, z0).
  *
- * Checked against two real frames (tests/test_floor.c): HIRO (frame 963, 92 tiles drawn) and FRIE (the battle RAM,
- * 224 tiles), every packet's UVs, CLUT row, colour and screen corners. */
+ * Checked against real frames (tests/test_floor.c): HIRO (frame 963, 92 tiles drawn), FRIE (the battle RAM, 224 tiles)
+ * and ROBO (139 tiles), every packet's UVs, CLUT row, colour and screen corners; and ROBO's whole table, its 361 tiles'
+ * UVs and CLUT rows, against the setup's packets of both draw buffers. */
 #ifndef BUST_MODEL_FLOOR_TABLES_H
 #define BUST_MODEL_FLOOR_TABLES_H
 

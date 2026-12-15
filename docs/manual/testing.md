@@ -8,9 +8,9 @@ Every `engine/tests/test_*.c` is one test program, one file per subsystem: decod
 
 ```sh
 cd engine
-make -j8 test DISC=<disc tree>            # every test, with the disc's data
-make -j8 test-nodata                      # the tests that need no game data
-BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make -j8 test DISC=<disc tree>
+make test DISC=<disc tree>            # every test, with the disc's data
+make test-nodata                          # the tests that need no game data
+BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make test DISC=<disc tree>
 ```
 
 - `make test` builds the game's binary as well as the tests (a build break in `main.c` must fail the suite), then runs every test and fails when any does. It also runs the GL tests twice, with `BUST_GLES=1` and `BUST_GLES=2`, and the Vulkan tests once more with `BUST_VK_SHC=1`, which draws with the back end's own shaders compiled by the engine's shader compiler instead of the SPIR-V the build carries. A full run takes about ten minutes.
@@ -64,7 +64,7 @@ Build everything with the sanitizers, then run the suite. The flag file is rewri
 
 ```sh
 CFLAGS="-std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -fsanitize=address,undefined" LDFLAGS="-fsanitize=address,undefined" make flags
-make -j8 test DISC=<disc tree>
+make test DISC=<disc tree>
 ```
 
 Most leaks it reports belong to the tests, which exit without freeing what they loaded, and to the graphics drivers. `ASAN_OPTIONS=detect_leaks=0` reports memory errors and undefined behaviour alone.
@@ -178,9 +178,9 @@ The developer's tools are one switch. On, they give the debug keys and the conso
 
 `--autoplay [low|good|best]` or `BUST_AUTOPLAY` starts autoplay before the first battle, so a headless run reaches the score tiers without input. `BUST_FORCE_TIER=N` pins the stages' tier instead.
 
-**The console** opens as a drop-down over the top half of the picture on any screen and freezes the game while it is open. Enter runs a line, Up and Down walk the history (kept between runs), Page Up and Page Down scroll the log, and Tab completes commands, arguments, `cheat` names and `system` rows and values. `help` lists the commands, `help menu` those for any screen and `help battle` the battle's. `live` opens the drop-down over the running game instead of freezing it. The commands include `state`, `dancers`, `hud`, `light`, `shadows`, `fog`, `auto`, `freecam`, `tier`, `cheat`, `system`, `ab` (the row last set by `system` back to its previous value and forth again), `pause`, `resume`, `step`, `speed`, `restart`, `reset`, `hold`, `stage`, `sky`, `fx`, `battle`, `prof`, `lua CHUNK` and `mod check|pack|install|list`.
+**The console** opens on any screen as a box of its own over the picture: a title bar, a log with a scroll bar and an input line, in a fixed-pitch font. It is not part of the game's screens or their layout. The mouse drags it by its title, sizes it by its bottom right corner, closes it with the title's x, scrolls the log with the wheel or the scroll bar, selects text in the log and places the cursor on the input line. The input line is a line editor: Left, Right, Home and End move the cursor (by words with Ctrl, selecting with Shift), Ctrl-Backspace and Ctrl-Delete remove a word, Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste through the system's clipboard, Ctrl-U cuts the line and Ctrl-Y puts it back. Enter runs a line; an empty line runs nothing. Up and Down search the history (kept between runs) for the lines that begin with what is typed, and Down returns to the typed line. Page Up and Page Down scroll the log. Tab completes commands, arguments, `cheat` names and `system` rows and values, and a second Tab lists the choices in order. `help` lists the commands, `help menu` those for any screen and `help battle` the battle's. Opened by a person it stands over the running game (`live`, the default); `live off`, and an automated or capture run, freeze the game while it is open, as the debug freeze does. The commands include `state`, `dancers`, `hud`, `light`, `shadows`, `fog`, `auto`, `freecam`, `tier`, `cheat`, `system`, `ab` (the row last set by `system` back to its previous value and forth again, TEXTURE UPSCALING between OFF and AUTO before any), `pause`, `resume`, `step`, `speed`, `restart`, `reset`, `hold`, `stage`, `sky`, `fx`, `upscale` (ADAPTIVE's choices for the run: `upscale dancers off|2|3|4`, where `0` is `off` too, and `upscale detail whole|soft`), `battle`, `prof`, `lua CHUNK` and `mod check|pack|install|list`.
 
-**The debug buttons** give the tools on a touch screen: EXTRA > DEBUG > DEBUG BUTTONS (off by default, absent from a release build) puts CONSOLE, FREEZE and A/B at the top left of the screen while the debug tools are on, on OpenGL and Vulkan. CONSOLE opens and closes the console with the system's keyboard, FREEZE is F9, and A/B runs `ab`, showing the row's new value along the bottom, so two settings can be compared on the same picture. The evidence is in [TESTING.md](../../.claude/docs/engine/TESTING.md) "Debug buttons".
+**The debug buttons** give the tools on a touch screen: EXTRA > DEBUG > DEBUG BUTTONS (off by default, absent from a release build) puts CONSOLE, FREEZE, A/B and METHOD at the top left of the screen while the debug tools are on, on OpenGL and Vulkan. CONSOLE opens and closes the console with the system's keyboard, FREEZE is F9, A/B runs `ab`, so two settings can be compared on the same picture, and METHOD steps texture upscaling to its next method for the run (the console's `upscale method next`); each shows the new value for two seconds in a box under the buttons. A desktop has CONSOLE and FREEZE on keys, so it shows A/B and METHOD alone, pressed with the mouse, whose pointer stays visible while they are up. The evidence is in [TESTING.md](../../.claude/docs/engine/TESTING.md) "Debug buttons".
 
 **The control socket** gives the same commands to another process. `--console` opens it (`BUST_CONSOLE=1` for the same; `BUST_CONSOLE=<port>` listens on TCP `127.0.0.1:<port>`, loopback only), and `tools/dev/bustctl.py` talks to it: `loop` (the loop's counters), `dump` (a report with a backtrace), `lua <chunk>` (run on the main loop in the content scripts' Lua state), and every console command. No command opens an interactive prompt; `--pid` picks a process and `--port` the TCP form.
 

@@ -21,6 +21,8 @@ typedef enum {
 void bust_font_text_set_dir(char const *dir);
 /* Whether the face's file loads. */
 bool bust_font_text_available(bust_typeface face);
+/* The face's font (format/font.h; NULL when its file does not load): for a drawing of its own (the debug console's box). */
+struct bust_font const *bust_font_text_face(bust_typeface face);
 /* The text's width and height in console units at `size` units to the em (UTF-8; 0 without the face). */
 int bust_font_text_width(bust_renderer const *r, bust_typeface face, char const *text, int size);
 /* Draws the text with its top-left corner at (x, y) in console units, `size` units to the em, in `rgb` with a `outline`

@@ -361,8 +361,10 @@ static u32 compose_texture(bust_battle_setup *const s, int const image, int cons
 		ti.clut_count = tc.clut_count;
 		tc.clut = NULL;
 		bust_texture_free(&tc);
+		ti.scene = BUST_SCENE_STAGE;
 		tex = bust_gfx_upload_texture(s->r, &ti);
 	} else if (raw_clut_rows(st, clut, &ti)) {   /* a CLUT-only TIM: its rows from the TIM itself */
+		ti.scene = BUST_SCENE_STAGE;
 		tex = bust_gfx_upload_texture(s->r, &ti);
 	} else {
 		bust_texture_free(&ti);
@@ -491,6 +493,7 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 		for (int i = 0; i < st->tim_count; i++) {
 			bust_texture t;
 			if (bust_archive_texture(ar, st->tims[i].res_index, &t)) {
+				t.scene = BUST_SCENE_STAGE;
 				st->tim_texture[i] = bust_gfx_upload_texture(s->r, &t);
 			}
 		}
@@ -706,21 +709,21 @@ static bool load_actor(bust_battle_setup *s, int side, int id, int costume)
 	bust_archive *const tr = path[0] ? bust_assets_archive(s->assets, path) : NULL;
 	int const atlas = bust_char_atlas_entry(tr);
 	if (atlas >= 0) {
-		a->texture = bust_upload_entry(s->r, tr, (u32)atlas, NULL, NULL);
+		a->texture = bust_upload_scene_entry(s->r, tr, (u32)atlas);
 	}
 	if (a->texture2) {
 		bust_gfx_free_texture(s->r, a->texture2); a->texture2 = 0;
 	}
 	/* the second TIM, drawn by the faces whose flag sets bit 0 (PINK's eyes) */
 	if (atlas >= 0) {
-		a->texture2 = bust_upload_entry(s->r, tr, (u32)atlas + 1, NULL, NULL);
+		a->texture2 = bust_upload_scene_entry(s->r, tr, (u32)atlas + 1);
 	}
 	if (a->texture3) {
 		bust_gfx_free_texture(s->r, a->texture3); a->texture3 = 0;
 	}
 	/* the third, where faces name it (HIRO's costume B) */
 	if (!model && atlas >= 0 && bust_mesh_char_materials(&a->mesh) >= 2) {
-		a->texture3 = bust_upload_entry(s->r, tr, (u32)atlas + 2, NULL, NULL);
+		a->texture3 = bust_upload_scene_entry(s->r, tr, (u32)atlas + 2);
 	}
 	/* the companion (SYOW's pet, KAPO's partner) draws from its dancer's atlas: the same texture page */
 	if (s->scene->companion[side].mesh.node_count) {
@@ -740,6 +743,7 @@ static bool load_actor(bust_battle_setup *s, int side, int id, int costume)
 			got = bust_archive_texture(tr, (u32)cd->attack_tex, &at);
 		}
 		if (got) {
+			at.scene = BUST_SCENE_EFFECT;
 			s->attack_tex[side] = bust_gfx_upload_texture(s->r, &at);
 			s->attack_art[side].common = cd->attack_common;
 			memcpy(s->attack_art[side].uv, cd->attack_uv, sizeof cd->attack_uv);
@@ -1151,6 +1155,7 @@ u32 bust_setup_common_texture(bust_battle_setup *const s)
 	if (!s->common_tex) {
 		bust_texture ct;
 		if (common_sheet(s->assets, &ct)) {
+			ct.scene = BUST_SCENE_EFFECT;
 			s->common_tex = bust_gfx_upload_texture(s->r, &ct); bust_texture_free(&ct);
 		}
 	}
@@ -1178,6 +1183,7 @@ u32 bust_setup_archive_texture(bust_battle_setup *const s, char const *path, int
 	}
 	snprintf(s->script_tex[fr].path, sizeof s->script_tex[fr].path, "%s", path);
 	s->script_tex[fr].index = index;
+	kt.scene = BUST_SCENE_EFFECT;
 	s->script_tex[fr].tex = bust_gfx_upload_texture(s->r, &kt);
 	bust_texture_free(&kt);
 	return s->script_tex[fr].tex;
@@ -2770,6 +2776,7 @@ void bust_setup_draw_attacks(bust_battle_setup *s, bust_renderer *const r, bust_
 			if (aq->common && !s->common_tex) {
 				bust_texture ct;
 				if (common_sheet(s->assets, &ct)) {
+					ct.scene = BUST_SCENE_EFFECT;
 					s->common_tex = bust_gfx_upload_texture(s->r, &ct);
 				}
 			}
