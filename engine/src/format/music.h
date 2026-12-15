@@ -52,12 +52,13 @@ bool bust_music_song_sectors(bust_music *m, int song, u8 **data, u32 *sectors, b
  * entry's start, packed length and CRC-32 of its sectors, then the chunks, each deflated apart: the player inflates one
  * chunk at a time instead of holding the song (6.7 MB). A chunk is its RAW sectors' packed form (pack/cdsector.h: no
  * sync, the EDC worked out again); "XAC1", an older pack's, has the sectors themselves.
- * "XAC3": after the index comes the song's starting model for the sound's coder (pack/xacodec.h; a u32 length, then
- * BUST_XAC_MODEL_BYTES deflated), and a chunk is its packed form with the sound apart, deflated, then the sound's
- * stream. A thread of the player's makes such a song's sectors ahead of the audio callback. */
+ * "XAC4" and "XAC3": after the index comes the song's starting model for the sound's coder (pack/xacodec.h; a u32
+ * length, then the model deflated), and a chunk is its packed form with the sound apart, deflated, then the sound's
+ * stream. The digit is the coder's model version: 4 is what is written, 3 an older pack's. A thread of the player's
+ * makes such a song's sectors ahead of the audio callback. */
 #define BUST_MUSIC_PACK_CHUNKS "xa/song%02d.xac"
 enum { BUST_MUSIC_CHUNK = 64 };
-/* A song's sectors (as bust_music_song_sectors gives them) as that entry: for RAW sectors "XAC3", or with `coded`
+/* A song's sectors (as bust_music_song_sectors gives them) as that entry: for RAW sectors "XAC4", or with `coded`
  * false "XAC2" (no coder's work: a pack made quickly, about a quarter larger); "XAC1" for logical ones. A bust_alloc buffer, its length in *size; NULL without memory. */
 u8 *bust_music_song_entry(u8 const *sectors, u32 n, bool raw, bool coded, size_t *size);
 /* Reads the song's sectors ahead (the heavy part of bust_music_play), for the next bust_music_play of that song.

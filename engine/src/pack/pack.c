@@ -29,7 +29,11 @@
 #endif
 #include "../util/slow_io.h"
 
-enum { HEADER_SIZE = 32 };
+enum {
+	HEADER_SIZE = 32,
+	FLAG_TABLE_DEFLATED = 1,   /* the header's flags: the table of contents is stored deflated */
+	TABLE_MAX = 64 << 20,      /* a table larger than this is not a pack's */
+};
 #define MAGIC "BUSTPAK1"
 
 typedef struct {
@@ -236,13 +240,18 @@ bust_pack *bust_pack_open_io(bust_io const *const io)
 	if (toc_off + toc_size > io->size) {
 		bust_pack_close(p); return NULL;
 	}
-	u8 *const toc = bust_alloc(toc_size ? toc_size : 1);
-	if (!toc || io->read_at(io->user, toc_off, toc, toc_size) != toc_size || bust_crc32(0, toc, toc_size) != toc_crc) {
+	u8 *toc = bust_alloc(toc_size ? toc_size : 1);
+	bool ok = toc && io->read_at(io->user, toc_off, toc, toc_size) == toc_size;
+	if (ok && (rd32(h + 12) & FLAG_TABLE_DEFLATED)) {   /* its length, then its DEFLATE stream */
+		u32 const raw = toc_size >= 4 ? rd32(toc) : 0;
+		u8 *const table = raw && raw <= TABLE_MAX ? bust_alloc(raw) : NULL;
+		size_t got = 0;
+		ok = table && bust_inflate(toc + 4, toc_size - 4, table, raw, &got, NULL) && got == raw;
 		bust_free(toc);
-		bust_pack_close(p);
-		return NULL;
+		toc = table;
+		toc_size = raw;
 	}
-	bool const ok = pack_toc_read(p, toc, toc_size);
+	ok = ok && bust_crc32(0, toc, toc_size) == toc_crc && pack_toc_read(p, toc, toc_size);
 	bust_free(toc);
 	if (!ok) {
 		bust_pack_close(p);
@@ -708,12 +717,18 @@ bool bust_pack_writer_finish(bust_pack_writer *const w)
 				pos += 24;
 				wr32(toc + pos, w->e[i].crc); pos += 4;
 			}
-			ok = fwrite(toc, 1, toc_size, w->f) == toc_size;
+			/* the table deflated (its names and its zeros are a seventh of their bytes), after its length */
+			size_t zl = 0;
+			u8 *const z = bust_deflate(toc, toc_size, &zl);
+			u8 len[4];
+			wr32(len, (u32)toc_size);
+			ok = z && fwrite(len, 1, 4, w->f) == 4 && fwrite(z, 1, zl, w->f) == zl;
+			bust_free(z);
 			u8 h[HEADER_SIZE];
 			memset(h, 0, sizeof(h));
 			memcpy(h, MAGIC, 8);
-			wr32(h + 8, 1); wr32(h + 12, 0);
-			wr64(h + 16, toc_off); wr32(h + 24, (u32)toc_size); wr32(h + 28, bust_crc32(0, toc, toc_size));
+			wr32(h + 8, 1); wr32(h + 12, FLAG_TABLE_DEFLATED);
+			wr64(h + 16, toc_off); wr32(h + 24, (u32)(4 + zl)); wr32(h + 28, bust_crc32(0, toc, toc_size));
 			bust_free(toc);
 			if (ok) {
 				ok = seek64(w->f, 0, SEEK_SET) == 0 && fwrite(h, 1, HEADER_SIZE, w->f) == HEADER_SIZE;

@@ -431,6 +431,44 @@ static void test_container(void)
 		CHECK(bust_pack_open(path) == NULL, "a damaged table is refused on open");
 	}
 	CHECK(bust_pack_open("/tmp/does-not-exist.bustpak") == NULL, "a missing file is refused");
+
+	/* The writer deflates the table and says so in the header's flags; a pack from before that has the table as it is
+	 * and no flag. One made here by hand: a stored entry of five bytes, then its table. */
+	f = fopen(path, "rb");
+	if (f) {
+		u8 h[32];
+		CHECK(fread(h, 1, 32, f) == 32 && (rd32(h + 12) & 1), "the writer's table is deflated");
+		fclose(f);
+	}
+	f = fopen(path, "wb");
+	if (f) {
+		static char const name[] = "a/plain";
+		u8 h[32], t[4 + 2 + sizeof name - 1 + 32];
+		memset(h, 0, sizeof h);
+		memset(t, 0, sizeof t);
+		wr32(t, 1);
+		wr16(t + 4, (u16)(sizeof name - 1));
+		memcpy(t + 6, name, sizeof name - 1);
+		u8 *r = t + 6 + sizeof name - 1;
+		r[0] = BUST_PACK_DATA;
+		wr32(r + 4, 32); wr32(r + 12, 5); wr32(r + 20, 5);   /* offset, packed and raw sizes (u64, the upper halves zero) */
+		wr32(r + 28, bust_crc32(0, (u8 const *)"hello", 5));
+		memcpy(h, "BUSTPAK1", 8);
+		wr32(h + 8, 1);
+		wr32(h + 16, 40); wr32(h + 24, (u32)sizeof t); wr32(h + 28, bust_crc32(0, t, sizeof t));
+		fwrite(h, 1, sizeof h, f);
+		fwrite("hello\0\0\0", 1, 8, f);
+		fwrite(t, 1, sizeof t, f);
+		fclose(f);
+		p = bust_pack_open(path);
+		size_t n = 0;
+		u8 *const d = p ? bust_pack_get(p, name, &n) : NULL;
+		CHECK(d && n == 5 && !memcmp(d, "hello", 5), "a pack with a plain table opens and gives its entry");
+		bust_free(d);
+		if (p) {
+			bust_pack_close(p);
+		}
+	}
 	bust_free(big); bust_free(rnd);
 	remove(path); remove(path2);
 }

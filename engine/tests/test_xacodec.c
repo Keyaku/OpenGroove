@@ -16,6 +16,7 @@
 #include "../src/format/music.h"
 #include "../src/pack/cdsector.h"
 #include "../src/pack/pack.h"
+#include "../src/pack/crc32.h"
 #include "../src/pack/xacodec.h"
 
 static int failures;
@@ -155,24 +156,63 @@ static void test_built(void)
 	/* a trained model: stored, read back, the chunks from it smaller than from a blank one */
 	bust_xac_model *m = malloc(sizeof *m), *r = malloc(sizeof *r);
 	u8 mb[BUST_XAC_MODEL_BYTES], mb2[BUST_XAC_MODEL_BYTES];
-	CHECK(bust_xac_train(st, N, two, m), "the model trains");
+	CHECK(bust_xac_train(st, N, two, BUST_XAC_VERSION, m), "the model trains");
 	bust_xac_model_write(m, mb);
-	CHECK(bust_xac_model_read(r, mb), "the stored model reads");
+	CHECK(bust_xac_model_read(r, mb, BUST_XAC_VERSION), "the stored model reads");
 	bust_xac_model_write(r, mb2);
 	CHECK(!memcmp(mb, mb2, sizeof mb), "the model read writes the same bytes");
 	size_t const trained = round_trip("stereo, chunks of 8, trained", st, N, two, 8, r);
 	CHECK(trained && trained < parts, "chunks from the trained model are smaller than from a blank one (%u, %u)", (unsigned)trained, (unsigned)parts);
 	/* a stored model the coder could not use is refused: a symbol without a count, a table past the limit, a weight */
 	memcpy(mb2, mb, sizeof mb); wr16(mb2 + 32 * 5 + 6, 0);
-	CHECK(!bust_xac_model_read(r, mb2), "a model with an empty count is refused");
+	CHECK(!bust_xac_model_read(r, mb2, BUST_XAC_VERSION), "a model with an empty count is refused");
 	memcpy(mb2, mb, sizeof mb);
 	for (int k = 0; k < 16; k++) {
 		wr16(mb2 + 32 * 9 + 2 * k, 4000);
 	}
-	CHECK(!bust_xac_model_read(r, mb2), "a model with a table past the limit is refused");
+	CHECK(!bust_xac_model_read(r, mb2, BUST_XAC_VERSION), "a model with a table past the limit is refused");
 	memcpy(mb2, mb, sizeof mb); wr32(mb2 + (64 * 8 + 16 + 256) * 32, 0x7fffffffu);
-	CHECK(!bust_xac_model_read(r, mb2), "a model with a weight out of range is refused");
-	CHECK(bust_xac_model_read(r, mb), "the stored model reads again");
+	CHECK(!bust_xac_model_read(r, mb2, BUST_XAC_VERSION), "a model with a weight out of range is refused");
+	CHECK(!bust_xac_model_read(r, mb, 2), "a model of no version is refused");
+	CHECK(bust_xac_model_read(r, mb, BUST_XAC_VERSION), "the stored model reads again");
+
+	/* version 4's streams and model are the same bytes on every machine and compiler: a pack made on one plays on another */
+	{
+		bust_xac_model *b4 = malloc(sizeof *b4);
+		size_t l1 = 0, l2 = 0;
+		bust_xac_blank(b4, BUST_XAC_VERSION);
+		u8 *x1 = bust_xac_encode(st, N, two, b4, &l1);
+		CHECK(x1 && l1 == 59745 && bust_crc32(0, x1, l1) == 0x466f5033u, "version 4: a blank model's stream is the same everywhere (%u bytes, %08x)", (unsigned)l1, (unsigned)bust_crc32(0, x1, l1));
+		CHECK(bust_crc32(0, mb, sizeof mb) == 0x306c1f74u, "version 4: the trained model is the same everywhere (%08x)", (unsigned)bust_crc32(0, mb, sizeof mb));
+		u8 *x2 = bust_xac_encode(st, 8, two, r, &l2);
+		CHECK(x2 && l2 == 11735 && bust_crc32(0, x2, l2) == 0xd6ceca84u, "version 4: a trained model's stream is the same everywhere (%u bytes, %08x)", (unsigned)l2, (unsigned)bust_crc32(0, x2, l2));
+		bust_free(x1);
+		bust_free(x2);
+		free(b4);
+	}
+
+	/* version 3, an older pack's: its streams and its model are the bytes the coder gave when it was the only one */
+	{
+		bust_xac_model *b3 = malloc(sizeof *b3), *m3 = malloc(sizeof *m3), *r3 = malloc(sizeof *r3);
+		u8 mb3[BUST_XAC_MODEL_BYTES_3];
+		size_t l1 = 0, l2 = 0;
+		bust_xac_blank(b3, 3);
+		u8 *x1 = bust_xac_encode(st, N, two, b3, &l1);
+		CHECK(x1 && l1 == 62810 && bust_crc32(0, x1, l1) == 0x7f19206au, "version 3: a blank model's stream is the old coder's (%u bytes)", (unsigned)l1);
+		CHECK(bust_xac_train(st, N, two, 3, m3), "version 3: the model trains");
+		bust_xac_model_write(m3, mb3);
+		CHECK(bust_crc32(0, mb3, sizeof mb3) == 0x8ed92762u, "version 3: the trained model is the old coder's");
+		CHECK(bust_xac_model_read(r3, mb3, 3), "version 3: the stored model reads");
+		u8 *x2 = bust_xac_encode(st, 8, two, r3, &l2);
+		CHECK(x2 && l2 == 12376 && bust_crc32(0, x2, l2) == 0x3ae760e9u, "version 3: a trained model's stream is the old coder's (%u bytes)", (unsigned)l2);
+		size_t const old = round_trip("version 3, chunks of 8, trained", st, N, two, 8, r3);
+		CHECK(trained < old, "version 4 takes less than version 3 (%u, %u)", (unsigned)trained, (unsigned)old);
+		bust_free(x1);
+		bust_free(x2);
+		free(b3);
+		free(m3);
+		free(r3);
+	}
 
 	/* any bytes: every parameter value (the reserved ranges, the unused bits), samples that clip */
 	u8 *noise = malloc(raw);
@@ -327,7 +367,7 @@ static void test_entry(void)
 	for (int coded = 1; coded >= 0; coded--) {
 	size_t en = 0;
 	u8 *entry = bust_music_song_entry(raw, N, true, coded != 0, &en);
-	CHECK(entry && en > 28 && !memcmp(entry, coded ? "XAC3" : "XAC2", 4), "the entry is made (%s)", coded ? "coded" : "quick");
+	CHECK(entry && en > 28 && !memcmp(entry, coded ? "XAC4" : "XAC2", 4), "the entry is made (%s)", coded ? "coded" : "quick");
 	if (coded) {
 		CHECK(entry && en < (size_t)N * BUST_XAC_SECTOR * 5 / 6, "and takes less than five sixths of the sound's bytes (%u)", (unsigned)en);
 	}
@@ -392,7 +432,7 @@ static void test_file(char const *const path, int const chan)
 	}
 	fclose(f);
 	bust_xac_model *const m = malloc(sizeof *m);
-	CHECK(n > 0 && bust_xac_train(snd, n, st, m), "%s: a song's sound to train on", path);
+	CHECK(n > 0 && bust_xac_train(snd, n, st, BUST_XAC_VERSION, m), "%s: a song's sound to train on", path);
 	if (n) {
 		size_t const len = round_trip(path, snd, n, st, 64, m);
 		printf("  %s channel %d: %u sectors, %.3f of their sound's bytes\n", path, chan, (unsigned)n, (double)len / ((double)n * BUST_XAC_SECTOR));

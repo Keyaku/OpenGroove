@@ -53,8 +53,8 @@ typedef struct {
 	u32 per_chunk, chunks;
 	u32 *chunk_index;           /* CHUNKS: offset (from the entry's start), packed length, CRC-32 per chunk */
 	u8 *packed;
-	u8 *form;                   /* CHUNKS of packed sectors (XAC2, XAC3): one chunk's packed form, inflated */
-	/* CHUNKS with the sound coded apart (XAC3): the song's starting model, and a thread of the source's own (ahead_work)
+	u8 *form;                   /* CHUNKS of packed sectors (XAC2 and later): one chunk's packed form, inflated */
+	/* CHUNKS with the sound coded apart (XAC3, XAC4): the song's starting model, and a thread of the source's own (ahead_work)
 	 * that makes the sectors ahead of the player: the chunk it plays and the next one, each in a slot. The sound's
 	 * decoding is about a millisecond a sector on a phone, every 53 ms of music: in the audio callback that is a core
 	 * taken from the game's thread now and then (a frame in forty lost at 60 a second on one). The callback's side
@@ -552,10 +552,11 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 		return NULL;
 	}
 	u8 h[24];
-	if (bust_pack_read_at(pk, off, h, sizeof h) != sizeof h || (memcmp(h, "XAC1", 4) && memcmp(h, "XAC2", 4) && memcmp(h, "XAC3", 4))) {
+	if (bust_pack_read_at(pk, off, h, sizeof h) != sizeof h || (memcmp(h, "XAC1", 4) && memcmp(h, "XAC2", 4) && memcmp(h, "XAC3", 4) && memcmp(h, "XAC4", 4))) {
 		return NULL;
 	}
-	bool const packed_sectors = h[3] != '1', coded = h[3] == '3';
+	bool const packed_sectors = h[3] != '1', coded = h[3] >= '3';
+	int const version = h[3] - '0';   /* of the sound coder's model */
 	u32 const ssize = rd32(h + 4), sectors = rd32(h + 8), per = rd32(h + 12), chunks = rd32(h + 16), maxlen = rd32(h + 20);
 	if ((ssize != BUST_XA_SECTOR_SIZE && ssize != BUST_XA_LOGICAL_SIZE) || !sectors || !per || chunks != (sectors + per - 1) / per
 		|| 24 + (u64)chunks * 12 > size || (packed_sectors && ssize != BUST_XA_SECTOR_SIZE)) {
@@ -585,6 +586,7 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 	bool ok = src->chunk_index && src->packed && (coded || src->buf) && ix && (!packed_sectors || src->form) && bust_pack_read_at(pk, off + 24, ix, (size_t)chunks * 12) == (size_t)chunks * 12;
 	if (ok && coded) {   /* the starting model, deflated, after the index */
 		u64 const at = off + 24 + (u64)chunks * 12;
+		size_t const mlen = bust_xac_model_bytes(version);
 		u8 l[4], *mz = NULL, *mb = bust_alloc(BUST_XAC_MODEL_BYTES);
 		size_t got = 0;
 		u32 ml = 0;
@@ -599,7 +601,7 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 		if (ok) {
 			mz = bust_alloc(ml);
 			ok = mz != NULL && bust_pack_read_at(pk, at + 4, mz, ml) == ml
-				&& bust_inflate(mz, ml, mb, BUST_XAC_MODEL_BYTES, &got, NULL) && got == BUST_XAC_MODEL_BYTES && bust_xac_model_read(src->model, mb);
+				&& bust_inflate(mz, ml, mb, mlen, &got, NULL) && got == mlen && bust_xac_model_read(src->model, mb, version);
 		}
 		bust_free(mz);
 		bust_free(mb);
@@ -656,7 +658,7 @@ static void entry_train(void *const ctx, int const p)
 	entry_job *j = (entry_job *)ctx;
 	u32 first, n;
 	bust_xac_train_span(j->sound_sectors, (u32)p, &first, &n);
-	if (!bust_xac_train_part(j->sound + (size_t)first * BUST_XAC_SECTOR, n, j->stereo + first, &j->stats[p])) {
+	if (!bust_xac_train_part(j->sound + (size_t)first * BUST_XAC_SECTOR, n, j->stereo + first, BUST_XAC_VERSION, &j->stats[p])) {
 		j->fail = true;
 	}
 }
@@ -734,7 +736,7 @@ u8 *bust_music_song_entry(u8 const *d, u32 n, bool const raw, bool coded, size_t
 			bust_xac_model_write(model, mb);
 			mz = bust_deflate(mb, sizeof mb, &mzl);
 		}
-		ok = ok && mz && bust_xac_model_read(model, mb);   /* as the player will hold it */
+		ok = ok && mz && bust_xac_model_read(model, mb, BUST_XAC_VERSION);   /* as the player will hold it */
 		bust_free(form);
 		bust_free(job.stats);
 	}
@@ -757,7 +759,7 @@ u8 *bust_music_song_entry(u8 const *d, u32 n, bool const raw, bool coded, size_t
 	}
 	u8 *const e = ok ? bust_alloc(total) : NULL;
 	if (e) {
-		memcpy(e, coded ? "XAC3" : raw ? "XAC2" : "XAC1", 4);
+		memcpy(e, coded ? "XAC4" : raw ? "XAC2" : "XAC1", 4);
 		wr32(e + 4, (u32)ssize); wr32(e + 8, n); wr32(e + 12, per); wr32(e + 16, chunks); wr32(e + 20, (u32)maxlen);
 		size_t off = 24 + (size_t)chunks * 12;
 		if (coded) {
