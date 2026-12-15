@@ -259,3 +259,4 @@ ORIGINAL: the prompt rows as the original draws them. DIMMED: the steps already 
 # the GAME page's ATTACK BUTTON row (help)
 SHOWN: the attack's button beside the attack icons, dimmed while no attack can be made.=表示：アタックアイコンの横にアタックのボタンを表示し、使えない時は暗くします。
 Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=ステージとダンサーのテクスチャを2X〜4Xで描き直し、縁を整えます。自動：画面に合わせます。オフ：オリジナル。
+Textures redrawn larger. 2X to 4X and the smoothing are off: this device's graphics chip is too slow for them.=テクスチャを拡大して描き直します。この端末のGPUでは処理が重いため、2X～4Xとスムージングは使えません。

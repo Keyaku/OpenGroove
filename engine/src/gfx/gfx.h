@@ -489,6 +489,13 @@ void bust_gfx_set_upscale_detail(bust_renderer *r, bool whole);
  * GPU with 4096 x 4096 textures: a round's textures at 3X and 4X would not fit it and draw from images of their own);
  * BUST_UPSCALE_MAX before a back end is attached. */
 int bust_gfx_upscale_cap(bust_renderer const *r);
+/* Whether the GPU `name` (the driver's own name for it) is one too slow for TEXTURE UPSCALING's filters in a round: the
+ * PowerVR Rogue and older, the small and the older Mali and Adreno, the VideoCore, and a driver that draws on the CPU. A
+ * name it does not know is not weak. */
+bool bust_gpu_name_weak(char const *name);
+/* The same of the GPU r draws with, asked once (BUST_WEAK_GPU=0 or 1 answers for it); false under the software renderer.
+ * A weak one is drawn the scaled planes unfiltered, as OpenGL ES is. */
+bool bust_gfx_gpu_weak(bust_renderer *r);
 bool bust_gfx_ps1_colour(bust_renderer const *r);
 
 void bust_gfx_begin(bust_renderer *r, u32 clear_color);

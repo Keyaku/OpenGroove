@@ -680,5 +680,17 @@ int main(void)
 		bust_settings_destroy(ph);
 	}
 
+	{   /* a weak GPU by its driver's name */
+		static struct { char const *name; bool weak; } const gpus[] = {
+			{ "PowerVR Rogue GX6250 (Vulkan 1.3)", true }, { "OpenGL ES 3.2, PowerVR Rogue GE8320", true }, { "Mali-G52 MC2", true }, { "Mali-T860 (Panfrost)", true },
+			{ "Adreno (TM) 506", true }, { "Turnip Adreno (TM) 618", true }, { "V3D 7.1.7", true }, { "llvmpipe (LLVM 21.1, 256 bits)", true },
+			{ "Mali-G715", false }, { "Mali-G78", false }, { "Adreno (TM) 540", false }, { "Adreno (TM) 740", false }, { "PowerVR DXT-48-1536", false },
+			{ "AMD Radeon RX 9070 XT (RADV GFX1201)", false }, { "Intel(R) UHD Graphics 620", false }, { "NVIDIA GeForce GTX 1650", false }, { "", false }, { NULL, false },
+		};
+		for (size_t i = 0; i < sizeof gpus / sizeof gpus[0]; i++) {
+			CHECK(bust_gpu_name_weak(gpus[i].name) == gpus[i].weak, "%s: weak is not %d", gpus[i].name ? gpus[i].name : "(none)", gpus[i].weak);
+		}
+	}
+
 	return failures ? 1 : 0;
 }

@@ -932,6 +932,36 @@ int main(void)
 		bust_option_page_abandon(&sd);
 	}
 
+	{   /* TEXTURE UPSCALING on a weak GPU: OFF and AUTO alone, and the help box's text says why; a file's scale by hand stays till the row is changed */
+		bust_settings *const g = bust_settings_create();
+		bust_rebind rb;
+		bust_rebind_default(&rb);
+		bust_option_ctx const gc = { g, g, NULL, &rb, NULL };
+		bust_option_page pg;
+		char text[512];
+		for (int weak = 0; weak < 2; weak++) {
+			bust_settings_set_weak_gpu(g, weak != 0);
+			bust_settings_set_tex_upscale(g, BUST_TEX_UPSCALE_OFF);
+			bool seen[BUST_TEX_UPSCALE_MAX + 1] = { false };
+			for (int k = 0; k < 8; k++) {
+				bust_option_step(&gc, BUST_SETTING_ROW_TEX_UPSCALE, 1);
+				seen[bust_settings_tex_upscale(g)] = true;
+			}
+			CHECK(seen[BUST_TEX_UPSCALE_OFF] && seen[BUST_TEX_UPSCALE_AUTO], "OFF and AUTO are offered (weak %d)", weak);
+			CHECK(seen[2] == !weak && seen[3] == !weak && seen[4] == !weak, "2X to 4X are %soffered (weak %d)", weak ? "not " : "", weak);
+			open_page(&pg, "system", g);
+			at_row(&pg, BUST_SETTING_ROW_TEX_UPSCALE);
+			char const *const key = pg.rows[pg.cursor].help[0] ? pg.rows[pg.cursor].help : pg.rows[pg.cursor].label;
+			CHECK(bust_script_help("system", key, text, (int)sizeof text) && (strstr(text, "too slow") != NULL) == (weak != 0), "the help box (weak %d): %s", weak, text);
+			bust_option_page_abandon(&pg);
+		}
+		bust_settings_set_tex_upscale(g, 3);
+		CHECK(bust_option_get(&gc, BUST_SETTING_ROW_TEX_UPSCALE) == 3, "a stored 3X is shown");
+		bust_option_step(&gc, BUST_SETTING_ROW_TEX_UPSCALE, 1);
+		CHECK(bust_settings_tex_upscale(g) <= BUST_TEX_UPSCALE_AUTO, "and left for OFF or AUTO");
+		bust_settings_destroy(g);
+	}
+
 	{   /* GRAPHICS TYPE offers CUSTOM and PS1 (CUSTOM) only where a row a graphics type sets is listed: a desktop, not a phone,
 		 * whose GRAPHICS rows are the renderer alone and its screen's multiples */
 		for (int phone = 0; phone < 2; phone++) {

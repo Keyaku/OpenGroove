@@ -5246,6 +5246,7 @@ static void loop_settings(app *const a, int elapsed)
 	bust_gfx_set_ps1_colour(a->r, bust_settings_ps1_colour(a->settings));
 	bust_gfx_set_dither(a->r, bust_settings_dither(a->settings));
 	bust_gfx_set_upscale_method(a->r, g_con.up_method);
+	bust_settings_set_weak_gpu(a->settings, bust_gfx_gpu_weak(a->r));
 	bust_gfx_set_upscale(a->r, tex_scale_of(a->settings, a->r));
 	bust_gfx_set_upscale_dancers(a->r, g_con.up_dancers);
 	bust_gfx_set_upscale_detail(a->r, g_con.up_whole);

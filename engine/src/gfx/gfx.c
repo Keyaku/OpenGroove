@@ -114,6 +114,7 @@ struct bust_renderer {
 	bool no_dither;     /* the dither switched off (a zeroed renderer dithers) */
 	int upscale;        /* TEXTURE UPSCALING: the scene's textures' scale under a GPU back end (bust_gfx_set_upscale; 0 or 1 none) */
 	int upscale_method; /* TEXTURE UPSCALING's method: upscale.h's (bust_gfx_set_upscale_method) */
+	int weak;           /* bust_gfx_gpu_weak's answer + 1; 0 until asked */
 	int upscale_dancers;  /* the most ADAPTIVE scales the dancers' textures by (bust_gfx_set_upscale_dancers) */
 	u32 up_serial;      /* the last identity given a scaled plane (bust_texture.serial) */
 	bust_jobs *jobs;    /* ADAPTIVE's planes scaled off the drawing thread (up_frame), made at the first one */
@@ -404,9 +405,56 @@ static void tex_scaled_drop(bust_texture *const t)
  * rows are known, then uploaded over it (up_frame). A round's load draws its first frame behind the loading page and waits
  * for the planes (bust_gfx_upscale_busy). */
 
-/* Whether the attached back end's shaders run TEXTURE UPSCALING's filters. */
-static bool up_filters(bust_renderer const *const r)
+bool bust_gpu_name_weak(char const *const name)
 {
+	static char const *const families[] = {
+		"PowerVR Rogue", "PowerVR SGX", "Mali-4", "Mali-T", "Mali-G31", "Mali-G51", "Mali-G52", "Mali-G57", "VideoCore", "V3D",
+		"llvmpipe", "SwiftShader", "softpipe",
+	};
+	if (!name) {
+		return false;
+	}
+	for (size_t i = 0; i < BUST_ARRAY_LEN(families); i++) {
+		if (strstr(name, families[i])) {
+			return true;
+		}
+	}
+	char const *const adreno = strstr(name, "Adreno");
+	if (!adreno) {
+		return false;
+	}
+	char const *const digits = adreno + strcspn(adreno, "0123456789");
+	long const model = strtol(digits, NULL, 10);   /* "Adreno (TM) 506" */
+	return (model >= 200 && model < 530) || (model >= 600 && model < 620);
+}
+
+bool bust_gfx_gpu_weak(bust_renderer *const r)
+{
+	if (!r || !r->gpu) {
+		return false;
+	}
+	if (!r->weak) {
+		char const *const e = getenv("BUST_WEAK_GPU");
+		char const *name = "";
+#ifdef BUST_VULKAN
+		if (r->vk) {
+			name = bust_vk_device_name(r->vk);
+		}
+#endif
+		if (r->gl) {
+			name = bust_gl_driver(r->gl);
+		}
+		r->weak = 1 + (e && *e ? *e != '0' : bust_gpu_name_weak(name));
+	}
+	return r->weak == 2;
+}
+
+/* Whether the attached back end's shaders run TEXTURE UPSCALING's filters: not on a weak GPU. */
+static bool up_filters(bust_renderer *const r)
+{
+	if (bust_gfx_gpu_weak(r)) {
+		return false;
+	}
 #ifdef BUST_VULKAN
 	if (r->vk) {
 		return true;
@@ -490,6 +538,21 @@ static int tex_scale_for(bust_renderer const *const r, bust_texture const *const
 	return r->upscale;
 }
 
+/* Whether t's plane holds its blends above its indices (bust_texture.classed): 4-bit art scaled by ADAPTIVE, under shaders
+ * that read them. */
+static bool tex_classed(bust_renderer *const r, bust_texture const *const t)
+{
+	if (t->scale <= 1 || t->method != BUST_UPSCALE_ADAPTIVE || !t->index || !up_filters(r)) {
+		return false;
+	}
+	size_t const texels = (size_t)t->w * t->h;
+	size_t i = 0;
+	while (i < texels && t->index[i] <= BUST_UPSCALE_INDEX_MASK) {
+		i++;
+	}
+	return i == texels;
+}
+
 static void tex_scale(bust_renderer *const r, u32 const id)
 {
 	bust_texture *const t = &r->tex[id - 1];
@@ -498,7 +561,7 @@ static void tex_scale(bust_renderer *const r, u32 const id)
 	t->serial = ++r->up_serial;
 	t->pending = t->real = false;
 	memset(t->dirty, 0, sizeof t->dirty);
-	t->classed = false;
+	t->classed = tex_classed(r, t);
 	tex_scaled_drop(t);
 	if (t->dump && !t->row_cells) {   /* BUST_TEX_DUMP: the rows of an unscaled texture too */
 		t->row_cells = bust_calloc((size_t)tex_cells_w(t) * (size_t)tex_cells_h(t), sizeof(u32));
@@ -506,14 +569,6 @@ static void tex_scale(bust_renderer *const r, u32 const id)
 	}
 	if (t->scale > 1) {
 		r->tex_out[id - 1] |= 4;
-		if (t->method == BUST_UPSCALE_ADAPTIVE && t->index && up_filters(r)) {   /* 4-bit art: the blends ride above the indices */
-			size_t const texels = (size_t)t->w * t->h;
-			size_t i = 0;
-			while (i < texels && t->index[i] <= BUST_UPSCALE_INDEX_MASK) {
-				i++;
-			}
-			t->classed = i == texels;
-		}
 		if (!t->row_cells) {   /* kept from one scale or method to the next: they are the texture's */
 			t->row_cells = bust_calloc((size_t)tex_cells_w(t) * (size_t)tex_cells_h(t), sizeof(u32));
 			memset(r->use_memo, 0, sizeof r->use_memo);
@@ -1554,7 +1609,7 @@ void bust_gfx_set_dither(bust_renderer *const r, bool const on)
 /* The back end told of the filter the method's planes are drawn with (none unscaled), before their upload. */
 static void upscale_filter(bust_renderer *const r)
 {
-	int const filter = r->upscale > 1 ? bust_upscale_filter(r->upscale_method) : BUST_UPSCALE_FILTER_NONE;
+	int const filter = r->upscale > 1 && up_filters(r) ? bust_upscale_filter(r->upscale_method) : BUST_UPSCALE_FILTER_NONE;
 	if (r->gl) {
 		bust_gl_set_filter(r->gl, filter);
 	}
@@ -1845,7 +1900,14 @@ static void gpu_set(bust_renderer *const r)
 {
 	r->gpu = r->gl ? bust_gl_base(r->gl) : NULL;
 	VK_CALL(r->gpu = bust_vk_base(r->vk));
+	r->weak = 0;   /* another back end: asked again */
 	upscale_filter(r);
+	for (u32 id = 1; r->gpu && id <= r->tex_count; id++) {   /* a texture uploaded before this back end, or under one of another kind */
+		bust_texture *const t = &r->tex[id - 1];
+		if (t->w && !t->direct && t->scale > 1 && tex_classed(r, t) != t->classed) {
+			tex_scale(r, id);
+		}
+	}
 }
 
 void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)

@@ -72,6 +72,7 @@ struct bust_settings {
 	bool has_touch;               /* the platform's */
 	bool has_keyboard, has_pad;   /* the platform's: a keyboard, a controller connected now */
 	int mobile;                   /* the platform's: 0 a desktop, BUST_OS_ANDROID or BUST_OS_IOS */
+	bool weak_gpu;                /* bust_settings_set_weak_gpu */
 	int mobile_renderer;          /* a mobile build's RENDERER, apart from the presets': 0 its default, else BUST_RENDERER_GL or _VULKAN */
 	int external_count;           /* the platform's: the external display's modes (DISPLAY OUT), 0 without one */
 	bool desktop_mode;            /* the platform's: a mobile device's desktop-like window (free-form, split, DeX, a PC-type device) */
@@ -1355,6 +1356,15 @@ void bust_settings_set_touch_buttons(bust_settings *const s, int const mode)
 static bool named_preset(int p);
 static int matches_preset(bust_settings const *s, int preset);
 bool bust_settings_has_touch(bust_settings const *const s) { return s && s->has_touch; }
+void bust_settings_set_weak_gpu(bust_settings *const s, bool const weak)
+{
+	if (s) {
+		s->weak_gpu = weak;
+	}
+}
+
+bool bust_settings_weak_gpu(bust_settings const *const s) { return s && s->weak_gpu; }
+
 void bust_settings_set_device(bust_settings *const s, int const mobile, bool const desktop_mode)
 {
 	if (!s) {

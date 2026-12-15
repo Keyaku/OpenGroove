@@ -173,6 +173,8 @@ static void res_set(bust_option_ctx const *const c, int const v)
 		bust_settings_set_render_scale(c->s, res_two(c->s) ? v + 1 : v);
 	}
 }
+/* TEXTURE UPSCALING's scales by hand are for a GPU that runs its filters; a weak one has OFF and AUTO */
+static bool upscale_allows(bust_option_ctx const *const c, int const v) { return v <= BUST_TEX_UPSCALE_AUTO || !bust_settings_weak_gpu(c->s); }
 /* TEXTURE UPSCALING: OFF, AUTO, then the scale */
 static void upscale_text(bust_option_ctx const *const c, int v, char *const out, size_t const n)
 {
@@ -595,7 +597,8 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 		.texts = TEXTS("settings.original", "settings.light_soft", "settings.off") },
 	[BUST_SETTING_ROW_FOG] = VALUES(2, fog, "settings.original", "settings.off"),
 	[BUST_SETTING_ROW_DITHER] = SWITCH(dither),
-	[BUST_SETTING_ROW_TEX_UPSCALE] = { .count = BUST_TEX_UPSCALE_MAX + 1, .sget = bust_settings_tex_upscale, .sset = bust_settings_set_tex_upscale, .text = upscale_text },
+	[BUST_SETTING_ROW_TEX_UPSCALE] = { .count = BUST_TEX_UPSCALE_MAX + 1, .sget = bust_settings_tex_upscale, .sset = bust_settings_set_tex_upscale,
+		.allows = upscale_allows, .text = upscale_text },
 	[BUST_SETTING_ROW_ICON_SET] = { .count_of = brand_count, .get = brand_get, .set = brand_set, .text = brand_text },
 	[BUST_SETTING_ROW_ICON_LAYOUT] = { .count_of = layout_count, .get = layout_get, .set = layout_set, .text = layout_text },
 	[BUST_SETTING_ROW_ICON_TEXT] = { .count = 2, .sget = icon_text_get, .sset = icon_text_set, .texts = off_on },
@@ -823,6 +826,11 @@ bool bust_option_hidden(bust_settings const *const s, int const row)
 	}
 	return row == BUST_SETTING_ROW_WINDOW_TYPE || row == BUST_SETTING_ROW_DISPLAY_ASPECT
 		|| (row == BUST_SETTING_ROW_WINDOW_RES && out == BUST_OUTPUT_DEVICE);
+}
+
+char const *bust_option_limit(bust_option_ctx const *const c, int const row)
+{
+	return row == BUST_SETTING_ROW_TEX_UPSCALE && bust_settings_weak_gpu(c->s) ? "UPSCALING, SLOW GPU" : NULL;
 }
 
 /* The advanced graphics rows: the ORIGINAL (PS1) graphics type (as staged) locks them. WINDOW RESOLUTION and DISPLAY

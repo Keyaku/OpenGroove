@@ -64,6 +64,10 @@ static bool bind_setting(bust_page_row *const r, bust_option_ctx const *const c)
 	snprintf(r->label, sizeof r->label, "%s", bust_option_label(r->setting));
 	r->lock = bust_option_lock(c, r->setting);
 	r->enabled = !r->lock;
+	char const *const limit = bust_option_limit(c, r->setting);
+	if (limit) {
+		snprintf(r->help, sizeof r->help, "%s", limit);
+	}
 	for (int i = 0; i < BUST_ARRAY_LEN(row_actions); i++) {
 		if (row_actions[i].row == r->setting) {
 			snprintf(r->action, sizeof r->action, "%s", row_actions[i].action);

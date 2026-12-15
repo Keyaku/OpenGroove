@@ -69,6 +69,7 @@ system "FRAME RATE" "Frames drawn a second: 30 for a slow machine, UNLIMITED for
 system VSYNC "Wait for the display's refresh: no tearing, a little more latency."
 system DITHERING "The PlayStation's colour dither under 15-bit colour. Off: smoother, more banding."
 system "TEXTURE UPSCALING" "Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's."
+system "UPSCALING, SLOW GPU" "Textures redrawn larger. 2X to 4X and the smoothing are off: this device's graphics chip is too slow for them."
 system "RENDER RESOLUTION" "The resolution the 3D scene is drawn at. AUTO 1440 (phones): up to 1440 lines, at most twice the screen's."
 system "RENDER ASPECT" "The original's 4:3 picture or a wider one that shows more to the sides."
 system RENDERER "SOFTWARE draws on the processor; OPENGL on the graphics card."

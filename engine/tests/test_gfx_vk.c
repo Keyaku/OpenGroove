@@ -3,11 +3,50 @@
  * Built with VULKAN=1; without it, or with no Vulkan 1.3 device (libvulkan through SDL), it skips. Off screen: the
  * frames are read back from the back end's image. BUST_VK_DEVICE picks the device by index. */
 #include <stdio.h>
+#include <stdlib.h>
 #ifdef BUST_VULKAN
 #include "../src/gfx/gfx_vk.h"
 #include "gfx_scene.h"
 #include "shc_cases.h"
 #include "vk_loader.h"
+#endif
+
+#ifdef BUST_VULKAN
+/* a stage's texture at 4X by ADAPTIVE on a renderer of its own, uploaded before the back end is attached or after */
+static void attached_pictures(bust_vk *const vk, bool const before, bool const weak, u32 *const px)
+{
+	setenv("BUST_WEAK_GPU", weak ? "1" : "0", 1);
+	bust_renderer *const r = bust_gfx_create(W, H);
+	bust_gfx_set_upscale_method(r, BUST_UPSCALE_ADAPTIVE);
+	bust_gfx_set_upscale(r, 4);
+	u32 id = before ? part_upload(r, BUST_SCENE_STAGE) : 0;
+	bust_gfx_attach_vk(r, vk);
+	CHECK(bust_gfx_gpu_weak(r) == weak, "BUST_WEAK_GPU answers for the GPU");
+	if (!before) {
+		id = part_upload(r, BUST_SCENE_STAGE);
+	}
+	part_pictures(r, id, false, px);
+	bust_gfx_attach_vk(r, NULL);
+	bust_gfx_destroy(r);
+	setenv("BUST_WEAK_GPU", "0", 1);
+}
+
+/* ADAPTIVE's filter runs whether a texture went up before the back end's attach or after it, and not on a weak GPU. */
+static void attach_order_check(bust_vk *const vk)
+{
+	static u32 after[PART_VIEWS * W * H], before[PART_VIEWS * W * H], weak[PART_VIEWS * W * H];
+	attached_pictures(vk, false, false, after);
+	attached_pictures(vk, true, false, before);
+	attached_pictures(vk, false, true, weak);
+	int bad = 0, plain = 0;
+	for (int i = 0; i < PART_VIEWS * W * H; i++) {
+		bad += after[i] != before[i];
+		plain += after[i] != weak[i];
+	}
+	printf("  uploaded before the attach: %d pixels differ; a weak GPU: %d unfiltered\n", bad, plain);
+	CHECK(bad == 0, "a texture uploaded before the attach: %d pixels differ", bad);
+	CHECK(plain > 0, "a weak GPU's planes are filtered");
+}
 #endif
 
 int main(void)
@@ -26,6 +65,7 @@ int main(void)
 		printf("test_gfx_vk: SKIP (%s)\n", err); return 0;
 	}
 	printf("vk: %s\n", bust_vk_device_name(vk));
+	attach_order_check(vk);
 
 	build_tim();
 	for (int variant = 0; variant < 4; variant++) {

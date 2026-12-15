@@ -141,5 +141,8 @@ bool bust_option_in_preset(bust_settings const *s, int row);
 bool bust_option_hidden(bust_settings const *s, int row);
 /* Why the row is shown but cannot change now, as a key of help.bdat's `lock` texts; NULL when it can. */
 char const *bust_option_lock(bust_option_ctx const *c, int row);
+/* The help box's key for a row that offers fewer values on this device, whose text says why, in place of the row's own; NULL
+ * for a row that offers them all. */
+char const *bust_option_limit(bust_option_ctx const *c, int row);
 
 #endif

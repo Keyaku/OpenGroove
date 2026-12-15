@@ -551,6 +551,10 @@ void bust_settings_set_output_res(bust_settings *s, int w, int h);
 /* EXTEND chosen and an external display there. */
 bool bust_settings_extend(bust_settings const *s);
 bool bust_settings_mobile(bust_settings const *s);
+/* Whether the GPU drawing is a weak one (gfx.h bust_gfx_gpu_weak), told by main.c: TEXTURE UPSCALING then offers OFF and
+ * AUTO alone (options.c) and is drawn without its filters. Not stored. */
+void bust_settings_set_weak_gpu(bust_settings *s, bool weak);
+bool bust_settings_weak_gpu(bust_settings const *s);
 bool bust_settings_phone(bust_settings const *s);
 int bust_settings_show_fps(bust_settings const *s);
 void bust_settings_set_show_fps(bust_settings *s, int on);
