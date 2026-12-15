@@ -81,9 +81,9 @@ int main(int const argc, char **const argv)
 	double best = 0.0;
 	for (int k = 0; k < 5; k++) {
 		struct timespec t0, t1;
-		timespec_get(&t0, TIME_UTC);
+		clock_gettime(CLOCK_MONOTONIC, &t0);   /* as gfx.c reads it: timespec_get is not in every platform's C library */
 		u8 *const plane = bust_upscale_plane(&t, method, s);
-		timespec_get(&t1, TIME_UTC);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
 		double const ms = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
 		best = k == 0 || ms < best ? ms : best;
 		bust_free(out);
