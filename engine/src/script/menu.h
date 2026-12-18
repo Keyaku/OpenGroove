@@ -4,7 +4,8 @@
  * A list is a [menu] section (title = TEXT, back = false | TEXT) and its [row] sections in order: action = <name>,
  * label = TEXT, menu = <list>, page = <page>, available = <condition>, visible = <condition>. The actions: ladder, versus,
  * practice, dance_view, option (the "options" list, with the original's OPTION art), menu (the list `menu`), page (the
- * settings page `page`, app/option_page.h), back, sound, game, saves, pc_settings, controls, and script (the Lua module
+ * settings page `page`, app/option_page.h), back, sound, game, saves, pc_settings, controls, network (netplay's NETWORK
+ * screen, app/netplay.h), and script (the Lua module
  * `script = <module>` returns a function called with ctx when the row is chosen, answering with an action name or
  * `{ menu = "<list>" }`; ctx: two_pads, any_cleared, has_rows(name)). The original five draw their art unless the row has a
  * label; any other row needs one. A condition is [not] two_pads | any_cleared | all_unlocked | disc_options (the disc's option screen was extracted) | tells_bluetooth (the system tells whether the sound goes to a Bluetooth output) | bluetooth (it does now) |

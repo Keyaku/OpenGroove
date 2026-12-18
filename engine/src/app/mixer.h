@@ -69,6 +69,7 @@ typedef struct {
 	 * position and the position's fraction past `music_a`. */
 	s16 music_a[2], music_b[2];
 	f64 music_phase;
+	f64 music_speed;            /* the share of its own speed the music plays at: 1, or near it (netplay: game/netpace.h) */
 	/* The block read from the player and the next frame of it to use. */
 	s16 music_buf[BUST_MIXER_MUSIC_BLOCK * 2];
 	u32 music_buf_n, music_buf_pos;

@@ -6,7 +6,7 @@ The original's behaviour is the default. Everything the original could not do (h
 
 ## Requirements
 
-- A C11 compiler (GCC or Clang) and [SDL3](https://libsdl.org). For the Vulkan renderer, its headers and [glslang](https://github.com/KhronosGroup/glslang), which the build fetches and builds once (CMake, a C++17 compiler, Python 3; `make VULKAN=0` leaves both out). No other library: Lua 5.4 is vendored in `third_party/`, and the PNG, FLAC, font, glTF and archive readers are the engine's own.
+- A C11 compiler (GCC or Clang) and [SDL3](https://libsdl.org). For the Vulkan renderer, its headers and [glslang](https://github.com/KhronosGroup/glslang), which the build fetches and builds once (CMake, a C++17 compiler, Python 3; `make VULKAN=0` leaves both out). No other library: Lua 5.4, Monocypher (netplay's encryption), Nayuki's QR Code generator (a friend link's QR code) and miniupnpc (the router's port forwarding) are vendored in `third_party/`, and the PNG, FLAC, font, glTF and archive readers are the engine's own.
 - The game: a dump of the PAL (`SCES_013.13`) or NTSC-U (`SCUS_942.63`) disc, as a `.cue`/`.bin` pair, a cooked `.iso` or an extracted disc tree. The Japanese first edition (`SLPS_012.32`) also runs. The engine also starts without a disc, with stand-in art and the engine's own content.
 - Optional, fetched by the build: three open fonts (SIL Open Font License) used where the disc's lettering is missing. Offline, the build goes on without them.
 
@@ -95,7 +95,7 @@ About 170 tests: unit tests of the decoders and rules, differential tests agains
 | `tools/` | Programs built with the engine: `bustpack` (packs a disc into an asset pack), `labeldump` and `fontdump` (the disc's label sheets and fonts as PNGs, for research), `check_help` (fits the help texts). |
 | `android/`, `ios/` | The Android and iOS ports' build trees (`.claude/docs/engine/ANDROID.md`, `.claude/docs/engine/IOS.md`). |
 | `tests/` | The test suite. |
-| `third_party/` | Lua 5.4. |
+| `third_party/` | Lua 5.4, Monocypher 4.0.2, QR Code generator 1.8.0, miniupnpc 2.3.5. |
 
 ## Documentation
 

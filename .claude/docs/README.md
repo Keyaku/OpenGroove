@@ -77,6 +77,7 @@ The engine's README ([`../engine/README.md`](../engine/README.md)) covers buildi
 - [`DISTRIBUTION.md`](engine/DISTRIBUTION.md): platforms, release builds, the asset pack and `bustpack`, the application icons.
 - [`SHADERS.md`](engine/SHADERS.md): shader effects and the light models.
 - [`VULKAN.md`](engine/VULKAN.md): the Vulkan back end (built in; `make VULKAN=0` leaves it out).
+- [`NETPLAY.md`](engine/NETPLAY.md): two devices in one versus round: what they agree on, the session, the messages, the transports (UDP, streams, Bluetooth, the rendezvous), the app.
 - [`ANDROID.md`](engine/ANDROID.md), [`IOS.md`](engine/IOS.md): the Android and iOS ports.
 
 ## Tools

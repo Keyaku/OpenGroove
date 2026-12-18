@@ -25,6 +25,7 @@
 #include "../game/fx.h"
 #include "../game/ladder.h"
 #include "../game/mods.h"
+#include "../game/netsync.h"
 #include "../game/records.h"
 #include "../game/scoring.h"
 #include "../game/tables.h"
@@ -228,6 +229,8 @@ typedef struct {
 	bool no_finale;             /* the port's FEVER TIME SKIP: the bonus finale never due, the win ends as any other (the winner's
 	                             * hold and its animation, then the round's end) */
 	int roam;                   /* the port's DANCER WANDERING: the steering's radius halved this many times (0: the original's) */
+	/* netplay (game/netsync.h): a versus round whose other side is played on another device; `human` is this device's side */
+	bust_net_sync net;
 } bust_battle_state;
 
 /* Starts a run: the tables come from the disc's executable. `human_dancer`
@@ -324,6 +327,32 @@ enum { BUST_AUTO_OFF = 0, BUST_AUTO_LOW, BUST_AUTO_GOOD, BUST_AUTO_BEST };
 
 /* Player 2's buttons held now (versus only). */
 void bust_battle_set_pad2(bust_battle_state *b, u32 held);
+
+/* Netplay (game/netsync.h, .claude/docs/engine/NETPLAY.md "The round"): the versus round's side `local` is this device's
+ * (set_pad's buttons), the other side's judgements come from the other device. Call after bust_battle_start_versus; a
+ * restart keeps it (its pulses start again). */
+void bust_battle_net_begin(bust_battle_state *b, int local);
+/* A spectator's round (bust_battle_net_begin with side -1): the host's resolved pulses, and how far its round has run
+ * (bust_battle_net_waits holds past it). The host's side: the tick up to which every pulse is resolved (its WATCH items
+ * out), for its spectators' PROGRESS; all ticks once the stream is over; 0 for no host. */
+/* Side p's score and flags as the presentation shows them (the camera's lead): in a network round the local side's stay as
+ * they were before a pulse until the other side's decision for it is in, so both change on the same tick, as on one device
+ * (the camera swung to the local side and back at every pulse). The rules read the live ones. */
+s32 bust_battle_shown_score(bust_battle_state const *b, int p);
+u16 bust_battle_shown_flags(bust_battle_state const *b, int p);
+/* The other device plays the other edition (PAL against NTSC-U): its checks are compared without the fields in ticks. */
+void bust_battle_net_mixed(bust_battle_state *b, bool mixed);
+void bust_battle_net_watch(bust_battle_state *b, bust_net_watch const *w);
+void bust_battle_net_progress(bust_battle_state *b, u32 tick);
+u32 bust_battle_net_ready(bust_battle_state const *b);
+/* The other side's next pad sample (its ring: the HUD's ENTERED STEPS), its decision for a pulse, its check after one. */
+void bust_battle_net_pad(bust_battle_state *b, u16 held);
+void bust_battle_net_decision(bust_battle_state *b, bust_net_decision const *d);
+void bust_battle_net_check(bust_battle_state *b, bust_net_check const *c);
+/* What this device has to send, in order; false when nothing is left. */
+bool bust_battle_net_out(bust_battle_state *b, bust_net_out *o);
+/* Whether the next tick must wait for the other side's decision: the pulse it judged must end before the next beat. */
+bool bust_battle_net_waits(bust_battle_state const *b);
 
 /* Practice: as bust_battle_start for the dancer on its own stage, with the
  * start level (0..6) the player chose; there is no opponent and the rules are

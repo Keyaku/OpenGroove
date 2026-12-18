@@ -25,6 +25,9 @@
 	<key>DTPlatformVersion</key><string>@SDK_VERSION@</string>
 	<key>MinimumOSVersion</key><string>@IOS_MIN@</string>
 	<key>LSRequiresIPhoneOS</key><true/>
+	<!-- netplay (.claude/docs/engine/NETPLAY.md): the local network's search and hosting, Bluetooth's LE channel -->
+	<key>NSLocalNetworkUsageDescription</key><string>Find and host games of two players on this network.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>Play against a player on a nearby device.</string>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>opengles-3</string></array>
 	<key>UILaunchScreen</key><dict><key>UIColorName</key><string></string></dict>
@@ -35,6 +38,11 @@
 	<array><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortrait</string></array>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>io.opengroove.engine.friend</string>
+		<key>CFBundleURLSchemes</key><array><string>opengroove</string></array>
+	</dict></array>
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key><true/>

@@ -11,6 +11,7 @@ void bust_mixer_init(bust_mixer *const m, u32 const device_rate)
 	memset(m, 0, sizeof(*m));
 	m->rate = device_rate ? device_rate : 44100;
 	m->music_volume = 128;
+	m->music_speed = 1.0;
 	m->music_gain = m->sfx_gain = 100;
 	for (int i = 0; i < BUST_MIXER_VOICES; i++) {
 		m->voices[i].slot = -1;
@@ -127,6 +128,7 @@ int bust_mixer_active(bust_mixer const *const m, int const slot)
 void bust_mixer_set_music(bust_mixer *const m, struct bust_music *const music)
 {
 	m->music = music;
+	m->music_speed = 1.0;
 	m->music_a[0] = m->music_a[1] = 0;
 	m->music_b[0] = m->music_b[1] = 0;
 	m->music_phase = 0.0;
@@ -196,7 +198,7 @@ void bust_mixer_set_hold(bust_mixer *const m, int const hold, int const duck)
 
 void bust_mixer_mix(bust_mixer *const m, s16 *const out, u32 const frames)
 {
-	f64 const mstep = m->music ? (f64)bust_music_rate(m->music) / (f64)m->rate : 0.0;
+	f64 const mstep = m->music ? (f64)bust_music_rate(m->music) * m->music_speed / (f64)m->rate : 0.0;
 
 	for (u32 i = 0; i < frames; i++) {
 		s32 left = 0, right = 0, fl = 0, fr = 0, bl = 0, br = 0;

@@ -43,6 +43,7 @@ OpenGroove es un motor nuevo escrito a partir del estudio del original. Lee los 
 - **Cualquier control**: teclado, ratón, pantalla táctil y mandos, con los iconos de botones correspondientes y reasignación casi completa.
 - **Resaltado al pulsar**: una opción inspirada en Bust a Groove 2 atenúa los pasos ya introducidos, para que destaquen los que faltan.
 - **Seis ranuras de guardado**, con guardado automático.
+- **Dos dispositivos, un duelo (beta)**: versus entre dos dispositivos por Bluetooth, la red local o internet, entre amigos y sin servidor ([Netplay](../manual/netplay.md)). Solo se ha probado en parte: habrá errores; avísanos si los encuentras.
 - **Mods**: bailarines y escenarios propios, modelos glTF, traducciones y scripts en Lua.
 
 ## Capturas

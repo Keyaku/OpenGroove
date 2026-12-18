@@ -39,7 +39,7 @@ typedef struct {
 	u32 frames;
 	/* The layout, from the EXE. */
 	int x1, x2, width;
-	char retry[24], quit[16];
+	char retry[40], quit[40];   /* the rows' words (a network prompt's are longer, and a translation longer still) */
 	int cue;          /* the cue to play this tick, or 0 */
 	bool no_pad;      /* no digital pad connected (pause_check's second test): the taller window with the pad's picture */
 	bool view;        /* the Dance View's CANCEL / QUIT dialog (view_mode_update 0x8003c3a8): no lock, CANCEL closes */
@@ -47,7 +47,7 @@ typedef struct {
 	bool ask;         /* the port's quit dialog (Esc): REALLY QUIT? over YES / NO (choice 0 / 1), NO first; Circle is NO */
 	bool end;         /* the port's round end prompt (Esc after a song ended): CONTINUE / RETRY / QUIT, or CONTINUE / SKIP / QUIT
 	                   * over the Fever Time finale; no lock, BACK (Esc again) is CONTINUE */
-	char exit[24], title[48];
+	char exit[40], title[48];
 	/* the port's ask prompts: lines above the title that explain it (font 1, the dimmer palette), info_count of them */
 	char info[5][80];
 	int info_count;

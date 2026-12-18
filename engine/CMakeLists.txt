@@ -12,7 +12,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 file(GLOB SRC src/util/*.c src/format/*.c src/model/*.c src/gfx/*.c
-	src/game/*.c src/app/*.c src/pack/*.c src/script/*.c src/extract/*.c src/emu/*.c)
+	src/game/*.c src/app/*.c src/pack/*.c src/script/*.c src/extract/*.c src/emu/*.c src/net/*.c)
 
 # Lua 5.4 (third_party/lua, MIT), as it ships, without the standalone interpreter and compiler and the libraries the
 # runtime never opens (linit, os, io, debug).
@@ -22,6 +22,31 @@ foreach(skip lua luac linit loslib liolib ldblib)
 endforeach()
 add_library(lua STATIC ${LUA_SRC})
 target_include_directories(lua PUBLIC third_party/lua)
+# Monocypher 4.0.2 (third_party/monocypher, BSD-2-Clause or CC0): netplay's encryption (src/net/crypto.h), as it ships.
+add_library(monocypher STATIC third_party/monocypher/monocypher.c)
+target_include_directories(monocypher PUBLIC third_party/monocypher)
+# QR Code generator 1.8.0 (third_party/qrcodegen, MIT): a friend link drawn as a QR code (app/netplay.c), as it ships.
+add_library(qrcodegen STATIC third_party/qrcodegen/qrcodegen.c)
+target_include_directories(qrcodegen PUBLIC third_party/qrcodegen)
+# miniupnpc 2.3.5 (third_party/miniupnpc, BSD-3-Clause): the router asked to forward the friends' port, as it ships
+add_library(miniupnpc STATIC
+	third_party/miniupnpc/addr_is_reserved.c
+	third_party/miniupnpc/connecthostport.c
+	third_party/miniupnpc/igd_desc_parse.c
+	third_party/miniupnpc/minisoap.c
+	third_party/miniupnpc/minissdpc.c
+	third_party/miniupnpc/miniupnpc.c
+	third_party/miniupnpc/miniwget.c
+	third_party/miniupnpc/minixml.c
+	third_party/miniupnpc/portlistingparse.c
+	third_party/miniupnpc/receivedata.c
+	third_party/miniupnpc/upnpcommands.c
+	third_party/miniupnpc/upnpdev.c
+	third_party/miniupnpc/upnperrors.c
+	third_party/miniupnpc/upnpreplyparse.c)
+target_include_directories(miniupnpc PUBLIC third_party/miniupnpc)
+target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE MINIUPNPC_SET_SOCKET_TIMEOUT MINIUPNPC_GET_SRC_ADDR
+	$<IF:$<BOOL:${WIN32}>,_WIN32_WINNT=0x0601,_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
 file(GLOB PLATFORM_SRC src/platform/*.c)
 list(APPEND SRC ${PLATFORM_SRC})
 
@@ -33,7 +58,7 @@ list(APPEND MAIN_SRC ${BUST_VERSION_SRC})
 
 add_library(bust STATIC ${LIB_SRC})
 target_include_directories(bust PUBLIC src)
-target_link_libraries(bust PUBLIC lua)
+target_link_libraries(bust PUBLIC lua monocypher qrcodegen miniupnpc)
 # the software renderer's threads (src/util/pool.c)
 find_package(Threads REQUIRED)
 target_link_libraries(bust PUBLIC Threads::Threads)
@@ -65,6 +90,11 @@ find_package(SDL3 REQUIRED CONFIG)
 target_link_libraries(bust PUBLIC SDL3::SDL3)
 if(MSVC)
 	target_compile_definitions(bust PUBLIC _CRT_SECURE_NO_WARNINGS)
+endif()
+if(WIN32)
+	# Winsock (src/net/sock.h: the netplay links, the Bluetooth sockets); bcrypt (src/net/crypto.c: the system's randomness);
+	# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting)
+	target_link_libraries(bust PUBLIC ws2_32 bcrypt bthprops iphlpapi)
 endif()
 
 add_executable(bust_a_groove ${MAIN_SRC})
@@ -106,6 +136,11 @@ endforeach()
 # The asset packer (the Makefile's `make pack`): converts a disc tree to a pack.
 add_executable(bustpack tools/bustpack/main.c tools/bustpack/bundle.c)
 target_link_libraries(bustpack bust)
+# the netplay rendezvous server (.claude/docs/engine/NETPLAY.md "The internet"): a POSIX server
+if(NOT WIN32)
+	add_executable(opengroove-lobby tools/lobby/main.c)
+	target_link_libraries(opengroove-lobby bust)
+endif()
 
 enable_testing()
 file(GLOB TEST_SRC tests/*.c)

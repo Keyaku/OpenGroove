@@ -126,6 +126,21 @@ int main(int const argc, char **const argv)
 		CHECK(samples >= (u32)bust_xa_songs[s].duration * BUST_XA_RATE_37800,
 			"song %d's decode does not run out early (%u of %u)",
 			s, samples, (u32)bust_xa_songs[s].duration * BUST_XA_RATE_37800);
+		/* A long skip jumps in the song's sectors: what plays from there is the straight read's, to the sample, at the
+		 * position asked for (a network round going on after a drop). */
+		static double const to[] = { 0.4, 1.0, 14.0, 63.21, 96.9, 114.0 };
+		for (int k = 0; k < (int)(sizeof(to) / sizeof(to[0])); k++) {
+			bust_music_stop(m);
+			CHECK(bust_music_play(m, s), "song %d starts again", s);
+			bust_music_skip_to(m, to[k]);
+			double const at = bust_music_position(m);
+			u32 const f = (u32)(at * BUST_XA_RATE_37800 + 0.5), n = bust_music_read(m, pcm, N);
+			u32 off = 0;
+			for (u32 i = 0; i < n * 2 && f + N <= samples; i++) {
+				off += pcm[i] != big[(size_t)f * 2 + i];
+			}
+			CHECK(n == N && fabs(at - to[k]) < 0.001 && off == 0, "a skip to %.2f s lands at %.4f s, %u samples differ", to[k], at, off);
+		}
 		bust_free(big);
 		bust_music_stop(m);
 	}

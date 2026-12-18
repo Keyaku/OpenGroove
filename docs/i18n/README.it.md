@@ -43,6 +43,7 @@ OpenGroove è un nuovo motore scritto a partire dallo studio dell'originale. Leg
 - **Qualsiasi comando**: tastiera, mouse, tocco e controller, con le icone dei tasti corrispondenti e la riassegnazione quasi completa.
 - **Evidenziazione mentre premi**: un'opzione ispirata a Bust a Groove 2 attenua i passi già inseriti, così risaltano quelli che restano.
 - **Sei slot di salvataggio**, con salvataggio automatico.
+- **Due dispositivi, una sfida (beta)**: versus tra due dispositivi via Bluetooth, rete locale o internet, tra amici e senza server ([Netplay](../manual/netplay.md)). Finora provato solo in parte: aspettati dei bug e segnalali.
 - **Mod**: ballerini e scenari personalizzati, modelli glTF, traduzioni e script Lua.
 
 ## Schermate

@@ -18,6 +18,7 @@
 typedef void (*probe_draw_fn)(void *what, bust_renderer *r, bust_fe_art const *art);
 static void draw_page(void *const what, bust_renderer *const r, bust_fe_art const *const art) { bust_option_page_draw_art(what, r, art, 0); }
 static void draw_shader_test(void *const what, bust_renderer *const r, bust_fe_art const *const art) { bust_shader_test_draw_art(what, r, art, 0); }
+static void draw_netplay(void *const what, bust_renderer *const r, bust_fe_art const *const art) { bust_netplay_draw_art(what, r, art, 0); }
 
 static void draw_once(probe_draw_fn const fn, void *const what, bust_renderer *const r, bust_fe_art const *const art)
 {
@@ -131,6 +132,12 @@ int bust_ui_probe_shader_test(bust_shader_test *const t, bust_renderer *const r,
 	s16 (*const ink)[4], int *const root)
 {
 	return probe(draw_shader_test, t, r, art, nodes, max, ink, root);
+}
+
+int bust_ui_probe_netplay(bust_netplay *const np, bust_renderer *const r, bust_fe_art const *const art, bust_ui_node *const nodes, int const max,
+	s16 (*const ink)[4], int *const root)
+{
+	return probe(draw_netplay, np, r, art, nodes, max, ink, root);
 }
 
 /* `shader_test:STAGE`: the BENCHMARK's screen at a stage (shader_test.h; loading, without, compiling, with, done, failed),

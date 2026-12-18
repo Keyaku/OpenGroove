@@ -59,5 +59,8 @@ void bust_hud_text(bust_renderer *r, int x, int y, char const *text, u32 color);
  * engine's own rate is the original's 50 frames a second, so a rate well
  * below that means the machine cannot keep up. */
 void bust_hud_fps(bust_renderer *r, int frames_per_second);
+/* Netplay's connection meter: the last round trip in milliseconds, green under 80, yellow under 200, red above (a network
+ * round's bottom right: layout notice.net_meter). */
+void bust_hud_net_meter(bust_renderer *r, u32 rtt_ms);
 
 #endif

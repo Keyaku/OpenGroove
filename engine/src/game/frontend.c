@@ -226,6 +226,23 @@ static void enter_versus(bust_frontend *const f)
 
 void bust_fe_open_versus(bust_frontend *const f) { enter_versus(f); }
 
+void bust_fe_vs_point(bust_frontend *const f, int const port, int const cell)
+{
+	int const p = port & 1;
+	if (f->screen == BUST_FE_VERSUS && bust_vs_intro_done(&f->vs_intro) && f->v_phase[p] == 0 && !f->v_leave[p] && bust_fe_vs_cell_open(f, cell)) {
+		f->v_cursor[p] = cell;
+		f->v_page = cell / 14;
+	}
+}
+
+void bust_fe_vs_stage_point(bust_frontend *const f, int const port, int const stage)
+{
+	int const p = port & 1;
+	if (f->screen == BUST_FE_VERSUS && f->v_phase[p] == 1 && bust_fe_vs_stage_open(f, stage)) {
+		f->v_stage = stage;
+	}
+}
+
 static bust_fe_menu_source g_menu_source;
 static void *g_menu_user;
 
@@ -378,6 +395,7 @@ static bust_fe_event menu_act(bust_frontend *const f, int const action, char con
 		return BUST_FE_OPEN_PAGE;
 	case BUST_FE_ACT_SAVES: f->sel_confirmed_now = true; return BUST_FE_OPEN_SAVES;
 	case BUST_FE_ACT_MANUAL: f->sel_confirmed_now = true; return BUST_FE_OPEN_MANUAL;
+	case BUST_FE_ACT_NETWORK: f->sel_confirmed_now = true; return BUST_FE_OPEN_NETWORK;
 	case BUST_FE_ACT_PC_SETTINGS: f->sel_confirmed_now = true; return BUST_FE_OPEN_PC_SETTINGS;
 	case BUST_FE_ACT_CONTROLS: f->sel_confirmed_now = true; return BUST_FE_OPEN_CONTROLS;
 	case BUST_FE_ACT_SCRIPT: f->script_row = row; return BUST_FE_RUN_SCRIPT;
@@ -1003,7 +1021,7 @@ static bust_fe_event vs_step(bust_frontend *const f, u32 const p1, u32 const p2)
 	bool const both_leave = f->v_leave[0] && f->v_leave[1];
 	for (int port = 0; port < 2; port++) {
 		if (f->v_leave[port]) {
-			in[port] &= both_leave ? BUST_PAD_BACK | BUST_PAD_START | BUST_PAD_CROSS : BUST_PAD_BACK;
+			in[port] &= both_leave || f->v_leave_alone ? BUST_PAD_BACK | BUST_PAD_START | BUST_PAD_CROSS : BUST_PAD_BACK;
 		}
 	}
 	for (int port = 0; port < 2; port++) {
@@ -1045,6 +1063,12 @@ static bust_fe_event vs_step(bust_frontend *const f, u32 const p1, u32 const p2)
 	/* both tags up: either player's confirm leaves (faded, as the original's leave) */
 	if (both_leave && ((in[0] | in[1]) & (BUST_PAD_START | BUST_PAD_CROSS))) {
 		return vs_go(f);
+	}
+	/* a network select: one tag is enough, its player's confirm leaves */
+	for (int port = 0; port < 2 && f->v_leave_alone; port++) {
+		if (f->v_leave[port] && (in[port] & (BUST_PAD_START | BUST_PAD_CROSS))) {
+			return vs_go(f);
+		}
 	}
 	for (int port = 0; port < 2; port++) {
 		int const other = port ^ 1;

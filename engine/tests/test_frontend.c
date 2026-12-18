@@ -125,11 +125,11 @@ int main(int const argc, char **const argv)
 		CHECK(n == 6 && rows[1].enabled && rows[4].enabled && rows[4].action == BUST_FE_ACT_DANCE_VIEW, "two pads and a cleared run: six offered rows");
 		CHECK(rows[5].action != BUST_FE_ACT_BACK, "the main menu has no BACK row");
 		n = bust_script_menu_rows(NULL, "extra", &all, rows, BUST_FE_MENU_MAX, title);
-		CHECK(n == 4 && rows[0].action == BUST_FE_ACT_MANUAL
-			&& rows[1].action == BUST_FE_ACT_PAGE && !strcmp(rows[1].target, "cheats")
-			&& rows[2].action == BUST_FE_ACT_PAGE && !strcmp(rows[2].target, "shaders")
-			&& rows[3].action == BUST_FE_ACT_PAGE && !strcmp(rows[3].target, "debug"),
-			"the extra list: MANUAL (the booklet), then CHEATS, SHADERS and DEBUG (pages), no BACK row: the bottom bar's (%d)", n);
+		CHECK(n == 5 && rows[0].action == BUST_FE_ACT_MANUAL && rows[1].action == BUST_FE_ACT_NETWORK
+			&& rows[2].action == BUST_FE_ACT_PAGE && !strcmp(rows[2].target, "cheats")
+			&& rows[3].action == BUST_FE_ACT_PAGE && !strcmp(rows[3].target, "shaders")
+			&& rows[4].action == BUST_FE_ACT_PAGE && !strcmp(rows[4].target, "debug"),
+			"the extra list: MANUAL (the booklet), NETWORK (netplay), then CHEATS, SHADERS and DEBUG (pages), no BACK row: the bottom bar's (%d)", n);
 		n = bust_script_menu_rows(NULL, "options", &all, rows, BUST_FE_MENU_MAX, title);
 		CHECK(n == 5 && rows[0].action == BUST_FE_ACT_PAGE && !strcmp(rows[0].target, "sound") && rows[1].action == BUST_FE_ACT_PAGE && !strcmp(rows[1].target, "game") && rows[2].action == BUST_FE_ACT_SAVES && !strcmp(rows[2].label, "SAVES")
 			&& rows[3].action == BUST_FE_ACT_CONTROLS && rows[4].action == BUST_FE_ACT_PC_SETTINGS
@@ -579,6 +579,29 @@ int main(int const argc, char **const argv)
 				bust_fe_tick2(&h2, 0, 0);
 			}
 			CHECK(!h2.vs_intro.leaving && h2.v_exit_hold == 0, "P2's BACK held: nothing");
+			/* a network select: the caller counts this device's own player's hold (v_exit_held), whatever side it plays */
+			bust_frontend h3 = g;
+			h3.v_leave_alone = true;
+			for (int t = 0; t < BUST_VS_EXIT_HOLD; t++) {
+				h3.v_exit_held = true;
+				bust_fe_tick2(&h3, 0, t == 0 ? BUST_PAD_BACK : 0);
+			}
+			CHECK(h3.vs_intro.leaving, "a network select: player 2's own hold leaves");
+		}
+		{
+			/* a network select: one tag and its player's confirm leave; on one device they do not */
+			bust_frontend n = g;
+			n.v_leave_alone = true;
+			bust_fe_tick2(&n, 0, BUST_PAD_BACK);
+			CHECK(n.v_leave[1] && !n.vs_intro.leaving, "a network select: P2's BACK puts its tag up");
+			bust_fe_tick2(&n, BUST_PAD_CROSS, 0);
+			CHECK(!n.vs_intro.leaving, "the other player's confirm does not leave");
+			bust_fe_tick2(&n, 0, BUST_PAD_CROSS);
+			CHECK(n.vs_intro.leaving, "P2's own confirm under its tag leaves");
+			bust_frontend o = g;
+			bust_fe_tick2(&o, 0, BUST_PAD_BACK);
+			bust_fe_tick2(&o, 0, BUST_PAD_CROSS);
+			CHECK(!o.vs_intro.leaving, "on one device one tag leaves nothing");
 		}
 		{
 			/* leaving (the port's tags): BACK puts a player's tag up (their cursor then reads BACK

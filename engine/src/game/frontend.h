@@ -61,7 +61,8 @@ typedef enum {
 	BUST_FE_ACT_SCRIPT,       /* a Lua callback (the row's script reference); it answers with another action */
 	BUST_FE_ACT_PAGE,         /* a page of settings (the row's target: menus/<page>.lua, app/option_page.h) */
 	BUST_FE_ACT_CONTROLS,     /* the key and pad bindings (the PC settings screen's CONTROLS page) */
-	BUST_FE_ACT_MANUAL        /* the in-game manual (app/manual_screen.h) */
+	BUST_FE_ACT_MANUAL,       /* the in-game manual (app/manual_screen.h) */
+	BUST_FE_ACT_NETWORK       /* netplay's NETWORK screen (app/netplay.h) */
 } bust_fe_action;
 
 enum {
@@ -87,6 +88,7 @@ typedef enum {
 	BUST_FE_START_TUTORIAL,    /* kind 3 in Tutorial (the port's): dancer() with fp_opponent, the roulette's */
 	BUST_FE_START_DANCE_VIEW,  /* kind 4 */
 	BUST_FE_OPEN_SAVES,        /* the save slots */
+	BUST_FE_OPEN_NETWORK,      /* netplay: two devices (app/netplay.h) */
 	BUST_FE_OPEN_PC_SETTINGS,  /* the PC settings */
 	BUST_FE_OPEN_CONTROLS,     /* the key and pad bindings */
 	BUST_FE_RUN_SCRIPT,        /* a row's Lua action: bust_fe_script_row() names it; answer with bust_fe_perform() */
@@ -240,6 +242,9 @@ typedef struct {
 	 * leaves. v_leave_order[0] is the first tag's port, [1] the second's, -1 none (the order they are drawn in). */
 	bool v_leave[2];
 	int v_leave_order[2];
+	/* a network select (the caller's, each pass): a player's own tag and confirm leave, as the EXIT held by either player
+	 * does on their own device: each may leave a session alone, which ends it for both */
+	bool v_leave_alone;
 	/* The way out held, player 1 being the master: the bar's EXIT under the pointer or player 1's BACK held for
 	 * BUST_VS_EXIT_HOLD ticks leaves whatever the players have chosen. v_exit_held is the caller's each pass (the pointer's),
 	 * v_exit_hold the ticks so far. */
@@ -351,6 +356,10 @@ bust_fe_event bust_fe_tick(bust_frontend *f, u32 pressed);
 
 /* Opens the versus select directly (after a versus battle the original returns to it, mode 15). */
 void bust_fe_open_versus(bust_frontend *f);
+/* The versus select's pointer for one port (netplay's lockstep: either device's taps, applied before the tick on both): a
+ * tapped cell takes the port's cursor while it chooses, a tapped stage the picker's while it picks the stage. */
+void bust_fe_vs_point(bust_frontend *f, int port, int cell);
+void bust_fe_vs_stage_point(bust_frontend *f, int port, int stage);
 /* Opens the main menu (its intro), as from the title: where a battle's QUIT goes (the port's; the original's goes to the title). */
 void bust_fe_open_menu(bust_frontend *f);
 /* The single player select after a Free Play round (the port's EXIT STAGE), in Story Mode as every way back in. */

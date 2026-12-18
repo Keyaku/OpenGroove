@@ -637,6 +637,8 @@ unavailable = -90 200
 # SHOW FPS: the text's right end, y (the visible top right); the debug keys' state: centred, y (the visible top)
 fps = rt 508 14
 debug_keys = t 256 2
+# netplay's connection meter in a network round: the text's right end, y (the visible bottom right)
+net_meter = rb 508 246
 
 [manual]
 # the in-game manual (app/manual_screen.c): its page's first line, under the tabs' bar

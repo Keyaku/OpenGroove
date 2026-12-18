@@ -43,6 +43,7 @@ OpenGroove is a new engine written from the study of the original. It reads the 
 - **Any controls**: keyboard, mouse, touch and game controllers, with matching button icons and near-full remapping.
 - **Highlight as you press**: an option inspired by Bust a Groove 2 dims the steps you have already entered, so the ones left stand out.
 - **Six save slots**, with autosave.
+- **Two devices, one battle (beta)**: versus between two devices over Bluetooth, a local network or the internet, between friends and with no server ([Netplay](docs/manual/netplay.md)). Only partly tested so far: expect bugs, and please report them.
 - **Mods**: custom dancers and stages, glTF models, translations and Lua scripts.
 
 ## Screenshots

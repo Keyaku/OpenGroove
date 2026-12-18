@@ -86,7 +86,8 @@ u32 bust_music_rate(bust_music const *m);
 /* How far the song has played, in seconds. */
 double bust_music_position(bust_music const *m);
 
-/* Reads the song forward, unheard, to `seconds` (never back): the debug speed's song meeting the battle's clock again. */
+/* The song forward, unheard, to `seconds` (never back): the debug speed's song meeting the battle's clock again, a network
+ * round going on after a drop. A long way is a jump in the song's sectors, so the time it takes does not grow with the way. */
 void bust_music_skip_to(bust_music *m, double seconds);
 
 /* Loops the song being played (the port's Tutorial): once it has played to `end` seconds it goes on from `start`, the

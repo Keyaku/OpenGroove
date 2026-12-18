@@ -1445,6 +1445,33 @@ double bust_music_position(bust_music const *const m)
 	return pos;
 }
 
+/* The song taken up again a little before `seconds`, when that is further than reading there is worth: a decoded song's
+ * frame, or the sector a few before its own, whose frames bring the ADPCM history back (a wrong history fades within a
+ * sector). The song's sectors are read by chunks with no order of their own. Not in a loop, whose frames count on. */
+static void music_jump(bust_music *const m, double const seconds)
+{
+	enum { WARM = 4, FAR = 24 };   /* sectors: decoded for their history; the shortest way worth a jump (1.3 s) */
+	if (!m->playing || m->loop_on) {
+		return;
+	}
+	u64 const frame = (u64)(seconds * BUST_XA_RATE_37800);
+	u32 const per = m->pcm ? 1 : (m->data && m->data->raw ? BUST_XA_GROUPS_PER_SECTOR : BUST_XA_GROUPS_PER_LOGICAL) * 28 * 4;
+	u64 const at = frame / per > WARM ? frame / per - WARM : 0;
+	if (seconds - m->position < (double)(FAR * 2016) / BUST_XA_RATE_37800 || at >= (m->pcm ? m->pcm_frames : m->data ? m->data->sectors : 0)) {
+		return;
+	}
+	music_reset_ring(m);
+	if (m->pcm) {
+		m->pcm_pos = (u32)at;
+	} else {
+		m->sector = (u32)at;
+		bust_xa_decoder_init(&m->dec);
+	}
+	m->dec_frame = at * per;
+	m->position = (double)(at * per) / BUST_XA_RATE_37800;
+	m->eof = false;
+}
+
 void bust_music_skip_to(bust_music *const m, double const seconds)
 {
 	if (!m) {
@@ -1452,6 +1479,7 @@ void bust_music_skip_to(bust_music *const m, double const seconds)
 	}
 	static s16 scratch[4096 * 2];
 	music_lock(m);
+	music_jump(m, seconds);
 	while (m->position < seconds) {
 		u32 want = (u32)((seconds - m->position) * BUST_XA_RATE_37800) + 1;
 		if (want > 4096) {

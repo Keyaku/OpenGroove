@@ -580,6 +580,115 @@ static int benchmark_question(bust_assets *const a, bust_settings *const s, bust
 	return drawn;
 }
 
+/* The NETWORK screen's friends pages (app/netplay.h): the ways with three friends (one there) and a request waiting, a
+ * friend's page, adding (two recent players), this device's code, a request, an invitation each way, a friend code typed;
+ * names of the longest, at each width and language: the title whole, every text inside the frame and clear of the others,
+ * the fonts' and the plates' checks as for a page. */
+static int network_screens(bust_assets *const a, bust_settings *const s)
+{
+	static struct { int w; bool touch; } const size[] = { { 342, false }, { 512, false }, { 575, true }, { 683, false } };
+	static bust_np_screen const screens[] = { BUST_NP_MENU, BUST_NP_FRIEND, BUST_NP_ADD, BUST_NP_MY_CODE, BUST_NP_QR, BUST_NP_REQUEST, BUST_NP_INVITED,
+		BUST_NP_INVITING };
+	static char const *const lang = "EFGIS";
+	static bust_fe_art art;
+	static bust_netplay np;
+	int drawn = 0;
+	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
+		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
+		bust_fe_art_load(&art, a, r);
+		use_input(s, size[z].touch);
+		for (int l = 0; l < 5; l++) {
+			use_lang(l);
+			for (int k = 0; k < BUST_ARRAY_LEN(screens); k++) {
+				memset(&np, 0, sizeof np);
+				np.identity_on = bust_net_identity_new(&np.identity);
+				np.bt_state = BUST_BT_ABSENT;
+				np.bt_state_at = ~0ull >> 1;
+				np.pr.id = np.identity;
+				np.pr.on = true;
+				np.pr.inviting = np.pr.invited = -1;
+				bust_friend_code(np.identity.pub, np.pr.code);
+				static char const *const names[] = { "WWWWWWWWWWWWWWW", "MMMMMMMMMMMMMMM", "AB" };
+				for (int f = 0; f < 3; f++) {
+					bust_net_identity other;
+					bust_net_identity_new(&other);
+					memcpy(np.friends[f].pub, other.pub, 32);
+					snprintf(np.friends[f].name, sizeof np.friends[f].name, "%s", names[f]);
+					bust_presence_add(&np.pr, other.pub, names[f]);
+					if (f < 2) {
+						memcpy(np.recents.e[f].key, other.pub, 32);
+						np.recents.e[f].key[0] ^= 1;   /* not friends */
+						snprintf(np.recents.e[f].name, sizeof np.recents.e[f].name, "%s", names[f]);
+					}
+				}
+				np.friend_count = 3;
+				np.recents.count = 2;
+				np.pr.now = 1000000;
+				np.pr.f[0].heard = 999000;   /* there */
+				np.pr.req_count = 1;
+				snprintf(np.pr.req[0].name, sizeof np.pr.req[0].name, "%s", names[0]);
+				if (screens[k] == BUST_NP_INVITED) {
+					np.pr.invited = 0;
+				} else if (screens[k] == BUST_NP_INVITING) {
+					np.pr.inviting = 0;
+				}
+				np.open = true;
+				np.screen = screens[k];
+				np.friend_sel = 0;
+				int root;
+				single_drawing();
+				int const n = bust_ui_probe_netplay(&np, r, &art, g_node, MAX, g_ink, &root);
+				char where[96];
+				snprintf(where, sizeof where, "%dx256%s %c the NETWORK screen %d", size[z].w, size[z].touch ? " touch" : "", lang[l], (int)screens[k]);
+				if (!bust_ascifont_ready(&art.font)) {
+					continue;
+				}
+				check_fonts(where, n);
+				check_plates(where, size[z].w, n);
+				char rows[BUST_NP_ROWS][64], title[64];
+				int cursor;
+				bust_netplay_rows(&np, rows, BUST_NP_ROWS, &cursor, title, sizeof title);
+				check_title(where, size[z].w, n, bust_tr(title));
+				drawn++;
+				int qr = -1;
+				for (int i = 0; i < n; i++) {
+					qr = g_node[i].kind == BUST_UI_MARK && !strcmp(g_node[i].role, "qr") ? i : qr;
+				}
+				if (screens[k] == BUST_NP_QR) {
+					CHECK(qr >= 0, "%s: the link's QR code drawn", where);
+					if (qr >= 0) {
+						bust_ui_node const *const q = &g_node[qr];
+						CHECK(q->x0 >= 0 && q->y0 >= 0 && q->x1 <= size[z].w && q->y1 <= 256 && q->x1 - q->x0 == q->y1 - q->y0 && q->x1 - q->x0 >= 37,
+							"%s: the QR code square, whole, at least a pixel a module (%d,%d..%d,%d)", where, q->x0, q->y0, q->x1, q->y1);
+					}
+				} else {
+					CHECK(qr < 0, "%s: no QR code", where);
+				}
+				for (int i = 0; i < n; i++) {
+					bust_ui_node const *const d = &g_node[i];
+					if (d->kind != BUST_UI_TEXT || !has_ink(i)) {
+						continue;
+					}
+					if (qr >= 0) {
+						s16 const qb[4] = { g_node[qr].x0, g_node[qr].y0, g_node[qr].x1, g_node[qr].y1 };
+						CHECK(!boxes_meet(g_ink[i], qb), "%s: \"%s\" clear of the QR code", where, d->text);
+					}
+					CHECK(g_ink[i][0] >= 0 && g_ink[i][1] >= 0 && g_ink[i][2] <= size[z].w && g_ink[i][3] <= 256, "%s: \"%s\" inside the frame", where, d->text);
+					for (int j = i + 1; j < n; j++) {
+						if (g_node[j].kind == BUST_UI_TEXT && has_ink(j)) {
+							CHECK(!boxes_meet(g_ink[i], g_ink[j]), "%s: \"%s\" and \"%s\" apart", where, d->text, g_node[j].text);
+						}
+					}
+				}
+			}
+		}
+		bust_fe_art_free(&art, r);
+		bust_gfx_destroy(r);
+	}
+	use_lang(0);
+	return drawn;
+}
+
 int main(int const argc, char **const argv)
 {
 	bust_assets *const a = bust_assets_open(argc > 1 ? argv[1] : ".");
@@ -675,6 +784,7 @@ int main(int const argc, char **const argv)
 	drawn += pulsing(a, &m, &rec);
 	drawn += benchmark_screen(a, s);
 	drawn += benchmark_question(a, s, &m, &rec);
+	drawn += network_screens(a, s);
 	CHECK(bust_style_ready("game") && bust_style_ready("original"), "a row drawn from its kept drawing is its function's");
 	bust_page_values_set_settings(NULL);
 	bust_settings_destroy(s);

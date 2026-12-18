@@ -591,6 +591,9 @@ static void begin_round(bust_battle_state *const b)
 	b->cd_quit = false;
 	b->tie = false;
 	b->ctx.active_player = b->human;
+	if (b->net.on) {
+		bust_net_sync_round(&b->net);
+	}
 	b->ctx.ai_counter = b->ladder.ai_level;
 	b->ctx.moveset[0] = b->ladder.moveset[0];
 	b->ctx.moveset[1] = b->ladder.moveset[1];
@@ -1532,6 +1535,398 @@ static void practice_bar_step(bust_battle_state *const b)
 	}
 }
 
+/* The stream ended (beat_handler): leave the play phase, drop every combo, the dancers' last clips. */
+static void song_end(bust_battle_state *const b)
+{
+	bust_battle_ctx *const c = &b->ctx;
+	b->phase = BUST_PHASE_SONG_END;
+	bust_player_reset(c, 0);
+	bust_player_reset(c, 1);
+	b->hud_count[0] = b->hud_count[1] = 0;
+	/* An idle dancer plays its final clip once; a dancer still in a
+	 * move finishes that. In the 1P battle a dancer whose clip is over dances one more bar (the real FRIE ending: the
+	 * end states start 100 frames, a bar, after the stream's end) before the end state machine compares the scores. */
+	u32 const bar = 4 * (bust_beat_time(&b->clock, b->clock.beats) - bust_beat_time(&b->clock, b->clock.beats - 1));
+	for (int p = 0; p < BUST_BATTLE_PLAYERS; p++) {
+		b->end_state[p] = 0;
+		b->end_turn[p] = false;
+		bust_battle_dancer const *const dd = &b->dancer[p];
+		bool const over = dd->looping || dd->finished || b->clock.tick - dd->start_tick + 1 >= dd->length;
+		if (b->versus || b->practice || b->demo) {
+			if (dd->looping) {
+				set_dancer(b, p, ANIM_WAIT, 0, false);
+			}
+		} else if (over) {
+			set_dancer(b, p, 0, bar, false);
+		}
+	}
+	b->end_banner = false;
+}
+
+/* hud_player (0x8002313c, both players each frame of the play: hud_frame 0x800230e0) keeps the gauge within 0..0x6400 (0 to
+ * 100.0) before it draws: an idle miss's -0x300 never takes it below 0, so the level does not wait for a debt to be paid back
+ * (practice, mode 22, draws its own HUD and has no such clamp) */
+static void clamp_gauges(bust_battle_state *const b)
+{
+	for (int p = 0; p < BUST_BATTLE_PLAYERS && !b->practice; p++) {
+		if (b->ctx.gauge[p] > 0x6400) {
+			b->ctx.gauge[p] = 0x6400;
+		}
+		if (b->ctx.gauge[p] < 0) {
+			b->ctx.gauge[p] = 0;
+		}
+	}
+}
+
+/* Netplay (game/netsync.h, .claude/docs/engine/NETPLAY.md "The round"). */
+
+/* Side p's human update; a decision from the other device is its confirm's scan. */
+static void net_update(bust_battle_state *const b, int const p, bust_net_decision const *const d)
+{
+	bust_battle_ctx *const c = &b->ctx;
+	if (d) {
+		c->scan_in_on[p] = true;
+		c->scan_in[p] = d->scan;
+	}
+	bust_turn_human_update(c, p);
+	c->scan_in_on[p] = false;
+	if (d && (c->gate & BUST_BG_CONFIRM) && c->scan_out_on[p] != d->scanned) {
+		bust_log("net: pulse %u: side %d %s here but not on its device", d->pulse, p, d->scanned ? "scanned none" : "scanned");
+	}
+}
+
+/* The other side's state as its owner has it after a pulse (a desync), taken while no later pulse of that side has run
+ * here. */
+static void net_take_owner(bust_battle_state *const b, bust_net_check const *const k)
+{
+	bust_net_sync *const n = &b->net;
+	int const other = n->local ^ 1;
+	if (n->done != k->pulse + 1 || n->pending) {
+		return;
+	}
+	bust_player_state *const ps = &b->ctx.ps[other];
+	b->ctx.score[other] = k->score;
+	b->ctx.gauge[other] = k->gauge;
+	ps->last_move = k->last_move;
+	ps->combo = k->combo;
+	ps->flags = (u16)((ps->flags & ~BUST_NET_CHECK_FLAGS) | (k->flags & BUST_NET_CHECK_FLAGS));
+	ps->chain_state = k->chain_state;
+	if (!n->mixed) {   /* the other edition's ticks are not this one's */
+		ps->countdown = k->countdown;
+		ps->timing_err = k->timing_err;
+	}
+	ps->energy = k->energy;
+	ps->attack_param = k->attack_param;
+}
+
+/* Both sides' checks after a complete pulse: this device's own side's goes out; a check of the other side's that came
+ * first and differs puts its owner's state in place. */
+static void net_pulse_done(bust_battle_state *const b, u32 const pulse)
+{
+	bust_net_sync *const n = &b->net;
+	bust_net_check both[2] = { bust_net_check_of(&b->ctx, 0, pulse), bust_net_check_of(&b->ctx, 1, pulse) };
+	bust_net_out o;
+	memset(&o, 0, sizeof(o));
+	o.kind = BUST_NET_OUT_CHECK;
+	o.check = both[n->local];
+	bust_net_sync_emit(n, &o);
+	bust_net_check owner;
+	if (bust_net_sync_own(n, both, &owner)) {
+		bust_log("net: pulse %u: the other side's state differs here (score %d, gauge %d against %d, %d): taken", pulse,
+			both[n->local ^ 1].score, both[n->local ^ 1].gauge, owner.score, owner.gauge);
+		net_take_owner(b, &owner);
+	}
+}
+
+/* The other side's pulse, once its decision is in: its update in the pulse's gate word and clock, the steal transfer, the
+ * gauges' clamp; the dancer's command is as late as the decision. False while it has not come. */
+static bool net_resolve(bust_battle_state *const b)
+{
+	bust_net_sync *const n = &b->net;
+	bust_battle_ctx *const c = &b->ctx;
+	bust_net_decision d;
+	if (!n->pending || !bust_net_sync_take(n, n->pend_pulse, &d)) {
+		return !n->pending;
+	}
+	int const other = n->local ^ 1;
+	u32 const gate = c->gate;
+	s32 const snapshot = c->snapshot, counter = c->beat_counter, countdown = c->beat_countdown;
+	c->gate = n->pend_gate;
+	c->snapshot = n->pend_snapshot;
+	c->beat_counter = n->pend_counter;
+	c->beat_countdown = n->pend_countdown;
+	net_update(b, other, &d);
+	bust_steal_transfer(c);
+	clamp_gauges(b);
+	c->gate = gate;
+	c->snapshot = snapshot;
+	c->beat_counter = counter;
+	c->beat_countdown = countdown;
+	n->pending = false;
+	u32 const late = b->clock.tick - n->pend_tick;
+	if (late > n->late_max) {
+		n->late_max = late;
+	}
+	/* the move aims at the same beat, from later: its clip is fitted to the ticks left (apply_commands) */
+	bust_dancer_cmd *const cmd = &c->cmd[other];
+	if (cmd->valid && cmd->start && cmd->tick_off != BUST_TICK_NONE && cmd->tick_off > 0) {
+		cmd->tick_off = cmd->tick_off - (s32)late > 2 ? cmd->tick_off - (s32)late : 2;
+	}
+	/* hud_player's MISS for the pulse's reset, which the side's next update clears */
+	if (c->ps[other].flags & BUST_PF_RESET) {
+		b->miss_on[other] = true;
+		b->miss_timer[other] = 0x1e;
+	}
+	net_pulse_done(b, n->pend_pulse);
+	if (n->local == 0) {   /* the host: the pulse whole, for its spectators */
+		bust_net_out w;
+		memset(&w, 0, sizeof(w));
+		w.kind = BUST_NET_OUT_WATCH;
+		w.watch.pulse = n->pend_pulse;
+		w.watch.tick = n->pend_tick;
+		w.watch.d[0] = n->pend_local;
+		w.watch.d[1] = d;
+		w.watch.k[0] = bust_net_check_of(c, 0, n->pend_pulse);
+		w.watch.k[1] = bust_net_check_of(c, 1, n->pend_pulse);
+		bust_net_sync_emit(n, &w);
+	}
+	if (n->pend_end) {
+		n->pend_end = false;
+		song_end(b);
+	}
+	return true;
+}
+
+/* Side p's state set to the host's after a pulse (a spectator's copy that differs). */
+static void net_take_side(bust_battle_state *const b, int const p, bust_net_check const *const k)
+{
+	bust_player_state *const ps = &b->ctx.ps[p];
+	b->ctx.score[p] = k->score;
+	b->ctx.gauge[p] = k->gauge;
+	ps->last_move = k->last_move;
+	ps->combo = k->combo;
+	ps->flags = (u16)((ps->flags & ~BUST_NET_CHECK_FLAGS) | (k->flags & BUST_NET_CHECK_FLAGS));
+	ps->chain_state = k->chain_state;
+	ps->countdown = k->countdown;
+	ps->timing_err = k->timing_err;
+	ps->energy = k->energy;
+	ps->attack_param = k->attack_param;
+}
+
+/* A spectator's rules: both sides from the host's resolved pulses, which come ahead of the pulse (the spectator plays
+ * behind the players, and bust_battle_net_waits holds it past what the host has run); each pulse's outcome checked against
+ * the host's, the host's taken where it differs. */
+static void net_watch_rules(bust_battle_state *const b)
+{
+	bust_net_sync *const n = &b->net;
+	bust_battle_ctx *const c = &b->ctx;
+	bust_attack_promote(c);
+	if (!(c->gate & BUST_BG_CONFIRM)) {
+		bust_turn_human_update(c, 0);
+		bust_turn_human_update(c, 1);
+		return;
+	}
+	u32 const pulse = n->pulse++;
+	bust_net_watch w;
+	bool const have = bust_net_sync_watch_take(n, pulse, &w);
+	if (!have) {
+		bust_log("net: watching: pulse %u here before the host's came", pulse);
+	}
+	net_update(b, 0, have ? &w.d[0] : NULL);
+	net_update(b, 1, have ? &w.d[1] : NULL);
+	bust_steal_transfer(c);
+	clamp_gauges(b);
+	for (int p = 0; p < 2 && have; p++) {
+		bust_net_check const mine = bust_net_check_of(c, p, pulse);
+		if (!bust_net_check_equal(&mine, &w.k[p])) {
+			n->desyncs++;
+			bust_log("net: watching: pulse %u: side %d differs here (score %d, gauge %d against %d, %d): the host's taken", pulse, p,
+				mine.score, mine.gauge, w.k[p].score, w.k[p].gauge);
+			net_take_side(b, p, &w.k[p]);
+		}
+	}
+	n->done = pulse + 1;
+}
+
+/* The other side's command is as late as its decision: past the game frame where it would have taken effect on one device,
+ * a move's clip that has run its length would hold (or wrap) until it comes, a pause at the end of each of that dancer's
+ * moves. Its idle takes over instead, and the late move crossfades in from it (presentation: no rule reads a clip). */
+static void net_idle_other(bust_battle_state *const b, int const other)
+{
+	bust_net_sync const *const n = &b->net;
+	bust_battle_dancer const *const d = &b->dancer[other];
+	if (b->phase != BUST_PHASE_PLAY || b->clock.tick < n->pend_tick + 2u || (b->clock.tick & 1u) || d->looping || d->direct
+		|| d->pair_clip >= 0 || !clip_over(b, other)) {
+		return;
+	}
+	set_dancer(b, other, ANIM_WAIT, 0, true);
+}
+
+/* A versus round's rules with the other side on another device: this side's pad and pulse at once, the other side's pulse
+ * when its decision comes (its update, which reads no pad between pulses, waits with it). */
+static void net_rules(bust_battle_state *const b)
+{
+	bust_net_sync *const n = &b->net;
+	bust_battle_ctx *const c = &b->ctx;
+	if (n->watching) {
+		net_watch_rules(b);
+		return;
+	}
+	int const local = n->local, other = local ^ 1;
+	u16 held;
+	while (bust_net_sync_pop_pad(n, &held)) {
+		bust_pad_push(&c->pad[other], bust_pad_to_psx(held));
+	}
+	/* the local pad is in its history already (the tick's sample into b->human's ring, b->human being the local side): a
+	 * second push would put two samples a tick there and halve the matcher's windows */
+	bust_net_out o;
+	memset(&o, 0, sizeof(o));
+	o.kind = BUST_NET_OUT_PAD;
+	o.tick = b->clock.tick;
+	o.held = (u16)b->pad_held;
+	bust_net_sync_emit(n, &o);
+	net_resolve(b);
+	if (!(c->gate & BUST_BG_CONFIRM)) {
+		bust_attack_promote(c);
+		bust_turn_human_update(c, local);
+		if (!n->pending) {
+			bust_turn_human_update(c, other);
+		} else {
+			net_idle_other(b, other);
+		}
+		return;
+	}
+	if (n->pending) {   /* bust_battle_net_waits holds the clock before the next beat, so before the next pulse */
+		bust_log("net: pulse %u came with pulse %u still waiting", n->pulse, n->pend_pulse);
+	}
+	u32 const pulse = n->pulse++;
+	bust_attack_promote(c);
+	if (b->autoplay) {
+		s32 const code = autoplay_move(b, local);
+		c->scan_in_on[local] = true;
+		c->scan_in[local] = (bust_scan){ code, code != -1, 0 };
+	}
+	n->shown_score = c->score[local];   /* the presentation's, until the other side's pulse is in */
+	n->shown_flags = c->ps[local].flags;
+	net_update(b, local, NULL);
+	memset(&o, 0, sizeof(o));
+	o.kind = BUST_NET_OUT_DECISION;
+	o.decision.pulse = pulse;
+	o.decision.scanned = c->scan_out_on[local];
+	o.decision.scan = c->scan_out[local];
+	bust_net_sync_emit(n, &o);
+	n->pend_local = o.decision;
+	n->pending = true;
+	n->pend_pulse = pulse;
+	n->pend_tick = b->clock.tick;
+	n->pend_gate = c->gate;
+	n->pend_phase = b->clock.phase;
+	n->pend_snapshot = c->snapshot;
+	n->pend_counter = c->beat_counter;
+	n->pend_countdown = c->beat_countdown;
+	n->pend_end = false;
+	net_resolve(b);
+}
+
+void bust_battle_net_begin(bust_battle_state *const b, int const local)
+{
+	bust_net_sync_init(&b->net, local < 0 ? 0 : local);
+	b->net.watching = local < 0;   /* a spectator: neither side is this device's (player 1's view) */
+	b->human = local < 0 ? 0 : local & 1;
+	b->ctx.active_player = b->human;
+}
+
+void bust_battle_net_watch(bust_battle_state *const b, bust_net_watch const *const w)
+{
+	if (b->net.on && b->net.watching) {
+		bust_net_sync_watch_in(&b->net, w);
+	}
+}
+
+void bust_battle_net_progress(bust_battle_state *const b, u32 const tick)
+{
+	if (b->net.on && b->net.watching) {
+		bust_net_sync_progress(&b->net, tick);
+	}
+}
+
+void bust_battle_net_mixed(bust_battle_state *const b, bool const mixed) { b->net.mixed = mixed; }
+
+/* the flags the camera reads of a side's standing: the lead and an attack's queue and windup */
+#define SHOWN_FLAGS (BUST_PF_AHEAD | BUST_PF_ATTACK_QUEUED | BUST_PF_WINDUP)
+
+static bool shown_held(bust_battle_state const *const b, int const p)
+{
+	bust_net_sync const *const n = &b->net;
+	return n->on && !n->watching && n->pending && p == n->local;
+}
+
+s32 bust_battle_shown_score(bust_battle_state const *const b, int const p)
+{
+	return shown_held(b, p) ? b->net.shown_score : b->ctx.score[p & 1];
+}
+
+u16 bust_battle_shown_flags(bust_battle_state const *const b, int const p)
+{
+	u16 const live = b->ctx.ps[p & 1].flags;
+	return shown_held(b, p) ? (u16)((live & ~SHOWN_FLAGS) | (b->net.shown_flags & SHOWN_FLAGS)) : live;
+}
+
+u32 bust_battle_net_ready(bust_battle_state const *const b)
+{
+	bust_net_sync const *const n = &b->net;
+	if (!n->on || n->watching) {
+		return 0;
+	}
+	if (b->phase != BUST_PHASE_PLAY && !n->pending) {
+		return 0xffffffffu;   /* the stream is over: no pulse is left, every tick may run */
+	}
+	return n->pending ? n->pend_tick - 1 : b->clock.tick;
+}
+
+void bust_battle_net_pad(bust_battle_state *const b, u16 const held)
+{
+	if (b->net.on) {
+		bust_net_sync_pad(&b->net, held);
+	}
+}
+
+void bust_battle_net_decision(bust_battle_state *const b, bust_net_decision const *const d)
+{
+	if (b->net.on) {
+		bust_net_sync_decision(&b->net, d);
+	}
+}
+
+void bust_battle_net_check(bust_battle_state *const b, bust_net_check const *const k)
+{
+	bust_net_check owner;
+	if (b->net.on && bust_net_sync_theirs(&b->net, k, &owner)) {
+		bust_log("net: pulse %u: the other side's state differs here: its device's taken", owner.pulse);
+		net_take_owner(b, &owner);
+	}
+}
+
+bool bust_battle_net_out(bust_battle_state *const b, bust_net_out *const o) { return bust_net_sync_next_out(&b->net, o); }
+
+bool bust_battle_net_waits(bust_battle_state const *const b)
+{
+	bust_net_sync const *const n = &b->net;
+	if (n->on && n->watching) {
+		return b->running && b->clock.tick + 1 > n->ready_tick;   /* past what the host has run: its pulses not known yet */
+	}
+	if (!n->on || !n->pending || !b->running || bust_net_sync_has(n, n->pend_pulse)) {
+		return false;
+	}
+	/* the clock's phase steps on the even ticks (bust_beat_tick): the next tick would take the onset after the pulse */
+	u32 const next = b->clock.tick + 1;
+	if ((next & 1u) || (!b->clock.loop && n->pend_phase >= b->clock.beats)) {
+		return false;
+	}
+	return next >= bust_beat_time(&b->clock, n->pend_phase);
+}
+
+
 static void battle_tick_body(bust_battle_state *const b)
 {
 	if (!b->running) {
@@ -1613,7 +2008,9 @@ static void battle_tick_body(bust_battle_state *const b)
 			/* The confirm that ends the stream evaluates the last bar's input (mode13_run's
 			 * substate handler 0x80021a28 leaves before the turn handlers, so the last bar must be evaluated here). A freeze or an attack
 			 * there is refused by the handlers' room rule (0x80068740 + 3 < 8, Enthusiasm.md "type-8 block"). */
-			if (b->versus) {
+			if (b->versus && b->net.on) {
+				net_rules(b);
+			} else if (b->versus) {
 				/* mode 0x12: both sides are humans; each has its own pad ring. */
 				bust_pad_push(&c->pad[1 - b->human], bust_pad_to_psx(b->pad_held2));
 				bust_attack_promote(c);
@@ -1738,13 +2135,8 @@ static void battle_tick_body(bust_battle_state *const b)
 			/* hud_player (0x8002313c, both players each frame of the play: hud_frame 0x800230e0) keeps the gauge within
 			 * 0..0x6400 (0 to 100.0) before it draws: an idle miss's -0x300 never takes it below 0, so the level does not wait
 			 * for a debt to be paid back (practice, mode 22, draws its own HUD and has no such clamp) */
-			for (int p = 0; p < BUST_BATTLE_PLAYERS && !b->practice; p++) {
-				if (c->gauge[p] > 0x6400) {
-					c->gauge[p] = 0x6400;
-				}
-				if (c->gauge[p] < 0) {
-					c->gauge[p] = 0;
-				}
+			if (!b->net.pending) {   /* netplay: with the other side's pulse to come, after its update and the transfer */
+				clamp_gauges(b);
 			}
 			refresh_hud(b, 0);
 			refresh_hud(b, 1);
@@ -1764,30 +2156,10 @@ static void battle_tick_body(bust_battle_state *const b)
 				}
 			}
 		}
-		if (gate & BUST_BG_STREAM_END) {
-			/* beat_handler: leave the play phase, drop every combo. */
-			b->phase = BUST_PHASE_SONG_END;
-			bust_player_reset(c, 0);
-			bust_player_reset(c, 1);
-			b->hud_count[0] = b->hud_count[1] = 0;
-			/* An idle dancer plays its final clip once; a dancer still in a
-			 * move finishes that. In the 1P battle a dancer whose clip is over dances one more bar (the real FRIE ending: the
-			 * end states start 100 frames, a bar, after the stream's end) before the end state machine compares the scores. */
-			u32 const bar = 4 * (bust_beat_time(&b->clock, b->clock.beats) - bust_beat_time(&b->clock, b->clock.beats - 1));
-			for (int p = 0; p < BUST_BATTLE_PLAYERS; p++) {
-				b->end_state[p] = 0;
-				b->end_turn[p] = false;
-				bust_battle_dancer const *const dd = &b->dancer[p];
-				bool const over = dd->looping || dd->finished || b->clock.tick - dd->start_tick + 1 >= dd->length;
-				if (b->versus || b->practice || b->demo) {
-					if (dd->looping) {
-						set_dancer(b, p, ANIM_WAIT, 0, false);
-					}
-				} else if (over) {
-					set_dancer(b, p, 0, bar, false);
-				}
-			}
-			b->end_banner = false;
+		if ((gate & BUST_BG_STREAM_END) && b->net.pending) {
+			b->net.pend_end = true;   /* netplay: the last pulse ends when the other side's decision comes (net_resolve) */
+		} else if (gate & BUST_BG_STREAM_END) {
+			song_end(b);
 		}
 	}
 
@@ -2184,6 +2556,13 @@ bool bust_battle_fx_ring_at(bust_battle_state const *const b, int p, bust_fx_rin
 void bust_battle_tick(bust_battle_state *const b)
 {
 	if (!b->running) {
+		return;
+	}
+	/* netplay: the other side's pulse must end before the next beat; the clock holds until its decision comes (the music's
+	 * catch-up runs the ticks after) */
+	b->net.stalled = bust_battle_net_waits(b);
+	if (b->net.stalled) {
+		b->net.stall_ticks++;
 		return;
 	}
 	battle_tick_body(b);

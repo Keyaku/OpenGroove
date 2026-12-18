@@ -22,3 +22,4 @@ The research behind the engine (how the original game works, its file formats, i
 | [Modding](modding.md) | What a mod is and can bring, the example mod, checking and packing a mod, the rules a mod follows. |
 | [Testing](testing.md) | The test suite and its oracles, headless runs, frame shots as data, automation, tracing, the debug console, the CI checks. |
 | [Platforms](platforms.md) | The desktop, Android and iOS, controllers and touch, what differs per platform. |
+| [Netplay](netplay.md) | Two devices in one versus round: Bluetooth, the local network, the internet, the rendezvous server, how the devices stay together. |

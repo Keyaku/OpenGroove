@@ -1,0 +1,3 @@
+QR Code generator library (C) by Project Nayuki, release v1.8.0 (https://github.com/nayuki/QR-Code-generator, c/qrcodegen.c
+and c/qrcodegen.h at the tag v1.8.0), unchanged: SHA-256 qrcodegen.c 300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403, qrcodegen.h e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589.
+MIT License (the notice at the head of each file). The engine draws a friend link as a QR code with it (app/netplay.c).

@@ -214,11 +214,21 @@ void bust_platform_name_keyboard(bust_platform *p, bool on);
 void bust_platform_console_keyboard(bust_platform *p, bool on);
 /* Whether the editing key `key` (BUST_EDIT_*, held with anything or nothing) was pressed since the last read. */
 bool bust_platform_edit_key(bust_platform const *p, int key);
-/* The system's clipboard: its text into out (cut at n - 1 bytes; "" when it holds none), and `text` put on it. */
+/* The system's clipboard: its text into out (cut at n - 1 bytes; "" when it holds none), and `text` put on it; false when
+ * it cannot be. */
 void bust_platform_clipboard_get(char *out, size_t n);
-void bust_platform_clipboard_set(char const *text);
+bool bust_platform_clipboard_set(char const *text);
 /* Whether the system's on-screen keyboard is up (a phone's or a tablet's; false on a desktop). */
 bool bust_platform_name_keyboard_shown(bust_platform const *p);
+/* The system clipboard's text (malloc'd, the caller frees it), NULL when it holds none (a netplay address pasted). */
+char *bust_platform_clipboard_text(void);
+/* Netplay's phone as a controller (app/netplay.h): a virtual gamepad the controllers' list takes as any other (the next
+ * player's, its menus, its rebind); set: the game's pad bits (BUST_PAD_*) the phone holds, as the positions they are on a
+ * pad (cross the bottom, circle the right, square the left, triangle the top; SELECT the back button). False when the
+ * system gives none. */
+bool bust_platform_vpad_open(char const *name);
+void bust_platform_vpad_set(u32 held);
+void bust_platform_vpad_close(void);
 /* The system's first preferred language as two lower-case letters ("en"); false when it tells none. */
 bool bust_platform_system_language(char out[3]);
 bool bust_platform_pick_file(char const *title, char const *filter_name, char const *filter_exts, char *out, size_t n);
@@ -276,6 +286,14 @@ void bust_platform_gl_gpu_pick(void);
 /* The icon of the windows (RGBA, rows top to bottom): set on `p`'s window when it has one (p may be NULL) and on every
  * window made after. Kept across the renderer's windows; where the system shows none (a phone), unused. */
 void bust_platform_set_icon(bust_platform *p, u8 const *rgba, int w, int h);
+/* For work on a thread beside the one that draws (an effect's programs linked ahead: app/shaders.c): a context of the
+ * game's kind on a hidden window of its own. _open, on the main thread, makes it and leaves the game's own current there
+ * (false where the system gives none: a phone, a driver with one context); the worker thread takes it with
+ * _current(true) and lets it go with (false) before it ends; _close, on the main thread once that thread is joined,
+ * destroys it. */
+bool bust_platform_work_gl_open(bust_platform *p);
+bool bust_platform_work_gl_current(bool on);
+void bust_platform_work_gl_close(void);
 #ifdef BUST_VULKAN
 /* The Vulkan back end's window (gfx_vk.h): opened as for GL but a Vulkan window; the loader, the instance extensions the
  * window system needs and its surface on the back end's instance (a VkSurfaceKHR, NULL on failure); the present of a frame
@@ -293,14 +311,6 @@ bool bust_platform_gl_device(char const *mesa_device, bool nvidia_offload);
  * Vulkan loader's vkGetInstanceProcAddr whatever the game's window is (NULL without a loader), given back with _close. */
 bool bust_platform_side_gl_open(bust_platform *p);
 void bust_platform_side_gl_close(bust_platform *p);
-/* For work on a thread beside the one that draws (an effect's programs linked ahead: app/shaders.c): a context of the
- * game's kind on a hidden window of its own. _open, on the main thread, makes it and leaves the game's own current there
- * (false where the system gives none: a phone, a driver with one context); the worker thread takes it with
- * _current(true) and lets it go with (false) before it ends; _close, on the main thread once that thread is joined,
- * destroys it. */
-bool bust_platform_work_gl_open(bust_platform *p);
-bool bust_platform_work_gl_current(bool on);
-void bust_platform_work_gl_close(void);
 void *bust_platform_side_vk_open(void);
 void bust_platform_side_vk_close(void);
 char const *const *bust_platform_vk_extensions(unsigned *n);
@@ -322,6 +332,14 @@ u64 bust_platform_micros(void);
 void bust_platform_delay(u32 ms);
 /* Reads the input events without presenting a picture (a frame that shows nothing new). */
 void bust_platform_poll_input(bust_platform *p);
+/* Work done while the app is in the background and its loop is held (Android: SDL holds the engine's thread in its event
+ * pump from the activity's pause to its resume): fn(user) about every 20 ms, on a thread of its own but never beside the
+ * engine's code (a lock the engine's thread holds everywhere but in SDL's event pump). Nothing elsewhere: there the loop
+ * itself goes on. Set once. */
+void bust_platform_background_work(void (*fn)(void *user), void *user);
+/* A network game kept running in the background (Android: a foreground service and its notification saying `text`), or no
+ * longer (NULL). Nothing elsewhere. */
+void bust_platform_keep_running(char const *text);
 /* Whether an event that can change the picture is waiting, the queue left as it is (the next present reads it: a pass that
  * read the events and drew nothing lost them, since the input is read after each present). */
 bool bust_platform_input_pending(bust_platform const *p);
@@ -427,6 +445,8 @@ void bust_platform_set_music(bust_platform *p, struct bust_music *music);
 
 /* Sets the music's volume, 0..128. */
 void bust_platform_set_music_volume(bust_platform *p, int volume);
+/* The music's speed, a share of its own (1: as it is; netplay keeps two devices' songs in step with it: game/netpace.h). */
+void bust_platform_set_music_speed(bust_platform *p, double speed);
 /* The SOUND page's MUSIC and SFX volumes (0..100) over every song and sound but the movies'. */
 void bust_platform_set_gains(bust_platform *p, int music, int sfx);
 /* Silences the whole output, the movies' sound included (MUTE IN BACKGROUND); the voices and the song still advance. */

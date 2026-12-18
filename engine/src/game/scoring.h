@@ -103,6 +103,14 @@ typedef struct {
 
 #define BUST_TICK_NONE ((s32)0xf8000000)
 
+/* A confirm's scan of a side's pad (turn.c scan_press): the code found (-1 none), whether a face press armed a move, and the
+ * press's timing error. */
+typedef struct {
+	s32 code;
+	bool armed;
+	u16 err;
+} bust_scan;
+
 typedef struct {
 	bust_data const *data;
 	bust_beat_clock *clock;       /* beat_times[k] = bust_beat_time(clock, k) */
@@ -130,6 +138,12 @@ typedef struct {
 	 * taken once */
 	bool script_on[2];
 	s32 script_code[2];
+	/* netplay (game/netsync.h): a side's scan made on the other device, taken by the side's next human update at a confirm in
+	 * scan_press's place; and the scan the last confirm's human update made or took (scan_out_on false: it scanned none) */
+	bool scan_in_on[2];
+	bust_scan scan_in[2];
+	bool scan_out_on[2];
+	bust_scan scan_out[2];
 	bust_rng rng;
 	bust_dancer_cmd cmd[2];
 	bust_event ev[BUST_EVENTS_MAX];

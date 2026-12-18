@@ -18,7 +18,7 @@ static struct { char const *name; u8 action; s8 art; } const ACTIONS[] = {
 	{ "dance_view", BUST_FE_ACT_DANCE_VIEW, BUST_FE_ITEM_DANCE_VIEW },
 	{ "menu", BUST_FE_ACT_MENU, -1 }, { "back", BUST_FE_ACT_BACK, -1 }, { "sound", BUST_FE_ACT_SOUND, -1 },
 	{ "game", BUST_FE_ACT_GAME, -1 }, { "saves", BUST_FE_ACT_SAVES, -1 }, { "manual", BUST_FE_ACT_MANUAL, -1 }, { "pc_settings", BUST_FE_ACT_PC_SETTINGS, -1 },
-	{ "page", BUST_FE_ACT_PAGE, -1 }, { "controls", BUST_FE_ACT_CONTROLS, -1 },
+	{ "page", BUST_FE_ACT_PAGE, -1 }, { "controls", BUST_FE_ACT_CONTROLS, -1 }, { "network", BUST_FE_ACT_NETWORK, -1 },
 };
 
 static int find_action(char const *const name)

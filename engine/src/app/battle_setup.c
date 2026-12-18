@@ -900,8 +900,8 @@ static void camdir_env_fill(bust_battle_setup *const s)
 	}
 	e->music_clock = b->fin_state >= 3 ? b->fin_music_clock : (s32)b->clock.tick;   /* the finale's song restarts the clock */
 	for (int p = 0; p < 2; p++) {
-		e->score[p] = b->ctx.score[p];
-		e->flags[p] = b->ctx.ps[p].flags;
+		e->score[p] = bust_battle_shown_score(b, p);   /* a network round's pulse shown whole, both sides at once */
+		e->flags[p] = bust_battle_shown_flags(b, p);
 		bust_camdir_dancer *const d = &e->dancer[p];
 		d->kind = s->dancer_id[p];
 		d->flag5 = s->battle->dancer[p].flag5;   /* scene_start: the CPU opponent's slot (side 1 in every real-game capture) */

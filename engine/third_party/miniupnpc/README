@@ -1,0 +1,4 @@
+miniupnpc 2.3.5 by Thomas Bernard (https://miniupnp.tuxfamily.org, https://github.com/miniupnp/miniupnp, the tag
+miniupnpc_2_3_5: the archive's SHA-256 62858cfe25077481f53c54de51006f0e4eeb4528ddc81396d5fd37d5b664c9e2): the library's sources (miniupnpc/src/*.c of the library, their headers) and
+miniupnpc/include/*.h, unchanged. miniupnpcstrings.h is OpenGroove's (miniupnpc's build generates it). BSD 3-Clause License
+(LICENSE). The engine asks the router to forward the friends' UDP port with it (src/net/portmap.h).

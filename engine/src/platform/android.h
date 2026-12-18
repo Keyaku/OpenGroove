@@ -40,6 +40,9 @@ bool bust_android_take_stopped(void);
 void bust_android_set_gesture_exclusion(int const *r, int n);
 /* Sends the app behind the others, as Back does at a root activity (it keeps running, stopped). */
 void bust_android_move_to_back(void);
+/* A network game kept running in the background (a foreground service, its notification saying `text`), or no longer
+ * (NULL). */
+void bust_android_keep_running(char const *text);
 
 /* DISPLAY OUT's EXTEND (BustActivity's presentation). A display came, went or changed, or the presentation's surface did,
  * since the last call (clears it). */
@@ -68,6 +71,8 @@ void bust_android_restart(void);
 bool bust_android_take_volume(int *level, int *max);
 /* A mod zip shared to the app (BustActivity.takeShared): its path in the app's cache, once; the taker deletes the file. */
 bool bust_android_take_shared(char *path, size_t size);
+/* A friend link the app was opened with (opengroove://friend/...), taken once; false none. */
+bool bust_android_take_link(char *link, size_t size);
 /* The fold's hinge as the system reports it (BustActivity.foldChanged): x, y, w, h in the window's pixels; false: none. */
 bool bust_android_hinge(int out[4]);
 /* The phone's screen in tenths of a millimetre (from its density); 0 when unknown. */

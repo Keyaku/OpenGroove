@@ -191,6 +191,9 @@ void bust_fe_set_bar_busy(bool busy);
 /* Where y lies against the plain list's rows' band as last drawn: -1 above it (the tabs, the title), 0 in it (or no list
  * drawn), 1 below it (the bar). */
 int bust_fe_list_area_side(int y);
+/* The larger band the last list drawn (bust_fe_draw_list) leaves in its area: above its first row or under its last (above
+ * the bar); false when there is none. */
+bool bust_fe_list_room(int *y0, int *y1);
 /* The same with the right button's label and icon (the versus select's EXIT); NULL `right` leaves it out. */
 void bust_fe_draw_bar_ex(bust_fe_art const *art, bust_renderer *r, char const *left, char const *right, int right_icon);
 /* What the next bar's CONFIRM presses (pad bits; 0 Cross): a sound test's steps its track. Good for one bar. */

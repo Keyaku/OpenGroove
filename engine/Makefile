@@ -43,6 +43,9 @@ ifeq ($(IS_WINDOWS),)
 CFLAGS += -DBUST_CONSOLE_SOCKET
 LDLIBS += -pthread
 else
+# Winsock (src/net/sock.h: the netplay links, the Bluetooth sockets); bcrypt (src/net/crypto.c: the system's randomness);
+# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting); iphlpapi (miniupnpc: the interfaces' addresses)
+LDLIBS += -lws2_32 -lbcrypt -lbthprops -liphlpapi
 # MinGW's threads runtime linked in: the release zip ships SDL3.dll alone, and without libwinpthread-1.dll beside it the
 # program does not start
 LDLIBS += -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
@@ -98,7 +101,8 @@ endif
 
 SRC := $(wildcard src/util/*.c) $(wildcard src/format/*.c) $(wildcard src/model/*.c) \
        $(wildcard src/gfx/*.c) $(wildcard src/game/*.c) $(wildcard src/app/*.c) \
-       $(wildcard src/pack/*.c) $(wildcard src/script/*.c) $(wildcard src/extract/*.c) $(wildcard src/emu/*.c)
+       $(wildcard src/pack/*.c) $(wildcard src/script/*.c) $(wildcard src/extract/*.c) $(wildcard src/emu/*.c) \
+       $(wildcard src/net/*.c)
 SRC += $(wildcard src/platform/*.c)
 
 # Lua 5.4 (third_party/lua, MIT), built as it ships with its own warning level; left out: the standalone interpreter and
@@ -111,7 +115,21 @@ CFLAGS += -Ithird_party/lua
 # the committed scripts' place in the source tree: the fallback when none sit beside the executable
 CFLAGS += -DBUST_ENGINE_SCRIPTS_SOURCE='"$(CURDIR)/scripts"'
 
-OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ)
+# Monocypher 4.0.2 (third_party/monocypher, BSD-2-Clause or CC0): netplay's encryption (src/net/crypto.h), as it ships.
+MONO_OBJ := build/third_party/monocypher/monocypher.o
+CFLAGS += -Ithird_party/monocypher
+
+# QR Code generator 1.8.0 (third_party/qrcodegen, MIT): a friend link drawn as a QR code (app/netplay.c), as it ships.
+QR_OBJ := build/third_party/qrcodegen/qrcodegen.o
+CFLAGS += -Ithird_party/qrcodegen
+
+# miniupnpc 2.3.5 (third_party/miniupnpc, BSD-3-Clause): the router asked to forward the friends' port (src/net/portmap.h), as it ships.
+UPNP_SRC := $(addprefix third_party/miniupnpc/,addr_is_reserved.c connecthostport.c igd_desc_parse.c minisoap.c minissdpc.c miniupnpc.c miniwget.c minixml.c portlistingparse.c receivedata.c upnpcommands.c upnpdev.c upnperrors.c upnpreplyparse.c)
+UPNP_OBJ := $(patsubst third_party/%.c,build/third_party/%.o,$(UPNP_SRC))
+UPNP_CFLAGS := -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -DMINIUPNPC_GET_SRC_ADDR $(if $(IS_WINDOWS),-D_WIN32_WINNT=0x0601,-D_DEFAULT_SOURCE -D_BSD_SOURCE)
+CFLAGS += -Ithird_party/miniupnpc -DMINIUPNP_STATICLIB
+
+OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ) $(MONO_OBJ) $(QR_OBJ) $(UPNP_OBJ)
 DEP := $(OBJ:.o=.d)
 
 TESTS := $(patsubst tests/%.c,build/test_%,$(wildcard tests/*.c))
@@ -134,7 +152,7 @@ FLAG_SET := $(CC) $(CFLAGS) $(LDFLAGS) $(LDLIBS)
 # `make test`, `make tests` or `make all`, or one by name (`make build/test_test_NAME`): a binary run by hand after a
 # change to the engine is stale until then.
 .DEFAULT_GOAL := game
-game: build/bust_a_groove build/bustpack build/labeldump build/fontdump build/upscaledump help-check fonts compile-commands
+game: build/bust_a_groove build/bustpack build/labeldump build/fontdump build/upscaledump $(if $(IS_WINDOWS),,build/opengroove-lobby) help-check fonts compile-commands
 tests: $(TESTS)
 all: game tests
 
@@ -160,7 +178,7 @@ build/tools/check_help.o: tools/check_help/main.c build/.flags
 
 # The compilation database (build/compile_commands.json, for clangd and other tools): every source with the compiler and
 # flags this build gives it. Made again with every build of the program; rewritten only when it changes.
-TOOL_SRC := tools/check_help/main.c tools/spirv/main.c tools/fontdump/main.c tools/labeldump/main.c tools/upscaledump/main.c tools/bustpack/main.c tools/bustpack/bundle.c
+TOOL_SRC := tools/check_help/main.c tools/spirv/main.c tools/fontdump/main.c tools/labeldump/main.c tools/upscaledump/main.c tools/bustpack/main.c tools/bustpack/bundle.c tools/lobby/main.c
 compile-commands: build/.flags
 	@CC='$(CC)' CFLAGS='$(subst ','\'',$(CFLAGS))' LUA_CFLAGS='$(LUA_CFLAGS)' TEST_CFLAGS='$(TEST_CFLAGS)' sh tools/compile_commands.sh build/compile_commands.json \
 		CFLAGS $(SRC) $(TOOL_SRC) -- LUA_CFLAGS $(LUA_SRC) -- TEST_CFLAGS $(wildcard tests/*.c)
@@ -206,6 +224,15 @@ build/bust_a_groove: $(OBJ) build/version.o $(RES_OBJ) | compile-commands
 
 build/bustpack: build/tools/bustpack.o build/tools/bustpack_bundle.o $(filter-out build/app/main.o,$(OBJ))
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+# the netplay rendezvous server (tools/lobby, .claude/docs/engine/NETPLAY.md "The internet"): the lobby and the sockets only
+build/opengroove-lobby: build/tools/lobby.o build/net/lobby.o build/net/rendezvous.o build/net/sock.o build/net/discover.o \
+		build/net/udp_link.o build/net/group.o build/net/link.o build/util/bust_a_groove.o build/util/slow_io.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+build/tools/lobby.o: tools/lobby/main.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/tools/bustpack_bundle.o: tools/bustpack/bundle.c build/.flags
 	@mkdir -p $(dir $@)
@@ -278,6 +305,18 @@ build/%.o: src/%.c build/.flags
 build/third_party/lua/%.o: third_party/lua/%.c build/.flags
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(CC) $(LUA_CFLAGS) -c $< -o $@
+
+build/third_party/monocypher/%.o: third_party/monocypher/%.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(LUA_CFLAGS) -c $< -o $@
+
+build/third_party/qrcodegen/%.o: third_party/qrcodegen/%.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(LUA_CFLAGS) -c $< -o $@
+
+build/third_party/miniupnpc/%.o: third_party/miniupnpc/%.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(LUA_CFLAGS) $(UPNP_CFLAGS) -w -c $< -o $@
 
 # the POSIX calls the tests use that Windows lacks
 TEST_CFLAGS := $(if $(IS_WINDOWS),-include tests/win_posix.h)

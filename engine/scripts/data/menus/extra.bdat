@@ -16,6 +16,10 @@ label = MANUAL
 action = manual   # the booklet (data/manual.bdat, app/manual_screen.h)
 
 [row]
+label = NETWORK
+action = network   # netplay: two devices (app/netplay.h, .claude/docs/engine/NETPLAY.md)
+
+[row]
 label = CHEATS
 action = page
 page = cheats   # menus/cheats.bdat

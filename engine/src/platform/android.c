@@ -285,6 +285,31 @@ void bust_android_set_gesture_exclusion(int const *const r, int const n)
 bool bust_android_take_stopped(void) { return call_static("takeStopped", "()Z"); }
 void bust_android_move_to_back(void) { call_static("moveToBack", "()V"); }
 
+void bust_android_keep_running(char const *const text)
+{
+	JNIEnv *const env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+	jobject const act = (jobject)SDL_GetAndroidActivity();
+	if (!env || !act) {
+		return;
+	}
+	jclass const cls = (*env)->GetObjectClass(env, act);
+	jmethodID const m = cls ? (*env)->GetStaticMethodID(env, cls, "keepRunning", "(Ljava/lang/String;)V") : NULL;
+	jstring const s = m && text ? (*env)->NewStringUTF(env, text) : NULL;
+	if (m) {
+		(*env)->CallStaticVoidMethod(env, cls, m, s);
+	}
+	if ((*env)->ExceptionCheck(env)) {
+		(*env)->ExceptionClear(env);
+	}
+	if (s) {
+		(*env)->DeleteLocalRef(env, s);
+	}
+	if (cls) {
+		(*env)->DeleteLocalRef(env, cls);
+	}
+	(*env)->DeleteLocalRef(env, act);
+}
+
 /* ── DISPLAY OUT's EXTEND: the presentation on an external display ──────────────────────────────────────────── */
 
 /* The presentation's surface (BustActivity.GamePresentation) and the EGL surface the engine draws it through. The UI
@@ -421,6 +446,35 @@ bool bust_android_take_shared(char *const path, size_t const size)
 	bool const got = g_shared[0] != 0;
 	if (got) {
 		snprintf(path, size, "%s", g_shared); g_shared[0] = 0;
+	}
+	pthread_mutex_unlock(&g_share_lock);
+	return got;
+}
+
+/* ── A friend link opened with the app (BustActivity.takeShared: VIEW of opengroove://) ───────────────────────────── */
+
+static char g_link[128];
+
+JNIEXPORT void JNICALL Java_io_opengroove_engine_BustActivity_nativeLinkOpened(JNIEnv *const env, jclass const cls, jstring const link)
+{
+	(void)cls;
+	char const *const s = link ? (*env)->GetStringUTFChars(env, link, NULL) : NULL;
+	if (!s) {
+		return;
+	}
+	pthread_mutex_lock(&g_share_lock);
+	snprintf(g_link, sizeof g_link, "%s", s);
+	pthread_mutex_unlock(&g_share_lock);
+	(*env)->ReleaseStringUTFChars(env, link, s);
+}
+
+bool bust_android_take_link(char *const link, size_t const size)
+{
+	pthread_mutex_lock(&g_share_lock);
+	bool const got = g_link[0] != 0;
+	if (got) {
+		snprintf(link, size, "%s", g_link);
+		g_link[0] = 0;
 	}
 	pthread_mutex_unlock(&g_share_lock);
 	return got;

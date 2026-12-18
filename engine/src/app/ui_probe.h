@@ -4,6 +4,7 @@
 #ifndef BUST_APP_UI_PROBE_H
 #define BUST_APP_UI_PROBE_H
 
+#include "netplay.h"
 #include "option_page.h"
 #include "shader_test.h"
 #include "ui_record.h"
@@ -16,6 +17,8 @@
 int bust_ui_probe_page(bust_option_page *pg, bust_renderer *r, bust_fe_art const *art, bust_ui_node *nodes, int max, s16 (*ink)[4], int *root);
 /* The same for the SHADERS page's BENCHMARK screen (app/shader_test.h) in the state t holds. */
 int bust_ui_probe_shader_test(bust_shader_test *t, bust_renderer *r, bust_fe_art const *art, bust_ui_node *nodes, int max, s16 (*ink)[4], int *root);
+/* The same for the NETWORK screen (app/netplay.h) as np holds it. */
+int bust_ui_probe_netplay(bust_netplay *np, bust_renderer *r, bust_fe_art const *art, bust_ui_node *nodes, int max, s16 (*ink)[4], int *root);
 
 /* `shader_test:STAGE` in place of a page dumps the BENCHMARK's screen at that stage.
  * `bust_a_groove --ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--cursor N] [--lang L] [--png FILE] [--bench N]`: the

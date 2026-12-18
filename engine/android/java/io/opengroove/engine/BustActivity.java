@@ -65,6 +65,8 @@ public class BustActivity extends SDLActivity {
 	static native void nativeVolumeChanged(int level, int max);
 	/* A zip shared to the app or opened with it, copied into the app's cache: the engine installs it as a mod and deletes it. */
 	static native void nativeModShared(String path);
+	/* a friend link opened with the app (opengroove://friend/...) */
+	static native void nativeLinkOpened(String link);
 	/* A fold's hinge or two screens' gap in the game surface's pixels (x, y, w, h; all 0: none): the engine fits the picture
 	 * before it and gives the controller the part beyond (platform/sdl.c bust_hinge_take). Jetpack WindowManager reports it
 	 * (FoldTracker, from onStart to onStop); with none reported, BUST_HINGE (env.txt) simulates one. */
@@ -144,6 +146,14 @@ public class BustActivity extends SDLActivity {
 		else if (Intent.ACTION_SEND.equals(intent.getAction())) uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
 		if (uri == null) return;
 		intent.setAction(Intent.ACTION_MAIN);   /* taken once */
+		if ("opengroove".equalsIgnoreCase(uri.getScheme())) {
+			try {
+				nativeLinkOpened(uri.toString());
+			} catch (UnsatisfiedLinkError e) {
+				/* the engine not loaded yet: nothing to hand it to */
+			}
+			return;
+		}
 		final Uri from = uri;
 		final java.io.File dir = new java.io.File(getCacheDir(), "shared");
 		new Thread(new Runnable() {
@@ -535,6 +545,11 @@ public class BustActivity extends SDLActivity {
 			/* not a Samsung device */
 		}
 		return false;
+	}
+
+	/* A network game kept running in the background, or no longer (null): BustNet.keepRunning. */
+	public static void keepRunning(String text) {
+		BustNet.keepRunning(text);
 	}
 
 	/* Back at the top of the menus: the app goes behind the others, as a root activity does on Back (it keeps running,

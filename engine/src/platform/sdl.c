@@ -33,7 +33,10 @@
 #include "debugd.h"
 #include "pad.h"
 #ifdef __ANDROID__
+#include <android/log.h>
+
 #include "android.h"
+#include "../net/bt.h"
 #endif
 
 _Static_assert(sizeof ((bust_platform *)0)->keys_pressed == BUST_KEY_BYTES, "the key sets hold every key code, the mouse's too");
@@ -164,14 +167,95 @@ static void close_audio(bust_platform *const p)
 /* SDL sends the app's lifecycle events to event watches only, never to the queue */
 static SDL_AtomicInt g_foreground_return;
 
+/* The background work (bust_platform_background_work): its thread waits on g_bg_wake while the app is in front, and in the
+ * background runs the work whenever it holds g_gate, which the engine's thread holds but in SDL's event pump (where SDL
+ * holds it from the pause to the resume; it runs a frame or so after the pause before it stops there, the work waiting). */
+static SDL_Mutex *g_gate;
+static SDL_Semaphore *g_bg_wake;
+static SDL_AtomicInt g_in_background;
+static void (*g_bg_fn)(void *);
+static void *g_bg_user;
+
 static bool lifecycle_watch(void *const user, SDL_Event *const ev)
 {
 	(void)user;
 	if (ev->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
 		SDL_SetAtomicInt(&g_foreground_return, 1);
 	}
+	if (ev->type == SDL_EVENT_DID_ENTER_BACKGROUND && g_bg_wake) {
+		SDL_SetAtomicInt(&g_in_background, 1);
+		SDL_SignalSemaphore(g_bg_wake);
+	} else if (ev->type == SDL_EVENT_WILL_ENTER_FOREGROUND || ev->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+		SDL_SetAtomicInt(&g_in_background, 0);
+	}
 	return true;
 }
+
+static int SDLCALL background_thread(void *const user)
+{
+	(void)user;
+	for (;;) {
+		SDL_WaitSemaphore(g_bg_wake);
+		__android_log_print(ANDROID_LOG_INFO, "bust", "background: the work's thread woke");
+		u32 runs = 0;
+		u64 told = SDL_GetTicksNS();
+		while (SDL_GetAtomicInt(&g_in_background)) {
+			SDL_LockMutex(g_gate);
+			if (SDL_GetAtomicInt(&g_in_background)) {
+				g_bg_fn(g_bg_user);
+				runs++;
+			}
+			SDL_UnlockMutex(g_gate);
+			if (SDL_GetTicksNS() - told > SDL_NS_PER_SECOND * 5) {
+				told = SDL_GetTicksNS();
+				__android_log_print(ANDROID_LOG_INFO, "bust", "background: the work ran %u times", (unsigned)runs);
+			}
+			SDL_Delay(20);
+		}
+		__android_log_print(ANDROID_LOG_INFO, "bust", "background: in front again after %u runs of the work", (unsigned)runs);
+	}
+	return 0;
+}
+
+void bust_platform_background_work(void (*const fn)(void *), void *const user)
+{
+	if (g_gate || !fn) {
+		return;
+	}
+	g_bg_wake = SDL_CreateSemaphore(0);
+	g_gate = g_bg_wake ? SDL_CreateMutex() : NULL;
+	if (!g_gate) {
+		return;
+	}
+	g_bg_fn = fn;
+	g_bg_user = user;
+	SDL_LockMutex(g_gate);   /* the engine's thread: held but in the event pump */
+	SDL_Thread *const t = SDL_CreateThread(background_thread, "bust_background", NULL);
+	if (t) {
+		SDL_DetachThread(t);
+	}
+}
+
+void bust_platform_keep_running(char const *const text) { bust_android_keep_running(text); }
+
+static void gate_open(void)
+{
+	if (g_gate) {
+		SDL_UnlockMutex(g_gate);
+	}
+}
+
+static void gate_close(void)
+{
+	if (g_gate) {
+		SDL_LockMutex(g_gate);
+	}
+}
+#else
+void bust_platform_background_work(void (*const fn)(void *), void *const user) { (void)fn; (void)user; }
+void bust_platform_keep_running(char const *const text) { (void)text; }
+static void gate_open(void) {}
+static void gate_close(void) {}
 #endif
 
 /* The windows' icon (bust_platform_set_icon), given to every window made after it is set: its pixels, kept by the
@@ -219,6 +303,76 @@ void bust_platform_set_icon(bust_platform *const p, u8 const *const rgba, int w,
 /* A window of w x h (flags beyond the defaults), centred. A size past BUST_WINDOW_SIDE_MAX a side keeps its shape and
  * fits: no display is that large, and a surface beyond the graphics drivers' largest framebuffer is not refused by all
  * of them (Mesa's GL faults binding a context to one). */
+static SDL_JoystickID vpad_id;
+static SDL_Joystick *vpad;
+
+bool bust_platform_vpad_open(char const *const name)
+{
+	if (vpad) {
+		return true;
+	}
+	SDL_VirtualJoystickDesc d;
+	SDL_INIT_INTERFACE(&d);
+	d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+	d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;   /* every standard button, in order: joystick button i is gamepad button i */
+	d.button_mask = (Uint32)((1ull << SDL_GAMEPAD_BUTTON_COUNT) - 1);
+	d.name = name;
+	vpad_id = SDL_AttachVirtualJoystick(&d);
+	vpad = vpad_id ? SDL_OpenJoystick(vpad_id) : NULL;
+	if (!vpad && vpad_id) {
+		SDL_DetachVirtualJoystick(vpad_id);
+		vpad_id = 0;
+	}
+	return vpad != NULL;
+}
+
+void bust_platform_vpad_set(u32 const held)
+{
+	static struct { u32 bit; int button; } const map[] = {
+		{ BUST_PAD_CROSS, SDL_GAMEPAD_BUTTON_SOUTH }, { BUST_PAD_CIRCLE, SDL_GAMEPAD_BUTTON_EAST },
+		{ BUST_PAD_SQUARE, SDL_GAMEPAD_BUTTON_WEST }, { BUST_PAD_TRIANGLE, SDL_GAMEPAD_BUTTON_NORTH },
+		{ BUST_PAD_START, SDL_GAMEPAD_BUTTON_START }, { BUST_PAD_SELECT, SDL_GAMEPAD_BUTTON_BACK },
+		{ BUST_PAD_UP, SDL_GAMEPAD_BUTTON_DPAD_UP }, { BUST_PAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN },
+		{ BUST_PAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT }, { BUST_PAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT },
+	};
+	if (!vpad) {
+		return;
+	}
+	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+		SDL_SetJoystickVirtualButton(vpad, map[i].button, (held & map[i].bit) != 0);
+	}
+}
+
+void bust_platform_vpad_close(void)
+{
+	if (vpad) {
+		SDL_CloseJoystick(vpad);
+		vpad = NULL;
+	}
+	if (vpad_id) {
+		SDL_DetachVirtualJoystick(vpad_id);
+		vpad_id = 0;
+	}
+}
+
+char *bust_platform_clipboard_text(void)
+{
+	if (!SDL_HasClipboardText()) {
+		return NULL;
+	}
+	char *const t = SDL_GetClipboardText();
+	if (!t) {
+		return NULL;
+	}
+	size_t const n = strlen(t);
+	char *const copy = malloc(n + 1);
+	if (copy) {
+		memcpy(copy, t, n + 1);
+	}
+	SDL_free(t);
+	return copy;
+}
+
 static void text_keyboard(bust_platform *const p, bool const on, bool const name)
 {
 #if BUST_MOBILE
@@ -427,7 +581,14 @@ static bool open_start(bust_platform *const p)
 	 * DolphinBar's sake) and the 2015 Steam Controller over Bluetooth. Under Steam, Steam's own list of devices for SDL to
 	 * ignore (SDL_GAMECONTROLLER_IGNORE_DEVICES) still keeps the pads Steam Input holds away from SDL. */
 	SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_WII, "1", SDL_HINT_DEFAULT);
-#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#if defined(__ANDROID__)
+	/* on Android 12 and later SDL's start asks for nearby devices for it (a dialog over the app's start, the one that also
+	 * covers the local network on Android 17); the game asks for them on a Bluetooth row of NETWORK, so SDL reaches the
+	 * Steam Controller only once the player has allowed them there, from the next start (SDL decides once, at its start) */
+	if (SDL_GetAndroidSDKVersion() < 31 || bust_bt_permitted()) {
+		SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1", SDL_HINT_DEFAULT);
+	}
+#elif !(defined(__APPLE__) && TARGET_OS_IPHONE)
 	/* not on iOS: there SDL reaches the Steam Controller through CoreBluetooth, whose start asks the player to turn
 	 * Bluetooth on (a dialog over the app's start whenever it is off); the system's own pads (DualShock 4, DualSense,
 	 * Xbox, MFi) come through the GameController framework without it */
@@ -810,6 +971,47 @@ static void window_frame(bust_platform *const p, int const dw, int const dh)
 	}
 }
 
+static SDL_Window *work_window;
+static SDL_GLContext work_context;
+
+bool bust_platform_work_gl_open(bust_platform *p)
+{
+	if (work_context) {
+		return true;
+	}
+	if (!p || !p->window || !p->gl_context || gl_kind_made < 0 || bust_platform_mobile()) {
+		return false;   /* a phone has the one window */
+	}
+	gl_attributes(gl_kind_made);
+	work_window = SDL_CreateWindow("", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+	if (work_window) {
+		work_context = SDL_GL_CreateContext(work_window);   /* current on this thread: given back just below */
+	}
+	if (!work_context && work_window) {
+		SDL_DestroyWindow(work_window); work_window = NULL;
+	}
+	SDL_GL_MakeCurrent((SDL_Window *)p->window, (SDL_GLContext)p->gl_context);
+	SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
+	return work_context != NULL;
+}
+
+bool bust_platform_work_gl_current(bool const on)
+{
+	return work_context && SDL_GL_MakeCurrent(on ? work_window : NULL, on ? work_context : NULL);
+}
+
+void bust_platform_work_gl_close(void)
+{
+	if (work_context) {
+		SDL_GL_DestroyContext(work_context);
+	}
+	if (work_window) {
+		SDL_DestroyWindow(work_window);
+	}
+	work_context = NULL;
+	work_window = NULL;
+}
+
 #ifdef BUST_VULKAN
 
 /* The Vulkan library SDL loads, for a Vulkan window or by name: the system's, but on iOS, which has none, MoltenVK's
@@ -910,47 +1112,6 @@ void bust_platform_side_gl_close(bust_platform *p)
 		SDL_GL_MakeCurrent((SDL_Window *)p->window, (SDL_GLContext)p->gl_context);
 		SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
 	}
-}
-
-static SDL_Window *work_window;
-static SDL_GLContext work_context;
-
-bool bust_platform_work_gl_open(bust_platform *p)
-{
-	if (work_context) {
-		return true;
-	}
-	if (!p || !p->window || !p->gl_context || gl_kind_made < 0 || bust_platform_mobile()) {
-		return false;   /* a phone has the one window */
-	}
-	gl_attributes(gl_kind_made);
-	work_window = SDL_CreateWindow("", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-	if (work_window) {
-		work_context = SDL_GL_CreateContext(work_window);   /* current on this thread: given back just below */
-	}
-	if (!work_context && work_window) {
-		SDL_DestroyWindow(work_window); work_window = NULL;
-	}
-	SDL_GL_MakeCurrent((SDL_Window *)p->window, (SDL_GLContext)p->gl_context);
-	SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
-	return work_context != NULL;
-}
-
-bool bust_platform_work_gl_current(bool const on)
-{
-	return work_context && SDL_GL_MakeCurrent(on ? work_window : NULL, on ? work_context : NULL);
-}
-
-void bust_platform_work_gl_close(void)
-{
-	if (work_context) {
-		SDL_GL_DestroyContext(work_context);
-	}
-	if (work_window) {
-		SDL_DestroyWindow(work_window);
-	}
-	work_context = NULL;
-	work_window = NULL;
 }
 
 void *bust_platform_side_vk_open(void)
@@ -1637,11 +1798,16 @@ void bust_platform_clipboard_get(char *const out, size_t const n)
 	}
 }
 
-void bust_platform_clipboard_set(char const *const text)
+bool bust_platform_clipboard_set(char const *const text)
 {
-	if (text && !SDL_SetClipboardText(text)) {
-		bust_warnf("clipboard: %s\n", SDL_GetError());
+	if (!text) {
+		return false;
 	}
+	if (!SDL_SetClipboardText(text)) {
+		bust_warnf("clipboard: %s\n", SDL_GetError());
+		return false;
+	}
+	return true;
 }
 
 static void mouse_at(bust_platform *p, float const wx, float const wy)
@@ -1877,7 +2043,13 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 	}
 #endif
 	u32 tap[4] = { 0, 0, 0, 0 };
-	while (SDL_PollEvent(&ev)) {
+	for (;;) {
+		gate_open();   /* SDL may hold this thread in here (Android, in the background): the background work runs meanwhile */
+		bool const got = SDL_PollEvent(&ev);
+		gate_close();
+		if (!got) {
+			break;
+		}
 		Uint32 const t = ev.type;
 		/* the events that draw a picture before the next game frame (a controller's axis motion streams every frame and
 		 * changes nothing; its buttons are read from the polled state). A mouse motion alone waits for the next game frame:
@@ -2168,7 +2340,9 @@ void bust_platform_poll_input(bust_platform *const p)
 bool bust_platform_input_pending(bust_platform const *const p)
 {
 	(void)p;
+	gate_open();
 	SDL_PumpEvents();
+	gate_close();
 	return SDL_HasEvent(SDL_EVENT_QUIT) || SDL_HasEvents(SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST) ||
 		SDL_HasEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP) || SDL_HasEvent(SDL_EVENT_TEXT_INPUT) ||
 		SDL_HasEvents(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP) || SDL_HasEvent(SDL_EVENT_MOUSE_WHEEL) ||
@@ -2706,6 +2880,15 @@ void bust_platform_set_music_volume(bust_platform *const p, int volume)
 		volume = 128;
 	}
 	p->mix.music_volume = volume;
+}
+
+void bust_platform_set_music_speed(bust_platform *const p, double const speed)
+{
+	if (p && p->mix.music_speed != speed) {
+		audio_lock(p);
+		p->mix.music_speed = speed;
+		audio_unlock(p);
+	}
 }
 
 void bust_platform_set_gains(bust_platform *const p, int const music, int const sfx)

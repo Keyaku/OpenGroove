@@ -17,6 +17,9 @@ finish-args:
   - --filesystem=home:ro      # the disc dump where it is: a .cue names its .bin beside it
   - --filesystem=/run/media:ro
   - --filesystem=/media:ro
+  - --share=network           # netplay: the local network and the internet
+  - --allow=bluetooth         # netplay: Bluetooth sockets (classic RFCOMM, LE L2CAP)
+  - --system-talk-name=org.bluez   # netplay: BlueZ's profile and advertising managers
 modules:
   - name: opengroove
     buildsystem: simple

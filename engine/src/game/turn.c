@@ -70,6 +70,19 @@ static s32 scan_press(bust_battle_ctx *const c, int const p, bust_match_set cons
 	return -1;
 }
 
+/* The scan the other device made of side p's pad (netplay, game/netsync.h): what scan_press returned and armed there. */
+static s32 scan_given(bust_battle_ctx *const c, int const p)
+{
+	bust_player_state *const ps = PS(c, p);
+	bust_scan const *const s = &c->scan_in[p];
+	c->scan_in_on[p] = false;
+	if (s->armed) {
+		ps->flags |= BUST_PF_MOVE_ARMED;
+		ps->timing_err = s->err;
+	}
+	return s->code;
+}
+
 /* The frame's result: the active turn's scoring for the dancer whose turn it is (the special's voice on the code's edge
  * when `voice`), the move's result otherwise. */
 static void turn_result(bust_battle_ctx *const c, int const p, s32 code, bool const voice)
@@ -135,6 +148,7 @@ void bust_turn_human_update(bust_battle_ctx *const c, int const p)
 	if (c->gate & BUST_BG_CONFIRM) {
 		ps->flags &= (u16)~(BUST_PF_MOVE_ARMED | BUST_PF_HOLD_CLIP);
 		ps->timing_err = 0;
+		c->scan_out_on[p] = false;
 		if (ps->flags & BUST_PF_SPECIAL_DONE) {
 			ps->flags &= (u16)~BUST_PF_STEAL_PENDING;
 		} else if (ps->flags & BUST_PF_WINDUP) {
@@ -153,12 +167,16 @@ void bust_turn_human_update(bust_battle_ctx *const c, int const p)
 			}
 
 			if (set) {
-				s32 found = scan_press(c, p, set);
+				s32 found = c->scan_in_on[p] ? scan_given(c, p) : scan_press(c, p, set);
 				if (c->script_on[p]) {
 					found = c->script_code[p];
 					c->script_on[p] = false;
 					ps->flags |= BUST_PF_MOVE_ARMED;
 				}
+				c->scan_out_on[p] = true;
+				c->scan_out[p].code = found;
+				c->scan_out[p].armed = (ps->flags & BUST_PF_MOVE_ARMED) != 0;
+				c->scan_out[p].err = ps->timing_err;
 				code = steal_resolve(c, p, found, 0x16);
 				if (code == -1) {
 					bust_player_reset(c, p);

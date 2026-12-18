@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <sys/stat.h>
 
@@ -42,6 +43,8 @@
 #include "../app/settings_console.h"
 #include "../app/shaders.h"
 #include "../app/slot_screen.h"
+#include "../app/netplay.h"
+#include "../script/play_key.h"
 #include "../app/slots.h"
 #include "../app/stage_behaviours.h"
 #include "../app/touch_overlay.h"
@@ -59,6 +62,7 @@
 #include "../game/logos.h"
 #include "../game/matcher.h"
 #include "../game/music_fade.h"
+#include "../game/netpace.h"
 #include "../game/rebind.h"
 #include "../game/region.h"
 #include "../game/repeat.h"
@@ -70,6 +74,7 @@
 #include "../model/floor_tiles.h"
 #include "../model/model.h"
 #include "../model/stage.h"
+#include "../net/udp_link.h"
 #include "../pack/pack.h"
 #include "../pack/png.h"
 #include "../platform/debugd.h"
@@ -215,6 +220,21 @@ static void usage(void)
 		"  --debug on|off   the debug tools for this run (the freeze, the console, autoplay, the free camera, R; default on,\n"
 		"                   EXTRA > DEBUG sets it for good; a release build has none)\n"
 		"  --autoplay [low|good|best]  player 1 plays itself from the first battle (F5; default best); or BUST_AUTOPLAY=low|good|best|1\n"
+		"  --net-host [PORT]   netplay: host a game on that UDP port (37373) at once (.claude/docs/engine/NETPLAY.md)\n"
+		"  --net-join ADDRESS  netplay: join the game at ADDRESS[:PORT] at once (lan: the first one the local network's search finds)\n"
+		"  --net-server HOST[:PORT]  netplay: the rendezvous server for rooms (else BUST_NET_SERVER, net.txt)\n"
+		"  --net-room [CODE]   netplay: create a room on the rendezvous server at once (its code in the log), or join room CODE\n"
+		"  --net-ctrl-host [PORT]  netplay: wait for a phone as a controller on that UDP port (37373) at once\n"
+		"  --net-watch ADDRESS  netplay: watch the rounds of the host at ADDRESS[:PORT] at once\n"
+		"  --net-bt-host    netplay: host over Bluetooth at once\n"
+		"  --net-bt-join [NAME]  netplay: join over Bluetooth at once: the first nearby device offering the game (or the one named)\n"
+		"  --net-ctrl-bt-join [NAME]  netplay: be the controller of the first nearby device waiting for one (or the one named)\n"
+		"  --net-ctrl-join ADDRESS  netplay: be the controller of the device at ADDRESS[:PORT] at once\n"
+		"  --net-friend [CODE|LINK]  netplay, for tests: the NETWORK screen open at once; asks that player to be friends and invites\n"
+		"                  them, or (no code) accepts whoever asks and invites. BUST_DHT_BOOT=HOST:PORT,...: other bootstrap nodes\n"
+		"  --net-auto      netplay, for tests: the select chooses by itself, two rounds (with --autoplay), the outcomes printed, then out\n"
+		"  --net-auto-rounds N  with --net-auto: the rounds before EXIT (default 2; 0: REMATCH every time, until the other leaves)\n"
+		"  --net-auto-quit select|leave[:PULSE]  with --net-auto: the network pause's BACK TO THE SELECT or LEAVE THE MATCH at that pulse of the first round (20)\n"
 		"  --error-line on|off  the error line for this run (default as the debug tools; F8 toggles it)\n"
 		"  --console        open the debug console's control socket (tools/dev/bustctl.py; or BUST_CONSOLE=1 / =PORT for TCP)\n"
 		"  --music N        play the song N (0..39; 0..31 on the Japanese disc), -1 for none\n"
@@ -1207,6 +1227,8 @@ static int movie_lag(bust_platform *plat, int const lag)
 	return target;
 }
 
+static void net_background(void);
+
 /* One movie frame: wait for its time, draw it as a picture, present, and watch
  * for Start or Cross (mode 28 lets the active player's Start skip it). */
 /* An automation script (script/auto.h) on a screen outside the main loop (the logos, a movie): its step run with that
@@ -1229,6 +1251,7 @@ static bool ending_sink(void *const user, u32 const *const argb, int w, int h, d
 {
 	(void)index;
 	ending_ctx *const c = (ending_ctx *)user;
+	net_background();
 	c->start_ticks += hold_in_background(c->plat);
 	c->lag = movie_lag(c->plat, c->lag);
 	u32 const due = c->start_ticks + (u32)c->lag + (u32)(seconds * 1000.0);
@@ -1728,6 +1751,7 @@ static void error_line_draw(bust_renderer *r)
  * the window's size; drawn as the frame closes. */
 static bool g_con_screen;
 static int g_con_w, g_con_h;
+static bool g_ctrl_screen;   /* netplay's phone as a controller: its pad on the whole screen (ctrl_pass) */
 
 static void end_frame(bust_renderer *r)
 {
@@ -1743,7 +1767,8 @@ static void end_frame(bust_renderer *r)
 			bust_touch_edit_draw_under(&g_touch_edit, r, g_touch.w, g_touch.h, g_touch_guide[0], g_touch_guide[1], g_touch_guide[2], g_touch_guide[3]);
 		}
 		if (g_touch_settings) {
-			bust_touch_overlay_draw(&g_touch, g_touch_edit.open ? BUST_TOUCH_SHOW : bust_settings_touch_buttons(g_touch_settings), r, g_quit_font);
+			bust_touch_overlay_draw(&g_touch, g_touch_edit.open || g_ctrl_screen ? BUST_TOUCH_SHOW : bust_settings_touch_buttons(g_touch_settings), r,
+				g_quit_font);
 		}
 		if (g_dbg_touch && !g_touch_edit.open && !(g_con_screen && g_con.open)) {
 			bust_touch_debug_draw(r, g_quit_font, g_touch.w, g_touch.h, g_touch.text_xs, g_dbg_lit, debug_line());
@@ -2177,6 +2202,8 @@ static bool music_sped;   /* the round's song taken off the mixer by the console
 
 static void start_round_music(bust_music *const music, bust_platform *plat, int const forced, int stage_id, int *const playing)
 {
+	bust_stage_fx_init(&stage_fx);
+	stage_tier = 0;
 	start_round_music_inner(music, plat, forced, stage_id, playing);
 	g_music_shift = 0.0;
 	music_held = false;
@@ -2224,8 +2251,6 @@ static void release_round_music(bust_music *const music, bust_platform *plat, bu
 static void start_round_music_inner(bust_music *const music, bust_platform *plat, int const forced, int stage_id,
 	int *const playing)
 {
-	bust_stage_fx_init(&stage_fx);
-	stage_tier = 0;
 	if (!music) {
 		return;
 	}
@@ -2364,6 +2389,7 @@ typedef struct app {
 	int ending_arg;   /* --ending ID: play that dancer's ending movie and exit */
 	char const *auto_path;
 	char const *disc_arg;
+	char net_link[128];      /* a friend link given (the command line, a drop, an Android VIEW): taken on the menus */
 	int selftest;
 	char const *music_wav;
 	/* what the boot opens */
@@ -2482,6 +2508,46 @@ typedef struct app {
 	double tut_wait_at, tut_wait_shift;   /* the heard position it goes on at, and the bars (in seconds) the song has gone on by then */
 	bust_pause quit_dlg;
 	bust_pause import_dlg;   /* an import that failed (Android): TRY AGAIN? over why and where to import later */
+	/* netplay (app/netplay.h, .claude/docs/engine/NETPLAY.md "The app") */
+	bust_pause net_dlg;      /* a network round's pause: CONTINUE / BACK TO THE SELECT / LEAVE THE MATCH, the round running on under it */
+	bust_pause net_gone;     /* the other player went back to the select (net_gone_kind 1) or left (2): what next, the round stopped */
+	int net_gone_kind;
+	bool net_gone_host;      /* this device hosted the session that ended: its prompt offers to host again */
+	bust_np_way net_gone_way;
+	bust_netplay np;         /* the NETWORK screen, the link and the session */
+	int net_state;           /* 0 none, 1 the select in lockstep, 2 a round (loading or playing), 3 its end (the other's choice awaited) */
+	bool net_hold;           /* a round restarted in place waits for the start instant: no tick, no song */
+	bool net_paused;         /* a drop: the round stopped (no tick, no song) until both devices go on (net_pause_begin) */
+	bust_net_pace net_pace;  /* how far this device's song runs ahead of the other's (game/netpace.h) */
+	bust_pad_log net_pads;   /* the presses made while the battle waits; */
+	bool net_replay;         /* the ticks it makes up for take them, each tick its own moment's */
+	bool net_slowed;         /* this device's song is played slower to meet the other's */
+	u64 net_replay_us;       /* the moment the last of those ticks stood for */
+	u64 net_stall_us;        /* when the battle began to wait for the other device's decision (0 not waiting) */
+	u32 net_pause_tick;      /* the tick the round stopped at */
+	char const *net_cut_arg; /* BUST_NET_CUT "TICK:MS": the test's drop, every datagram this device sends lost for MS from TICK */
+	u64 net_cut_until;
+	/* a phone as a controller (app/netplay.h): this device takes one as a pad (vpad), or is one (ctrl_screen) */
+	bool vpad_on;
+	u32 ctrl_sent;           /* the buttons last sent (the phone) */
+	u16 watch_round;         /* a spectator: the host's round it watches (later rounds' items wait for it) */
+	u64 ctrl_sent_us;
+	char const *net_host_arg;   /* --net-host [PORT] */
+	char const *net_join_arg;   /* --net-join ADDRESS */
+	char const *net_server_arg; /* --net-server HOST[:PORT]: the rendezvous server (net/rendezvous.h) */
+	bool net_auto;           /* --net-auto: the select chooses by itself, the round plays itself, then the session ends */
+	char const *net_room_arg;   /* --net-room [CODE]: "" a room created at the boot, else that room joined */
+	char const *net_ctrl_host_arg;   /* --net-ctrl-host [PORT]: wait for a phone as a controller */
+	char const *net_ctrl_join_arg;   /* --net-ctrl-join ADDRESS: be one */
+	char const *net_watch_arg;       /* --net-watch ADDRESS: a spectator of that host's rounds */
+	char const *net_friend_arg;      /* --net-friend [CODE|LINK]: "" accepts whoever asks and invites */
+	bool net_bt_host;                /* --net-bt-host */
+	bool net_bt_ctrl;                /* --net-ctrl-bt-join: the Bluetooth join is a controller's */
+	char const *net_bt_join_arg;     /* --net-bt-join [NAME]: "" the first nearby device, else the one with that name */
+	int net_auto_rounds;     /* --net-auto: the rounds played */
+	int net_auto_max;        /* --net-auto-rounds: the rounds before EXIT (2; 0: REMATCH always) */
+	int net_auto_quit;       /* --net-auto-quit: the network pause's choice in the first round, 1 BACK TO THE SELECT, 2 LEAVE THE MATCH */
+	u32 net_auto_quit_pulse; /* at this pulse (20 by default) */
 	bust_pause end_retry;
 	bust_pause end_fever;
 	bust_pause end_dlg;
@@ -2514,6 +2580,27 @@ static void auto_touch(app *const a, bust_auto_input const *const ai)
 
 static app *g_prompt_app;   /* for end_frame's prompts_draw */
 
+/* A screen of the port's is up over the menu (SAVES, a settings page, the manual, NETWORK): it takes the input and the drawing. */
+static bool port_screen(app const *const a) { return a->slot_screen.open || a->opage.open || a->manual.open || a->np.open; }
+
+/* netplay (app/netplay.h): the pass's work, the round's start, the select, leaving */
+static void net_pass(app *a);
+static void net_bg_work(void *user);
+static void net_flush(app *a);
+static void net_pause_end(app *a);
+static void net_round_result(app *a);
+static void ctrl_input(app *a);
+static void ctrl_draw(app *a);
+static void net_watch_over(app *a);
+static void net_identity(app *a);
+static bool net_start_ready(app *a);
+static bool net_select(app const *a);
+static u32 net_auto_press(app *a);
+static void net_leave(app *a, char const *why);
+static void net_end_choice(app *a, bool rematch);
+static void net_to_select(app *a);
+static void net_gone_answer(app *a, bool yes);
+
 static app g_app;
 static s32 g_heard_ahead;   /* the clock's lead over the heard clock after the last pass, in ticks (BUST_TIMING_LOG) */
 static u64 tl_loop_start, tl_busy_us, tl_busy_max;   /* BUST_TIMING_LOG: the work outside the frame wait */
@@ -2527,6 +2614,7 @@ static void app_defaults(app *const a)
 	a->stage_code = "FRIE";
 	a->p1 = "FRIE"; a->p2 = "FRIE";
 	a->announcer_arg = -1;
+	a->net_auto_max = 2;
 	a->debug_arg = a->error_line_arg = -1;
 	a->variant = 0;
 	a->difficulty_arg = -1;
@@ -2599,6 +2687,36 @@ static bool parse_args(app *const a, int const argc, char **argv)
 			if (l) {
 				i++;
 			}
+		} else if (!strcmp(argv[i], "--net-host")) {
+			a->net_host_arg = i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9' ? argv[++i] : "37373";
+		} else if (!strcmp(argv[i], "--net-join") && i + 1 < argc) {
+			a->net_join_arg = argv[++i];
+		} else if (!strcmp(argv[i], "--net-server") && i + 1 < argc) {
+			a->net_server_arg = argv[++i];
+		} else if (!strcmp(argv[i], "--net-ctrl-host")) {
+			a->net_ctrl_host_arg = i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9' ? argv[++i] : "37373";
+		} else if (!strcmp(argv[i], "--net-ctrl-join") && i + 1 < argc) {
+			a->net_ctrl_join_arg = argv[++i];
+		} else if (!strcmp(argv[i], "--net-watch") && i + 1 < argc) {
+			a->net_watch_arg = argv[++i];
+		} else if (!strcmp(argv[i], "--net-friend")) {
+			a->net_friend_arg = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "";
+		} else if (!strcmp(argv[i], "--net-bt-host")) {
+			a->net_bt_host = true;
+		} else if (!strcmp(argv[i], "--net-bt-join") || !strcmp(argv[i], "--net-ctrl-bt-join")) {
+			a->net_bt_ctrl = !strcmp(argv[i], "--net-ctrl-bt-join");
+			a->net_bt_join_arg = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "";
+		} else if (!strcmp(argv[i], "--net-room")) {
+			a->net_room_arg = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "";
+		} else if (!strcmp(argv[i], "--net-auto")) {
+			a->net_auto = true;
+		} else if (!strcmp(argv[i], "--net-auto-rounds") && i + 1 < argc) {
+			a->net_auto_max = atoi(argv[++i]);
+		} else if (!strcmp(argv[i], "--net-auto-quit") && i + 1 < argc) {
+			char const *const q = argv[++i];
+			a->net_auto_quit = !strncmp(q, "select", 6) ? 1 : !strncmp(q, "leave", 5) ? 2 : 0;
+			char const *const at = strchr(q, ':');
+			a->net_auto_quit_pulse = at ? (u32)atoi(at + 1) : 20u;
 		} else if (!strcmp(argv[i], "--announcer") && i + 1 < argc) {
 			a->announcer_arg = !strcmp(argv[++i], "on") || !strcmp(argv[i], "1");
 		} else if (!strcmp(argv[i], "--variant") && i + 1 < argc) {
@@ -2684,6 +2802,8 @@ static bool parse_args(app *const a, int const argc, char **argv)
 			if (a->music_song < 0) {
 				a->music_song = 0;
 			}
+		} else if (!strncasecmp(argv[i], "opengroove://", 13)) {
+			snprintf(a->net_link, sizeof a->net_link, "%s", argv[i]);   /* a friend link opened with the program */
 		} else if (argv[i][0] != '-' && !a->disc_arg) {
 			a->disc_arg = argv[i];   /* a dump or a tree given bare (dropped on the program) */
 		} else {
@@ -3464,6 +3584,8 @@ static bool open_vulkan(app *a)
 static int open_window(app *a)
 {
 	bust_gl *gl = NULL;
+	/* Android: a network game goes on while the app is behind another; set up before any window (Vulkan's returns early) */
+	bust_platform_background_work(net_bg_work, NULL);
 #ifdef BUST_VULKAN
 	if (!a->headless && a->use_vk) {
 		if (open_vulkan(a)) {
@@ -3545,7 +3667,10 @@ static int open_pads_and_movies(app *a)
 
 	/* The opening movie plays before the title (modes 3/4) when the disc is at hand;
 	 * the five publisher logos (modes 1/2) come first. */
-	if (a->fe_active && !a->headless) {
+	/* a session from the command line (--net-*) goes straight in: no logos, no opening movie */
+	bool const net_cli = a->net_host_arg || a->net_join_arg || a->net_room_arg || a->net_ctrl_host_arg || a->net_ctrl_join_arg || a->net_watch_arg || a->net_friend_arg
+		|| a->net_bt_host || a->net_bt_join_arg;
+	if (a->fe_active && !a->headless && !net_cli) {
 		/* the menus' font from the logos on: an upright phone's controller under them writes START and HELP with it */
 		if (!g_quit_font && bust_ascifont_ready(&a->fe_art.font)) {   /* the disc's, or the open fonts standing in without it */
 			g_quit_font = &a->fe_art.font;
@@ -3614,6 +3739,10 @@ static void init_words(app *a)
 	bust_pause_init_loss(&a->loss_prompt, have ? &exe : NULL);
 	bust_pause_init_ask(&a->quit_dlg, have ? &exe : NULL);
 	bust_pause_init_ask(&a->import_dlg, have ? &exe : NULL);
+	bust_pause_init_end(&a->net_dlg, have ? &exe : NULL, false);   /* CONTINUE (BACK too) / BACK TO THE SELECT / LEAVE THE MATCH */
+	snprintf(a->net_dlg.exit, sizeof a->net_dlg.exit, "%s", bust_text("net.to_select"));
+	snprintf(a->net_dlg.quit, sizeof a->net_dlg.quit, "%s", bust_text("net.leave_row"));
+	bust_pause_init_ask(&a->net_gone, have ? &exe : NULL);   /* its rows set as it opens (net_gone_open) */
 	bust_pause_init_end(&a->end_retry, have ? &exe : NULL, false);
 	bust_pause_init_end(&a->end_fever, have ? &exe : NULL, true);
 	a->end_dlg = a->end_retry;
@@ -3684,7 +3813,7 @@ static int init_modes(app *a)
 	a->demo_round = 0;
 	a->pad2_mask = 0;
 	a->pad_held = 0; a->pad2_held = 0;
-	a->bat_latch = 0; a->bat_latch2 = 0;
+	a->bat_latch = 0; a->bat_latch2 = 0; a->net_replay = false;
 	/* The round end's prompt (Esc from a song's end to the round's: .claude/docs/engine/MENUS.md "Esc and the prompts"): its two forms, and the
 	 * one up. While it is up the game is frozen (no game frames, the mixer's FREEZE hold). */
 	a->choice_from = NULL;
@@ -4374,6 +4503,23 @@ static void pace_console(app *a)
 		shared = bust_android_take_shared(a->plat.dropped, sizeof a->plat.dropped);
 	}
 #endif
+#if defined(__ANDROID__)
+	if (!a->net_link[0]) {
+		bust_android_take_link(a->net_link, sizeof a->net_link);
+	}
+#endif
+	if (!strncasecmp(a->plat.dropped, "opengroove://", 13)) {   /* a URL the system opened with the app (iOS) */
+		snprintf(a->net_link, sizeof a->net_link, "%.127s", a->plat.dropped);
+		a->plat.dropped[0] = 0;
+	}
+	if (a->net_link[0] && a->fe_active && !bust_netplay_live(&a->np)) {   /* a friend link: NETWORK opened on it */
+		if (!a->np.open) {
+			net_identity(a);
+			bust_netplay_open(&a->np);
+		}
+		bust_netplay_link(&a->np, a->net_link);
+		a->net_link[0] = 0;
+	}
 	if (a->plat.dropped[0]) {   /* a mod dropped on the window, or shared to the app: installed into the mods' place */
 		char name[128] = "", err[400] = "";
 		if (bust_mod_install(a->plat.dropped, bust_modfiles_root(), name, sizeof name, err, sizeof err)) {
@@ -4489,7 +4635,7 @@ static bool menus_prompt_up(app const *const a)
 /* The title or the top menu, no screen over it: where BACK has nowhere to go back to. */
 static bool fe_at_root(app const *const a)
 {
-	return a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open &&
+	return a->fe_active && !port_screen(a) &&
 		(a->fe.screen == BUST_FE_TITLE || (a->fe.screen == BUST_FE_MENU && a->fe.menu_depth == 0));
 }
 
@@ -4999,7 +5145,7 @@ static int loop_pace(app *a, int *const elapsed_out)
 	 * the input is read after the next present. The menus draw every pass under the smooth types, moving or not (one steady
 	 * rate: a rate that rose while something moved and fell back after showed as uneven motion), and on the ticks alone under
 	 * the PS1 types, as the console. */
-	bool const menus = a->fe_active || a->credits_active || a->opage.open || a->slot_screen.open || a->manual.open;
+	bool const menus = a->fe_active || a->credits_active || port_screen(a);
 	if (!a->headless && !a->shot && !a->paused && elapsed == 0 && !a->plat.any_event && !bust_auto_active() &&
 		!(scene_between_ticks(a) && (scene_drawn(a) || menus)) && !g_help_moving &&
 		!bust_platform_input_pending(&a->plat)) {
@@ -5462,8 +5608,8 @@ static void draw_frontend(app *a, int elapsed)
 	bust_fe_set_bar_room(touch_bar_on());
 	bust_fe_set_sel_shown(&a->fe, bust_fe_sel_rows_above_bar(a->r));
 	a->fe.sel_end_gap = bust_fe_sel_end_gap(a->r);
-	bool const page_up = a->slot_screen.open || a->opage.open || a->manual.open || a->calib.open || a->stest.open;
-	if (!((a->slot_screen.open || a->opage.open || a->manual.open) && bust_ascifont_ready(&a->fe_art.font))) {
+	bool const page_up = port_screen(a) || a->calib.open || a->stest.open;
+	if (!(port_screen(a) && bust_ascifont_ready(&a->fe_art.font))) {
 		bust_fe_draw(&a->fe, &a->fe_art, a->r);
 		/* the template screens' plates and words (no disc art), in the frame over the static: a page opened over the menu
 		 * (SAVES, an option page, the manual, CALIBRATE) covers them, so they are left out, as the art's menu is */
@@ -5472,6 +5618,7 @@ static void draw_frontend(app *a, int elapsed)
 		}
 	}
 	bust_slot_screen_draw_art(&a->slot_screen, a->r, &a->fe_art, ui_ticks);
+	bust_netplay_draw_art(&a->np, a->r, &a->fe_art, ui_ticks);
 	if (a->manual.open && bust_ascifont_ready(&a->fe_art.font)) {
 		bust_manual_draw(&a->manual, a->r, &a->fe_art, &a->hud_art, &a->fe, ui_ticks);
 	}
@@ -5486,8 +5633,8 @@ static void draw_frontend(app *a, int elapsed)
 	}
 	{
 		char const *hk, *hs = help_target(&a->fe, a->fe_active, &a->opage, &a->slot_screen, NULL, &hk);
-		if (a->manual.open) {
-			hs = NULL;   /* the manual has no rows to describe */
+		if (a->manual.open || a->np.open) {
+			hs = NULL;   /* the manual has no rows to describe, nor has NETWORK */
 		}
 		touch_bar(a->r);
 		bool const bar = bust_fe_bar_drawn();
@@ -5633,9 +5780,13 @@ static void draw_loading(app *a, int elapsed)
 		round_line = false;
 		round_prime = 1;   /* the next pass draws its first frame behind the page, then waits for the planes */
 	}
-	if (page_done && !round_pending) {
+	if (page_done && !round_pending && net_start_ready(a)) {   /* netplay: the page stays until both devices start the song */
 		bust_loading_page_close(&loading_page, a->r);
 		start_round_music(a->music, &a->plat, a->music_song, a->battle.stage, &a->music_playing);
+		if (a->net_state == 2) {
+			bust_net_pace_reset(&a->net_pace);
+			bust_session_playing(&a->np.session);
+		}
 		if (a->tut_begin && a->battle.tutorial) {
 			tutorial_solo(a);
 		}
@@ -5729,6 +5880,9 @@ static void input_log(app const *a)
 	}
 	fflush(f);
 }
+
+/* Netplay: a hold of the round's clock at least this long is logged, in microseconds. */
+enum { NET_HELD_LOG_US = 100000 };
 
 /* One game frame of a battle: the tick, the stage's tier and behaviours, the music's fades and requests; true when the run's next round began loading (the frames left are dropped). */
 /* ── The port's Tutorial (app/tutorial.h; .claude/docs/engine/TUTORIAL.md) ── */
@@ -6032,9 +6186,17 @@ static void battle_round_ends(app *a)
 	 * overlay 3 and the next mode 0xf, the two-player select; there is no result screen. */
 	/* The port's: the prompt over the stage first (REMATCH / EXIT), the winner's to answer, player 1's on a draw; EXIT is
 	 * that leave. */
+	if (a->versus_state == 1 && a->battle.phase == BUST_PHASE_DONE && a->net_state == 2 && a->np.watch) {
+		net_watch_over(a);   /* a spectator: no prompt, its screen until the next round */
+		return;
+	}
 	if (a->versus_state == 1 && a->battle.phase == BUST_PHASE_DONE) {
 		a->versus_state = 2;
-		a->pause_owner = !(a->battle.ctx.ps[0].flags & 0x200) && (a->battle.ctx.ps[1].flags & 0x200) ? 1 : 0;
+		if (a->net_state == 2) {
+			net_round_result(a);
+		}
+		a->pause_owner = a->net_state ? a->np.session.side   /* netplay: each device's own player answers */
+			: !(a->battle.ctx.ps[0].flags & 0x200) && (a->battle.ctx.ps[1].flags & 0x200) ? 1 : 0;
 		bust_pause_open(&a->vs_prompt);
 		a->vs_prompt.frames = BUST_PAUSE_LOCK_FRAMES;   /* no lock: the round is over */
 	}
@@ -6150,6 +6312,9 @@ static void battle_overlays(app *a, bool const in_pause)
 	if (!in_pause && a->battle.phase == BUST_PHASE_RESULT && a->battle.cd_state == 1 && !g_con.hide_hud) {
 		countdown_labels(a);
 	}
+	if (a->net_state == 2 && a->np.session_on && a->np.session.clocks && !g_con.hide_hud && bust_settings_show_hud(a->settings)) {
+		bust_hud_net_meter(a->r, (bust_session_rtt_now(&a->np.session) + 500u) / 1000u);   /* netplay's connection meter */
+	}
 	if (a->prac_state == 3 && !a->quit_dlg.active) {
 		bust_practice_screen_draw_result(&a->prac_screen, a->r, &a->fe_art.font, a->battle.practice_total, bust_practice_rate(&a->battle),
 			a->battle.practice_finish, bust_practice_total(&a->battle), a->prac_choice);
@@ -6194,6 +6359,29 @@ static void battle_overlays(app *a, bool const in_pause)
 		if (bust_settings_menu_help(a->settings)) {
 			draw_menu_help(a->r, hs, hk, bar);
 		}
+	}
+}
+
+/* Netplay: the battle's clock was held for the other device's decision and makes up for it, a tick or more a pass. The next
+ * tick samples the pad as it was at the moment the tick stands for, so that the presses made in the hold keep their
+ * places in the bar. `left`: the ticks this pass still runs after it. */
+static void net_held_pad(app *const a, int const left)
+{
+	double const tick_us = 1e6 / BUST_TICKS_PER_SECOND;
+	double heard;
+	double behind = left;   /* the ticks between that moment and now */
+	if (!a->headless && a->music && bust_platform_music_heard(&a->plat, &heard) && heard > 0.0) {
+		behind = (heard - g_music_shift - bust_platform_input_latency(&a->plat)) * BUST_TICKS_PER_SECOND + a->battle.intro_delay
+			- (double)(a->battle.clock.tick + 1);
+	}
+	u64 const now = bust_platform_micros();
+	bool const last = behind < 1.0;
+	u64 at = last ? now : now - (u64)(behind * tick_us);
+	at = at > a->net_replay_us ? at : a->net_replay_us;   /* never back: a button let go would read as pressed again */
+	bust_battle_set_pad(&a->battle, bust_pad_log_tick(&a->net_pads, a->net_replay_us, at) | a->bat_latch);
+	a->net_replay_us = at;
+	if (last) {
+		a->net_replay = false;
 	}
 }
 
@@ -6319,7 +6507,7 @@ static bool battle_frame(app *a, int elapsed)
 		bust_platform_set_audio_hold(&a->plat, held ? BUST_MIXER_HOLD_FREEZE : BUST_MIXER_HOLD_NONE, 0);
 		held_was = held;
 	}
-	bool const in_pause = a->pause.active || a->prac_state == 3 || held;
+	bool const in_pause = a->pause.active || a->prac_state == 3 || held || a->net_gone.active;   /* the other player's gone: the round stops */
 	/* The Dance View is a round's pass like any other: its stage, sky, lights, scripts, camera and song run as a battle's
 	 * do. What differs is the tick (battle_game_frame), the clock (its own, not the song's), who may place the camera
 	 * (camera_held) and what is drawn over the scene (battle_picture). */
@@ -6386,7 +6574,48 @@ static bool battle_frame(app *a, int elapsed)
 	if (lesson) {
 		elapsed = 0;
 	}
+	if (a->net_hold) {   /* netplay: a rematch waits for the instant both devices start the song */
+		if (net_start_ready(a)) {
+			a->net_hold = false;
+			start_round_music(a->music, &a->plat, a->music_song, a->battle.stage, &a->music_playing);
+			bust_net_pace_reset(&a->net_pace);
+			bust_session_playing(&a->np.session);
+		}
+		elapsed = 0;
+	}
+	if (a->net_paused) {   /* netplay: a drop; both devices go on at the host's instant */
+		u64 const go = bust_session_go_at(&a->np.session);
+		if (go && bust_platform_micros() >= go) {
+			net_pause_end(a);
+		} else {
+			elapsed = 0;
+		}
+	}
 	for (int e = 0; e < elapsed; e++) {
+		if (!in_pause && bust_battle_net_waits(&a->battle)) {
+			bust_battle_tick(&a->battle);   /* netplay: the other side's decision is late; the clock holds (counted), the music runs on */
+			if (!a->net_stall_us) {
+				a->net_stall_us = bust_platform_micros();
+				if (!a->net_replay) {   /* a press no tick has sampled goes into the log */
+					a->net_replay_us = 0;
+					bust_pad_log_clear(&a->net_pads);
+					bust_pad_log_add(&a->net_pads, 1, a->pad_held, a->bat_latch);   /* the pad as the hold found it, for whichever tick is first */
+					a->bat_latch = 0;
+				}
+			}
+			break;
+		}
+		if (a->net_stall_us) {
+			u64 const held = bust_platform_micros() - a->net_stall_us;
+			if (held >= NET_HELD_LOG_US) {
+				bust_log("net: the clock held %u ms at tick %u for the other side's decision", (unsigned)(held / 1000), a->battle.clock.tick);
+			}
+			a->net_stall_us = 0;
+			a->net_replay = true;
+		}
+		if (a->net_replay) {
+			net_held_pad(a, elapsed - 1 - e);
+		}
 		if (battle_game_frame(a, in_pause, e)) {
 			break;
 		}
@@ -6561,9 +6790,15 @@ static bool import_pass(app *a)
 static void loop_draw(app *a, int const elapsed)
 {
 	if (import_pass(a)) {
+		net_background();   /* a room or a link waiting on the other device stays alive; the select waits for the content */
 		a->held = false; return;
 	}
+	net_pass(a);
 	a->held = false;
+	if (g_ctrl_screen) {
+		ctrl_draw(a);
+		return;
+	}
 	g_touch_bar_off = tutorial_live(a) && a->tut.frozen && !prompt_up(a);
 	/* the manual over a round (Practice's MANUAL): its dancer cards' portraits, which the round's release took, while it is up
 	 * (before the frame: an upload or a free inside one is not every back end's) */
@@ -6705,6 +6940,7 @@ static void gpu_mesh_check(app *a)
 /* The drawn frame's notices and shots; true when a capture run ends here. */
 static bool loop_finish(app *a)
 {
+	net_flush(a);
 	if (!a->data_noticed && bust_content_data_problems()) {   /* once, over the first screen: the log has the lines */
 		a->data_noticed = true;
 		notice_set(bust_tr_text("notice.game_data_problem"), bust_tr_text("notice.made_for_another_version_or_not_whole"),
@@ -6945,6 +7181,12 @@ static bust_pause *prompt_up(app *a)
 	if (a->import_dlg.active) {
 		return &a->import_dlg;
 	}
+	if (a->net_gone.active) {
+		return &a->net_gone;
+	}
+	if (a->net_dlg.active) {
+		return &a->net_dlg;
+	}
 	if (a->quit_dlg.active) {
 		return &a->quit_dlg;
 	}
@@ -6980,7 +7222,7 @@ static void prompts_draw(bust_renderer *r)
 	if (!p || g_con.hide_hud) {
 		return;
 	}
-	bool const menus_font = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg;
+	bool const menus_font = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg || p == &a->net_dlg || p == &a->net_gone;
 	if (menus_font && !g_quit_font) {
 		return;
 	}
@@ -7001,7 +7243,7 @@ static void prompts_draw(bust_renderer *r)
 /* A menu or a prompt is up: the keyboard's CONFIRM and BACK are the menus', the pointer acts on its targets. */
 static bool menus_up(app *a)
 {
-	return a->fe_active || a->slot_screen.open || a->opage.open || a->manual.open || prompt_up(a)
+	return a->fe_active || port_screen(a) || prompt_up(a)
 		|| (a->prac_state == 2 && bust_practice_select_shown(&a->battle)) || a->prac_state == 3
 		|| (tutorial_live(a) && a->tut.frozen && a->tut.need == BUST_TUT_NEED_CONFIRM);   /* a lesson's page: the menus' confirm */
 }
@@ -7055,7 +7297,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	 * round with one human is player 1's pad alone (a second pad turned on does nothing), or player 2's while player
 	 * 1's is gone; player 2's pad is the second player's in VERSUS and the front end. */
 	int slot1 = bust_pad_player(&a->plat.pads, 0), slot2 = bust_pad_player(&a->plat.pads, 1);
-	if (slot1 < 0 && !(a->fe_active || a->battle.versus)) {
+	if (slot1 < 0 && !(a->fe_active || (a->battle.versus && !a->battle.net.on))) {   /* a network round: one human here */
 		slot1 = slot2; slot2 = -1;
 	}
 	/* VERSUS is offered with a second player's input: two controllers, or a keyboard and a controller (the original's
@@ -7155,10 +7397,12 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		}
 		/* each side's player: in versus player 2 has their own device (pad 1, or their keys) and player 1 the first pad
 		 * when there are two (map_pad); AUTO follows each one's last press. Otherwise the CPU's
-		 * side shows the human's set. */
+		 * side shows the human's set, and so does a network round's other side: this device's one player uses its own
+		 * set (a touch screen's, a pad's, the setting's), whatever side the session gave it. */
+		bool const two_here = a->battle.versus && !a->battle.net.on;
 		bust_icons_scheme sc1 = sc, sc2 = sc;
 		static bool p1_keys = true, p2_keys = true;
-		if (a->battle.versus) {
+		if (two_here) {
 			bool other = false, p2k = p2_keys_pressed(a->plat.keys_pressed, sizeof a->plat.keys_pressed, &other);
 			bool const pad1 = bust_platform_controller_buttons_of(&a->plat, slot2) != 0;
 			bool const pad0 = bust_platform_controller_buttons_of(&a->plat, slot1) != 0;
@@ -7186,7 +7430,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		}
 		int h = a->battle.human == 1 ? 1 : 0;
 		bust_hud_set_faces(h, &sc1, btn, key);
-		if (a->battle.versus) {
+		if (two_here) {
 			bust_hud_set_faces(1 - h, &sc2, btn2, key2);
 		} else {
 			bust_hud_set_faces(1 - h, &sc1, btn, key);
@@ -7376,7 +7620,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 		static bust_dir_repeat nav_rep;
 		/* the menus but those that repeat by themselves: the front end's lists while they have the input (no screen over
 		 * them); a screen over the front end (a settings page, SAVES, a prompt) repeats here */
-		bool const fe_reads = a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open && !prompt_up(a);
+		bool const fe_reads = a->fe_active && !port_screen(a) && !prompt_up(a);
 		bool const nav = !bust_auto_active() && menus_up(a) && !fe_reads;
 		u32 dirs = BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT, again = 0;
 		/* counted in game frames: a pass with none (an event's at a high draw rate) takes a new press only */
@@ -7390,7 +7634,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	}
 
 	/* Whether PAUSE (the keyboard's, the touch button) can open a pause now: in a battle's play, or the Dance View. */
-	in->can_pause_now = !a->fe_active && !a->credits_active && !loading_page.active && !a->slot_screen.open && !a->opage.open && !a->manual.open &&
+	in->can_pause_now = !a->fe_active && !a->credits_active && !loading_page.active && !port_screen(a) &&
 		((a->dview.active && !a->view_dlg.active) || (!a->dview.active && !a->pause.active && a->free_state != 2 && a->prac_state != 3 &&
 		a->battle.phase == BUST_PHASE_PLAY &&
 		(a->prac_state == 1 || a->prac_state == 2 || a->versus_state == 1 || a->free_state == 1 || a->run.result.state == BUST_RUN_ACTIVE)));
@@ -7521,7 +7765,7 @@ static bool touch_buttons(app *a, pass_input *const in)
 		}
 		g_touch.text_xs = a->plat.pic_w > 0 && bust_gfx_height(a->r) > 0
 			? (f32)a->plat.pic_h * (f32)bust_gfx_width(a->r) / ((f32)a->plat.pic_w * (f32)bust_gfx_height(a->r)) : 1.0f;
-		if (g_extend) {   /* the phone is the controller: the battle's buttons everywhere, always shown, START at PAUSE's place */
+		if (g_extend || g_ctrl_screen) {   /* the phone is the controller: the battle's buttons everywhere, always shown, START at PAUSE's place */
 			tctx = BUST_TOUCH_CTX_BATTLE;
 			tmode = BUST_TOUCH_SHOW;
 		}
@@ -7551,7 +7795,7 @@ static bool touch_buttons(app *a, pass_input *const in)
 			bust_touch_overlay_set_insets(l * tw / pw2, t * th / ph2, r * tw / pw2, b * th / ph2);
 		}
 		g_touch.side = a->battle.human == 1 ? 1 : 0;   /* the face buttons show the human's icon set (bust_hud_set_faces) */
-		bool const as_controller = g_extend || (upright && g_touch.screen);
+		bool const as_controller = g_extend || g_ctrl_screen || (upright && g_touch.screen);
 		bust_touch_overlay_set_on_menu(in->menu_ctx);
 		g_title_controller = as_controller;
 		bust_touch_overlay_update(&g_touch, tmode, tf, editing ? 0 : nf, a->plat.touch_began && nf > 0, other, tctx,
@@ -7610,7 +7854,7 @@ static bool touch_buttons(app *a, pass_input *const in)
 /* A front end screen plays its leave after a confirm: the main menu's rows rising away, the select's confirm. */
 static bool fe_leaving(app const *a)
 {
-	if (!a->fe_active || a->slot_screen.open || a->opage.open || a->manual.open) {
+	if (!a->fe_active || port_screen(a)) {
 		return false;
 	}
 	if (a->fe.screen == BUST_FE_MENU) {
@@ -7652,7 +7896,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 		static int drag_x0;
 		static bust_fe_sel_zone zone;
 		static bool swiped;
-		bool const on_select = a->fe_active && a->fe.screen == BUST_FE_SELECT && !a->slot_screen.open && !a->opage.open && !a->manual.open;
+		bool const on_select = a->fe_active && a->fe.screen == BUST_FE_SELECT && !port_screen(a);
 		int mx = a->plat.mouse_x * bust_gfx_width(a->r) / (bust_gfx_pixel_width(a->r) > 0 ? bust_gfx_pixel_width(a->r) : 1);
 		int my = bust_gfx_view_top(a->r) + a->plat.mouse_y * bust_gfx_height(a->r) / (bust_gfx_pixel_height(a->r) > 0 ? bust_gfx_pixel_height(a->r) : 1);   /* the drawing space's y (a view taller than 256 starts above 0) */
 		static int slider_row = -1;   /* a press that began on a slider holds it to the release, wherever the pointer goes */
@@ -7837,7 +8081,7 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 				if (hk == BUST_HIT_MENU && !(hi < a->fe.menu_count && (a->fe.menu_row[hi].enabled || a->fe.menu_row[hi].action == BUST_FE_ACT_VERSUS))) {
 					confirm = false;
 				}
-				if (a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open) {
+				if (a->fe_active && !port_screen(a)) {
 					a->fe.point = hi;
 				}
 				break;
@@ -7849,6 +8093,8 @@ static bool menu_mouse(app *a, pass_input const *const in, int const elapsed)
 					on_row = bust_shader_test_point(&a->stest, hi);
 				} else if (a->slot_screen.open) {
 					on_row = bust_slot_screen_point(&a->slot_screen, hi);
+				} else if (a->np.open) {   /* NETWORK: its own cursor (a tap confirmed the row under it, not the tapped one) */
+					on_row = bust_netplay_point(&a->np, hi);
 				} else if (a->opage.open) {
 					/* a finger selects as it taps, not as it lands: what the tap does depends on the row it found */
 					a->opage.cue = 0;
@@ -8035,13 +8281,13 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 	if (round_prompt && (a->fe_active || a->credits_active || a->dview.active || a->prac_state == 3 || a->slot_screen.open)) {
 		return 0;
 	}
-	bool const esc_backs = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg;
+	bool const esc_backs = p == &a->quit_dlg || p == &a->end_dlg || p == &a->import_dlg || p == &a->net_dlg || p == &a->net_gone;
 	bust_pause_result r = BUST_PAUSE_NONE;
 	if (!g_con.hide_hud) {
 		/* a versus round's pause and its end prompt read their owner's buttons alone: the other player neither moves nor
 		 * answers them */
 		bool const owned = (p == &a->pause && a->versus_state == 1 && a->battle.versus) || p == &a->vs_prompt;
-		u32 const mine = owned && a->pause_owner == 1 ? a->pad2_mask : a->pad_mask;
+		u32 const mine = owned && a->pause_owner == 1 && !a->net_state ? a->pad2_mask : a->pad_mask;
 		r = bust_pause_tick(p, esc_backs && (kb_esc || kb_back) ? BUST_PAD_BACK : mine);
 		if (p->cue) {
 			bust_cue const c = { BUST_CUE_ANY_SLOT, p->cue, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 }; bust_cue_play(&c);
@@ -8054,6 +8300,20 @@ static int prompts_input(app *const a, bool kb_esc, bool kb_back)
 	a->pad_held = a->pad2_held = 0;
 	if (p == &a->quit_dlg) {
 		return r == BUST_PAUSE_YES ? -1 : 1;
+	}
+	if (p == &a->net_dlg) {
+		if (r == BUST_PAUSE_RETRY) {
+			net_to_select(a);
+		} else if (r == BUST_PAUSE_QUIT) {
+			net_leave(a, NULL);
+		}
+		return 1;
+	}
+	if (p == &a->net_gone) {
+		if (r == BUST_PAUSE_YES || r == BUST_PAUSE_NO) {
+			net_gone_answer(a, r == BUST_PAUSE_YES);
+		}
+		return 1;
 	}
 	if (p == &a->import_dlg) {
 		if (r == BUST_PAUSE_YES || r == BUST_PAUSE_NO) {
@@ -8173,7 +8433,7 @@ static bool input_escape(app *const a, pass_input const *const in)
 			/* a lost round's own screens: the countdown takes Esc as Cross (it speeds the count up; a phone back from the
 			 * background does nothing there), its GAME OVER and the loss's prompt take nothing */
 			int const cd = !a->fe_active && a->battle.running && a->battle.phase == BUST_PHASE_RESULT ? a->battle.cd_state : 0;
-			bool const in_round = !a->fe_active && !a->credits_active && !loading_page.active && !a->slot_screen.open && !a->opage.open && !a->manual.open &&
+			bool const in_round = !a->fe_active && !a->credits_active && !loading_page.active && !port_screen(a) &&
 				!round_menu;
 			if (round_menu && !a->fe_active) {
 				/* a round's own prompt after it (Free Play's, practice's result): still the round, its QUIT is the way out */
@@ -8274,7 +8534,7 @@ static bool input_debug(app *const a, pass_input const *const in)
 	 * screen, which froze the next battle). */
 	{
 		/* not behind a loading page: R there restarted a round not built yet, its song under the page and again at the close */
-		bool const in_battle = !a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open
+		bool const in_battle = !a->fe_active && !port_screen(a)
 			&& !round_pending && !loading_page.active;
 		u8 dkeys[sizeof(a->plat.keys_pressed)];
 		debug_keys(a, dkeys);
@@ -8483,6 +8743,22 @@ static bool input_overlays(app *a)
 			take_slot(a);
 		}
 	}
+	if (a->np.open) {   /* NETWORK (app/netplay.h) */
+		if (bust_netplay_typing(&a->np)) {
+			if (bust_netplay_type(&a->np, a->plat.text, bust_platform_edit_key(&a->plat, BUST_EDIT_BACKSPACE), bust_key_on(a->plat.keys_pressed, '\r'),
+					bust_key_on(a->plat.keys_pressed, 27)) && a->np.cue) {
+				play_ui_cue(a->sel_sfx, a->np.cue);
+			}
+			a->plat.text[0] = 0;
+		}
+		if (bust_netplay_input(&a->np, a->pad_mask)) {
+			if (a->np.cue) {
+				play_ui_cue(a->sel_sfx, a->np.cue);
+			}
+			a->pad_mask = 0;
+			a->pad_held = a->pad2_held = 0;
+		}
+	}
 
 	return false;
 }
@@ -8526,6 +8802,7 @@ static bool open_menu_screen(app *const a, bust_fe_event ev)
 {
 	switch (ev) {
 	case BUST_FE_OPEN_SAVES: bust_slot_screen_open(&a->slot_screen, a->slots); break;
+	case BUST_FE_OPEN_NETWORK: net_identity(a); bust_netplay_open(&a->np); break;
 	case BUST_FE_OPEN_MANUAL:
 		if (bust_ascifont_ready(&a->fe_art.font)) {
 			bust_manual_open(&a->manual);
@@ -8681,6 +8958,7 @@ static void console_battle(app *const a)
 	a->paused = false; a->frozen = false; a->con_resume = false; g_con.open = false;
 	bust_platform_set_audio_paused(&a->plat, false);
 	a->pause.active = false; a->quit_dlg.active = false; a->end_dlg.active = false; a->view_dlg.active = false; a->import_dlg.active = false;
+	a->net_dlg.active = false;
 	a->slot_screen.open = false;
 	a->manual.open = false;
 	bust_option_page_abandon(&a->opage);
@@ -8791,9 +9069,928 @@ static void start_practice(app *const a)
 	a->fe_active = false;
 }
 
+/* Netplay (app/netplay.h, .claude/docs/engine/NETPLAY.md "The app"): the NETWORK screen's session in the game's flow. The
+ * session past its handshake opens the versus select in lockstep; the select's end makes the round (the host's set-up: the
+ * seed, the dancers, the costumes, the stage); the round's song starts at one instant on both devices; its end asks each
+ * player REMATCH / EXIT and the two answers decide; leaving, or a session that closes, brings the NETWORK screen back. */
+
+/* Who this device is, for the handshake: the edition, the content's play key, the clear and unlock flags, the slot's name. */
+static void net_identity(app *const a)
+{
+	bust_msg_hello *const h = &a->np.hello;
+	memset(h, 0, sizeof *h);
+	h->edition = (u8)bust_region_get();
+	u64 const key = bust_play_key();
+	h->content = (u32)(key ^ (key >> 32));
+	if (a->progress) {
+		h->records[0] = a->progress->records.clear_a;
+		h->records[1] = a->progress->records.clear_b;
+		h->records[2] = a->progress->records.unlock5;
+		h->records[3] = a->progress->records.unlock3;
+	}
+	snprintf(h->version, sizeof h->version, "%.23s", bust_version);
+	char name[BUST_NET_NAME] = "";
+	if (a->slots && a->slots->current >= 0) {
+		bust_slots_slot_name(a->slots, a->slots->current, name, (int)sizeof name);
+	}
+	snprintf(h->name, sizeof h->name, "%.15s", name[0] ? name : "PLAYER");
+	/* the rendezvous server: the command line's, the environment's, else net.txt's `server = HOST[:PORT]` beside the settings */
+	char const *server = a->net_server_arg ? a->net_server_arg : getenv("BUST_NET_SERVER");
+	char line[160] = "";
+	if (!server || !*server) {
+		char path[1200];
+		char const *const sp = a->settings_path ? a->settings_path : bust_settings_default_path();
+		char const *const slash = sp ? strrchr(sp, '/') : NULL;
+		snprintf(path, sizeof path, "%.*snet.txt", slash ? (int)(slash - sp + 1) : 0, sp ? sp : "");
+		FILE *const f = fopen(path, "r");
+		while (f && fgets(line, sizeof line, f)) {
+			char *k = line;
+			while (*k == ' ' || *k == '\t') {
+				k++;
+			}
+			if (!strncmp(k, "server", 6)) {
+				char *v = strchr(k, '=');
+				if (v) {
+					v++;
+					while (*v == ' ' || *v == '\t') {
+						v++;
+					}
+					v[strcspn(v, " \t\r\n#")] = 0;
+					server = v;
+					break;
+				}
+			}
+		}
+		if (f) {
+			fclose(f);
+		}
+	}
+	snprintf(a->np.server, sizeof a->np.server, "%.95s", server ? server : "");
+	a->net_cut_arg = getenv("BUST_NET_CUT");
+	/* friends on the internet (the DHT): not in the command line's sessions, automated runs or BUST_NET_OFFLINE's */
+	char const *const offline = getenv("BUST_NET_OFFLINE");
+	a->np.no_presence = (a->net_auto && !a->net_friend_arg) || bust_auto_active() || (offline && *offline && *offline != '0');
+	/* the encryption's identity: net_key beside the settings, made on first use */
+	if (!a->np.identity_on) {
+		char key_path[1200];
+		char const *const sp = a->settings_path ? a->settings_path : bust_settings_default_path();
+		char const *const slash = sp ? strrchr(sp, '/') : NULL;
+		snprintf(key_path, sizeof key_path, "%.*snet_key", slash ? (int)(slash - sp + 1) : 0, sp ? sp : "");
+		a->np.identity_on = bust_net_identity_load(&a->np.identity, key_path);
+		/* the players met before: net_recent.txt beside it */
+		snprintf(a->np.recent_path, sizeof a->np.recent_path, "%.*snet_recent.txt", slash ? (int)(slash - sp + 1) : 0, sp ? sp : "");
+		bust_net_recent_load(&a->np.recents, a->np.recent_path);
+		/* the friends (net_friends.txt) and the DHT's nodes from the last run (net_dht.txt) beside them */
+		snprintf(a->np.friends_path, sizeof a->np.friends_path, "%.*snet_friends.txt", slash ? (int)(slash - sp + 1) : 0, sp ? sp : "");
+		snprintf(a->np.dht_path, sizeof a->np.dht_path, "%.*snet_dht.txt", slash ? (int)(slash - sp + 1) : 0, sp ? sp : "");
+	}
+}
+
+/* The other player's name, the tally against them and the session's check code, as a notice (the select's start, a
+ * round's end). */
+static void net_rival_notice(app *const a, bool const code)
+{
+	bust_net_recent const *const e = bust_netplay_rival(&a->np);
+	char title[64], tally[64] = "", check[48] = "";
+	snprintf(title, sizeof title, "%s %s", bust_tr_text("net.versus"), bust_netplay_peer(&a->np));
+	if (e && (e->wins || e->losses || e->draws)) {
+		if (e->draws) {
+			snprintf(tally, sizeof tally, "%s  %u - %u - %u", bust_tr_text("net.won_lost_drawn"), (unsigned)e->wins, (unsigned)e->losses, (unsigned)e->draws);
+		} else {
+			snprintf(tally, sizeof tally, "%s  %u - %u", bust_tr_text("net.won_lost"), (unsigned)e->wins, (unsigned)e->losses);
+		}
+	}
+	if (code && a->np.session.keyed) {
+		snprintf(check, sizeof check, "%s  %03u %03u", bust_tr_text("net.check_code"), (unsigned)(a->np.session.keys.code / 1000),
+			(unsigned)(a->np.session.keys.code % 1000));
+	}
+	notice_set(title, tally[0] ? tally : check[0] ? check : NULL, tally[0] && check[0] ? check : NULL);
+}
+
+/* A spectator's round over: its outcome logged (and printed for --net-auto), the round released, the NETWORK screen's
+ * spectator page until the host's next round. */
+static void net_watch_over(app *const a)
+{
+	bust_battle_state const *const b = &a->battle;
+	printf("net watch round %d: scores %d - %d, gauges %d - %d, pulses %u, desyncs %u\n", a->net_auto_rounds + 1, b->ctx.score[0],
+		b->ctx.score[1], b->ctx.gauge[0], b->ctx.gauge[1], b->net.pulse, b->net.desyncs);
+	fflush(stdout);
+	a->versus_state = 0;
+	a->scene.actor_count = 2;
+	if (a->music) {
+		bust_music_stop(a->music);
+	}
+	bust_platform_stop_voices(&a->plat);
+	stop_ambience(&a->plat);
+	bust_battle_free(&a->battle);
+	a->net_state = 0;
+	bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
+	bust_fe_open_menu(&a->fe);
+	a->fe_active = true;
+	bust_netplay_watch_screen(&a->np);
+	if (a->net_auto && ++a->net_auto_rounds >= 2) {
+		bust_log("net: --net-auto: watched two rounds");
+		a->frames = a->frame + 1;
+	}
+}
+
+/* A network round's end: the result for the tally (the scores are the same on both devices). */
+static void net_round_result(app *const a)
+{
+	int const me = a->np.session.side, other = me ^ 1;
+	s32 const mine = a->battle.ctx.score[me], theirs = a->battle.ctx.score[other];
+	bust_netplay_round_result(&a->np, mine > theirs ? 1 : mine < theirs ? -1 : 0);
+	net_rival_notice(a, false);
+}
+
+static bool net_select(app const *const a)
+{
+	return a->net_state == 1 && a->np.select_on && a->fe_active && a->fe.screen == BUST_FE_VERSUS && !port_screen(a);
+}
+
+/* The select in lockstep from its first tick, the lock's flags both devices' together. */
+static void net_select_open(app *const a)
+{
+	bust_records none;
+	bust_records_init(&none);
+	bust_netplay_select_begin(&a->np, a->progress ? &a->progress->records : &none);
+	bust_fe_init(&a->fe, &a->np.records, true);
+	bust_fe_open_versus(&a->fe);
+	a->fe_active = true;
+	net_rival_notice(a, true);
+	a->net_state = 1;
+	a->net_hold = false;
+	bust_log("net: the select with %s", bust_netplay_peer(&a->np));
+}
+
+/* The round of a set-up: loaded behind its page, or restarted in place over the same round (a rematch); its song waits for
+ * the start instant either way. */
+static void net_round_start(app *const a, bust_msg_round const *const r)
+{
+	bust_netplay *const np = &a->np;
+	if (a->net_state == 1 && np->session.side == 1 && (a->fe.v_dancer[0] != r->dancer[0] || a->fe.v_dancer[1] != r->dancer[1]
+		|| a->fe.v_stage_id != r->stage)) {
+		bust_log("net: the select here ended on %d / %d on stage %d, the host's on %d / %d on %d: the host's", a->fe.v_dancer[0],
+			a->fe.v_dancer[1], a->fe.v_stage_id, r->dancer[0], r->dancer[1], r->stage);
+	}
+	bust_battle_set_alt_song(r->alt_song != 0);
+	bool const same = a->net_state >= 2 && a->battle.versus && a->battle.stage == r->stage && a->battle.ladder.moveset[0] == r->dancer[0]
+		&& a->battle.ladder.moveset[1] == r->dancer[1];
+	if (same) {
+		bust_platform_stop_voices(&a->plat);
+		stop_ambience(&a->plat);
+		if (a->music) {
+			bust_music_stop(a->music);
+		}
+		bust_battle_restart(&a->battle);
+		bust_setup_reset_round(&a->setup, &a->battle);
+		set_sfx_players(a->setup.sfx, &a->plat, a->battle.stage);
+		a->sfx_ctx.sfx = a->setup.sfx;
+		a->net_hold = true;
+	} else {
+		bust_battle_free(&a->battle);
+		bust_battle_start_versus(&a->battle, a->assets, r->seed, r->dancer[0], r->dancer[1], r->costume[0], r->costume[1], r->stage);
+		bust_battle_set_lead(&a->battle, r->lead != 0);
+		bust_battle_net_begin(&a->battle, np->watch ? -1 : np->session.side);   /* a spectator plays neither side */
+		bust_battle_net_mixed(&a->battle, np->session.mixed);
+		round_load_begin(&a->setup, &a->battle, a->assets, a->r, &a->plat, a->music, a->music_song, -1, bust_settings_announce(a->settings));
+	}
+	a->round_reported = false;
+	a->versus_state = 1;
+	a->fe_active = false;
+	a->net_state = 2;
+	np->end_sent = false;
+	a->vs_prompt.active = false;
+}
+
+/* The select ended (both devices on the same tick): the host sets the round up, the guest waits for it. */
+static void net_versus(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	bust_netplay_select_end(np);
+	if (np->session.side == 1) {
+		np->round_wait = true;   /* net_pass starts it with the host's set-up */
+		return;
+	}
+	bust_msg_round r;
+	memset(&r, 0, sizeof r);
+	r.seed = (u32)bust_platform_micros() * 2654435761u | 1u;
+	r.dancer[0] = (s8)a->fe.v_dancer[0];
+	r.dancer[1] = (s8)a->fe.v_dancer[1];
+	r.costume[0] = (u8)a->fe.v_costume[0];
+	r.costume[1] = (u8)a->fe.v_costume[1];
+	r.stage = (s8)a->fe.v_stage_id;
+	r.alt_song = bust_settings_alt_song(a->settings) ? 1 : 0;
+	r.lead = a->fe.v_picker == 1;
+	bust_session_round(&np->session, &r);
+	net_round_start(a, &np->session.setup);
+}
+
+/* The round's song may start: this device's round is built (LOADED sent) and the shared instant has come. */
+static bool net_start_ready(app *const a)
+{
+	if (a->net_state != 2 || !a->np.session_on) {
+		return true;
+	}
+	bust_session *const s = &a->np.session;
+	bust_session_loaded(s);
+	return s->start_at && bust_platform_micros() >= s->start_at;
+}
+
+/* This device leaves (its player's choice, the select's way out) or was left (`why`): the round or the select ends, the
+ * NETWORK screen comes back. */
+static void net_leave(app *const a, char const *const why)
+{
+	bool const round = a->net_state >= 2;
+	bust_netplay_close(&a->np);
+	a->net_state = 0;
+	a->net_hold = false;
+	a->net_dlg.active = false;
+	a->net_gone.active = false;
+	a->net_gone_kind = 0;
+	if (round) {
+		a->versus_state = 0;
+		a->vs_prompt.active = false;
+		a->scene.actor_count = 2;
+		if (a->music) {
+			bust_music_stop(a->music);
+		}
+		bust_platform_stop_voices(&a->plat);
+		stop_ambience(&a->plat);
+		bust_battle_free(&a->battle);
+	}
+	bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
+	bust_fe_open_menu(&a->fe);
+	a->fe_active = true;
+	if (a->net_auto) {
+		bust_log("net: --net-auto: done%s%s", why ? ": " : "", why ? why : "");
+		a->frames = a->frame + 1;   /* the loop ends after this pass */
+		return;
+	}
+	net_identity(a);
+	bust_netplay_open(&a->np);
+	if (why) {
+		bust_netplay_message(&a->np, bust_text("net.stopped"), why);
+	}
+}
+
+/* This player's answer at the round's end (REMATCH or EXIT); the other's decides with it (net_pass). */
+static void net_end_choice(app *const a, bool const rematch)
+{
+	bust_session_end(&a->np.session, rematch);
+	a->np.end_sent = true;
+	a->net_state = 3;
+	notice_set(bust_tr_text("net.waiting_for"), bust_netplay_peer(&a->np), NULL);
+}
+
+/* The session's select again, from a round's end or from the middle of one (the network pause's BACK TO THE SELECT, or its
+ * prompt on the other device): the round's sound stopped, its prompts down, the select opened (its lockstep waits for the
+ * other device's inputs until it opens its own). */
+static void net_back_to_select(app *const a)
+{
+	bust_log("net: back to the select");
+	a->versus_state = 0;
+	a->vs_prompt.active = false;
+	a->net_dlg.active = false;
+	a->pause.active = false;
+	a->net_paused = false;
+	a->net_stall_us = 0;
+	a->net_replay = false;
+	if (a->music) {
+		bust_music_stop(a->music);
+	}
+	bust_platform_stop_voices(&a->plat);
+	stop_ambience(&a->plat);
+	a->scene.actor_count = 2;
+	bust_session_lobby(&a->np.session);
+	net_select_open(a);
+}
+
+/* The network pause's BACK TO THE SELECT: the round's end answered EXIT at once (the other device's prompt asks its player
+ * whether to follow) and the select opened here, waiting for the other's inputs. */
+static void net_to_select(app *const a)
+{
+	bust_session_end(&a->np.session, false);
+	net_back_to_select(a);
+	notice_set(bust_tr_text("net.waiting_for"), bust_netplay_peer(&a->np), NULL);
+}
+
+/* The other player went back to the select from its round (kind 1) or left the session (2, `why` the reason): a prompt over
+ * whatever is up, the round stopped under it. Kind 1: LEAVE THE MATCH or BACK TO THE SELECT (the first answer, and BACK's);
+ * kind 2: CLOSE (out of network play) or, first, WAIT FOR ANOTHER PLAYER (a host: hosting again the same way) / BACK TO
+ * NETWORK (a guest). */
+static void net_gone_open(app *const a, int const kind, char const *const why)
+{
+	bust_pause *const p = &a->net_gone;
+	bool const host = a->np.session.side == 0;
+	a->net_gone_kind = kind;
+	a->net_gone_host = host;
+	a->net_gone_way = a->np.way;
+	a->net_dlg.active = false;
+	a->pause.active = false;
+	bust_pause_open(p);
+	snprintf(p->title, sizeof p->title, "%s", bust_text(kind == 1 ? "net.went_select" : "net.left_match"));
+	snprintf(p->info[0], sizeof p->info[0], "%s", bust_netplay_peer(&a->np));
+	p->info_count = 1;
+	if (why && why[0]) {
+		snprintf(p->info[1], sizeof p->info[1], "%.79s", why);
+		p->info_count = 2;
+	}
+	snprintf(p->retry, sizeof p->retry, "%s", bust_text(kind == 1 ? "net.leave_row" : "net.close"));
+	snprintf(p->quit, sizeof p->quit, "%s", bust_text(kind == 1 ? "net.to_select" : host ? "net.wait_another" : "net.back_network"));
+	if (a->net_state >= 2) {   /* a round: it cannot go on without the other device */
+		if (a->music) {
+			bust_music_stop(a->music);
+		}
+		bust_platform_stop_voices(&a->plat);
+	}
+	g_notice_until = 0;
+	bust_cue const c = { BUST_CUE_ANY_SLOT, p->cue, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 };
+	bust_cue_play(&c);
+	bust_log("net: %s %s%s%s", bust_netplay_peer(&a->np), kind == 1 ? "went back to the select" : "left", why && why[0] ? ": " : "",
+		why ? why : "");
+}
+
+static void net_gone_answer(app *const a, bool const yes)
+{
+	int const kind = a->net_gone_kind;
+	a->net_gone_kind = 0;
+	if (kind == 1) {
+		if (yes) {
+			net_leave(a, NULL);
+		} else {
+			net_back_to_select(a);
+		}
+		return;
+	}
+	bool const host = a->net_gone_host;
+	bust_np_way const way = a->net_gone_way;
+	net_leave(a, NULL);   /* the session's end: the menus with NETWORK open */
+	if (yes) {
+		bust_netplay_close(&a->np);   /* CLOSE: the main menu */
+	} else if (host) {
+		bust_netplay_host_again(&a->np, way);
+	}
+}
+
+/* Both answers in: both REMATCH, the round again (the host's new set-up); else both back to the select. */
+static void net_end_check(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	bust_session *const s = &np->session;
+	int const me = s->side;
+	if (me == 1 && s->setup_got) {
+		/* the host's new round came with (or before) its answer: the host sends one only once both answered REMATCH */
+		bust_log("net: rematch");
+		g_notice_until = 0;
+		a->net_state = 2;
+		np->round_wait = true;
+		return;
+	}
+	if (!s->end_choice[me] || !s->end_choice[me ^ 1]) {
+		return;
+	}
+	bool const rematch = s->end_choice[me] == 1 && s->end_choice[me ^ 1] == 1;
+	s->end_choice[0] = s->end_choice[1] = 0;
+	g_notice_until = 0;
+	if (rematch) {
+		bust_log("net: rematch");
+		a->net_state = 2;
+		if (me == 0) {
+			bust_msg_round r = s->setup;
+			r.seed = (u32)bust_platform_micros() * 2654435761u | 1u;
+			bust_session_round(s, &r);
+			net_round_start(a, &s->setup);
+		} else {
+			np->round_wait = true;
+		}
+		return;
+	}
+	net_back_to_select(a);
+}
+
+/* --net-auto: the select's presses (the guest moves to another dancer first; then confirm, the dancer and the stage). */
+static u32 net_auto_press(app *const a)
+{
+	static u32 n;
+	if (!a->net_auto) {
+		return 0;
+	}
+	n++;
+	if (n % 40 != 0) {
+		return 0;
+	}
+	return a->np.session.side == 1 && (n / 40) % 6 < 2 ? BUST_PAD_RIGHT : BUST_PAD_CROSS;
+}
+
+/* --net-auto: the round's end answered (REMATCH until --net-auto-rounds, 2 by default, then EXIT), the outcome printed for
+ * the test that runs the two devices (tools/dev/net_pair.sh). */
+static void net_auto_pass(app *const a)
+{
+	if (a->net_auto_quit && a->net_state == 2 && a->versus_state == 1 && a->battle.net.pulse >= a->net_auto_quit_pulse && !a->net_gone.active) {
+		int const q = a->net_auto_quit;
+		a->net_auto_quit = 0;   /* once */
+		bust_log("net: --net-auto-quit: %s at pulse %u", q == 1 ? "back to the select" : "leaving", a->battle.net.pulse);
+		if (q == 1) {
+			net_to_select(a);
+		} else {
+			net_leave(a, NULL);
+		}
+		return;
+	}
+	if (a->net_gone.active && a->net_gone_kind == 1) {   /* the other went back to the select: follow it */
+		bust_log("net: --net-auto: following to the select");
+		a->net_gone.active = false;
+		net_gone_answer(a, false);
+		return;
+	}
+	if (a->net_state == 2 && a->versus_state == 2 && a->vs_prompt.active) {
+		bust_battle_state const *const b = &a->battle;
+		printf("net round %d: side %d: scores %d - %d, gauges %d - %d, pulses %u, desyncs %u, late %u, held %u\n", a->net_auto_rounds + 1,
+			a->np.session.side, b->ctx.score[0], b->ctx.score[1], b->ctx.gauge[0], b->ctx.gauge[1], b->net.pulse, b->net.desyncs,
+			b->net.late_max, b->net.stall_ticks);
+		fflush(stdout);
+		a->vs_prompt.active = false;
+		a->net_auto_rounds++;
+		net_end_choice(a, !a->net_auto_max || a->net_auto_rounds < a->net_auto_max);
+	}
+	if (a->net_state == 1 && a->net_auto_max && a->net_auto_rounds >= a->net_auto_max) {
+		net_leave(a, NULL);
+	}
+}
+
+/* The battle's items for the other device, out now (after the pass's ticks: not a pass later). */
+static void net_flush(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	if (!np->session_on || a->net_state < 2 || !a->battle.net.on) {
+		return;
+	}
+	bust_net_out o;
+	while (bust_battle_net_out(&a->battle, &o)) {
+		if (o.kind == BUST_NET_OUT_WATCH) {
+			bust_netplay_watchers_item(np, &o.watch);   /* the host's resolved pulse, for its spectators */
+			continue;
+		}
+		if (o.kind == BUST_NET_OUT_DECISION) {
+			bust_net_pace_here(&a->net_pace, o.decision.pulse, bust_platform_micros(), np->session.rtt_us);
+		}
+		bust_session_battle_out(&np->session, &o);
+	}
+	if (np->session.side == 0 && bust_netplay_watchers(np)) {
+		bust_netplay_watchers_progress(np, bust_battle_net_ready(&a->battle));
+	}
+	bust_session_pump(&np->session, bust_platform_micros());
+}
+
+/* Whether netplay is up: the NETWORK screen, a room asked for, a session. The title's attract mode waits then. */
+static bool net_busy(app const *const a)
+{
+	return a->np.open || a->np.session_on || a->np.rz_on || a->net_state || a->np.bt_hosting || a->np.bt_joining || a->np.bt_scanning;
+}
+
+/* A movie's frame or an import's pass (the game's own pass does not run): the rendezvous and the session pumped, so a room
+ * or a link waiting on the other device stays alive. */
+static void net_background(void)
+{
+	if (net_busy(&g_app)) {
+		bust_netplay_pump(&g_app.np, bust_platform_micros());
+	}
+}
+
+/* The app behind another (Android: SDL holds the loop; bust_platform_background_work): the network pumped all the same, so
+ * a session, a host's wait or a search goes on. A round stays where it is meanwhile: the other device's waits for it, as
+ * for a drop (NETPLAY.md "A drop"), and both go on together once this one is back. */
+static void net_bg_work(void *const user)
+{
+	(void)user;
+	static u64 logged;
+	if (net_busy(&g_app) && bust_platform_micros() - logged > 10000000u) {
+		logged = bust_platform_micros();
+		bust_log("net: in the background, the network kept running");
+	}
+	net_background();
+}
+
+/* A network game kept running while the app is behind another (Android: a foreground service and its notification): on
+ * while a session, a host, a search or a room is, started from the pass (in front: Android refuses one started behind). */
+static void net_keep(app *const a)
+{
+	static bool kept;
+	bust_netplay const *const np = &a->np;
+	bool const on = np->session_on || np->rz_on || np->lan_on || np->bt_hosting || np->bt_joining || np->bt_scanning || np->bt_relinking
+		|| a->net_state;
+	if (on != kept && !a->plat.background) {
+		kept = on;
+		bust_platform_keep_running(on ? bust_tr_text("net.kept") : NULL);
+	}
+}
+
+/* A drop in the round (.claude/docs/engine/NETPLAY.md "A drop"): the battle waiting this long for the other device's
+ * decision, or the other device stopped, stops the round here too: no tick, the song off, the dancers' sounds cut. */
+enum { NET_PAUSE_US = 500000 };
+
+static void net_pause_begin(app *const a)
+{
+	a->net_paused = true;
+	a->net_pause_tick = a->battle.clock.tick;
+	if (a->music) {
+		bust_music_stop(a->music);
+	}
+	bust_platform_stop_voices(&a->plat);
+	bust_session_pause(&a->np.session, a->net_pause_tick, (u32)(1000000.0 / BUST_TICKS_PER_SECOND + 0.5));
+}
+
+/* The host's instant has come: the song again from the stopped tick's place, the clock from now. */
+static void net_pause_end(app *const a)
+{
+	a->net_paused = false;
+	a->net_stall_us = 0;
+	a->net_replay = false;
+	bust_net_pace_reset(&a->net_pace);
+	bust_session_resumed(&a->np.session);
+	bust_battle_state const *const b = &a->battle;
+	if (b->clock.tick < (u32)b->intro_delay) {
+		start_round_music(a->music, &a->plat, a->music_song, b->stage, &a->music_playing);   /* held to the intro's end there */
+	} else {
+		start_round_music_inner(a->music, &a->plat, a->music_song, b->stage, &a->music_playing);
+		bust_music_skip_to(a->music, ((double)b->clock.tick - b->intro_delay) / BUST_TICKS_PER_SECOND);
+		if (music_sped) {
+			bust_platform_set_music(&a->plat, NULL);   /* the console's speed: the song stays off until speed_music meets the clock */
+		}
+		bust_platform_reset_clock();
+	}
+	g_notice_until = 0;
+	bust_log("net: the round goes on at tick %u", (unsigned)b->clock.tick);
+}
+
+/* While stopped: who is awaited and how long before the session gives up. */
+static void net_pause_notice(app *const a)
+{
+	u64 const quiet = bust_session_quiet(&a->np.session);
+	u64 const go = bust_session_go_at(&a->np.session);
+	char title[96], line[96];
+	snprintf(title, sizeof title, "%s %s", bust_tr_text("net.waiting_for"), bust_netplay_peer(&a->np));
+	if (go) {
+		snprintf(line, sizeof line, "%s", bust_tr_text("net.get_ready"));
+	} else if (quiet > 1000000u) {
+		u64 const left = quiet < BUST_SESSION_QUIET_US ? (BUST_SESSION_QUIET_US - quiet + 999999u) / 1000000u : 0;
+		snprintf(line, sizeof line, "%s %u", bust_tr_text("net.lost_leaving"), (unsigned)left);
+	} else {
+		snprintf(line, sizeof line, "%s", bust_tr_text("net.connection_slow"));
+	}
+	if (strcmp(g_notice[0], title) || strcmp(g_notice[1], line) || !g_notice_until) {
+		notice_set(title, line, NULL);
+	} else {
+		g_notice_until = bust_platform_micros() + 7000000u;
+	}
+}
+
+/* BUST_NET_CUT "TICK:MS" (tests): from the round's TICK every datagram this device sends is lost for MS. */
+static void net_cut(app *const a)
+{
+	char const *const cut = a->net_cut_arg;
+	bust_link *const l = a->np.session.link;
+	if (!cut || !l || !bust_udp_link_is(l)) {
+		return;
+	}
+	u64 const now = bust_platform_micros();
+	if (!a->net_cut_until && a->battle.clock.tick >= (u32)atoi(cut) && strchr(cut, ':')) {
+		a->net_cut_until = now + (u64)atoi(strchr(cut, ':') + 1) * 1000u;
+		bust_udp_link_set_loss(l, 1.0f);
+		bust_log("net: BUST_NET_CUT: nothing sent from tick %u for %s ms", (unsigned)a->battle.clock.tick, strchr(cut, ':') + 1);
+	} else if (a->net_cut_until > 1 && now >= a->net_cut_until) {
+		a->net_cut_until = 1;   /* once */
+		bust_udp_link_set_loss(l, 0.0f);
+		bust_log("net: BUST_NET_CUT: sending again");
+	}
+}
+
+/* A phone as a controller (app/netplay.h, .claude/docs/engine/NETPLAY.md "A phone as a controller"). The device that waits
+ * for one makes its buttons a virtual pad (the controllers' list takes it as any other: the next player's); the phone shows
+ * its pad on the whole screen and sends what it holds, its own game taking nothing. Either end leaving closes it. */
+static void ctrl_pass(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	int const ctrl = bust_netplay_controller(np);
+	if (ctrl == 1) {
+		if (!a->vpad_on) {
+			a->vpad_on = bust_platform_vpad_open("OpenGroove phone");
+			bust_log("net: %s is a controller%s", bust_netplay_peer(np), a->vpad_on ? "" : ", but no virtual pad could be made");
+			notice_set(bust_tr_text("net.ctrl_joined"), bust_netplay_peer(np), NULL);
+		}
+		static u32 logged;
+		if (np->session.ctrl_held != logged) {
+			logged = np->session.ctrl_held;
+			bust_log("net: the controller holds 0x%04x", (unsigned)logged);
+		}
+		bust_platform_vpad_set(np->session.ctrl_held);
+	} else if (ctrl == 2 && !g_ctrl_screen) {
+		g_ctrl_screen = true;
+		a->ctrl_sent = 0;
+		a->ctrl_sent_us = 0;
+		bust_log("net: this device is %s's controller", bust_netplay_peer(np));
+	}
+	if (np->session_on && np->session.controller && np->session.state == BUST_SESSION_CLOSED && (a->vpad_on || g_ctrl_screen)) {
+		char why[96];
+		snprintf(why, sizeof why, "%.95s", np->session.why_text);
+		bool const phone = g_ctrl_screen;
+		if (a->vpad_on) {
+			bust_platform_vpad_close();
+			a->vpad_on = false;
+			notice_set(bust_tr_text("net.ctrl_left"), why, NULL);
+		}
+		g_ctrl_screen = false;
+		bust_netplay_close(np);
+		if (a->net_auto) {
+			bust_log("net: --net-auto: the controller's session ended: %s", why);
+			a->frames = a->frame + 1;
+		} else if (phone) {
+			net_identity(a);
+			bust_netplay_open(np);
+			bust_netplay_message(np, bust_text("net.stopped"), why);
+		}
+	}
+}
+
+/* The phone's buttons (its touch pad, its keys, a pad of its own) to the other device; BACK ends being its controller. */
+static void ctrl_input(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	u32 held = (a->pad_held | (g_touch.pause_held ? BUST_PAD_START : 0)) & ~(u32)BUST_PAD_BACK;
+	u64 const now = bust_platform_micros();
+	static u64 auto_from;
+	if (a->net_auto) {   /* the test: Cross held 0.1 s every 0.6 s, six times, then BACK */
+		if (!auto_from) {
+			auto_from = now;
+		}
+		u64 const t = (now - auto_from) / 1000u;
+		held = t % 600u < 100u && t < 3600u ? BUST_PAD_CROSS : 0;
+		if (t > 4000u) {
+			a->pad_mask |= BUST_PAD_BACK;
+		}
+	}
+	if (held != a->ctrl_sent || now - a->ctrl_sent_us > 250000u) {
+		bust_session_ctrl_out(&np->session, held);
+		a->ctrl_sent = held;
+		a->ctrl_sent_us = now;
+	}
+	bool const back = a->plat.back_pressed || (a->pad_mask & BUST_PAD_BACK) || bust_key_on(a->plat.keys_pressed, 27);
+	a->plat.back_pressed = false;   /* the system's Back (Android) is this screen's, not the menus' */
+	if (back) {
+		g_ctrl_screen = false;
+		bust_netplay_close(np);
+		if (a->net_auto) {
+			bust_log("net: --net-auto: the controller left");
+			a->frames = a->frame + 1;
+		} else {
+			net_identity(a);
+			bust_netplay_open(np);
+		}
+	}
+	a->pad_mask = a->pad2_mask = 0;
+	a->pad_held = a->pad2_held = 0;
+}
+
+/* The phone's screen as a controller: whose it is, how to stop, the pad (end_frame draws it). */
+static void ctrl_draw(app *const a)
+{
+	bust_gfx_begin(a->r, 0x00000000u);
+	bust_gfx_flat_begin(a->r);
+	char line[96];
+	snprintf(line, sizeof line, "%s %s", bust_tr_text("net.ctrl_title"), bust_netplay_peer(&a->np));
+	int const w = bust_gfx_width(a->r);
+	bust_hud_text(a->r, (w - 6 * (int)strlen(line)) / 2, 12, line, 0x00ffffffu);
+	snprintf(line, sizeof line, "%s", bust_tr_text("net.ctrl_back"));
+	bust_hud_text(a->r, (w - 6 * (int)strlen(line)) / 2, 26, line, 0x00a0a0a0u);
+	end_frame(a->r);
+}
+
+/* --net-bt-join: the first nearby device offering the game (or the named one), picked as soon as the search hears it. */
+static void net_bt_pick(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	if (!a->net_bt_join_arg || !np->bt_scanning || np->bt_joining || np->session_on) {
+		return;
+	}
+	static u64 from;
+	u64 const now = bust_platform_micros();
+	if (!from) {
+		from = now;
+	}
+	bool const classic_too = now - from > 6000000u;   /* LE needs no pairing: a device heard by its inquiry alone waits 6 s */
+	bust_bt_device heard[BUST_BT_DEVICES];
+	int const n = bust_bt_nearby(heard, BUST_BT_DEVICES);
+	for (int i = 0; i < n; i++) {
+		if ((heard[i].le || classic_too) && (!a->net_bt_join_arg[0] || !strcmp(heard[i].name, a->net_bt_join_arg))) {
+			bust_log("net: --net-bt-join: %s (%s%s%s, %d dBm)", heard[i].name, heard[i].le ? "LE" : "", heard[i].le && heard[i].classic ? ", " : "",
+				heard[i].classic ? "classic" : "", heard[i].rssi);
+			bust_bt_scan_stop();
+			np->bt_scanning = false;
+			np->bt_target = heard[i];
+			np->bt_joining = true;
+			return;
+		}
+	}
+}
+
+/* BUST_NET_GAP "TICK:MS" (tests): from the round's TICK this device's song stands still for MS, as after a gap in the sound:
+ * from there it is that much behind the other device's. */
+static bool net_gap(app const *const a)
+{
+	static u64 until;
+	static int at = -1, ms;
+	if (at < 0) {
+		char const *const e = getenv("BUST_NET_GAP"), *const colon = e ? strchr(e, ':') : NULL;
+		at = e ? atoi(e) : 0;
+		ms = colon ? atoi(colon + 1) : 0;
+	}
+	u64 const now = bust_platform_micros();
+	if (!until && ms > 0 && a->battle.clock.tick >= (u32)at) {
+		until = now + (u64)ms * 1000u;
+		bust_log("net: BUST_NET_GAP: the song stands still for %d ms from tick %u", ms, (unsigned)a->battle.clock.tick);
+	}
+	return now < until;
+}
+
+/* The round's songs on the two devices kept in step: the one ahead a little slower (game/netpace.h). */
+static void net_pace_song(app *const a)
+{
+	double const speed = bust_net_pace_speed(&a->net_pace);
+	if ((speed < 1.0) != a->net_slowed) {
+		a->net_slowed = speed < 1.0;
+		bust_log(a->net_slowed ? "net: this device's song is %u ms ahead of the other's: played slower" : "net: the songs are in step (%u ms)",
+			(unsigned)(bust_net_pace_ahead(&a->net_pace) / 1000));
+	}
+	bust_platform_set_music_speed(&a->plat, net_gap(a) ? 0.0 : speed);
+}
+
+/* Every pass, before the drawing: the session, its turns, the other device's items into the battle. */
+static void net_pass(app *const a)
+{
+	bust_netplay *const np = &a->np;
+	net_keep(a);
+	net_bt_pick(a);
+	if (!np->open && !np->session_on && !np->rz_on && !a->net_state && !np->bt_hosting && !np->bt_joining) {
+		return;
+	}
+	net_flush(a);
+	bust_netplay_pump(np, bust_platform_micros());
+	if ((a->net_state || (np->watch && a->net_auto)) && bust_netplay_closed(np)) {
+		char why[96];
+		snprintf(why, sizeof why, "%.95s", np->session.why_text);
+		if (a->net_auto || np->watch || np->ctrl) {
+			net_leave(a, why);
+		} else {
+			net_gone_open(a, 2, why);   /* a player's: its prompt over the select or the round, which stays until the answer */
+		}
+		return;
+	}
+	/* the other player chose BACK TO THE SELECT in its pause: its round's end answer came while this round plays */
+	if (a->net_state == 2 && a->versus_state == 1 && a->battle.phase == BUST_PHASE_PLAY && !np->watch && !a->net_gone.active && np->session_on
+		&& np->session.end_choice[np->session.side ^ 1] == 2 && !np->session.end_choice[np->session.side]) {
+		net_gone_open(a, 1, NULL);
+	}
+	if (!np->session_on) {
+		return;
+	}
+	bust_session *const s = &np->session;
+	/* past the handshake: the select, once the menus are up with the content's roster (the first start makes it first); the
+	 * lockstep waits for a device that opens it later */
+	if (a->net_state == 0 && bust_netplay_live(np) && !np->session.controller && !np->watch && a->fe_active && !port_screen(a)
+		&& (a->fe.screen == BUST_FE_TITLE || a->fe.screen == BUST_FE_MENU) && bust_fe_vs_cell_count() > 0) {
+		net_select_open(a);
+	}
+	ctrl_pass(a);
+	if (a->net_state == 3) {
+		net_end_check(a);
+	}
+	if (np->round_wait && s->setup_got) {
+		s->setup_got = false;
+		np->round_wait = false;
+		net_round_start(a, &s->setup);
+	}
+	if (np->watch && s->setup_got && a->net_state != 2 && a->fe_active) {   /* a spectator: the host's round, from its start */
+		s->setup_got = false;
+		np->open = false;
+		a->watch_round = s->setup.round;
+		bust_net_out o;
+		while (bust_session_battle_peek(s, &o) && o.round < a->watch_round) {
+			bust_session_battle_in(s, &o);   /* a round it did not watch: its items go */
+		}
+		bust_log("net: watching a round of %s", bust_netplay_peer(np));
+		net_round_start(a, &s->setup);
+	}
+	if (a->net_state == 2 && s->side == 0 && !np->watch && s->state == BUST_SESSION_STARTING) {
+		bust_netplay_watchers_round(np, &s->setup, s->start_at);   /* its spectators, before the song starts */
+	}
+	if (a->net_auto) {
+		net_auto_pass(a);
+	}
+	if (a->net_state == 2 && s->state == BUST_SESSION_PLAYING && a->battle.running && !np->watch && !a->net_gone.active) {
+		net_cut(a);
+		u64 const now = bust_platform_micros();
+		if (!a->net_paused && ((a->net_stall_us && now - a->net_stall_us > NET_PAUSE_US) || bust_session_pause_asked(s))) {
+			net_pause_begin(a);
+		}
+		if (a->net_paused) {
+			net_pause_notice(a);
+		}
+	}
+	if (a->net_state >= 2 && a->battle.net.on) {
+		bust_net_out o;
+		while ((!np->watch || (bust_session_battle_peek(s, &o) && o.round == a->watch_round)) && bust_session_battle_in(s, &o)) {
+			if (o.kind == BUST_NET_OUT_PAD) {
+				bust_battle_net_pad(&a->battle, o.held);
+			} else if (o.kind == BUST_NET_OUT_DECISION) {
+				bust_battle_net_decision(&a->battle, &o.decision);
+				bust_net_pace_there(&a->net_pace, o.decision.pulse, bust_platform_micros(), s->rtt_us);
+			} else if (o.kind == BUST_NET_OUT_CHECK) {
+				bust_battle_net_check(&a->battle, &o.check);
+			} else if (o.kind == BUST_NET_OUT_WATCH) {
+				bust_battle_net_watch(&a->battle, &o.watch);
+			} else if (o.kind == BUST_NET_OUT_PROGRESS) {
+				bust_battle_net_progress(&a->battle, o.tick);
+			}
+		}
+	}
+	if (a->net_state == 2 && a->battle.net.on && !np->watch) {
+		net_pace_song(a);
+	}
+}
+
+/* --net-host / --net-join / --net-room: straight into a session. */
+static void net_boot(app *const a)
+{
+	if (!a->net_host_arg && !a->net_join_arg && !a->net_room_arg && !a->net_ctrl_host_arg && !a->net_ctrl_join_arg && !a->net_watch_arg && !a->net_friend_arg
+		&& !a->net_bt_host && !a->net_bt_join_arg) {
+		return;
+	}
+	net_identity(a);
+	if (a->net_friend_arg) {
+		if (!bust_netplay_friend_test(&a->np, a->net_friend_arg)) {
+			bust_errorf("net: not a friend code: %s\n", a->net_friend_arg);
+		}
+		return;
+	}
+	if (a->net_bt_host || a->net_bt_join_arg) {
+		char why[96] = "";
+		a->np.way = BUST_NP_BLUETOOTH;
+		a->np.ctrl = a->net_bt_ctrl ? 2 : 0;
+		if (a->net_bt_host) {
+			a->np.bt_hosting = bust_bt_host_start(a->np.hello.name, why, (int)sizeof why);
+		} else {
+			a->np.bt_scanning = bust_bt_scan_start(why, (int)sizeof why);
+		}
+		if (!a->np.bt_hosting && !a->np.bt_scanning) {
+			bust_errorf("net: no Bluetooth %s: %s\n", a->net_bt_host ? "host" : "search", why);
+		}
+		return;
+	}
+	if (a->net_watch_arg) {
+		a->np.watch = true;
+		if (!bust_netplay_join_udp(&a->np, a->net_watch_arg)) {
+			bust_errorf("net: cannot watch %s\n", a->net_watch_arg);
+		}
+		return;
+	}
+	if (a->net_ctrl_host_arg || a->net_ctrl_join_arg) {
+		a->np.ctrl = a->net_ctrl_host_arg ? 1 : 2;
+		bool const ok = a->net_ctrl_host_arg ? bust_netplay_host_udp(&a->np, (u16)atoi(a->net_ctrl_host_arg))
+			: bust_netplay_join_udp(&a->np, a->net_ctrl_join_arg);
+		if (a->net_ctrl_host_arg && bust_bt_state_now() == BUST_BT_READY) {   /* Bluetooth too, as the screen's LET A PHONE JOIN */
+			char why[96] = "";
+			a->np.bt_hosting = bust_bt_host_start(a->np.hello.name, why, (int)sizeof why);
+		}
+		if (!ok && !a->np.bt_hosting) {
+			bust_errorf("net: cannot %s\n", a->net_ctrl_host_arg ? "wait for a controller" : "join as a controller");
+		}
+		return;
+	}
+	if (a->net_room_arg) {   /* the pairing's link starts the session (bust_netplay_pump) */
+		char code[BUST_RZ_CODE + 1];
+		bust_rz_code_clean(a->net_room_arg, code);
+		a->np.rz_on = bust_rz_start(&a->np.rz, a->np.server, code[0] ? BUST_RZ_JOIN : BUST_RZ_CREATE, code[0] ? code : NULL, &a->np.hello);
+		if (!a->np.rz_on) {
+			bust_errorf("net: no room: %s\n", a->np.rz.error);
+			bust_rz_stop(&a->np.rz);
+		}
+		return;
+	}
+	bool const ok = a->net_host_arg ? bust_netplay_host_udp(&a->np, (u16)atoi(a->net_host_arg))
+		: !strcmp(a->net_join_arg, "lan") ? bust_netplay_join_lan(&a->np) : bust_netplay_join_udp(&a->np, a->net_join_arg);
+	if (!ok) {
+		bust_errorf("net: cannot %s %s\n", a->net_host_arg ? "host on" : "join", a->net_host_arg ? a->net_host_arg : a->net_join_arg);
+	}
+}
+
 /* A versus round. */
 static void start_versus(app *const a)
 {
+	if (a->net_state == 1) {
+		net_versus(a);
+		return;
+	}
 	bust_battle_free(&a->battle);
 	bust_battle_start_versus(&a->battle, a->assets, a->run_seed, a->fe.v_dancer[0], a->fe.v_dancer[1], a->fe.v_costume[0], a->fe.v_costume[1], a->fe.v_stage_id);
 	bust_battle_set_lead(&a->battle, a->fe.v_picker == 1);   /* the first to lock its dancer (the stage's picker): the giant's rule */
@@ -8827,14 +10024,14 @@ static bool input_frontend(app *const a, int const elapsed)
 	/* The front end takes the input while it is up. */
 	/* A screen of the port's over the menu (the option pages, the PC settings, the saves) takes the input; the menu
 	 * under it keeps ticking with none, so its noise moves on */
-	if (a->fe_active && (a->slot_screen.open || a->opage.open || a->manual.open)) {
+	if (a->fe_active && port_screen(a)) {
 		bust_fe_set_held(&a->fe, 0);
 		bust_fe_set_held2(&a->fe, 0);
 		for (int k = 0; k < elapsed; k++) {
 			bust_fe_tick2(&a->fe, 0, 0);
 		}
 	}
-	if (a->fe_active && !a->slot_screen.open && !a->opage.open && !a->manual.open) {
+	if (a->fe_active && !port_screen(a)) {
 		if (menus_prompt_up(a) && a->fe.screen == BUST_FE_TITLE) {
 			a->fe.ticks = 0;   /* a question over the title: it waits for the answer, no idling out to the demo */
 		}
@@ -8846,9 +10043,53 @@ static bool input_frontend(app *const a, int const elapsed)
 		static u32 fe_pend1, fe_pend2;
 		fe_pend1 |= a->pad_mask; fe_pend2 |= a->pad2_mask;
 		bust_fe_event ev = BUST_FE_NONE;
-		for (int k = 0; k < elapsed; k++) {
+		/* netplay's select (app/netplay.h): this side's presses go out for a tick a few ahead, and a tick runs once both sides'
+		 * inputs for it are in, so both devices step the same select */
+		bool const lockstep = net_select(a);
+		a->fe.v_leave_alone = lockstep;
+		/* the way out held by this device's player (the bar's EXIT under a finger, BACK held): counted on this device alone,
+		 * whatever side it plays, so either player may leave; the session's end takes the other device out */
+		bool const local_exit = a->fe.v_exit_held || (a->pad_held & BUST_PAD_BACK);
+		if (lockstep) {
+			/* this player's taps (a cell, a stage's name) go with the input, applied on both devices before the tick */
+			u8 point = a->fe.point >= 0 && a->fe.point < 255 ? (u8)(a->fe.point + 1) : 0;
+			u8 stage = a->fe.v_stage_tap >= 0 && a->fe.v_stage_tap < 255 ? (u8)(a->fe.v_stage_tap + 1) : 0;
+			a->fe.point = -1;
+			a->fe.v_stage_tap = -1;
+			for (int k = 0; k < elapsed; k++) {
+				bust_netplay_select_local(&a->np, (u16)(fe_pend1 | net_auto_press(a)), (u16)a->pad_held, point, stage);
+				fe_pend1 = 0;
+				point = stage = 0;
+			}
+			fe_pend2 = 0;
+		}
+		/* netplay: the ticks this pass's time calls for, and a catch-up while behind (a burst of the other side's inputs is
+		 * spread over the next passes, not drawn as one jump) */
+		int const fe_ticks = lockstep ? bust_netplay_select_budget(&a->np, elapsed) : elapsed;
+		for (int k = 0; k < fe_ticks; k++) {
 			if (ev != BUST_FE_NONE) {
 				break;
+			}
+			if (lockstep) {
+				bust_session_fe in[2];
+				if (!bust_netplay_select_next(&a->np, in)) {
+					break;
+				}
+				fe_pend1 = in[0].pressed;
+				fe_pend2 = in[1].pressed;
+				bust_fe_set_held(&a->fe, in[0].held);
+				bust_fe_set_held2(&a->fe, in[1].held);
+				a->fe.point = -1;   /* the taps are the inputs' own, per side */
+				a->fe.v_stage_tap = -1;
+				a->fe.v_exit_held = local_exit;
+				for (int p = 0; p < 2; p++) {
+					if (in[p].point) {
+						bust_fe_vs_point(&a->fe, p, in[p].point - 1);
+					}
+					if (in[p].stage) {
+						bust_fe_vs_stage_point(&a->fe, p, in[p].stage - 1);
+					}
+				}
 			}
 			bool const tap = ((fe_pend1 | fe_pend2) & (BUST_PAD_UP | BUST_PAD_DOWN | BUST_PAD_LEFT | BUST_PAD_RIGHT)) != 0;
 			ev = bust_fe_tick2(&a->fe, fe_pend1, fe_pend2);
@@ -8879,8 +10120,15 @@ static bool input_frontend(app *const a, int const elapsed)
 		case BUST_FE_NONE: break;
 		default: open_menu_screen(a, ev); break;
 		}
+		if (a->net_state == 1 && a->fe_active && a->fe.screen != BUST_FE_VERSUS) {
+			net_leave(a, NULL);   /* the select's way out (both devices take it on the same tick): the session ends */
+		}
 		if (a->fe.demo_due && a->fe_active) {
-			start_demo(a);
+			if (net_busy(a)) {
+				a->fe.demo_due = false;   /* netplay waits or plays: the title stays up */
+			} else {
+				start_demo(a);
+			}
 		}
 	}
 	return false;
@@ -9048,6 +10296,12 @@ static bool input_modes(app *const a, pass_input const *const in, int const elap
  * Play's end prompt's RETRY, EXIT STAGE and QUIT, one code for all three, `from` saying which prompt it came from. */
 static void round_choice(app *const a, bust_pause const *const from, bust_pause_result const pr)
 {
+	if (from == &a->vs_prompt && a->net_state >= 2) {
+		if (a->net_state == 2) {
+			net_end_choice(a, pr == BUST_PAUSE_RETRY);   /* netplay: the other device's choice decides with it */
+		}
+		return;   /* answered already: the other's answer awaited */
+	}
 	if (from == &a->loss_prompt) {
 		/* the loss's prompt: RETRY is the countdown's continue, QUIT its end (GAME OVER, then the main menu) */
 		bust_battle_loss_answer(&a->battle, pr == BUST_PAUSE_RETRY);
@@ -9129,6 +10383,15 @@ static bool input_pause(app *const a)
 			/* pause_check 0x800259b4: the music fades over 0x3c (0x8003cc0c), every voice stops (0x80034f84), then cue 0x23 */
 			/* the port's: in versus either player's Start opens it, and the pause is then that player's (player 1's when
 			 * both press on one frame, or its pad is gone) */
+			if (a->net_state == 2) {   /* netplay: the round runs on (the other device plays it); Start asks whether to leave */
+				bust_pause_open(&a->net_dlg);
+				bust_cue const nc = { BUST_CUE_ANY_SLOT, a->net_dlg.cue, BUST_CUE_VOLUME_DEFAULT, 0, false, 0 };
+				bust_cue_play(&nc);
+				a->pad_mask = 0;
+				a->pad_held = a->pad2_held = 0;
+				pad_lost_was = pad_lost;
+				return false;
+			}
 			a->pause_owner = versus_round(a) && !(a->pad_mask & BUST_PAD_START) && !(pad_lost && !pad_lost_was) ? 1 : 0;
 			bust_pause_set_manual(&a->pause, a->prac_state == 1 || a->prac_state == 2);   /* Practice's: RETRY / MANUAL / QUIT */
 			bust_pause_open(&a->pause);
@@ -9160,10 +10423,14 @@ static bool input_battle(app *const a, pass_input const *const in)
 		bust_battle_set_pad2(&a->battle, 0);
 		return false;
 	}
-	if (!a->bat_latch && a->pad_mask) {
-		a->bat_latch_us = bust_platform_micros();
+	if (a->net_stall_us || a->net_replay) {   /* netplay: the clock is held, or making up for a hold (net_held_pad) */
+		bust_pad_log_add(&a->net_pads, bust_platform_micros(), a->pad_held, a->pad_mask);
+	} else {
+		if (!a->bat_latch && a->pad_mask) {
+			a->bat_latch_us = bust_platform_micros();
+		}
+		a->bat_latch |= a->pad_mask;
 	}
-	a->bat_latch |= a->pad_mask;
 	a->bat_latch2 |= a->pad2_mask;
 	/* the keyboard's CONFIRM is no play key, but it skips Fever Time as the face buttons do */
 	if (bust_battle_in_finale(&a->battle) && !a->prompt_closed && bust_input_map_action(in->map, a->plat.keys_pressed, BUST_ACTION_CONFIRM)) {
@@ -9195,8 +10462,14 @@ static bool loop_input(app *const a, int elapsed)
 	}
 	pass_input in;
 	memset(&in, 0, sizeof in);
-	return input_read(a, &in, elapsed)
-		|| input_pointer(a, &in, elapsed)
+	if (input_read(a, &in, elapsed)) {
+		return true;
+	}
+	if (g_ctrl_screen) {   /* the phone as a controller: its buttons are the other device's, nothing here takes them */
+		ctrl_input(a);
+		return false;
+	}
+	return input_pointer(a, &in, elapsed)
 		|| input_escape(a, &in)
 		|| input_debug(a, &in)
 		|| input_overlays(a)
@@ -9414,6 +10687,7 @@ int main(int const argc, char **const argv)
 	if (rc >= 0) {
 		return rc;
 	}
+	net_boot(a);
 	/* --battle with --single, --p2, --announcer or a run's number as --stage N: the console's battle, as the first pass (after
 	 * the window's boot, which starts the console afresh) */
 	if (boot_via_console_battle(a)) {
@@ -9461,6 +10735,7 @@ int main(int const argc, char **const argv)
 			break;
 		}
 	}
+	bust_netplay_quit(&a->np);
 	close_window(a);
 	return app_close(a);
 }

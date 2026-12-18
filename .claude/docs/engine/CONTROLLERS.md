@@ -14,7 +14,7 @@ Every pad goes through SDL3's gamepad layer, which reads the buttons by position
 | Switch Pro, Joy-Con | `hid-nintendo` | Switch |
 | Switch 2 Pro, Joy-Con 2 | (none yet) | Switch 2 (SDL 3.4) |
 | Wii Remote + Classic Controller, Wii U Pro | `hid-wiimote` | Wii (turned on by the engine, `SDL_HINT_JOYSTICK_HIDAPI_WII`; SDL leaves it off for the DolphinBar's sake) |
-| Steam Controller (2015) | `hid-steam` (Valve's) | Steam (Bluetooth turned on by the engine, `SDL_HINT_JOYSTICK_HIDAPI_STEAM`) |
+| Steam Controller (2015) | `hid-steam` (Valve's) | Steam (Bluetooth turned on by the engine, `SDL_HINT_JOYSTICK_HIDAPI_STEAM`; on Android 12+ only once nearby devices are allowed, from the next start: `NETPLAY.md` "Bluetooth") |
 | Steam Deck, Steam Controller (2026) | `hid-steam` | Steam Deck / Steam |
 
 The engine sets those two hints at `SDL_HINT_DEFAULT` priority in `bust_platform_open` (`platform/sdl.c`), so the environment can still turn them off. On Linux, HIDAPI needs read access to `/dev/hidraw*`: Valve's `steam-devices` udev rules (packaged by most distributions as `steam-devices` or `game-devices-udev`) give it. Without them the kernel drivers' evdev devices serve the pads through SDL's evdev path, with the same layout. (Inferred from SDL 3.4.18's hints header and the kernel's drivers.)

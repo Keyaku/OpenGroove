@@ -1,6 +1,6 @@
 # Building the engine
 
-The engine is a C11 program (`engine/`) that links SDL3 and the Lua 5.4 sources it carries. It builds with `make` or with CMake. This page covers the dependencies, both build systems, the options, the release builds and the cross-compiles, and the Android and iOS builds in brief. Running the result is [running.md](running.md); testing is [testing.md](testing.md).
+The engine is a C11 program (`engine/`) that links SDL3 and the Lua 5.4 and Monocypher sources it carries. It builds with `make` or with CMake. This page covers the dependencies, both build systems, the options, the release builds and the cross-compiles, and the Android and iOS builds in brief. Running the result is [running.md](running.md); testing is [testing.md](testing.md).
 
 ## Dependencies
 
@@ -11,6 +11,7 @@ The engine is a C11 program (`engine/`) that links SDL3 and the Lua 5.4 sources 
 | CMake 3.10 or later | the CMake build | SDL3 is found with `find_package(SDL3 CONFIG)`. |
 | SDL3 | the window, audio, input, clock and threads | Version 3.4 or later: the engine names gamepad types that 3.2 lacks. |
 | Lua 5.4 | the content runtime | Vendored in `engine/third_party/lua/`, built with the engine. The standalone interpreter, the compiler and the `os`, `io` and `debug` libraries are left out. |
+| Monocypher 4.0.2 | netplay's encryption | Vendored in `engine/third_party/monocypher/` (one source file and its header, unchanged), built with the engine. Windows links `bcrypt` for the system's randomness. |
 | Vulkan headers | the Vulkan back end | Optional. Nothing is linked: the Vulkan functions are loaded at run time. `make VULKAN=0` builds without the back end and without the headers. |
 | [glslang](https://github.com/KhronosGroup/glslang) 16.6.0, and to build it CMake, a C++17 compiler and Python 3 | the Vulkan back end's shader effects | Fetched by the build from its release (once, with network; checked against a pinned SHA-256, `engine/glslang.cmake`) and built static with only its GLSL front end and SPIR-V writer: the Makefile into `engine/build/deps/glslang` (`engine/tools/glslang.sh`; `make clean` keeps it, `make distclean` removes it), CMake into its build directory. `GLSLANG=<prefix>` (make) or `-DGLSLANG_SRC=<tree>` (CMake) takes one already there. Not with `VULKAN=0`. |
 | `curl` or `wget` | the open fonts | Optional. The build fetches three open fonts (SIL Open Font License) used where the disc's lettering is missing, checks each against a pinned SHA-256 and never stores them in git. Offline, the build goes on and the engine draws with its built-in font. |

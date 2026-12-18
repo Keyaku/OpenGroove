@@ -15,7 +15,7 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 add_subdirectory(${SDL3_SRC} sdl3)
 
 file(GLOB SRC ${ENGINE}/src/util/*.c ${ENGINE}/src/format/*.c ${ENGINE}/src/model/*.c ${ENGINE}/src/gfx/*.c
-	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c
+	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c
 	${ENGINE}/src/platform/*.c)
 list(REMOVE_ITEM SRC ${ENGINE}/src/platform/debugd.c)
 
@@ -26,6 +26,34 @@ endforeach()
 add_library(lua STATIC ${LUA_SRC})
 target_include_directories(lua PUBLIC ${ENGINE}/third_party/lua)
 target_compile_options(lua PRIVATE -w)
+# Monocypher 4.0.2 (third_party/monocypher, BSD-2-Clause or CC0): netplay's encryption, as it ships
+add_library(monocypher STATIC ${ENGINE}/third_party/monocypher/monocypher.c)
+target_include_directories(monocypher PUBLIC ${ENGINE}/third_party/monocypher)
+target_compile_options(monocypher PRIVATE -w)
+# QR Code generator 1.8.0 (third_party/qrcodegen, MIT): a friend link drawn as a QR code, as it ships
+add_library(qrcodegen STATIC ${ENGINE}/third_party/qrcodegen/qrcodegen.c)
+target_include_directories(qrcodegen PUBLIC ${ENGINE}/third_party/qrcodegen)
+target_compile_options(qrcodegen PRIVATE -w)
+# miniupnpc 2.3.5 (third_party/miniupnpc, BSD-3-Clause): the router asked to forward the friends' port, as it ships
+add_library(miniupnpc STATIC
+	${ENGINE}/third_party/miniupnpc/addr_is_reserved.c
+	${ENGINE}/third_party/miniupnpc/connecthostport.c
+	${ENGINE}/third_party/miniupnpc/igd_desc_parse.c
+	${ENGINE}/third_party/miniupnpc/minisoap.c
+	${ENGINE}/third_party/miniupnpc/minissdpc.c
+	${ENGINE}/third_party/miniupnpc/miniupnpc.c
+	${ENGINE}/third_party/miniupnpc/miniwget.c
+	${ENGINE}/third_party/miniupnpc/minixml.c
+	${ENGINE}/third_party/miniupnpc/portlistingparse.c
+	${ENGINE}/third_party/miniupnpc/receivedata.c
+	${ENGINE}/third_party/miniupnpc/upnpcommands.c
+	${ENGINE}/third_party/miniupnpc/upnpdev.c
+	${ENGINE}/third_party/miniupnpc/upnperrors.c
+	${ENGINE}/third_party/miniupnpc/upnpreplyparse.c)
+target_include_directories(miniupnpc PUBLIC ${ENGINE}/third_party/miniupnpc)
+target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE MINIUPNPC_SET_SOCKET_TIMEOUT MINIUPNPC_GET_SRC_ADDR
+	$<IF:$<BOOL:${WIN32}>,_WIN32_WINNT=0x0601,_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
+target_compile_options(miniupnpc PRIVATE -w)
 
 include(${ENGINE}/version.cmake)
 add_library(main SHARED ${SRC} ${BUST_VERSION_SRC})
@@ -43,4 +71,4 @@ if(BUST_RELEASE)
 	target_compile_definitions(main PRIVATE BUST_RELEASE)
 endif()
 target_compile_options(main PRIVATE -Wall -Wno-unused-parameter)
-target_link_libraries(main PRIVATE lua SDL3::SDL3 m log android EGL)
+target_link_libraries(main PRIVATE lua monocypher qrcodegen miniupnpc SDL3::SDL3 m log android EGL)

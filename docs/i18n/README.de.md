@@ -43,6 +43,7 @@ OpenGroove ist eine neue Engine, geschrieben nach der Untersuchung des Originals
 - **Jede Steuerung**: Tastatur, Maus, Touch und Controller, mit passenden Tastensymbolen und fast vollständig frei belegbar.
 - **Hervorhebung beim Drücken**: eine von Bust a Groove 2 inspirierte Option dimmt die bereits eingegebenen Schritte, damit die übrigen hervortreten.
 - **Sechs Speicherplätze**, mit automatischem Speichern.
+- **Zwei Geräte, ein Duell (Beta)**: Versus zwischen zwei Geräten über Bluetooth, das lokale Netzwerk oder das Internet, unter Freunden und ohne Server ([Netplay](../manual/netplay.md)). Bisher nur teilweise getestet: Mit Fehlern ist zu rechnen, bitte melden.
 - **Mods**: eigene Tänzer und Bühnen, glTF-Modelle, Übersetzungen und Lua-Skripte.
 
 ## Screenshots

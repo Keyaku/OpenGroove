@@ -328,6 +328,15 @@ void bust_hud_fps(bust_renderer *const r, int const frames_per_second)
 		0x00808080u);
 }
 
+void bust_hud_net_meter(bust_renderer *const r, u32 const rtt_ms)
+{
+	char buf[16];
+	snprintf(buf, sizeof(buf), "%u MS", (unsigned)(rtt_ms > 9999u ? 9999u : rtt_ms));
+	bust_lay_frame const f = bust_lay_frame_of(r);
+	u32 const colour = rtt_ms < 80u ? 0x0040e040u : rtt_ms < 200u ? 0x00e0c040u : 0x00e04040u;   /* good, fair, poor */
+	bust_hud_text(r, bust_lay_x("notice.net_meter", 0, &f) - 6 * (int)strlen(buf), bust_lay_y("notice.net_meter", 1, &f), buf, colour);
+}
+
 static bust_ascifont const *hud_font;
 
 /* A battle HUD word (a dancer's name, SCORE, the combo count; hud.h): without the disc's font, the open pixel font (Press Start 2P,

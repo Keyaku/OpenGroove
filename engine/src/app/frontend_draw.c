@@ -3286,6 +3286,17 @@ static int bar_button_box(bust_ui_tree *const t, bust_fe_art const *const art, c
 /* The plain list's rows' band as last drawn (y0, y1): between the tabs or the title and the bar. */
 static int g_list_area[2];
 int bust_fe_list_area_side(int const y) { return g_list_area[1] <= g_list_area[0] ? 0 : y < g_list_area[0] ? -1 : y >= g_list_area[1] ? 1 : 0; }
+static int g_list_begin, g_list_end;   /* the last list's rows' top and bottom (bust_fe_list_room) */
+bool bust_fe_list_room(int *const y0, int *const y1)
+{
+	if (g_list_area[1] <= g_list_area[0]) {
+		return false;
+	}
+	int const above = g_list_begin - g_list_area[0], below = g_list_area[1] - g_list_end;
+	*y0 = above > below ? g_list_area[0] : g_list_end;
+	*y1 = above > below ? g_list_begin : g_list_area[1];
+	return *y1 > *y0;
+}
 
 /* The bar's CONFIRM shown off and taking no press, HELP left out (bust_fe_set_bar_busy): a key's capture waits; BACK cancels it. */
 static bool g_bar_busy, g_button_off;
@@ -4661,6 +4672,8 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 	bust_ui_set_clip(clip0, clip1);
 	slot[0].scroll = (s16)scroll;
 	bust_ui_tree_run(&st, l.x0, l.top, l.x1 - l.x0, span);
+	g_list_begin = n > 0 ? slot[1].y + slot[1].pad[2] - 5 : clip1;
+	g_list_end = n > 0 ? slot[n].y + slot[n].pad[2] + pitch * units[n - 1] : clip0;
 	for (int i = 0; i < n; i++) {
 		int const y = slot[1 + i].y + slot[1 + i].pad[2];
 		if (y + pitch * units[i] <= clip0 || y - 5 >= clip1) {
