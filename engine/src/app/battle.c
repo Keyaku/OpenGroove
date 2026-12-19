@@ -773,6 +773,7 @@ void bust_battle_force_end(bust_battle_state *const b, bool const win)
 	if (b->phase == BUST_PHASE_PLAY) {
 		/* the song's end now: what the stream's end does (beat_handler), then the end machines compare the scores */
 		b->phase = BUST_PHASE_SONG_END;
+		b->ps_at_end[0] = b->ctx.ps[0]; b->ps_at_end[1] = b->ctx.ps[1];
 		bust_player_reset(&b->ctx, 0);
 		bust_player_reset(&b->ctx, 1);
 		b->hud_count[0] = b->hud_count[1] = 0;
@@ -1540,6 +1541,7 @@ static void song_end(bust_battle_state *const b)
 {
 	bust_battle_ctx *const c = &b->ctx;
 	b->phase = BUST_PHASE_SONG_END;
+	b->ps_at_end[0] = c->ps[0]; b->ps_at_end[1] = c->ps[1];
 	bust_player_reset(c, 0);
 	bust_player_reset(c, 1);
 	b->hud_count[0] = b->hud_count[1] = 0;

@@ -212,6 +212,8 @@ void bust_platform_inject_mouse(bust_platform *p, int state, int fx, int fy);
 void bust_platform_name_keyboard(bust_platform *p, bool on);
 /* The same for the debug console's line: plain text, no capitals, no correction. */
 void bust_platform_console_keyboard(bust_platform *p, bool on);
+/* The same for a password: plain text the system hides as it is typed. */
+void bust_platform_password_keyboard(bust_platform *p, bool on);
 /* Whether the editing key `key` (BUST_EDIT_*, held with anything or nothing) was pressed since the last read. */
 bool bust_platform_edit_key(bust_platform const *p, int key);
 /* The system's clipboard: its text into out (cut at n - 1 bytes; "" when it holds none), and `text` put on it; false when

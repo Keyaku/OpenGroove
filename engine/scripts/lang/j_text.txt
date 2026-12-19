@@ -261,3 +261,9 @@ SHOWN: the attack's button beside the attack icons, dimmed while no attack can b
 Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=ステージとダンサーのテクスチャを2X〜4Xで描き直し、縁を整えます。自動：画面に合わせます。オフ：オリジナル。
 Textures redrawn larger. 2X to 4X and the smoothing are off: this device's graphics chip is too slow for them.=テクスチャを拡大して描き直します。この端末のGPUでは処理が重いため、2X～4Xとスムージングは使えません。
 Smooth edges for the game's own lettering. AUTO: with texture upscaling, except in battles on a slower graphics chip.=ゲームの文字の縁をなめらかにします。自動：テクスチャ拡大に合わせます（遅いGPUではバトル中を除く）。
+The original game's achievements from RetroAchievements, earned here in casual mode.=RetroAchievementsにあるオリジナル版の実績を、カジュアルモードで獲得できます。
+Your RetroAchievements user name. Confirm, type it, then Enter.=RetroAchievementsのユーザー名。決定してから入力し、Enterを押します。
+Your password, used once to log in and never kept: only the login the site returns is.=パスワードはログインに一度使うだけで保存しません。サイトが返すログイン情報だけを保存します。
+Logs in to RetroAchievements and keeps the login on this device.=RetroAchievementsにログインし、この端末にログイン情報を保存します。
+Forgets the login kept on this device. Achievements already earned stay on your account.=この端末に保存したログイン情報を削除します。獲得済みの実績はアカウントに残ります。
+The engine does not serve the memory this achievement reads: it cannot be earned here.=この実績が参照するメモリをエンジンが提供していないため、ここでは獲得できません。

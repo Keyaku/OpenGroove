@@ -17,7 +17,7 @@ set(SDL_VULKAN ${BUST_IOS_VULKAN} CACHE BOOL "" FORCE)
 add_subdirectory(${SDL3_SRC} sdl3 EXCLUDE_FROM_ALL)
 
 file(GLOB SRC ${ENGINE}/src/util/*.c ${ENGINE}/src/format/*.c ${ENGINE}/src/model/*.c ${ENGINE}/src/gfx/*.c
-	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c
+	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c ${ENGINE}/src/cheevos/*.c
 	${ENGINE}/src/platform/*.c)
 
 file(GLOB LUA_SRC ${ENGINE}/third_party/lua/*.c)
@@ -56,6 +56,19 @@ target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE MINIUPNPC
 	$<IF:$<BOOL:${WIN32}>,_WIN32_WINNT=0x0601,_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
 target_compile_options(miniupnpc PRIVATE -w)
 
+# RetroAchievements (src/cheevos): built in; -DBUST_RETROACHIEVEMENTS=OFF leaves it out (no client, no request, no row in
+# EXTRA; rcheevos is not compiled)
+option(BUST_RETROACHIEVEMENTS "RetroAchievements (rcheevos)" ON)
+if(BUST_RETROACHIEVEMENTS)
+	# rcheevos 12.5.0 (third_party/rcheevos, MIT): RetroAchievements' runtime, server API and client (src/cheevos/cheevos.h), as it ships
+	file(GLOB RC_SRC ${ENGINE}/third_party/rcheevos/src/*.c ${ENGINE}/third_party/rcheevos/src/rapi/*.c ${ENGINE}/third_party/rcheevos/src/rcheevos/*.c
+		${ENGINE}/third_party/rcheevos/src/rhash/*.c)
+	add_library(rcheevos STATIC ${RC_SRC})
+	target_include_directories(rcheevos PUBLIC ${ENGINE}/third_party/rcheevos/include ${ENGINE}/third_party/rcheevos/src)
+	target_compile_definitions(rcheevos PRIVATE RC_DISABLE_LUA $<$<NOT:$<BOOL:${WIN32}>>:_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
+	target_compile_options(rcheevos PRIVATE -w)
+endif()
+
 include(${ENGINE}/version.cmake)
 add_executable(OpenGroove ${SRC} ${BUST_VERSION_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/availability.m)
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/availability.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -79,6 +92,10 @@ target_compile_options(OpenGroove PRIVATE -Wall -Wno-unused-parameter)
 # an ad-hoc signature: the installer (SideStore, AltStore) signs the app again with the user's certificate
 target_link_options(OpenGroove PRIVATE -Wl,-adhoc_codesign -Wl,-dead_strip)
 target_link_libraries(OpenGroove PRIVATE lua monocypher qrcodegen miniupnpc SDL3::SDL3-static m)
+if(BUST_RETROACHIEVEMENTS)
+	target_compile_definitions(OpenGroove PRIVATE BUST_CHEEVOS)
+	target_link_libraries(OpenGroove PRIVATE rcheevos)
+endif()
 # BUST_IOS_BLUETOOTH: netplay's Bluetooth through CoreBluetooth's LE (an L2CAP channel, else the game's GATT characteristics:
 # src/net/bt_apple.m, .claude/docs/engine/NETPLAY.md "Bluetooth"); without it the build has none (src/net/bt_none.c)
 option(BUST_IOS_BLUETOOTH "netplay's Bluetooth (CoreBluetooth)" OFF)

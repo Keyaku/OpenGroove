@@ -259,6 +259,26 @@ char const *bust_tr(char const *const s)
 	return s;
 }
 
+char const *bust_tr_plain(char const *const s)
+{
+	static char buf[4][96];
+	static int next;
+	char const *const t = bust_tr(s);
+	if (!t || t == s || (unsigned char)t[0] >= 0x80) {   /* English, or Japanese's UTF-8 */
+		return t;
+	}
+	char *const out = buf[next++ & 3];
+	size_t n = 0;
+	for (char const *p = t; *p && n + 1 < sizeof buf[0]; p++) {
+		if ((*p == '}' || *p == '~' || *p == '`') && n > 0) {
+			continue;   /* an accent's code, after its letter */
+		}
+		out[n++] = *p;
+	}
+	out[n] = 0;
+	return out;
+}
+
 void bust_tr_record(bool const on) { g_record = on; }
 
 bool bust_tr_dump(char const *const path)

@@ -123,7 +123,7 @@ build/bustpack pack --disc "<dump>.cue" --out game.bustpak    # the game data, f
 - The engine runs on the main thread, within iOS's stack limits.
 - The app holds in the background: iOS ends an app that issues GL commands there, so the event pump pauses the audio and waits, then resets the frame clock on the return.
 - The audio category is `playback`, so the music plays with the silent switch on.
-- No on-screen keyboard is raised: the engine never starts text input.
+- No RetroAchievements: the engine has no HTTPS client for Apple's systems yet, so EXTRA has no row for it ([RetroAchievements](retroachievements.md)).
 
 ## Controllers
 

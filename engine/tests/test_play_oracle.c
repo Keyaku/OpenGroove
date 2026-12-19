@@ -9,7 +9,10 @@
  * every clip start of both runs and the first differing states; BUST_PLAY_TRACE=FROM,TO every tick of that span. */
 #include <math.h>
 
+#include <dirent.h>
+
 #include "../src/app/battle_setup.h"
+#include "../src/app/cheevos_map.h"
 #include "../src/game/chart.h"
 #include "../src/game/roster.h"
 #include "../src/script/content.h"
@@ -17,6 +20,10 @@
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
+
+/* a round's achievement bytes by engine tick, the map's and the capture's (NULL where the capture has no record) */
+static bust_cheevos_round const *ra_eng_at(int i);
+static bust_cheevos_round const *ra_real_at(int i);
 
 enum { MAXF = 9000, MAXR = 32 };
 typedef struct { char base[8]; u32 off, len; size_t at; } region;
@@ -64,6 +71,8 @@ typedef struct {
 	u16 flags[2], last[2];
 	s16 combo[2], level[2], energy[2];
 	u32 gate;
+	bust_cheevos_round ra;   /* the bytes the achievements read: the capture's, and the map's (app/cheevos_map.h) */
+	bool ra_counter;
 	s32 eye[3], tgt[3];
 	bool cam;
 } snap;
@@ -81,6 +90,88 @@ static u32 psx_to_pad(u16 w)
 	}
 	return o;
 }
+
+/* The achievements' verdicts (the set a disc's RetroAchievements login fetched: tools/dev/ra_set.py, proprietary/re/ra):
+ * the client judges the set on a round's bytes, vblank by vblank, against a server of the test's own. */
+static char *ra_set;          /* the server's answer with the set, or NULL */
+static bust_cheevos *ra_now;
+
+static void ra_sent(void *ctx, u32 const id, bust_cheevos_request const *const req)
+{
+	(void)ctx;
+	char const *const q = req->post ? req->post : req->url;
+	char const *body = "{\"Success\":true}";
+	if (strstr(q, "r=login2")) {
+		body = "{\"Success\":true,\"User\":\"Player\",\"AvatarUrl\":\"http://server/UserPic/Player.png\",\"Token\":\"T\",\"Score\":0,\"SoftcoreScore\":0,\"Messages\":0}";
+	} else if (strstr(q, "r=achievementsets")) {
+		body = ra_set;
+	}
+	bust_cheevos_answer(ra_now, id, 200, body, strlen(body));
+}
+
+static void ra_set_read(char const *const root)
+{
+	char dir[1200], path[1600];
+	snprintf(dir, sizeof dir, "%s/proprietary/re/ra", root);
+	DIR *const d = opendir(dir);
+	if (!d) {
+		return;
+	}
+	for (struct dirent *e; !ra_set && (e = readdir(d)) != NULL;) {
+		if (strncmp(e->d_name, "set_", 4) != 0 || !strstr(e->d_name, ".json")) {
+			continue;
+		}
+		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+		FILE *const f = fopen(path, "rb");
+		if (f) {
+			ra_set = calloc(1, 1u << 20);
+			if (!fread(ra_set, 1, (1u << 20) - 1, f)) {
+				free(ra_set); ra_set = NULL;
+			}
+			fclose(f);
+		}
+	}
+	closedir(d);
+}
+
+enum { RA_UNLOCKS = 16 };
+typedef struct { u32 id; int at; } ra_unlock;
+
+/* The set judged on `n` vblanks of a round's bytes (`at(i)`), in a ladder round on HARD with the prompts off; the
+ * unlocks and their vblanks. The bytes go to NTSC-U's addresses, the set's. */
+static int ra_verdicts(bust_cheevos_round const *(*const at)(int i), int const n, ra_unlock out[RA_UNLOCKS])
+{
+	int count = 0;
+	ra_now = bust_cheevos_open("v0", "test", ra_sent, NULL);
+	bust_region const region = bust_region_get();
+	bust_region_set(BUST_REGION_NTSC_U);
+	bust_cheevos_map_declare(ra_now);
+	bust_cheevos_login_password(ra_now, "Player", "secret");
+	bust_cheevos_load(ra_now, "0123456789abcdef0123456789abcdef");
+	bust_cheevos_game const g = { .scene_kind = 1, .difficulty = 2, .cursor = 3, .moveset = { 2, 8 }, .stage_id = 8, .loader_stage_id = 8 };
+	for (int i = 0; i < n && bust_cheevos_loaded(ra_now); i++) {
+		bust_cheevos_round const *const r = at(i);
+		if (!r) {
+			continue;
+		}
+		bust_cheevos_map_serve(ra_now, &g, r);
+		bust_cheevos_frame(ra_now);
+		bust_cheevos_event e;
+		while (bust_cheevos_next_event(ra_now, &e)) {
+			if (e.kind == BUST_CHEEVOS_EV_UNLOCK && count < RA_UNLOCKS) {
+				out[count++] = (ra_unlock){ e.id, i };
+			}
+		}
+	}
+	bust_region_set(region);
+	bust_cheevos_close(ra_now);
+	return count;
+}
+
+static snap const *ra_view_eng, *ra_view_real;
+static int const *ra_view_rec;
+static bust_cheevos_round const *ra_eng_at(int const i) { return ra_view_rec[i] >= 4 ? &ra_view_eng[i].ra : NULL; }
+static bust_cheevos_round const *ra_real_at(int const i) { return ra_view_rec[i] >= 4 ? &ra_view_real[ra_view_rec[i]].ra : NULL; }
 
 /* One capture's round; false when it is not there. */
 static bool run(char const *const disc, char const *const dp, char const *const stage_code, char const *const p1_code, f64 const stray)
@@ -137,6 +228,16 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 			s->energy[p] = (s16)rd16(ps + 0xe); s->level[p] = (s16)rd16(ps + 0x10);
 		}
 		s->gate = rd32(cx + 0x1c);
+		s->ra.gate = cx[0x1c];
+		for (int p = 0; p < 2; p++) {
+			u8 const *const ps = cx + 0x70 + 0x14 * p;
+			s->ra.ps[p] = (bust_cheevos_player){ rd16(ps), rd16(ps + 6), (s16)rd16(ps + 0xe) };
+		}
+		{
+			u8 const *const bc = reg(m, "abs", 0x80068498u);
+			s->ra_counter = bc != NULL;
+			s->ra.beat_counter = bc ? rd16(bc) : 0;
+		}
 		{   /* the camera's eye and target (0x80061470, 0x800613f0), when the capture has them */
 			u8 const *const ce = reg(m, "abs", 0x80061470u), *const ct = reg(m, "abs", 0x800613f0u);
 			s->cam = ce && ct;
@@ -192,6 +293,9 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 	int en = 0, pulses = 0, unmatched = 0, max_skip = 0, end_tick = -1;
 	int cam_steps = 0, cam_redrawn = 0;
 	static bust_battle_state saved;
+	bust_cheevos_round view;
+	memset(&view, 0, sizeof view);
+	bust_cheevos_round_begin(&view);
 	for (; en < MAXF - 1; en++) {
 		int const t = (int)b.clock.tick + 1, ri = t < MAXF * 2 ? seed_idx[t] : -1;
 		if (ri < 0 && t > 2000) {
@@ -258,6 +362,7 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 			}
 			bust_battle_tick(&b);
 		}
+		bust_cheevos_round_tick(&view, &b);
 		bust_setup_pose_dancers(&s, &b);
 		{
 			/* The camera's step. A turn's cut is a section drawn at random: where the step leaves the real eye, it is run
@@ -331,9 +436,61 @@ static bool run(char const *const disc, char const *const dp, char const *const 
 			e->energy[p] = b.ctx.ps[p].energy; e->level[p] = b.ctx.ps[p].level;
 		}
 		e->gate = b.ctx.gate;
+		e->ra = view;
 	}
 	printf("test: a played round against %s (%d records, %d engine ticks, AI counter %u)\n", dp, n, en, ai);
-	printf("  %d confirm pulses: the CPU's outcome is the real one's on %d (at most %d draws skipped)\n", pulses, pulses - unmatched, max_skip);
+	{
+		/* The achievements' bytes, vblank by vblank: the map's (app/cheevos_map.h) against the capture's record of the
+		 * same clock, to the read's end. The gate, the beat counter and the energies are the console's on every vblank.
+		 * A confirm's frame is half done at its first vblank on the console (where the vblank falls in the frame's rules
+		 * is the emulator's timing): a side's last move or flags can be a vblank behind there, a few times a round. */
+		int gate = 0, last = 0, flags = 0, energy = 0, counter = 0, tot = 0;
+		for (int i = 3; i < en; i++) {
+			int const ri = rec_of[i];
+			if (ri < 4) {
+				continue;
+			}
+			bust_cheevos_round const *const e = &eng[i].ra, *const q = &real[ri].ra;
+			tot++;
+			gate += e->gate != q->gate;
+			counter += real[ri].ra_counter && e->beat_counter != q->beat_counter;
+			for (int p = 0; p < 2; p++) {
+				last += e->ps[p].last_move != q->ps[p].last_move;
+				flags += e->ps[p].flags != q->ps[p].flags;
+				energy += e->ps[p].energy != q->ps[p].energy;
+				if (verbose && (e->ps[p].last_move != q->ps[p].last_move || e->ps[p].flags != q->ps[p].flags)) {
+					printf("  tick %5d P%d: the achievements' bytes: last %u / %u flags %04x / %04x (gate %02x)\n", i + 1, p + 1,
+						q->ps[p].last_move, e->ps[p].last_move, q->ps[p].flags, e->ps[p].flags, q->gate);
+				}
+			}
+		}
+		printf("  the achievements' bytes on %d vblanks: apart on %d (the gate), %d (the beat counter), %d (the energies), %d (the last moves), %d (the flags)\n",
+			tot, gate, counter, energy, last, flags);
+		CHECK(tot > 5000, "%s: the achievements' bytes were compared on %d vblanks only", dp, tot);
+		CHECK(gate == 0 && counter == 0 && energy == 0, "%s: the gate (%d), the beat counter (%d) or the energies (%d) are not the console's", dp, gate, counter, energy);
+		if (ra_set) {
+			/* the set's verdicts on the map's bytes and on the console's: the same achievements, at the same vblanks but for a
+			 * half-done frame's one */
+			ra_unlock ue[RA_UNLOCKS], ur[RA_UNLOCKS];
+			ra_view_eng = eng; ra_view_real = real; ra_view_rec = rec_of;
+			int const ne = ra_verdicts(ra_eng_at, en, ue), nr = ra_verdicts(ra_real_at, en, ur);
+			printf("  the set's verdicts: %d unlocks on the map's bytes, %d on the console's:", ne, nr);
+			for (int k = 0; k < ne; k++) {
+				printf(" %u at %d", (unsigned)ue[k].id, ue[k].at + 1);
+			}
+			printf(" /");
+			for (int k = 0; k < nr; k++) {
+				printf(" %u at %d", (unsigned)ur[k].id, ur[k].at + 1);
+			}
+			printf("\n");
+			CHECK(ne == nr, "%s: the set unlocks %d achievements on the map's bytes, %d on the console's", dp, ne, nr);
+			for (int k = 0; k < ne && k < nr; k++) {
+				CHECK(ue[k].id == ur[k].id && abs(ue[k].at - ur[k].at) <= 1, "%s: unlock %d is %u at vblank %d on the map's bytes, %u at %d on the console's", dp, k,
+					(unsigned)ue[k].id, ue[k].at + 1, (unsigned)ur[k].id, ur[k].at + 1);
+			}
+		}
+		CHECK(last * 200 <= tot && flags * 200 <= tot, "%s: the last moves (%d) or the flags (%d) are apart on more than a confirm's half-done frames (one vblank in 200)", dp, last, flags);
+	}
 	int const last_play = end_tick > 0 ? end_tick - 2 : en;
 	int first_state = -1, first_clip = -1, first_score = -1, clip_diff = 0, state_diff = 0, total = 0;
 	f64 worst[2] = { 0, 0 }, worst_xf[2] = { 0, 0 }, late[2] = { 0, 0 };
@@ -515,6 +672,7 @@ int main(int const argc, char **const argv)
 	if (dp && *dp) {
 		ran += run(argv[1], dp, "HIRO", "FRIE", 16);
 	} else if (bust_test_repo_root(".", root, sizeof root)) {
+		ra_set_read(root);
 		/* against HIRO and against KAPO (a couple, the home nearer the middle): the free sections' moves and the solos; the
 		 * same with player 1's attacks; against KAPO also with every third move missed, and with nothing pressed at all */
 		/* and HEAT against STRI's CPU (BD_SLOT 0): the other player-1 rounds (.claude/docs/mechanics/Placement.md "Other dancers")

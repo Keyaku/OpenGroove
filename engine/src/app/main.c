@@ -22,6 +22,9 @@
 #include "../app/battle.h"
 #include "../app/battle_setup.h"
 #include "../app/bundled_pack.h"
+#include "../app/cheevos_app.h"
+#include "../app/cheevos_map.h"
+#include "../app/cheevos_page.h"
 #include "../app/dance_view.h"
 #include "../app/debugctl.h"
 #include "../app/disc_setup.h"
@@ -232,6 +235,8 @@ static void usage(void)
 		"  --net-ctrl-join ADDRESS  netplay: be the controller of the device at ADDRESS[:PORT] at once\n"
 		"  --net-friend [CODE|LINK]  netplay, for tests: the NETWORK screen open at once; asks that player to be friends and invites\n"
 		"                  them, or (no code) accepts whoever asks and invites. BUST_DHT_BOOT=HOST:PORT,...: other bootstrap nodes\n"
+		"  --ra-login USER RetroAchievements: logs in with the password in BUST_RA_PASSWORD and keeps the login (cheevos.txt beside\n"
+		"                  the settings); later runs log in by themselves. Casual mode only\n"
 		"  --net-auto      netplay, for tests: the select chooses by itself, two rounds (with --autoplay), the outcomes printed, then out\n"
 		"  --net-auto-rounds N  with --net-auto: the rounds before EXIT (default 2; 0: REMATCH every time, until the other leaves)\n"
 		"  --net-auto-quit select|leave[:PULSE]  with --net-auto: the network pause's BACK TO THE SELECT or LEAVE THE MATCH at that pulse of the first round (20)\n"
@@ -845,15 +850,19 @@ static void draw_menu_help(bust_renderer *r, char const *const screen, char cons
 		return;
 	}
 	int const effect = !strcmp(screen, "page:shaders") ? bust_shaders_by_name(key) : -1;
+	/* an achievement's row: its description, the server's own text */
+	bool const cheevo = !strcmp(screen, "page:" BUST_CHEEVOS_PAGE) && bust_cheevos_page_help(key, text, (int)sizeof text);
 	if (effect >= 0) {   /* a shader effect's row: its description and what it needs (app/shaders.h), in the language already */
 		bust_shaders_help(effect, text, sizeof text);
+	} else if (cheevo) {
+		/* written already */
 	} else if (!bust_script_help(screen, key, text, (int)sizeof text)) {
 		if (strcmp(screen, "lock") || !key) {
 			return;
 		}
 		snprintf(text, sizeof text, "%s", key);   /* a row script's own reason */
 	}
-	if (effect < 0) {   /* the language's sentence (lang/<letter>_text.txt), as written */
+	if (effect < 0 && !cheevo) {   /* the language's sentence (lang/<letter>_text.txt), as written */
 		char const *t = bust_tr_sentence(text);
 		if (t != text) {
 			snprintf(text, sizeof text, "%s", t);
@@ -1228,6 +1237,9 @@ static int movie_lag(bust_platform *plat, int const lag)
 }
 
 static void net_background(void);
+static void cheevos_background(void);
+struct app;
+static void cheevos_mark(struct app *a, char const *why);
 
 /* One movie frame: wait for its time, draw it as a picture, present, and watch
  * for Start or Cross (mode 28 lets the active player's Start skip it). */
@@ -1252,6 +1264,7 @@ static bool ending_sink(void *const user, u32 const *const argb, int w, int h, d
 	(void)index;
 	ending_ctx *const c = (ending_ctx *)user;
 	net_background();
+	cheevos_background();
 	c->start_ticks += hold_in_background(c->plat);
 	c->lag = movie_lag(c->plat, c->lag);
 	u32 const due = c->start_ticks + (u32)c->lag + (u32)(seconds * 1000.0);
@@ -1428,6 +1441,7 @@ static void play_logos(bust_platform *plat, bust_renderer *r, bust_input_map con
 	u32 frame = 0, next;
 	while (!bust_logos_done(&l)) {
 		bool const quit = bust_platform_quit(plat);
+		cheevos_background();
 		u32 const pad = bust_input_map_pad(map, plat->keys_pressed, true) | bust_platform_controller_buttons(plat);
 		if (quit) {
 			break;
@@ -2541,6 +2555,17 @@ typedef struct app {
 	char const *net_ctrl_join_arg;   /* --net-ctrl-join ADDRESS: be one */
 	char const *net_watch_arg;       /* --net-watch ADDRESS: a spectator of that host's rounds */
 	char const *net_friend_arg;      /* --net-friend [CODE|LINK]: "" accepts whoever asks and invites */
+	char const *ra_login_arg;        /* --ra-login USER: RetroAchievements, logged in by BUST_RA_PASSWORD */
+	bust_cheevos_app *cheevos;       /* RetroAchievements (cheevos_app.h); NULL without a login */
+	/* the console's memory the achievements read (cheevos_map.h): the game's part and the round's; the scene kind of what
+	 * runs (the select's: 1 the ladder, 2 versus, 3 practice, 4 the Dance View; 0 for a round the original has not); the
+	 * run used what the original has not (its kind is served as 0); the round's tick last taken */
+	bust_cheevos_game ra_game;
+	bust_cheevos_round ra_round;
+	int ra_kind;
+	bool ra_unfair;
+	char const *ra_told;             /* the reason last told the player (cheevos_tell), NULL none */
+	u32 ra_tick;
 	bool net_bt_host;                /* --net-bt-host */
 	bool net_bt_ctrl;                /* --net-ctrl-bt-join: the Bluetooth join is a controller's */
 	char const *net_bt_join_arg;     /* --net-bt-join [NAME]: "" the first nearby device, else the one with that name */
@@ -2581,6 +2606,12 @@ static void auto_touch(app *const a, bust_auto_input const *const ai)
 static app *g_prompt_app;   /* for end_frame's prompts_draw */
 
 /* A screen of the port's is up over the menu (SAVES, a settings page, the manual, NETWORK): it takes the input and the drawing. */
+/* RETROACHIEVEMENTS' page has a field being typed into (cheevos_page.h): the keyboard is the field's. */
+static bool cheevos_typing(app const *const a)
+{
+	return a->opage.open && !strcmp(a->opage.name, BUST_CHEEVOS_PAGE) && bust_cheevos_page_typing() != 0;
+}
+
 static bool port_screen(app const *const a) { return a->slot_screen.open || a->opage.open || a->manual.open || a->np.open; }
 
 /* netplay (app/netplay.h): the pass's work, the round's start, the select, leaving */
@@ -2699,6 +2730,8 @@ static bool parse_args(app *const a, int const argc, char **argv)
 			a->net_ctrl_join_arg = argv[++i];
 		} else if (!strcmp(argv[i], "--net-watch") && i + 1 < argc) {
 			a->net_watch_arg = argv[++i];
+		} else if (!strcmp(argv[i], "--ra-login") && i + 1 < argc) {
+			a->ra_login_arg = argv[++i];
 		} else if (!strcmp(argv[i], "--net-friend")) {
 			a->net_friend_arg = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "";
 		} else if (!strcmp(argv[i], "--net-bt-host")) {
@@ -4552,6 +4585,10 @@ static void pace_console(app *a)
 	if (g_con.want_end) {
 		if (!a->fe_active) {
 			bust_battle_force_end(&a->battle, g_con.want_end != 2);
+			if (a->ra_kind && !a->ra_unfair) {
+				cheevos_mark(a, "THE CONSOLE ENDED THE ROUND");
+			}
+			a->ra_unfair = true;
 			if (g_con.want_end == 3) {
 				a->battle.ctx.ps[a->battle.human].level = 6;
 			}
@@ -6062,6 +6099,122 @@ static void tutorial_event(app *const a, bust_tut_event const ev)
 	}
 }
 
+/* RetroAchievements: a round of the original's own kind begins (the select's scene kind), or one the original has not
+ * (0: Free Play, the Tutorial, a network round, the attract battle, a round the console or the command line started). */
+static void cheevos_kind(app *const a, int const kind)
+{
+	a->ra_kind = kind;
+	a->ra_unfair = false;
+}
+
+/* What the original has not and changes the play, as the player is told it: the debug tools' autoplay, a mod, the slot's
+ * cheats and handicaps, Story's weighted order; NULL when nothing stands in the way. (The console's forced end marks the
+ * run itself.) A new restriction is a line here. */
+static char const *cheevos_unfair_why(app const *const a)
+{
+	if (a->dbg_auto) {
+		return "DEBUG AUTOPLAY IS ON";
+	}
+	if (bust_modfiles_count() > 0) {
+		return "A MOD IS INSTALLED";
+	}
+	if (a->progress && bust_mods_any(&a->progress->mods)) {
+		return "A CHEAT OR HANDICAP IS ON";
+	}
+	if (a->progress && a->progress->mods.stage_order != BUST_STAGE_ORDER_ORIGINAL) {
+		return "WEIGHTED STAGE ORDER";
+	}
+	return NULL;
+}
+
+/* The player told, once a reason, that the run earns nothing: with a set loaded only (nothing to earn otherwise). */
+static void cheevos_tell(app *const a, char const *const why)
+{
+	if (why != a->ra_told && why && bust_cheevos_app_state_of(a->cheevos) == BUST_CHEEVOS_APP_READY) {
+		notice_set("RETROACHIEVEMENTS", bust_tr_plain("THIS RUN EARNS NO ACHIEVEMENTS"), bust_tr_plain(why));
+	}
+	a->ra_told = why;
+}
+
+/* The run in play earns nothing from here to its end. */
+static void cheevos_mark(app *const a, char const *const why)
+{
+	a->ra_unfair = true;
+	cheevos_tell(a, why);
+}
+
+/* The game's part of the console's memory as it stands (cheevos_map.h): the select sets the scene kind and clears the
+ * costumes (SELECT's init), a round has the ladder's values; the screens between keep the last, as the console does.
+ * What stands in the way of a fair run is told on the select already, where the player can still go back and change it. */
+static void cheevos_game(app *const a)
+{
+	bust_cheevos_game *const g = &a->ra_game;
+	char const *const why = cheevos_unfair_why(a);
+	bust_cheevos_page_note(why);
+	if (a->fe_active) {
+		if (a->fe.screen == BUST_FE_SELECT || a->fe.screen == BUST_FE_VERSUS) {
+			cheevos_kind(a, a->fe.screen == BUST_FE_VERSUS ? BUST_KIND_VERSUS : (int)a->fe.kind);
+			g->alt_costume[0] = g->alt_costume[1] = 0;
+			if (a->ra_kind) {
+				cheevos_tell(a, why);
+			}
+		} else {
+			a->ra_told = NULL;   /* the next select tells again */
+		}
+		g->difficulty = (u8)bust_settings_difficulty(a->settings);
+	} else {
+		bust_ladder const *const l = &a->battle.ladder;
+		g->stage_id = g->loader_stage_id = (u8)l->stage_id;
+		g->alt_costume[0] = l->alt_costume[0]; g->alt_costume[1] = l->alt_costume[1];
+		g->moveset[0] = l->moveset[0]; g->moveset[1] = l->moveset[1];
+		g->cursor = (u8)l->cursor;
+		g->difficulty = (u8)l->difficulty;
+		if (a->ra_kind && !a->ra_unfair && why) {
+			cheevos_mark(a, why);
+		}
+	}
+	g->scene_kind = a->ra_unfair ? 0 : (u16)a->ra_kind;
+	g->prompts = bust_settings_show_prompt(a->settings) != 0;
+}
+
+/* The page's LOG IN (cheevos_page.h): on the client that runs, or on one started for it; never in an automated run but a
+ * test's against its own server, as the start. */
+static void cheevos_login(app *const a)
+{
+	char user[64], password[128];
+	if (!bust_cheevos_page_take_login(user, password)) {
+		return;
+	}
+	char const *const host = getenv("BUST_RA_HOST");
+	if (a->headless || (bust_auto_active() && !(host && *host))) {
+		bust_log("ra: no login in an automated run");
+	} else if (a->cheevos) {
+		bust_cheevos_app_login(a->cheevos, user, password);
+	} else {
+		a->cheevos = bust_cheevos_app_start(a->settings_path ? a->settings_path : bust_settings_default_path(), bust_version, user, password);
+		bust_cheevos_page_bind(a->cheevos);
+		if (!a->cheevos) {
+			notice_set("RETROACHIEVEMENTS", bust_tr_plain("NO LOGIN FROM THIS DEVICE"), bust_tr_plain("IT HAS NO HTTPS CLIENT THE GAME CAN USE"));
+		}
+	}
+	memset(password, 0, sizeof password);
+}
+
+/* After a tick of the round: the round's bytes, and the console's frame judged. */
+static void cheevos_round_tick(app *const a)
+{
+	if (!a->cheevos) {
+		return;
+	}
+	if (a->battle.clock.tick < a->ra_tick) {
+		bust_cheevos_round_begin(&a->ra_round);
+	}
+	a->ra_tick = a->battle.clock.tick;
+	bust_cheevos_round_tick(&a->ra_round, &a->battle);
+	cheevos_game(a);
+	bust_cheevos_app_tick(a->cheevos, &a->ra_game, &a->ra_round);
+}
+
 static bool battle_game_frame(app *a, bool const in_pause, int e)
 {
 	if (a->fx_debug >= 0 && a->battle.clock.tick == 500 && a->battle.ctx.ev_count < BUST_EVENTS_MAX) {
@@ -6094,6 +6247,7 @@ static bool battle_game_frame(app *a, bool const in_pause, int e)
 		a->battle.no_finale = bust_settings_fever_skip(a->settings) != 0;   /* FEVER TIME SKIP: the win ends as any other */
 		a->battle.loss_prompt = !bust_settings_loss_countdown(a->settings);   /* ON LOSS PROMPT: no countdown */
 		bust_battle_tick(&a->battle);
+		cheevos_round_tick(a);
 		if (tutorial_live(a)) {
 			bust_tutorial_tick(&a->tut, &a->battle);
 		}
@@ -7311,7 +7465,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 	in->menu_ctx = menus_up(a);
 	/* a slot's name being typed: the keyboard is the name's alone (its keys are no buttons) */
 	static u8 const no_keys[sizeof a->plat.keys_pressed];
-	bool const typing_name = bust_slot_screen_typing(&a->slot_screen);
+	bool const typing_name = bust_slot_screen_typing(&a->slot_screen) || cheevos_typing(a);
 	/* the free camera's keys are its own while it is on, whatever they are bound to, a menu up or not (as the mouse is) */
 	u8 kp[sizeof a->plat.keys_pressed], kd[sizeof a->plat.keys_down];
 	memcpy(kp, a->plat.keys_pressed, sizeof kp);
@@ -7473,6 +7627,7 @@ static bool input_read(app *a, pass_input *const in, int const elapsed)
 			av.menu_last_y = bust_fe_menu_row0(&a->fe) + pitch * (shown - 1);
 		}
 		av.help = bust_settings_menu_help(a->settings) != 0;
+		av.cheevos = a->cheevos ? bust_cheevos_app_count(a->cheevos) : -1;
 		if (g_touch_settings) {   /* the touch buttons as last drawn (the drawing space's y) */
 			bust_touch_button tb[BUST_TOUCH_BUTTONS_MAX];
 			int nb = g_touch.screen ? bust_touch_overlay_layout_xs(g_touch.ctx, g_touch.can_pause, g_touch.w, g_touch.h, 1.0f, tb)
@@ -8416,7 +8571,7 @@ static bool input_escape(app *const a, pass_input const *const in)
 		if (loading_page.active) {
 			kb_esc = kb_back = false;   /* a loading screen takes no Esc */
 		}
-		if (bust_slot_screen_typing(&a->slot_screen)) {
+		if (bust_slot_screen_typing(&a->slot_screen) || cheevos_typing(a)) {
 			kb_esc = kb_back = false;   /* a name being typed: Esc and the keys are the name's */
 		}
 		if (a->quit_dlg.active && a->quit_in_fe && !a->fe_active && !a->credits_active) {
@@ -8664,6 +8819,32 @@ static bool input_overlays(app *a)
 		bust_calibrate_tick(&a->calib, &a->plat, (f64)bust_platform_micros() / 1e6);
 		a->opage.covered = a->calib.open;
 	}
+	{   /* RETROACHIEVEMENTS' login: the system's keyboard for the field being typed (a phone's or a tablet's shown, the
+		 * password's hiding what is typed), put away when the typing ends; the page left forgets the password */
+		static int was_field, raise_in;   /* raise_in: frames until the next field's keyboard, 0 none due */
+		int const field = cheevos_typing(a) ? bust_cheevos_page_typing() : 0;
+		if (field != was_field) {
+			/* from one field to the other the keyboard goes down and comes back some frames later: a phone that is asked
+			 * to hide and show in one frame ends with it hidden */
+			if (was_field) {
+				(was_field == 2 ? bust_platform_password_keyboard : bust_platform_console_keyboard)(&a->plat, false);
+			}
+			raise_in = !field ? 0 : was_field ? 12 : 1;
+		}
+		if (raise_in && !--raise_in) {
+			(field == 2 ? bust_platform_password_keyboard : bust_platform_console_keyboard)(&a->plat, true);
+		}
+		if (field) {
+			if (bust_cheevos_page_type(a->plat.text, bust_platform_edit_key(&a->plat, BUST_EDIT_BACKSPACE) || bust_key_on(a->plat.keys_pressed, '\b'),
+					bust_key_on(a->plat.keys_pressed, '\r'), bust_key_on(a->plat.keys_pressed, 27))) {
+				play_ui_cue(a->sel_sfx, BUST_FE_SEL_CUE_MOVE);
+			}
+			a->plat.text[0] = 0;
+		} else if (!(a->opage.open && !strcmp(a->opage.name, BUST_CHEEVOS_PAGE))) {
+			bust_cheevos_page_leave();
+		}
+		was_field = field;   /* the field the keyboard is up for: a change made by this pass is seen by the next */
+	}
 	if (a->opage.open) {
 		if (bust_option_page_input(&a->opage, a->pad_mask, a->plat.keys_pressed, (int)sizeof(a->plat.keys_pressed) * 8)) {
 			play_ui_cue(a->sel_sfx, a->opage.cue);
@@ -8822,6 +9003,7 @@ static bool open_menu_screen(app *const a, bust_fe_event ev)
 /* A Story run from the select: the ladder, its order, the first round's load. */
 static void start_ladder(app *const a)
 {
+	cheevos_kind(a, BUST_KIND_LADDER);
 	a->loss_to_menu = false;
 	a->human_id = bust_fe_dancer(&a->fe);
 	a->difficulty = bust_settings_difficulty(a->settings);
@@ -8893,6 +9075,7 @@ static void run_menu_script(app *const a)
 /* The Dance View: the dancer on its own stage. */
 static void start_dance_view(app *const a)
 {
+	cheevos_kind(a, BUST_KIND_DANCE_VIEW);
 	/* The dancer on its own stage (12 and 13 use the models and stages of 5 and 3). */
 	a->human_id = bust_fe_dancer(&a->fe);
 	int const vstage = bust_battle_vs_stage(a->human_id);
@@ -8910,6 +9093,7 @@ static void start_dance_view(app *const a)
 /* A Free Play round against the chosen opponent, at the difficulty a Story run would bring it. */
 static void start_free_play(app *const a)
 {
+	cheevos_kind(a, 0);
 	a->human_id = bust_fe_dancer(&a->fe);
 	a->free_opp = a->fe.fp_opponent;
 	a->free_costume = a->fe.costume_b;
@@ -8954,6 +9138,7 @@ static void console_battle(app *const a)
 	bool const single = g_con.want_battle.single || opp >= 0;
 	int const announcer = g_con.want_battle.announcer;
 	g_con.want_battle.on = false;
+	cheevos_kind(a, 0);
 	/* whatever is up goes: the freeze, the console, the screens and the dialogs */
 	a->paused = false; a->frozen = false; a->con_resume = false; g_con.open = false;
 	bust_platform_set_audio_paused(&a->plat, false);
@@ -9036,6 +9221,7 @@ static void console_battle(app *const a)
  * the plain loading page, as practice's. */
 static void start_tutorial(app *const a)
 {
+	cheevos_kind(a, 0);
 	a->human_id = bust_fe_dancer(&a->fe);
 	a->free_opp = a->fe.fp_opponent;
 	a->free_costume = a->fe.costume_b;
@@ -9059,6 +9245,7 @@ static void start_tutorial(app *const a)
 /* A practice from the select. */
 static void start_practice(app *const a)
 {
+	cheevos_kind(a, BUST_KIND_PRACTICE);
 	a->human_id = bust_fe_dancer(&a->fe);
 	a->prac_level = 0;
 	a->prac_choice = 0;
@@ -9266,6 +9453,7 @@ static void net_round_start(app *const a, bust_msg_round const *const r)
 /* The select ended (both devices on the same tick): the host sets the round up, the guest waits for it. */
 static void net_versus(app *const a)
 {
+	cheevos_kind(a, 0);
 	bust_netplay *const np = &a->np;
 	bust_netplay_select_end(np);
 	if (np->session.side == 1) {
@@ -9555,6 +9743,15 @@ static void net_background(void)
 {
 	if (net_busy(&g_app)) {
 		bust_netplay_pump(&g_app.np, bust_platform_micros());
+	}
+}
+
+/* A movie's frame (the game's own pass does not run): RetroAchievements' pass on the memory as it stands, as the console's
+ * frames go on under a movie: answers taken, unlocks sent, the conditions judged. What it has to tell waits for the main loop. */
+static void cheevos_background(void)
+{
+	if (g_app.cheevos) {
+		bust_cheevos_app_pass(g_app.cheevos, g_app.assets, bust_platform_micros(), bust_region_hz());
 	}
 }
 
@@ -9991,6 +10188,7 @@ static void start_versus(app *const a)
 		net_versus(a);
 		return;
 	}
+	cheevos_kind(a, BUST_KIND_VERSUS);
 	bust_battle_free(&a->battle);
 	bust_battle_start_versus(&a->battle, a->assets, a->run_seed, a->fe.v_dancer[0], a->fe.v_dancer[1], a->fe.v_costume[0], a->fe.v_costume[1], a->fe.v_stage_id);
 	bust_battle_set_lead(&a->battle, a->fe.v_picker == 1);   /* the first to lock its dancer (the stage's picker): the giant's rule */
@@ -10004,6 +10202,7 @@ static void start_versus(app *const a)
 static void start_demo(app *const a)
 {
 	a->fe.demo_due = false;
+	cheevos_kind(a, 0);   /* mode7_init zeroes the scene kind */
 	a->demo_round = (a->demo_round + 1) & 3;   /* mode7_init: round_counter += 1, wraps at 4 */
 	a->run_seed += 7;
 	bust_music_stop(a->music);
@@ -10688,6 +10887,14 @@ int main(int const argc, char **const argv)
 		return rc;
 	}
 	net_boot(a);
+	/* RetroAchievements: with a kept login or --ra-login only, and never in an automated run but a test's against its own
+	 * server (BUST_RA_HOST) */
+	char const *const ra_host = getenv("BUST_RA_HOST");
+	if ((!bust_auto_active() || (ra_host && *ra_host)) && !a->headless) {
+		a->cheevos = bust_cheevos_app_start(a->settings_path ? a->settings_path : bust_settings_default_path(), bust_version, a->ra_login_arg,
+			getenv("BUST_RA_PASSWORD"));
+		bust_cheevos_page_bind(a->cheevos);
+	}
 	/* --battle with --single, --p2, --announcer or a run's number as --stage N: the console's battle, as the first pass (after
 	 * the window's boot, which starts the console afresh) */
 	if (boot_via_console_battle(a)) {
@@ -10722,6 +10929,16 @@ int main(int const argc, char **const argv)
 			bust_shaders_sync(sgl ? sgl : g_present_gl, bust_gfx_vk(a->r), (f64)bust_platform_micros() / 1e6);
 			scene_outline(a->r, true);
 		}
+		cheevos_login(a);
+		if (a->cheevos) {
+			char lines[3][BUST_CHEEVOS_NOTICE];
+			cheevos_game(a);
+			bust_cheevos_app_serve(a->cheevos, &a->ra_game, NULL);
+			bust_cheevos_app_pass(a->cheevos, a->assets, bust_platform_micros(), bust_region_hz());
+			if (bust_cheevos_app_notice(a->cheevos, lines)) {
+				notice_set4(lines[0], lines[1][0] ? lines[1] : NULL, lines[2][0] ? lines[2] : NULL, NULL);
+			}
+		}
 		loop_draw(a, elapsed);
 		if (loop_finish(a)) {
 			break;
@@ -10736,6 +10953,8 @@ int main(int const argc, char **const argv)
 		}
 	}
 	bust_netplay_quit(&a->np);
+	bust_cheevos_page_bind(NULL);
+	bust_cheevos_app_stop(a->cheevos);
 	close_window(a);
 	return app_close(a);
 }

@@ -30,6 +30,12 @@ action = page
 page = shaders   # built by the engine from scripts/shaders/ and the mods' shaders/ (app/shaders.h; .claude/docs/engine/SHADERS.md)
 
 [row]
+label = RETROACHIEVEMENTS
+action = page
+visible = retroachievements   # not in a build without it
+page = retroachievements   # built by the engine from the login and the disc's set (app/cheevos_page.h; .claude/docs/engine/RETROACHIEVEMENTS.md)
+
+[row]
 label = DEBUG
 action = page
 page = debug    # menus/debug.bdat

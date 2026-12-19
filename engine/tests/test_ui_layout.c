@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/app/cheevos_page.h"
 #include "../src/app/hit.h"
 #include "../src/app/pad_icons.h"
 #include "../src/app/page_values.h"
@@ -689,6 +690,58 @@ static int network_screens(bust_assets *const a, bust_settings *const s)
 	return drawn;
 }
 
+/* RETROACHIEVEMENTS' sample (app/cheevos_page.h): a client whose canned server gives a set of 24 achievements with titles
+ * past a label's length, every fifth earned, every seventh on memory nobody serves. */
+static bust_cheevos *g_sample;
+
+static void sample_sent(void *ctx, u32 const id, bust_cheevos_request const *const req)
+{
+	(void)ctx;
+	static char set[12000];
+	char const *const q = req->post ? req->post : req->url;
+	char const *body = "{\"Success\":true}";
+	if (strstr(q, "r=login2")) {
+		body = "{\"Success\":true,\"User\":\"A Player Of Twenty Letters\",\"AvatarUrl\":\"http://server/UserPic/P.png\",\"Token\":\"T\",\"Score\":0,"
+			"\"SoftcoreScore\":0,\"Messages\":0}";
+	} else if (strstr(q, "r=startsession")) {
+		body = "{\"Success\":true,\"Unlocks\":[{\"ID\":500,\"When\":1367266583},{\"ID\":505,\"When\":1367266583},{\"ID\":510,\"When\":1367266583},"
+			"{\"ID\":515,\"When\":1367266583},{\"ID\":520,\"When\":1367266583}],\"ServerNow\":1367266600}";
+	} else if (strstr(q, "r=achievementsets")) {
+		int n = snprintf(set, sizeof set, "{\"Success\":true,\"GameId\":4242,\"Title\":\"Sample\",\"ConsoleId\":12,\"ImageIconUrl\":\"http://server/Images/1.png\","
+			"\"RichPresenceGameId\":4242,\"RichPresencePatch\":\"\",\"Sets\":[{\"AchievementSetId\":1,\"GameId\":4242,\"Title\":null,"
+			"\"Type\":\"core\",\"ImageIconUrl\":\"http://server/Images/1.png\",\"Achievements\":[");
+		for (int i = 0; i < 24; i++) {
+			n += snprintf(set + n, sizeof set - (size_t)n, "%s{\"ID\":%d,\"Title\":\"Worth Much More Than A Row Can Hold: Number %d\","
+				"\"Description\":\"What to do for it, in a sentence of the usual length for these.\",\"Flags\":3,\"Points\":10,\"MemAddr\":\"0xH0615%s=99\","
+				"\"Author\":\"A\",\"BadgeName\":\"00001\",\"Created\":1367266583,\"Modified\":1376929305}", i ? "," : "", 500 + i, i,
+				i % 7 == 6 ? "70" : "60");
+		}
+		snprintf(set + n, sizeof set - (size_t)n, "],\"Leaderboards\":[]}]}");
+		body = set;
+	}
+	bust_cheevos_answer(g_sample, id, 200, body, strlen(body));
+}
+
+static bust_cheevos *sample_set(void)
+{
+	g_sample = bust_cheevos_open("0", "Test", sample_sent, NULL);
+	if (!g_sample) {
+		return NULL;
+	}
+	bust_cheevos_login_password(g_sample, "Player", "secret");
+	bust_cheevos_map(g_sample, 0x80061560u, 1);
+	bust_cheevos_load(g_sample, "0123456789abcdef0123456789abcdef");
+	bust_cheevos_achievement list[32];
+	int earned = 0, off = 0;
+	int const n = bust_cheevos_loaded(g_sample) ? bust_cheevos_achievements(g_sample, list, 32) : 0;
+	for (int i = 0; i < n; i++) {
+		earned += list[i].unlocked;
+		off += list[i].unsupported;
+	}
+	CHECK(n == 24 && earned == 5 && off == 3, "the sample set: %d achievements, %d earned, %d off", n, earned, off);
+	return g_sample;
+}
+
 int main(int const argc, char **const argv)
 {
 	bust_assets *const a = bust_assets_open(argc > 1 ? argv[1] : ".");
@@ -698,7 +751,11 @@ int main(int const argc, char **const argv)
 	}
 	bust_style_set_check(true);
 	bust_shaders_scan();
-	static char const *const pages[] = { "sound", "game", "system", "controls", "cheats", "shaders" };
+	static char const *const pages[] = { "sound", "game", "system", "controls", "cheats", "shaders", BUST_CHEEVOS_PAGE };
+	bust_cheevos *const ra = sample_set();   /* RETROACHIEVEMENTS with a set of long titles; without one in its second variant */
+#if defined(BUST_CHEEVOS)
+	CHECK(ra != NULL, "the sample set loads");
+#endif
 	/* a pass draws each page at its widths side by side; the first pass's two are compared */
 	/* a pass draws each page at its widths side by side and compares them: 480, where GAME's style starts, with 683, past the
 	 * list's widest; 342 is the plain lists' narrowest, 575 a phone's */
@@ -731,8 +788,13 @@ int main(int const argc, char **const argv)
 			use_lang(l);
 			for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
 				g_count_at[0] = g_count_at[1] = 0;
-				for (int variant = 0; variant < (!strcmp(pages[p], "shaders") && effect >= 0 ? 2 : 1); variant++) {
-					if (variant) {
+				bool const cheevos = !strcmp(pages[p], BUST_CHEEVOS_PAGE);
+				/* RETROACHIEVEMENTS: the set; no login (the fields); the set with what stands in the way; the set asked for */
+				for (int variant = 0; variant < (cheevos ? 4 : !strcmp(pages[p], "shaders") && effect >= 0 ? 2 : 1); variant++) {
+					if (cheevos) {
+						bust_cheevos_page_bind_client(variant == 1 ? NULL : ra, variant == 3 ? BUST_CHEEVOS_APP_LOADING : BUST_CHEEVOS_APP_READY);
+						bust_cheevos_page_note(variant == 2 ? "A CHEAT OR HANDICAP IS ON" : NULL);
+					} else if (variant) {
 						bust_shaders_choose(effect);
 					}
 					if (!bust_option_page_open(&pg, pages[p], &m, &rec)) {
@@ -755,7 +817,7 @@ int main(int const argc, char **const argv)
 								g_ink = g_inkbuf[v];
 								count[v] = bust_ui_probe_page(&pg, r[v], &art[v], g_node, MAX, g_ink, &root);
 								snprintf(where, sizeof where, "%dx256%s %c %s%s %s row %d", size[z].w[v], size[z].touch ? " touch" : "", lang[l], pages[p],
-									variant ? " (an effect)" : "", pg.tab_count ? pg.tabs[tab] : "-", c);
+									variant ? " (a variant)" : "", pg.tab_count ? pg.tabs[tab] : "-", c);
 								check_fonts(where, count[v]);
 								check_plates(where, size[z].w[v], count[v]);
 								check_tree(where, count[v], root);
@@ -768,7 +830,10 @@ int main(int const argc, char **const argv)
 						}
 					}
 					bust_option_page_abandon(&pg);
-					if (variant) {
+					if (cheevos) {
+						bust_cheevos_page_note(NULL);
+						bust_cheevos_page_bind_client(NULL, BUST_CHEEVOS_APP_OFF);
+					} else if (variant) {
 						bust_shaders_choose_off(BUST_SHADER_SCENE);
 					}
 				}
@@ -787,6 +852,7 @@ int main(int const argc, char **const argv)
 	drawn += network_screens(a, s);
 	CHECK(bust_style_ready("game") && bust_style_ready("original"), "a row drawn from its kept drawing is its function's");
 	bust_page_values_set_settings(NULL);
+	bust_cheevos_close(ra);
 	bust_settings_destroy(s);
 	bust_assets_close(a);
 	printf("%d drawings; %d failures\n%s\n", drawn, failures, failures ? "FAILURES" : "OK");

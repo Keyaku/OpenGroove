@@ -44,6 +44,7 @@ OpenGroove es un motor nuevo escrito a partir del estudio del original. Lee los 
 - **Resaltado al pulsar**: una opción inspirada en Bust a Groove 2 atenúa los pasos ya introducidos, para que destaquen los que faltan.
 - **Seis ranuras de guardado**, con guardado automático.
 - **Dos dispositivos, un duelo (beta)**: versus entre dos dispositivos por Bluetooth, la red local o internet, entre amigos y sin servidor ([Netplay](../manual/netplay.md)). Solo se ha probado en parte: habrá errores; avísanos si los encuentras.
+- **RetroAchievements (beta)**: los logros del sitio para el juego, conseguidos en tu propia cuenta en modo casual ([RetroAchievements](../manual/retroachievements.md)). Por ahora solo con el disco americano: el sitio aún no tiene un conjunto enlazado al disco europeo ni al japonés. Linux, Android y Windows.
 - **Mods**: bailarines y escenarios propios, modelos glTF, traducciones y scripts en Lua.
 
 ## Capturas

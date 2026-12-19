@@ -12,6 +12,8 @@ The engine is a C11 program (`engine/`) that links SDL3 and the Lua 5.4 and Mono
 | SDL3 | the window, audio, input, clock and threads | Version 3.4 or later: the engine names gamepad types that 3.2 lacks. |
 | Lua 5.4 | the content runtime | Vendored in `engine/third_party/lua/`, built with the engine. The standalone interpreter, the compiler and the `os`, `io` and `debug` libraries are left out. |
 | Monocypher 4.0.2 | netplay's encryption | Vendored in `engine/third_party/monocypher/` (one source file and its header, unchanged), built with the engine. Windows links `bcrypt` for the system's randomness. |
+| rcheevos 12.5.0 | RetroAchievements' achievement runtime and client | Vendored in `engine/third_party/rcheevos/` (unchanged; the disc readers, the libretro helper and the tests left out), built with the engine. |
+| libcurl (Linux, optional) | RetroAchievements' HTTPS requests | Not a build dependency: the system's `libcurl.so.4` is loaded at run time when present. Without it the game runs with RetroAchievements off. |
 | Vulkan headers | the Vulkan back end | Optional. Nothing is linked: the Vulkan functions are loaded at run time. `make VULKAN=0` builds without the back end and without the headers. |
 | [glslang](https://github.com/KhronosGroup/glslang) 16.6.0, and to build it CMake, a C++17 compiler and Python 3 | the Vulkan back end's shader effects | Fetched by the build from its release (once, with network; checked against a pinned SHA-256, `engine/glslang.cmake`) and built static with only its GLSL front end and SPIR-V writer: the Makefile into `engine/build/deps/glslang` (`engine/tools/glslang.sh`; `make clean` keeps it, `make distclean` removes it), CMake into its build directory. `GLSLANG=<prefix>` (make) or `-DGLSLANG_SRC=<tree>` (CMake) takes one already there. Not with `VULKAN=0`. |
 | `curl` or `wget` | the open fonts | Optional. The build fetches three open fonts (SIL Open Font License) used where the disc's lettering is missing, checks each against a pinned SHA-256 and never stores them in git. Offline, the build goes on and the engine draws with its built-in font. |
@@ -59,6 +61,7 @@ The Makefile takes these as variables on the command line; the CMake build takes
 | Make variable | CMake option | Default | Effect |
 |---|---|---|---|
 | `VULKAN` | `BUST_VULKAN` | on | The Vulkan 1.3 back end is built in. `VULKAN=0` or `-DBUST_VULKAN=OFF` leaves it out. |
+| `RETROACHIEVEMENTS` | `BUST_RETROACHIEVEMENTS` | on | RetroAchievements is built in (the vendored rcheevos; the system's HTTPS client is used at run time, nothing is linked on Linux). `RETROACHIEVEMENTS=0` or `-DBUST_RETROACHIEVEMENTS=OFF` leaves it out: no client, no request, no row in EXTRA. |
 | `RELEASE` | `BUST_RELEASE` | off | A release build: no log file and no debug tools (neither EXTRA > DEBUG nor `--debug on` turns them on); the error line is off until EXTRA > DEBUG > ERROR LINE switches it on. |
 | `DEBUGD` | none | 0 | The debuggable variant (`engine/src/platform/debugd.h`): gdb can attach, a watchdog reports stalls, frame pointers and exported symbols give backtraces. |
 | `CC` | the compiler CMake picks | `cc` | The compiler. Its target (`$(CC) -dumpmachine`) decides the system the Makefile builds for. |

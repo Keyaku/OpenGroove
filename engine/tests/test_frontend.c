@@ -125,11 +125,17 @@ int main(int const argc, char **const argv)
 		CHECK(n == 6 && rows[1].enabled && rows[4].enabled && rows[4].action == BUST_FE_ACT_DANCE_VIEW, "two pads and a cleared run: six offered rows");
 		CHECK(rows[5].action != BUST_FE_ACT_BACK, "the main menu has no BACK row");
 		n = bust_script_menu_rows(NULL, "extra", &all, rows, BUST_FE_MENU_MAX, title);
-		CHECK(n == 5 && rows[0].action == BUST_FE_ACT_MANUAL && rows[1].action == BUST_FE_ACT_NETWORK
+		int const ra = n == 6;   /* RETROACHIEVEMENTS, in a build that has it */
+#if defined(BUST_CHEEVOS)
+		CHECK(ra && rows[4].action == BUST_FE_ACT_PAGE && !strcmp(rows[4].target, "retroachievements"), "RETROACHIEVEMENTS is EXTRA's fifth row (%d)", n);
+#else
+		CHECK(!ra, "a build without RetroAchievements has no row for it (%d)", n);
+#endif
+		CHECK(n == 5 + ra && rows[0].action == BUST_FE_ACT_MANUAL && rows[1].action == BUST_FE_ACT_NETWORK
 			&& rows[2].action == BUST_FE_ACT_PAGE && !strcmp(rows[2].target, "cheats")
 			&& rows[3].action == BUST_FE_ACT_PAGE && !strcmp(rows[3].target, "shaders")
-			&& rows[4].action == BUST_FE_ACT_PAGE && !strcmp(rows[4].target, "debug"),
-			"the extra list: MANUAL (the booklet), NETWORK (netplay), then CHEATS, SHADERS and DEBUG (pages), no BACK row: the bottom bar's (%d)", n);
+			&& rows[4 + ra].action == BUST_FE_ACT_PAGE && !strcmp(rows[4 + ra].target, "debug"),
+			"the extra list: MANUAL (the booklet), NETWORK (netplay), then CHEATS, SHADERS, RETROACHIEVEMENTS and DEBUG (pages), no BACK row: the bottom bar's (%d)", n);
 		n = bust_script_menu_rows(NULL, "options", &all, rows, BUST_FE_MENU_MAX, title);
 		CHECK(n == 5 && rows[0].action == BUST_FE_ACT_PAGE && !strcmp(rows[0].target, "sound") && rows[1].action == BUST_FE_ACT_PAGE && !strcmp(rows[1].target, "game") && rows[2].action == BUST_FE_ACT_SAVES && !strcmp(rows[2].label, "SAVES")
 			&& rows[3].action == BUST_FE_ACT_CONTROLS && rows[4].action == BUST_FE_ACT_PC_SETTINGS

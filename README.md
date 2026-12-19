@@ -44,6 +44,7 @@ OpenGroove is a new engine written from the study of the original. It reads the 
 - **Highlight as you press**: an option inspired by Bust a Groove 2 dims the steps you have already entered, so the ones left stand out.
 - **Six save slots**, with autosave.
 - **Two devices, one battle (beta)**: versus between two devices over Bluetooth, a local network or the internet, between friends and with no server ([Netplay](docs/manual/netplay.md)). Only partly tested so far: expect bugs, and please report them.
+- **RetroAchievements (beta)**: the site's achievements for the game, earned on your own account in casual mode ([RetroAchievements](docs/manual/retroachievements.md)). The American disc only for now: the site has no set linked to the European or the Japanese disc yet. Linux, Android and Windows.
 - **Mods**: custom dancers and stages, glTF models, translations and Lua scripts.
 
 ## Screenshots

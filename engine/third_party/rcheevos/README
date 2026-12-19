@@ -1,0 +1,5 @@
+rcheevos 12.5.0 (https://github.com/RetroAchievements/rcheevos, tag v12.5.0), MIT: see LICENSE.
+
+The files of the achievement runtime, the server API and rc_client, as they ship, plus rhash's MD5 (the disc's
+hash is made by src/cheevos/cheevos.c from the pack's boot file). Left out: the rest of rhash (ROM and disc image
+readers), rc_libretro, the editor API, rc_validate, the tests.

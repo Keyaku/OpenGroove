@@ -304,6 +304,7 @@ static int l_state(lua_State *const L)
 	}
 	lua_pushboolean(L, v->help);
 	lua_setfield(L, -2, "help");
+	set_int(L, "cheevos", v->cheevos);
 	set_int(L, "pass_us", v->pass_us);
 	set_int(L, "micros", (lua_Integer)v->micros);
 	if (v->page) {

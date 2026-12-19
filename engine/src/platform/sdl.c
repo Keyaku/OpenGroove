@@ -373,7 +373,8 @@ char *bust_platform_clipboard_text(void)
 	return copy;
 }
 
-static void text_keyboard(bust_platform *const p, bool const on, bool const name)
+/* `kind`: 0 plain text, 1 a name (capitals), 2 a password (hidden as typed, where the system does that). */
+static void text_keyboard(bust_platform *const p, bool const on, int const kind)
 {
 #if BUST_MOBILE
 	SDL_Window *const win = p ? (SDL_Window *)p->window : NULL;
@@ -382,8 +383,9 @@ static void text_keyboard(bust_platform *const p, bool const on, bool const name
 	}
 	if (on) {   /* again after the player hid it */
 		SDL_PropertiesID const pr = SDL_CreateProperties();
-		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_TYPE_NUMBER, name ? SDL_TEXTINPUT_TYPE_TEXT_NAME : SDL_TEXTINPUT_TYPE_TEXT);
-		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, name ? SDL_CAPITALIZE_LETTERS : SDL_CAPITALIZE_NONE);
+		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
+			kind == 1 ? SDL_TEXTINPUT_TYPE_TEXT_NAME : kind == 2 ? SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN : SDL_TEXTINPUT_TYPE_TEXT);
+		SDL_SetNumberProperty(pr, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, kind == 1 ? SDL_CAPITALIZE_LETTERS : SDL_CAPITALIZE_NONE);
 		SDL_SetBooleanProperty(pr, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
 		SDL_SetBooleanProperty(pr, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
 		SDL_StartTextInputWithProperties(win, pr);
@@ -394,12 +396,13 @@ static void text_keyboard(bust_platform *const p, bool const on, bool const name
 #else
 	(void)p;
 	(void)on;
-	(void)name;
+	(void)kind;
 #endif
 }
 
-void bust_platform_name_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, true); }
-void bust_platform_console_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, false); }
+void bust_platform_name_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, 1); }
+void bust_platform_console_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, 0); }
+void bust_platform_password_keyboard(bust_platform *const p, bool const on) { text_keyboard(p, on, 2); }
 
 bool bust_platform_name_keyboard_shown(bust_platform const *const p)
 {

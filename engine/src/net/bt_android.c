@@ -10,49 +10,24 @@
 
 #if BUST_BT_ANDROID
 
-#include <SDL3/SDL.h>
-#include <jni.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <jni.h>
+#include <SDL3/SDL.h>
+
+#include "../util/android_jni.h"
 #include "discover.h"
 #include "stream_link.h"
 
-/* BustNet's class, found through the activity's class loader (FindClass on this thread sees only the system's), kept. */
+/* BustNet's class, kept. */
 static jclass net_class(JNIEnv *const env)
 {
 	static jclass cls;
-	if (cls || !env) {
-		return cls;
+	if (!cls && env) {
+		cls = bust_android_class(env, "io.opengroove.engine.BustNet");
 	}
-	jobject const act = (jobject)SDL_GetAndroidActivity();
-	if (!act) {
-		return NULL;
-	}
-	jclass const ac = (*env)->GetObjectClass(env, act);
-	jmethodID const gcl = (*env)->GetMethodID(env, ac, "getClassLoader", "()Ljava/lang/ClassLoader;");
-	jobject const loader = gcl ? (*env)->CallObjectMethod(env, act, gcl) : NULL;
-	jclass const lc = (*env)->FindClass(env, "java/lang/ClassLoader");
-	jmethodID const load = lc ? (*env)->GetMethodID(env, lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : NULL;
-	jstring const name = (*env)->NewStringUTF(env, "io.opengroove.engine.BustNet");
-	jobject const c = loader && load ? (*env)->CallObjectMethod(env, loader, load, name) : NULL;
-	if ((*env)->ExceptionCheck(env)) {
-		(*env)->ExceptionClear(env);
-	}
-	if (c) {
-		cls = (jclass)(*env)->NewGlobalRef(env, c);
-		(*env)->DeleteLocalRef(env, c);
-	}
-	(*env)->DeleteLocalRef(env, name);
-	if (lc) {
-		(*env)->DeleteLocalRef(env, lc);
-	}
-	if (loader) {
-		(*env)->DeleteLocalRef(env, loader);
-	}
-	(*env)->DeleteLocalRef(env, ac);
-	(*env)->DeleteLocalRef(env, act);
 	return cls;
 }
 

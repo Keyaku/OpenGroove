@@ -12,7 +12,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 file(GLOB SRC src/util/*.c src/format/*.c src/model/*.c src/gfx/*.c
-	src/game/*.c src/app/*.c src/pack/*.c src/script/*.c src/extract/*.c src/emu/*.c src/net/*.c)
+	src/game/*.c src/app/*.c src/pack/*.c src/script/*.c src/extract/*.c src/emu/*.c src/net/*.c src/cheevos/*.c)
 
 # Lua 5.4 (third_party/lua, MIT), as it ships, without the standalone interpreter and compiler and the libraries the
 # runtime never opens (linit, os, io, debug).
@@ -53,12 +53,29 @@ list(APPEND SRC ${PLATFORM_SRC})
 set(MAIN_SRC src/app/main.c)
 set(LIB_SRC ${SRC})
 list(REMOVE_ITEM LIB_SRC ${CMAKE_CURRENT_SOURCE_DIR}/${MAIN_SRC})
+# RetroAchievements (src/cheevos): built in; -DBUST_RETROACHIEVEMENTS=OFF leaves it out (no client, no request, no row in
+# EXTRA; rcheevos is not compiled)
+option(BUST_RETROACHIEVEMENTS "RetroAchievements (rcheevos)" ON)
+if(BUST_RETROACHIEVEMENTS)
+	# rcheevos 12.5.0 (third_party/rcheevos, MIT): RetroAchievements' runtime, server API and client (src/cheevos/cheevos.h), as it ships
+	file(GLOB RC_SRC third_party/rcheevos/src/*.c third_party/rcheevos/src/rapi/*.c third_party/rcheevos/src/rcheevos/*.c
+		third_party/rcheevos/src/rhash/*.c)
+	add_library(rcheevos STATIC ${RC_SRC})
+	target_include_directories(rcheevos PUBLIC third_party/rcheevos/include third_party/rcheevos/src)
+	target_compile_definitions(rcheevos PRIVATE RC_DISABLE_LUA $<$<NOT:$<BOOL:${WIN32}>>:_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
+	target_compile_options(rcheevos PRIVATE -w)
+endif()
+
 include(version.cmake)
 list(APPEND MAIN_SRC ${BUST_VERSION_SRC})
 
 add_library(bust STATIC ${LIB_SRC})
 target_include_directories(bust PUBLIC src)
 target_link_libraries(bust PUBLIC lua monocypher qrcodegen miniupnpc)
+if(BUST_RETROACHIEVEMENTS)
+	target_compile_definitions(bust PUBLIC BUST_CHEEVOS)
+	target_link_libraries(bust PUBLIC rcheevos)
+endif()
 # the software renderer's threads (src/util/pool.c)
 find_package(Threads REQUIRED)
 target_link_libraries(bust PUBLIC Threads::Threads)
@@ -93,8 +110,9 @@ if(MSVC)
 endif()
 if(WIN32)
 	# Winsock (src/net/sock.h: the netplay links, the Bluetooth sockets); bcrypt (src/net/crypto.c: the system's randomness);
-	# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting)
-	target_link_libraries(bust PUBLIC ws2_32 bcrypt bthprops iphlpapi)
+	# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting); winhttp (src/cheevos/cheevos_http.c:
+	# RetroAchievements' requests)
+	target_link_libraries(bust PUBLIC ws2_32 bcrypt bthprops iphlpapi winhttp)
 endif()
 
 add_executable(bust_a_groove ${MAIN_SRC})

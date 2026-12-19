@@ -146,6 +146,12 @@ bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_c
 		v = g_bt_told;
 	} else if (!strcmp(cond, "bluetooth") && !arg[0]) {
 		v = g_bt_now;
+	} else if (!strcmp(cond, "retroachievements") && !arg[0]) {
+#if defined(BUST_CHEEVOS) && !defined(__APPLE__)   /* built in, on a system the requests have a client for (cheevos/cheevos_http.h) */
+		v = true;
+#else
+		v = false;
+#endif
 	} else if (!strcmp(cond, "has_rows") && arg[0] && strcmp(arg, "?")) {
 		v = false;
 		if (menu && depth < 4) {

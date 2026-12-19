@@ -261,3 +261,9 @@ SHOWN: the attack's button beside the attack icons, dimmed while no attack can b
 Stage and dancer textures redrawn at 2X to 4X, edges cut along their lines. AUTO: by the picture's size. Off: the original's.=Texture di palco e ballerini ridisegnate da 2X a 4X, bordi lungo le linee. AUTO: secondo l'immagine. No: originali.
 Textures redrawn larger. 2X to 4X and the smoothing are off: this device's graphics chip is too slow for them.=Texture ridisegnate più grandi. Da 2X a 4X e la sfumatura sono disattivati: il chip grafico di questo dispositivo è troppo lento.
 Smooth edges for the game's own lettering. AUTO: with texture upscaling, except in battles on a slower graphics chip.=Bordi smussati per le scritte del gioco. AUTO: con l'ingrandimento texture, tranne nelle sfide su un chip grafico lento.
+The original game's achievements from RetroAchievements, earned here in casual mode.=Gli obiettivi del gioco originale su RetroAchievements, ottenuti qui in modalità casual.
+Your RetroAchievements user name. Confirm, type it, then Enter.=Il tuo nome utente RetroAchievements. Conferma, scrivilo, poi Invio.
+Your password, used once to log in and never kept: only the login the site returns is.=La tua password, usata una volta per accedere e mai salvata: resta solo l'accesso restituito dal sito.
+Logs in to RetroAchievements and keeps the login on this device.=Accede a RetroAchievements e salva l'accesso su questo dispositivo.
+Forgets the login kept on this device. Achievements already earned stay on your account.=Dimentica l'accesso salvato su questo dispositivo. Gli obiettivi già ottenuti restano sul tuo account.
+The engine does not serve the memory this achievement reads: it cannot be earned here.=Il motore non fornisce la memoria letta da questo obiettivo: qui non si può ottenere.

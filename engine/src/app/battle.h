@@ -106,6 +106,9 @@ typedef struct {
 	bool rules;                 /* the EXE's tables loaded; without them the battle only dances */
 	bust_data data;
 	bust_battle_ctx ctx;
+	/* both PlayerStates as the stream's end found them: the original drops the combos a game frame after its last
+	 * confirm, the engine on the confirm's own tick (app/cheevos_map.h serves the console's) */
+	bust_player_state ps_at_end[2];
 	bust_beat_clock clock;
 	bust_chart_stream stream;
 	bust_ladder ladder;

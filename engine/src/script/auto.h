@@ -79,6 +79,7 @@ typedef struct {
 	/* the SHADERS page's BENCHMARK screen (app/shader_test.h bust_shader_test; state().shader_test: stage, permille,
 	 * fps_with, fps_without, slow), NULL while it is not up */
 	void const *shader_test;
+	int cheevos;          /* RetroAchievements: the loaded set's achievements (state().cheevos), 0 without a set, -1 without a client */
 } bust_auto_view;
 
 /* What the script asks for this loop. */

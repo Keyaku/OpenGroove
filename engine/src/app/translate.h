@@ -16,6 +16,9 @@
 int bust_tr_load(char const *scripts_dir);
 /* The language's text for `s`, else `s` (valid as long as `s` and the loaded table). */
 char const *bust_tr(char const *s);
+/* The language's text for `s` without the accent codes, for a face that has none (the notices' 5 x 7 one draws a code as
+ * its character): the plain letters. Japanese comes as it is. The text lives in one of four buffers used in turn. */
+char const *bust_tr_plain(char const *s);
 /* A sentence (the help box's, the disc window's) in the language as its translator wrote it (lang/<letter>_text.txt: mixed
  * case, UTF-8 accents, drawn by app/ui_font.h), else `s`. */
 char const *bust_tr_sentence(char const *s);

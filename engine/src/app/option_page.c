@@ -13,6 +13,7 @@
 #include "../script/mod_settings.h"
 #include "../script/page.h"
 #include "ascifont.h"
+#include "cheevos_page.h"
 #include "hud.h"
 #include "pad_icons.h"
 #include "page_values.h"
@@ -97,10 +98,11 @@ int bust_option_page_rows(char const *const name, bust_option_ctx const *const c
 	int const title_size)
 {
 	int const count = !strcmp(name, "shaders") ? bust_shaders_page_rows(rows, BUST_PAGE_ROWS, title, title_size)
+		: !strcmp(name, BUST_CHEEVOS_PAGE) ? bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, title_size)
 		: bust_script_page_rows(name, ctx, rows, title, title_size);
 	bool used[BUST_SETTING_ROW_COUNT] = { false };
 	int n = 0;
-	bool const shaders = !strcmp(name, "shaders");   /* its headings stay without rows */
+	bool const shaders = !strcmp(name, "shaders") || !strcmp(name, BUST_CHEEVOS_PAGE);   /* the engine's own pages: their headings stay without rows */
 	for (int i = 0; i < count; i++) {
 		bust_page_row *const r = &rows[i];
 #ifdef BUST_RELEASE
@@ -187,6 +189,7 @@ static u32 page_key(bust_option_page const *const pg)
 	h = pg->mods ? bust_fnv(h, pg->mods, sizeof *pg->mods) : h;
 	h = bust_modsettings_fold(h);
 	h = bust_shaders_fold(h);
+	h = bust_cheevos_page_fold(h);
 	int const more[4] = { bust_option_page_all_unlocked(pg->records), bust_lang_text_letter(), bust_menu_bluetooth_state(),
 		bust_content_get()->ui.opt_available };
 	return bust_fnv(h, more, sizeof more);
@@ -614,6 +617,8 @@ static void run(bust_option_page *const pg, bust_page_row const *const row)
 		bust_shaders_choose_off(BUST_SHADER_SCREEN);
 	} else if (!strncmp(row->action, "shader_", 7)) {
 		bust_shaders_pick(bust_page_values_settings(), atoi(row->action + 7));   /* with the settings it needs */
+	} else if (bust_cheevos_page_run(row->action)) {
+		/* RETROACHIEVEMENTS' own (cheevos_page.h) */
 	} else {
 		bust_errorf("page: menus.%s: unknown action \"%s\"\n", pg->name, row->action);
 	}

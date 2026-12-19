@@ -15,7 +15,7 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 add_subdirectory(${SDL3_SRC} sdl3)
 
 file(GLOB SRC ${ENGINE}/src/util/*.c ${ENGINE}/src/format/*.c ${ENGINE}/src/model/*.c ${ENGINE}/src/gfx/*.c
-	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c
+	${ENGINE}/src/game/*.c ${ENGINE}/src/app/*.c ${ENGINE}/src/pack/*.c ${ENGINE}/src/script/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c ${ENGINE}/src/cheevos/*.c
 	${ENGINE}/src/platform/*.c)
 list(REMOVE_ITEM SRC ${ENGINE}/src/platform/debugd.c)
 
@@ -55,6 +55,19 @@ target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE MINIUPNPC
 	$<IF:$<BOOL:${WIN32}>,_WIN32_WINNT=0x0601,_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
 target_compile_options(miniupnpc PRIVATE -w)
 
+# RetroAchievements (src/cheevos): built in; -DBUST_RETROACHIEVEMENTS=OFF leaves it out (no client, no request, no row in
+# EXTRA; rcheevos is not compiled)
+option(BUST_RETROACHIEVEMENTS "RetroAchievements (rcheevos)" ON)
+if(BUST_RETROACHIEVEMENTS)
+	# rcheevos 12.5.0 (third_party/rcheevos, MIT): RetroAchievements' runtime, server API and client (src/cheevos/cheevos.h), as it ships
+	file(GLOB RC_SRC ${ENGINE}/third_party/rcheevos/src/*.c ${ENGINE}/third_party/rcheevos/src/rapi/*.c ${ENGINE}/third_party/rcheevos/src/rcheevos/*.c
+		${ENGINE}/third_party/rcheevos/src/rhash/*.c)
+	add_library(rcheevos STATIC ${RC_SRC})
+	target_include_directories(rcheevos PUBLIC ${ENGINE}/third_party/rcheevos/include ${ENGINE}/third_party/rcheevos/src)
+	target_compile_definitions(rcheevos PRIVATE RC_DISABLE_LUA $<$<NOT:$<BOOL:${WIN32}>>:_DEFAULT_SOURCE> $<$<BOOL:${APPLE}>:_DARWIN_C_SOURCE>)
+	target_compile_options(rcheevos PRIVATE -w)
+endif()
+
 include(${ENGINE}/version.cmake)
 add_library(main SHARED ${SRC} ${BUST_VERSION_SRC})
 target_include_directories(main PRIVATE ${ENGINE}/src)
@@ -72,3 +85,7 @@ if(BUST_RELEASE)
 endif()
 target_compile_options(main PRIVATE -Wall -Wno-unused-parameter)
 target_link_libraries(main PRIVATE lua monocypher qrcodegen miniupnpc SDL3::SDL3 m log android EGL)
+if(BUST_RETROACHIEVEMENTS)
+	target_compile_definitions(main PRIVATE BUST_CHEEVOS)
+	target_link_libraries(main PRIVATE rcheevos)
+endif()

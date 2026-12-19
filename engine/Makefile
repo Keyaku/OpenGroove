@@ -44,8 +44,9 @@ CFLAGS += -DBUST_CONSOLE_SOCKET
 LDLIBS += -pthread
 else
 # Winsock (src/net/sock.h: the netplay links, the Bluetooth sockets); bcrypt (src/net/crypto.c: the system's randomness);
-# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting); iphlpapi (miniupnpc: the interfaces' addresses)
-LDLIBS += -lws2_32 -lbcrypt -lbthprops -liphlpapi
+# bthprops (src/net/bt_windows.c: the radio made discoverable while hosting); iphlpapi (miniupnpc: the interfaces' addresses);
+# winhttp (src/cheevos/cheevos_http.c: RetroAchievements' requests)
+LDLIBS += -lws2_32 -lbcrypt -lbthprops -liphlpapi -lwinhttp
 # MinGW's threads runtime linked in: the release zip ships SDL3.dll alone, and without libwinpthread-1.dll beside it the
 # program does not start
 LDLIBS += -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
@@ -102,7 +103,7 @@ endif
 SRC := $(wildcard src/util/*.c) $(wildcard src/format/*.c) $(wildcard src/model/*.c) \
        $(wildcard src/gfx/*.c) $(wildcard src/game/*.c) $(wildcard src/app/*.c) \
        $(wildcard src/pack/*.c) $(wildcard src/script/*.c) $(wildcard src/extract/*.c) $(wildcard src/emu/*.c) \
-       $(wildcard src/net/*.c)
+       $(wildcard src/net/*.c) $(wildcard src/cheevos/*.c)
 SRC += $(wildcard src/platform/*.c)
 
 # Lua 5.4 (third_party/lua, MIT), built as it ships with its own warning level; left out: the standalone interpreter and
@@ -129,7 +130,19 @@ UPNP_OBJ := $(patsubst third_party/%.c,build/third_party/%.o,$(UPNP_SRC))
 UPNP_CFLAGS := -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -DMINIUPNPC_GET_SRC_ADDR $(if $(IS_WINDOWS),-D_WIN32_WINNT=0x0601,-D_DEFAULT_SOURCE -D_BSD_SOURCE)
 CFLAGS += -Ithird_party/miniupnpc -DMINIUPNP_STATICLIB
 
-OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ) $(MONO_OBJ) $(QR_OBJ) $(UPNP_OBJ)
+# RetroAchievements (src/cheevos, .claude/docs/engine/RETROACHIEVEMENTS.md): built in; RETROACHIEVEMENTS=0 leaves it out (no
+# client, no request, no row in EXTRA; rcheevos is not compiled)
+RETROACHIEVEMENTS ?= 1
+ifeq ($(RETROACHIEVEMENTS),1)
+# rcheevos 12.5.0 (third_party/rcheevos, MIT): RetroAchievements' runtime, server API and client (src/cheevos/cheevos.h), as it ships.
+RC_SRC := $(wildcard third_party/rcheevos/src/*.c third_party/rcheevos/src/rapi/*.c third_party/rcheevos/src/rcheevos/*.c third_party/rcheevos/src/rhash/*.c)
+RC_OBJ := $(patsubst third_party/%.c,build/third_party/%.o,$(RC_SRC))
+RC_CFLAGS := -Ithird_party/rcheevos/include -Ithird_party/rcheevos/src -DRC_DISABLE_LUA $(if $(IS_WINDOWS),,-D_DEFAULT_SOURCE)
+CFLAGS += -Ithird_party/rcheevos/include -Ithird_party/rcheevos/src
+CFLAGS += -DBUST_CHEEVOS
+endif
+
+OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ) $(MONO_OBJ) $(QR_OBJ) $(UPNP_OBJ) $(RC_OBJ)
 DEP := $(OBJ:.o=.d)
 
 TESTS := $(patsubst tests/%.c,build/test_%,$(wildcard tests/*.c))
@@ -318,6 +331,10 @@ build/third_party/miniupnpc/%.o: third_party/miniupnpc/%.c build/.flags
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(CC) $(LUA_CFLAGS) $(UPNP_CFLAGS) -w -c $< -o $@
 
+build/third_party/rcheevos/%.o: third_party/rcheevos/%.c build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(LUA_CFLAGS) $(RC_CFLAGS) -c $< -o $@
+
 # the POSIX calls the tests use that Windows lacks
 TEST_CFLAGS := $(if $(IS_WINDOWS),-include tests/win_posix.h)
 build/%.t.o: tests/%.c build/.flags
@@ -337,7 +354,7 @@ TEST_ENV ?= DRI_PRIME=1
 # the attack replays' captures, a job each (ATTACK_ONLY): together they were a single run of nearly two minutes
 ATTACK_CAPTURES := FRIE HEAT STRI HAM KERY PINK KITY HIRO GAS KAPO ROBO SYOW PET SHOP
 # the longest first, so that a run's end is not waiting on one started last (tests/report.sh lists the slowest)
-TEST_SLOW := settings_sweep shader_benchmark $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
+TEST_SLOW := settings_sweep shader_benchmark cheevos_game $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
 TEST_NAMES := $(TEST_SLOW) $(filter-out attack_replay $(TEST_SLOW),$(patsubst build/test_test_%,%,$(TESTS)))
 
 # The settings in combination (tests/settings_matrix.py): an all-pairs set of the SYSTEM rows and the shaders, and every
