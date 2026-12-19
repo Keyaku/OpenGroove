@@ -32,7 +32,7 @@ if [ "$plat" = windows-x86_64 ]; then
 	# every library the program and SDL3.dll name must be Windows' own or in bin/: the player has no MinGW
 	for dll in $(objdump -p "$root"/bin/*.exe "$root"/bin/*.dll | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r' | sort -fu); do
 		case $(printf %s "$dll" | tr '[:upper:]' '[:lower:]') in
-			advapi32.dll|bcrypt.dll|bthprops.cpl|gdi32.dll|imm32.dll|iphlpapi.dll|kernel32.dll|msvcrt.dll|ole32.dll|oleaut32.dll|setupapi.dll|shell32.dll|user32.dll|version.dll|winmm.dll|ws2_32.dll|api-ms-win-*) ;;
+			advapi32.dll|bcrypt.dll|bthprops.cpl|gdi32.dll|imm32.dll|iphlpapi.dll|kernel32.dll|msvcrt.dll|ole32.dll|oleaut32.dll|setupapi.dll|shell32.dll|user32.dll|version.dll|winhttp.dll|winmm.dll|ws2_32.dll|api-ms-win-*) ;;
 			*) [ -f "$root/bin/$dll" ] || { echo "package.sh: $dll is neither Windows' own nor in bin/" >&2; exit 1; } ;;
 		esac
 	done
