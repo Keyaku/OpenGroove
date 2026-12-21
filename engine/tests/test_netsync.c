@@ -116,15 +116,15 @@ static outcome one_device(bust_assets *const a)
 	return o;
 }
 
-/* The link: what each device sends, delivered `delay` (+ up to `jitter`) steps later, in order. LINK_PROGRESS: the host's
+/* The link: what each device sends, delivered `delay` (+ up to `jitter`) steps later, in order. PROGRESS: the host's
  * resolved tick for its spectator (the session's PROGRESS), as an item of the test's own. */
-enum { LINK_MAX = 1 << 16, LINK_PROGRESS = 99, WATCH_START = 100 };
+enum { LINK_ITEMS = 1 << 16, PROGRESS = 99, WATCH_START = 100 };
 typedef struct {
 	u32 due;
 	bust_net_out item;
 } in_flight;
 typedef struct {
-	in_flight q[LINK_MAX];
+	in_flight q[LINK_ITEMS];
 	int head, count;
 	u32 last_due;
 	u32 seed;
@@ -132,7 +132,7 @@ typedef struct {
 
 static void link_send(link_dir *const l, u32 const now, u32 const delay, u32 const jitter, bust_net_out const *const o)
 {
-	if (l->count >= LINK_MAX) {
+	if (l->count >= LINK_ITEMS) {
 		printf("FAIL: the test's link is full\n");
 		failures++;
 		return;
@@ -143,7 +143,7 @@ static void link_send(link_dir *const l, u32 const now, u32 const delay, u32 con
 		due = l->last_due;   /* in order, as the session's channel delivers */
 	}
 	l->last_due = due;
-	l->q[(l->head + l->count) % LINK_MAX] = (in_flight){ due, *o };
+	l->q[(l->head + l->count) % LINK_ITEMS] = (in_flight){ due, *o };
 	l->count++;
 }
 
@@ -159,10 +159,10 @@ static void link_deliver(link_dir *const l, u32 const now, bust_battle_state *co
 			bust_battle_net_check(to, &o->check);
 		} else if (o->kind == BUST_NET_OUT_WATCH) {
 			bust_battle_net_watch(to, &o->watch);
-		} else if (o->kind == LINK_PROGRESS) {
+		} else if (o->kind == PROGRESS) {
 			bust_battle_net_progress(to, o->tick);
 		}
-		l->head = (l->head + 1) % LINK_MAX;
+		l->head = (l->head + 1) % LINK_ITEMS;
 		l->count--;
 	}
 }
@@ -245,7 +245,7 @@ static two_outcome two_devices(bust_assets *const a, u32 const delay, u32 const 
 		}
 		bust_net_out pr;
 		memset(&pr, 0, sizeof(pr));
-		pr.kind = LINK_PROGRESS;
+		pr.kind = PROGRESS;
 		pr.tick = bust_battle_net_ready(&d[0]);
 		link_send(&to[2], step, delay, jitter, &pr);
 		if (corrupt && !corrupted && d[1].net.done == corrupt_after && !d[1].net.pending) {
