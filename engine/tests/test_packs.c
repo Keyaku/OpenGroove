@@ -118,13 +118,19 @@ int main(void)
 	 * with a second name for the first folder's PAL pack beside it */
 	snprintf(other, sizeof other, "%s/outside.bustpak", out);
 	CHECK(make_pack(other, "SLPS_012.32", v, NULL), "a pack outside the folders");
+#ifndef _WIN32   /* Windows makes neither kind of link without a privilege: the rest holds without them */
 	snprintf(path, sizeof path, "%s/link.bustpak", a);
 	CHECK(symlink(other, path) == 0, "a link to it in the folder");
+#endif
 	snprintf(path, sizeof path, "%s/main.1.io.opengroove.engine.obb", b);
 	CHECK(make_pack(path, "SLPS_012.32", v, NULL), "a Japanese pack in the second folder, named as an OBB");
 	snprintf(path, sizeof path, "%s/SCES_013.13.bustpak", a);
 	snprintf(other, sizeof other, "%s/again.bustpak", b);
+#ifndef _WIN32
 	CHECK(link(path, other) == 0, "the PAL pack under a second name in the second folder");
+#else
+	snprintf(other, sizeof other, "%s", path);
+#endif
 
 	bust_packs_set_loaded(other);   /* played under its second name: the same file */
 	bust_pack_info p[BUST_PACKS_LISTED];

@@ -116,9 +116,9 @@ static outcome one_device(bust_assets *const a)
 	return o;
 }
 
-/* The link: what each device sends, delivered `delay` (+ up to `jitter`) steps later, in order. PROGRESS: the host's
+/* The link: what each device sends, delivered `delay` (+ up to `jitter`) steps later, in order. LINK_PROGRESS: the host's
  * resolved tick for its spectator (the session's PROGRESS), as an item of the test's own. */
-enum { LINK_MAX = 1 << 16, PROGRESS = 99, WATCH_START = 100 };
+enum { LINK_MAX = 1 << 16, LINK_PROGRESS = 99, WATCH_START = 100 };
 typedef struct {
 	u32 due;
 	bust_net_out item;
@@ -159,7 +159,7 @@ static void link_deliver(link_dir *const l, u32 const now, bust_battle_state *co
 			bust_battle_net_check(to, &o->check);
 		} else if (o->kind == BUST_NET_OUT_WATCH) {
 			bust_battle_net_watch(to, &o->watch);
-		} else if (o->kind == PROGRESS) {
+		} else if (o->kind == LINK_PROGRESS) {
 			bust_battle_net_progress(to, o->tick);
 		}
 		l->head = (l->head + 1) % LINK_MAX;
@@ -245,7 +245,7 @@ static two_outcome two_devices(bust_assets *const a, u32 const delay, u32 const 
 		}
 		bust_net_out pr;
 		memset(&pr, 0, sizeof(pr));
-		pr.kind = PROGRESS;
+		pr.kind = LINK_PROGRESS;
 		pr.tick = bust_battle_net_ready(&d[0]);
 		link_send(&to[2], step, delay, jitter, &pr);
 		if (corrupt && !corrupted && d[1].net.done == corrupt_after && !d[1].net.pending) {
