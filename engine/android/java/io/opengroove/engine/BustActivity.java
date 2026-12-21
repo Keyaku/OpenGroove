@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -60,6 +61,7 @@ public class BustActivity extends SDLActivity {
 	/* The game data picked (pickGameData): an open descriptor the engine owns and the file's name, or -1 when cancelled. */
 	static native void nativeGameDataPicked(int fd, String name);
 	private static final int PICK_GAME_DATA = 0x4f47;
+	private static final int PICK_PACKS_FOLDER = 0x4f48;
 	static native void nativePresentationSurface(Surface surface, int width, int height);
 	/* The media volume set by the volume keys (dispatchKeyEvent): the engine draws its own bar for it (platform/android.c). */
 	static native void nativeVolumeChanged(int level, int max);
@@ -420,6 +422,7 @@ public class BustActivity extends SDLActivity {
 				Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
 				i.addCategory(Intent.CATEGORY_OPENABLE);
 				i.setType("*/*");
+				i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);   /* a cue sheet and its .bin picked together: the .bin is the image */
 				try {
 					a.startActivityForResult(i, PICK_GAME_DATA);
 				} catch (Exception e) {
@@ -429,15 +432,174 @@ public class BustActivity extends SDLActivity {
 		});
 	}
 
+	/* The folder of packs the player keeps (src/app/packs.h): chosen once with the system's folder picker, read from then on
+	 * with the leave the system keeps for the app (no storage permission). Its tree is remembered in the app's preferences. */
+	private static final String PREFS = "packs", PREF_FOLDER = "folder";
+
+	public static void pickPacksFolder() {
+		final SDLActivity a = mSingleton;
+		if (a == null) return;
+		a.runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+				i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+				try {
+					a.startActivityForResult(i, PICK_PACKS_FOLDER);
+				} catch (Exception e) {
+					/* no folder picker on this device: nothing changes */
+				}
+			}
+		});
+	}
+
+	public static void forgetPacksFolder() {
+		final SDLActivity a = mSingleton;
+		if (a == null) return;
+		Uri old = packsFolder();
+		if (old != null) {
+			try {
+				a.getContentResolver().releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+			} catch (Exception e) {
+				/* already gone */
+			}
+		}
+		a.getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(PREF_FOLDER).commit();
+	}
+
+	private static Uri packsFolder() {
+		final SDLActivity a = mSingleton;
+		if (a == null) return null;
+		String s = a.getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_FOLDER, null);
+		return s == null ? null : Uri.parse(s);
+	}
+
+	/* The chosen folder's name as the system shows it; "" when none is chosen. */
+	public static String packsFolderName() {
+		Uri tree = packsFolder();
+		if (tree == null) return "";
+		try {
+			String id = DocumentsContract.getTreeDocumentId(tree);
+			int at = Math.max(id.lastIndexOf('/'), id.lastIndexOf(':'));
+			String name = at >= 0 ? id.substring(at + 1) : id;
+			return name.isEmpty() ? id : name;
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	/* The folder's children that are files named as packs (.bustpak, .obb): the document id of the one named `want`, or
+	 * with want null their names, a line each (at most 64). */
+	private static String packsFolderChildren(String want) {
+		final SDLActivity a = mSingleton;
+		Uri tree = packsFolder();
+		if (a == null || tree == null) return want == null ? "" : null;
+		StringBuilder names = new StringBuilder();
+		Cursor c = null;
+		try {
+			Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+			c = a.getContentResolver().query(children, new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+				DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE }, null, null, null);
+			int count = 0;
+			while (c != null && c.moveToNext() && count < 64) {
+				String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+				if (name == null || DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) continue;
+				if (!name.endsWith(".bustpak") && !name.endsWith(".obb")) continue;
+				if (name.indexOf('/') >= 0 || name.indexOf('\n') >= 0) continue;
+				if (want != null && want.equals(name)) return id;
+				names.append(name).append('\n');
+				count++;
+			}
+		} catch (Exception e) {
+			/* the folder is gone or the leave was taken back: no packs */
+		} finally {
+			if (c != null) c.close();
+		}
+		return want == null ? names.toString() : null;
+	}
+
+	public static String packsFolderList() {
+		return packsFolderChildren(null);
+	}
+
+	/* A pack of the folder opened for reading: its descriptor as a number (the engine's from then on), "" when it cannot be. */
+	public static String packsFolderOpen(String name) {
+		final SDLActivity a = mSingleton;
+		Uri tree = packsFolder();
+		String id = name == null ? null : packsFolderChildren(name);
+		if (a == null || tree == null || id == null) return "";
+		try {
+			ParcelFileDescriptor pfd = a.getContentResolver().openFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree, id), "r");
+			return pfd == null ? "" : Integer.toString(pfd.detachFd());
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	private static native void nativePacksFolderPicked();
+
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		if (requestCode == PICK_PACKS_FOLDER) {
+			Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+			if (tree != null) {
+				try {
+					getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+					Uri old = packsFolder();
+					if (old != null && !old.equals(tree)) {
+						try {
+							getContentResolver().releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+						} catch (Exception e) {
+							/* already gone */
+						}
+					}
+					getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_FOLDER, tree.toString()).apply();
+					nativePacksFolderPicked();
+				} catch (Exception e) {
+					/* the system gives no lasting leave for this folder: it is not kept */
+				}
+			}
+			return;
+		}
 		if (requestCode != PICK_GAME_DATA) {
 			super.onActivityResult(requestCode, resultCode, data);
 			return;
 		}
-		Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
-		int fd = -1;
+		/* one document, or several picked together: the one that is not a cue sheet (the largest of them) is the image or
+		 * the pack */
+		Uri uri = null;
 		String name = null;
+		if (resultCode == RESULT_OK && data != null) {
+			java.util.ArrayList<Uri> picked = new java.util.ArrayList<Uri>();
+			if (data.getClipData() != null) {
+				for (int k = 0; k < data.getClipData().getItemCount(); k++) picked.add(data.getClipData().getItemAt(k).getUri());
+			} else if (data.getData() != null) {
+				picked.add(data.getData());
+			}
+			long best = -1;
+			for (Uri u : picked) {
+				String n = null;
+				long size = 0;
+				Cursor c = null;
+				try {
+					c = getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null);
+					if (c != null && c.moveToFirst()) {
+						n = c.getString(0);
+						size = c.isNull(1) ? 0 : c.getLong(1);
+					}
+				} catch (Exception e) {
+					n = null;
+				} finally {
+					if (c != null) c.close();
+				}
+				boolean cue = n != null && n.toLowerCase(java.util.Locale.ROOT).endsWith(".cue");
+				if (cue && picked.size() > 1) size = -1;   /* behind every other: taken only when nothing else was */
+				if (uri == null || size > best) {
+					uri = u; name = n; best = size;
+				}
+			}
+		}
+		int fd = -1;
 		if (uri != null) {
 			try {
 				ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
@@ -445,17 +607,74 @@ public class BustActivity extends SDLActivity {
 			} catch (Exception e) {
 				fd = -1;
 			}
-			Cursor c = null;
-			try {
-				c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
-				if (c != null && c.moveToFirst()) name = c.getString(0);
-			} catch (Exception e) {
-				name = null;
-			} finally {
-				if (c != null) c.close();
-			}
 		}
 		nativeGameDataPicked(fd, name);
+	}
+
+	/* A login asked in a dialog of the system's widgets: a name and a password field marked for its autofill services (the
+	 * password managers fill them, and are told when the login is sent so they can offer to keep it). `texts`: the title,
+	 * the two fields' names, the buttons' (send, cancel) and the name to start with, a line each. The answer goes to
+	 * nativeLoginEntered; a cancelled dialog answers nothing. */
+	static native void nativeLoginEntered(String user, String password);
+
+	public static String loginDialog(String texts) {
+		final SDLActivity a = mSingleton;
+		if (a == null) return "";
+		final String[] t = (texts + "\n\n\n\n\n\n").split("\n", -1);
+		a.runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				final float dp = a.getResources().getDisplayMetrics().density;
+				final int pad = (int) (20 * dp);
+				android.widget.LinearLayout box = new android.widget.LinearLayout(a);
+				box.setOrientation(android.widget.LinearLayout.VERTICAL);
+				box.setPadding(pad, pad / 2, pad, 0);
+				final android.widget.EditText user = new android.widget.EditText(a);
+				user.setHint(t[1]);
+				user.setSingleLine(true);
+				user.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+				user.setText(t[5]);
+				final android.widget.EditText pass = new android.widget.EditText(a);
+				pass.setHint(t[2]);
+				pass.setSingleLine(true);
+				pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+				if (Build.VERSION.SDK_INT >= 26) {
+					user.setAutofillHints(android.view.View.AUTOFILL_HINT_USERNAME);
+					pass.setAutofillHints(android.view.View.AUTOFILL_HINT_PASSWORD);
+					user.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
+					pass.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
+				}
+				box.addView(user);
+				box.addView(pass);
+				final android.app.AlertDialog d = new android.app.AlertDialog.Builder(a)
+					.setTitle(t[0])
+					.setView(box)
+					.setPositiveButton(t[3], new android.content.DialogInterface.OnClickListener() {
+						@Override
+						public void onClick(android.content.DialogInterface di, int which) {
+							if (Build.VERSION.SDK_INT >= 26) {
+								android.view.autofill.AutofillManager afm = a.getSystemService(android.view.autofill.AutofillManager.class);
+								if (afm != null) afm.commit();
+							}
+							try {
+								nativeLoginEntered(user.getText().toString(), pass.getText().toString());
+							} catch (UnsatisfiedLinkError e) { /* the engine's library did not load */ }
+						}
+					})
+					.setNegativeButton(t[4], null)
+					.create();
+				pass.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+					@Override
+					public boolean onEditorAction(android.widget.TextView v, int action, KeyEvent event) {
+						d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();   /* the keyboard's Done sends it */
+						return true;
+					}
+				});
+				d.show();
+				(t[5].isEmpty() ? user : pass).requestFocus();
+			}
+		});
+		return "";
 	}
 
 	/* The app starts again in a new process (the game data imported): the launch intent, then this process ends. */

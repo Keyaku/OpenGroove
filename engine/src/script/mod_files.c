@@ -19,11 +19,63 @@ typedef struct {
 	char dir[1024];
 	char name[64];
 	long order;
+	bool fair;   /* its files are texts and textures alone (bust_modfiles_rel_fair) */
 	bust_mod_info info;
 } mod;
 
 static mod g_mod[BUST_MODS_MAX];
 static int g_count = -1;
+
+bool bust_modfiles_rel_fair(char const *const rel)
+{
+	if (!rel || !*rel) {
+		return true;
+	}
+	if (!strncmp(rel, "textures/", 9) || !strncmp(rel, "lang/", 5) || !strcmp(rel, "data/text.bdat") || !strcmp(rel, "mod.bdat")) {
+		return true;
+	}
+	if (!strchr(rel, '/')) {   /* what a package says of itself beside mod.bdat: a readme, a licence */
+		size_t const n = strlen(rel);
+		return !strncmp(rel, "LICENSE", 7) || !strncmp(rel, "README", 6) || (n > 3 && !strcmp(rel + n - 3, ".md"))
+			|| (n > 4 && !strcmp(rel + n - 4, ".txt"));
+	}
+	return false;
+}
+
+/* Whether every file under dir/rel is fair; a tree deeper than 12 or that cannot be read is not. */
+static bool tree_fair(char const *const dir, char const *const rel, int const depth)
+{
+	char path[1400];
+	snprintf(path, sizeof path, "%s%s%s", dir, rel[0] ? "/" : "", rel);
+	DIR *const d = opendir(path);
+	if (!d || depth > 12) {
+		if (d) {
+			closedir(d);
+		}
+		return false;
+	}
+	bool fair = true;
+	for (struct dirent const *e = readdir(d); e && fair; e = readdir(d)) {
+		if (e->d_name[0] == '.') {
+			continue;
+		}
+		char sub[512], full[1400];
+		if (snprintf(sub, sizeof sub, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name) >= (int)sizeof sub) {
+			fair = false; break;
+		}
+		snprintf(full, sizeof full, "%s/%s", dir, sub);
+		struct stat st;
+		if (stat(full, &st) != 0) {
+			fair = false;
+		} else if (S_ISDIR(st.st_mode)) {
+			fair = tree_fair(dir, sub, depth + 1);
+		} else {
+			fair = bust_modfiles_rel_fair(sub);
+		}
+	}
+	closedir(d);
+	return fair;
+}
 
 static bool exists(char const *path)
 {
@@ -206,6 +258,7 @@ static void scan(void)
 		mod const t = g_mod[i]; g_mod[i] = g_mod[g_count - 1 - i]; g_mod[g_count - 1 - i] = t;
 	}
 	for (int i = 0; i < g_count; i++) {
+		g_mod[i].fair = tree_fair(g_mod[i].dir, "", 0);
 		bust_mod_info const *const in = &g_mod[i].info;
 		bust_infof("mods: %s%s%s%s%s (%s)\n", g_mod[i].name, in->author[0] ? " by " : "", in->author, in->license[0] ? ", " : "", in->license, g_mod[i].dir);
 		for (int k = 0; k < in->credit_count; k++) {
@@ -220,6 +273,17 @@ int bust_modfiles_count(void)
 		scan();
 	}
 	return g_count;
+}
+
+bool bust_modfiles_fair(int i) { return i >= 0 && i < bust_modfiles_count() && g_mod[i].fair; }
+
+int bust_modfiles_unfair(void)
+{
+	int n = 0;
+	for (int i = 0; i < bust_modfiles_count(); i++) {
+		n += !g_mod[i].fair;
+	}
+	return n;
 }
 
 char const *bust_modfiles_dir(int i) { return i >= 0 && i < bust_modfiles_count() ? g_mod[i].dir : NULL; }

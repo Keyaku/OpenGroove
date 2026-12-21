@@ -124,7 +124,7 @@ Les versions Windows, macOS et iOS ne sont pas signées : leur système avertit 
 
 Sous Android, le premier lancement ouvre le sélecteur de fichiers : choisissez le `.bin` du disque. Sous iOS, copiez un paquet créé par la version pour ordinateur ([Installation](../manual/installing.md)).
 
-Chaque édition que vous possédez s'importe de la même façon et se change dans OPTIONS > SYSTÈME > DISQUE.
+Chaque édition que vous possédez s'importe de la même façon et se change dans OPTIONS > SYSTÈME > DONNÉES DU JEU.
 
 ## Commandes
 

@@ -133,8 +133,12 @@ int bust_fe_menu_bottom(bust_frontend const *f);
  * consecutive ANSWER rows share one line, a button each side by side, the cursor's lit, each its own row's target. */
 /* KEYS: a binding's places (choices, choice_count), a separator line between them, `choice` the one in focus (-1 none); each
  * place a target (BUST_HIT_OPTION, row | (place + 1) << 8). */
+/* FIELD: a text the player types (a login's name): the row's value as typed, any case and any character, in an opaque
+ * box BUST_FE_FIELD_W wide in the fallback font that has them (font_text.h DotGothic16; the menus' face, capitals only,
+ * without its file), its end shown when it is longer; `choice` 1 while it is typed into (a caret after it). */
 typedef enum { BUST_FE_WIDGET_TEXT, BUST_FE_WIDGET_SLIDER, BUST_FE_WIDGET_CHOICES, BUST_FE_WIDGET_PICK, BUST_FE_WIDGET_LEGEND, BUST_FE_WIDGET_LINE,
-	BUST_FE_WIDGET_ANSWER, BUST_FE_WIDGET_KEYS } bust_fe_widget_kind;
+	BUST_FE_WIDGET_ANSWER, BUST_FE_WIDGET_KEYS, BUST_FE_WIDGET_FIELD } bust_fe_widget_kind;
+enum { BUST_FE_FIELD_W = 132 };
 typedef struct {
 	bust_fe_widget_kind kind;
 	int gap;                        /* lines left above the row (none above the first in view) */

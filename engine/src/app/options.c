@@ -47,11 +47,10 @@ static char const *row_label_id[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_ORIENTATION] = "settings.orientation",
 	[BUST_SETTING_ROW_DISPLAY_OUT] = "settings.display_out",
 	[BUST_SETTING_ROW_OUTPUT_RES] = "settings.output_resolution",
-	[BUST_SETTING_ROW_IMPORT] = "settings.import_game_data",
 	[BUST_SETTING_ROW_MENU_CONFIRM] = "settings.confirm_button",   /* the menus' (the rows must fit beside their values: one long row stacks the whole list) */
 	[BUST_SETTING_ROW_LOGOS] = "settings.logos",
 	[BUST_SETTING_ROW_INTRO] = "settings.intro_movie",
-	[BUST_SETTING_ROW_DISC] = "settings.disc",
+	[BUST_SETTING_ROW_DISC] = "settings.game_data",
 	[BUST_SETTING_ROW_ANNOUNCE] = "page.announce",
 	[BUST_SETTING_ROW_LANGUAGE] = "settings.language",
 	[BUST_SETTING_ROW_KEY_CONFIRM] = "settings.confirm",
@@ -502,7 +501,7 @@ static void language_text(bust_option_ctx const *const c, int const v, char *con
 	snprintf(out, n, "%s", bust_lang_name(v < 0 ? bust_settings_language(c->s) : v));
 }
 
-/* DISC: the edition played; changed by its question, not by Left / Right */
+/* GAME DATA: the edition played; Confirm opens its page (app/packs_page.h) */
 static void disc_text(bust_option_ctx const *const c, int const v, char *const out, size_t const n)
 {
 	(void)c;
@@ -611,7 +610,6 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_TOUCH] = { .count = 3, .sget = bust_settings_touch_buttons, .sset = bust_settings_set_touch_buttons, .allows = touch_allows,
 		.texts = TEXTS("settings.auto", "settings.show", "settings.hide") },
 	[BUST_SETTING_ROW_TOUCH_LAYOUT] = { .texts = TEXTS("settings.edit") },   /* actions: their text is what they do */
-	[BUST_SETTING_ROW_IMPORT] = { .texts = TEXTS("settings.pick") },
 	[BUST_SETTING_ROW_DISC] = { .text = disc_text },
 	[BUST_SETTING_ROW_MENU_CONFIRM] = { .count = 2, .sget = bust_settings_menu_confirm, .sset = bust_settings_set_menu_confirm, .order = confirm_order, .text = confirm_text },
 	[BUST_SETTING_ROW_MENU_LETTERING] = VALUES(2, menu_lettering, "settings.original", "settings.custom"),
@@ -812,9 +810,6 @@ bool bust_option_hidden(bust_settings const *const s, int const row)
 	}
 	/* DISPLAY OUT and its resolution are a phone's on Android (a Presentation); a desktop-like window (DeX, ChromeOS, free-form)
 	 * is on the screen it uses already. A mobile build's output size is OUTPUT RESOLUTION's. */
-	if (row == BUST_SETTING_ROW_IMPORT) {
-		return bust_settings_mobile_os(s) != BUST_OS_ANDROID;   /* the system's document picker */
-	}
 	if (row == BUST_SETTING_ROW_ORIENTATION) {
 		return !bust_settings_phone(s);   /* a phone's own screen, either system */
 	}

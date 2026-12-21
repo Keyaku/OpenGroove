@@ -63,6 +63,22 @@ bool bust_android_present_external(void (*draw)(void *user, int w, int h), void 
  * this process owns and the file's name, or -1 when cancelled); the pack's place (the app's OBB) and a work directory;
  * the app started again in a new process. */
 void bust_android_pick_game_data(void);
+/* The folder of packs the player keeps (app/packs.h): the system's folder picker (the choice is kept by the app, with
+ * the system's lasting leave to read it); whether one was just picked, once; the folder's name as shown ("" none); the
+ * names of the packs in it (`.bustpak`, `.obb`); a pack of it opened for reading, the descriptor the caller's (-1 when
+ * it cannot be). */
+/* A login asked in a dialog of the system's widgets, its two fields marked for the autofill services (password
+ * managers): `texts` holds the title, the fields' names, the buttons' (send, cancel) and the name to start with, a line
+ * each. Its answer, once (the kept copy of the password wiped); a cancelled dialog gives none. */
+void bust_android_login_dialog(char const *texts);
+bool bust_android_take_login(char user[64], char password[128]);
+void bust_android_pick_folder(void);
+/* The chosen folder forgotten, the leave to read it given back. */
+void bust_android_forget_folder(void);
+bool bust_android_take_folder(void);
+bool bust_android_packs_folder(char *name, size_t n);
+int bust_android_packs_folder_list(char names[][256], int max);
+int bust_android_packs_folder_open(char const *name);
 bool bust_android_take_picked(int *fd, char *name, size_t name_size);
 bool bust_android_import_paths(char *dest, size_t dest_size, char *work, size_t work_size);
 void bust_android_restart(void);

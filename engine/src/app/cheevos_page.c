@@ -14,6 +14,7 @@ static bust_cheevos_app *g_app;
 static bust_cheevos *g_client;             /* bust_cheevos_page_bind_client's, over g_app */
 static bust_cheevos_app_state g_client_state;
 static char const *g_note;                 /* bust_cheevos_page_note's */
+static bool g_system_dialog, g_dialog;    /* the fields are the system's dialog's; a field's row asked for it */
 static int g_edit;                         /* the field typed into: 1 the name, 2 the password; 0 none */
 static char g_user[64], g_pass[128];
 static bool g_login;                       /* LOG IN confirmed, not yet taken */
@@ -91,27 +92,22 @@ int bust_cheevos_page_rows_of(bust_cheevos *const ra, bust_cheevos_app_state con
 		row_add(rows, &n, max, BUST_PAGE_HEADER, text);
 	}
 	if (state == BUST_CHEEVOS_APP_OFF || state == BUST_CHEEVOS_APP_LOGIN_FAILED || state == BUST_CHEEVOS_APP_LOGGED_OUT) {
-		/* the login's fields: the text typed, a line after it while it is typed; the password as stars */
-		char stars[21];
+		/* the login's fields: the name as typed, the password as stars, each in its box (page.h `field`) */
+		char stars[BUST_PAGE_TEXT];
 		size_t const typed = strlen(g_pass), shown = typed < sizeof(stars) - 1 ? typed : sizeof(stars) - 1;
-		char name[sizeof(g_user)];
-		label_of(name, sizeof(name), g_user);
-		char const *const user = bust_tr("USER"), *const password = bust_tr("PASSWORD");
-		/* the name's end, what fits beside the language's word and the line after it */
-		int const fits = BUST_PAGE_TEXT - 4 - (int)strlen(user);
-		size_t const from = fits > 0 && strlen(name) > (size_t)fits ? strlen(name) - (size_t)fits : 0;
-		int const star_room = BUST_PAGE_TEXT - 4 - (int)strlen(password);
 		memset(stars, '*', shown);
 		stars[shown] = 0;
 		row_add(rows, &n, max, BUST_PAGE_HEADER, stands[state]);
-		snprintf(text, sizeof(text), "%s: %s%s", user, name + from, g_edit == 1 ? "_" : "");
-		bust_page_row *r = row_add(rows, &n, max, BUST_PAGE_ACTION, text);
+		bust_page_row *r = row_add(rows, &n, max, BUST_PAGE_ACTION, "USER");
+		/* the name's end, when it is longer than a row's text */
+		size_t const from = strlen(g_user) > sizeof(r->value) - 1 ? strlen(g_user) - (sizeof(r->value) - 1) : 0;
+		snprintf(r->value, sizeof(r->value), "%s", g_user + from);
+		r->field = (u8)(g_edit == 1 ? 2 : 1);
 		snprintf(r->action, sizeof(r->action), "ra_user");
-		snprintf(r->help, sizeof(r->help), "USER");
-		snprintf(text, sizeof(text), "%s: %.*s%s", password, star_room > 0 ? star_room : 0, stars, g_edit == 2 ? "_" : "");
-		r = row_add(rows, &n, max, BUST_PAGE_ACTION, text);
+		r = row_add(rows, &n, max, BUST_PAGE_ACTION, "PASSWORD");
+		snprintf(r->value, sizeof(r->value), "%s", stars);
+		r->field = (u8)(g_edit == 2 ? 2 : 1);
 		snprintf(r->action, sizeof(r->action), "ra_pass");
-		snprintf(r->help, sizeof(r->help), "PASSWORD");
 		r = row_add(rows, &n, max, BUST_PAGE_ACTION, "LOG IN");
 		r->gap = 1;
 		r->enabled = g_user[0] && g_pass[0];
@@ -167,6 +163,8 @@ bool bust_cheevos_page_run(char const *const action)
 	}
 	if (!strcmp(action, "ra_logout")) {
 		bust_cheevos_app_logout(g_app);
+	} else if (g_system_dialog && (!strcmp(action, "ra_user") || !strcmp(action, "ra_pass"))) {
+		g_dialog = true;   /* both fields in the system's own dialog, which its password managers fill */
 	} else if (!strcmp(action, "ra_user")) {
 		g_edit = g_edit == 1 ? 0 : 1;   /* a second confirm ends the typing */
 	} else if (!strcmp(action, "ra_pass")) {
@@ -217,8 +215,37 @@ bool bust_cheevos_page_type(char const *const text, bool const backspace, bool c
 	return (text && *text) || backspace || enter || escape;
 }
 
+void bust_cheevos_page_set_system_dialog(bool const on) { g_system_dialog = on; }
+
+bool bust_cheevos_page_take_dialog(char user[64])
+{
+	bool const asked = g_dialog;
+	g_dialog = false;
+	if (asked) {
+		snprintf(user, 64, "%s", g_user);
+	}
+	return asked;
+}
+
+void bust_cheevos_page_set_login(char const *const user, char const *const password)
+{
+	g_edit = 0;
+	g_user[0] = 0;
+	size_t n = 0;
+	for (char const *p = user ? user : ""; *p; p++) {   /* a name as typed here takes it: no space, no control character */
+		unsigned char const c = (unsigned char)*p;
+		if (c > 0x20 && c < 0x7f && n + 1 < sizeof(g_user)) {
+			g_user[n++] = (char)c;
+		}
+	}
+	g_user[n] = 0;
+	snprintf(g_pass, sizeof(g_pass), "%s", password ? password : "");
+	g_login = g_user[0] && g_pass[0];
+}
+
 void bust_cheevos_page_leave(void)
 {
+	g_dialog = false;
 	g_edit = 0;
 	g_login = false;
 	memset(g_pass, 0, sizeof(g_pass));

@@ -31,11 +31,11 @@ rows = logos intro_movie
 label = settings.game_data
 
 [rows]
-rows = language disc
+rows = language game_data
 
 [rows]
 heading = settings.mobile_os
-rows = orientation display_out output_resolution import_game_data
+rows = orientation display_out output_resolution
 
 # under every tab
 [tab]

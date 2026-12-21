@@ -35,7 +35,7 @@ The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sid
 |----------|-------|
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | `$HOME/Library/Application Support/{config,data,state}`: settings and save slots (not shown in Files) |
 | `BUST_DISC` | `Documents/disc` when it is a directory (an unpacked tree) |
-| `BUST_PACK` | `Documents/game.pack`, else the first `*.bustpak` or `*.obb` in `Documents/` by name |
+| `BUST_PACKS_DIR`, `BUST_PACKS_EXTRA` | `Documents/packs` (made at the start, so the Files app shows it) and `Documents`: the packs' folders (`DISTRIBUTION.md` "The packs' folders"). The start-up names no pack: the game plays the one remembered, else the one the scan picks among `*.bustpak`, `*.obb` and `game.pack` there. GAME DATA's table chooses another; iOS starts no program, so the game remembers the pack and closes (`SETTINGS.md` "GAME DATA"). Inferred: this path is built for iOS and checked on the desktop's tests only, not run on a device |
 | `BUST_SCRIPTS` | `Library/Application Support/scripts` (the content: from the pack, else extracted from the disc on the first run) |
 | `BUST_ENGINE_SCRIPTS` | `<bundle>/scripts`, read in place (`SDL_GetBasePath()`) |
 | stderr / stdout | development build: `Documents/log.txt` / `stdout.txt` (visible in Files); `RELEASE=1 ios/build.sh` (`BUST_RELEASE`: no debug tools): the engine's messages alone in `Documents/log.txt` (`bust_log_to_file`, at most 1 MB a run), stderr and stdout on the device's console |

@@ -171,10 +171,13 @@ static void push_page(lua_State *const L, bust_option_page const *const pg)
 	lua_createtable(L, pg->count, 0);
 	for (int i = 0; i < pg->count; i++) {
 		bust_page_row const *const r = &pg->rows[i];
-		lua_createtable(L, 0, 7);
+		lua_createtable(L, 0, 10);
 		lua_pushstring(L, r->label); lua_setfield(L, -2, "label");
 		lua_pushstring(L, r->kind < 5 ? kinds[r->kind] : ""); lua_setfield(L, -2, "kind");
 		lua_pushboolean(L, r->enabled); lua_setfield(L, -2, "enabled");
+		lua_pushboolean(L, r->marked); lua_setfield(L, -2, "marked");
+		lua_pushstring(L, r->value); lua_setfield(L, -2, "text");
+		set_int(L, "field", r->field);   /* a typed field: 1, 2 while typed into */
 		lua_pushstring(L, r->option); lua_setfield(L, -2, "option");
 		lua_pushstring(L, r->action); lua_setfield(L, -2, "action");
 		set_int(L, "value", bust_option_page_value(pg, i));

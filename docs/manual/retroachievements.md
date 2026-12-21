@@ -18,7 +18,9 @@ The evidence (the memory the set reads and how each value is served, the request
 
 EXTRA > RETROACHIEVEMENTS is the page. Without a login it holds USER, PASSWORD and LOG IN.
 
-- Confirm on USER or PASSWORD starts the typing of that field; Enter ends it (on USER it goes on to PASSWORD), Esc gives it up. A phone or a tablet raises its own keyboard for the field. The password shows as stars.
+- USER and PASSWORD are boxed fields. The name shows as typed, capitals and small letters, in a regular font; the password shows as stars.
+- On a desktop, Confirm on a field starts its typing; Enter ends it (on USER it goes on to PASSWORD), Esc gives it up.
+- On Android, Confirm on either field opens a system dialog with both. A password manager set as the system's autofill service can fill them, and may offer to save the login when it is sent.
 - LOG IN is offered once both are filled. The password goes to the site over HTTPS and is not kept: the site answers with a token, kept with the user's name in `cheevos.txt` beside the settings file, readable by its owner only. The next start logs in with it.
 - A refused login says why in a notice, with the site's own words.
 - LOG OUT, behind a question, ends the session and deletes the kept login.
@@ -40,7 +42,7 @@ An unlock shows as a notice during play: the title, the points and the descripti
 Achievements stand for the game played as the disc has it. A run earns nothing while any of these holds, and the game says so with a notice when the run starts (on the dancer select) or when it happens; the page shows the reason on a line of its own:
 
 - the debug autoplay is on;
-- a mod is installed;
+- a mod that changes the game is installed (one of textures and translated text alone, a higher-resolution texture pack for instance, does not count);
 - a cheat or a handicap is on;
 - the stage order is weighted (a setting of the port);
 - the debug console ended the round.

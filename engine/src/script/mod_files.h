@@ -34,6 +34,13 @@ int bust_modfiles_count(void);
 char const *bust_modfiles_dir(int i);
 char const *bust_modfiles_name(int i);
 bust_mod_info const *bust_modfiles_info(int i);
+/* Whether a mod's file at `rel` (relative to the mod) changes how nothing plays: a texture (textures/), a translation
+ * (lang/, data/text.bdat), mod.bdat, a readme or a licence at the top. Everything else (data, scripts, models, sounds,
+ * charts) may. A mod of such files alone is fair: RetroAchievements still count with it (RETROACHIEVEMENTS.md "The app"). */
+bool bust_modfiles_rel_fair(char const *rel);
+bool bust_modfiles_fair(int i);
+/* How many enabled mods are not fair. */
+int bust_modfiles_unfair(void);
 /* The author of the winning mod that has the file `rel`; "" when no mod has it or it names none. */
 char const *bust_modfiles_author_of(char const *rel);
 /* The mods' place: $BUST_MODS, else <config>/mods. */

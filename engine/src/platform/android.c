@@ -5,6 +5,7 @@
 #include "android.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -507,7 +508,131 @@ JNIEXPORT void JNICALL Java_io_opengroove_engine_BustActivity_nativeGameDataPick
 }
 
 void bust_android_pick_game_data(void) { call_static("pickGameData", "()V"); }
+void bust_android_pick_folder(void) { call_static("pickPacksFolder", "()V"); }
+void bust_android_forget_folder(void) { call_static("forgetPacksFolder", "()V"); }
+
+/* A static method of the activity's class taking `arg` (NULL: nothing) and returning a string, copied to out; false when
+ * it is missing, throws or returns null. */
+static bool call_static_string(char const *const name, char const *const arg, char *const out, size_t const n)
+{
+	JNIEnv *const env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+	jobject const act = (jobject)SDL_GetAndroidActivity();
+	out[0] = 0;
+	if (!env || !act) {
+		return false;
+	}
+	bool ok = false;
+	jclass const cls = (*env)->GetObjectClass(env, act);
+	jmethodID const m = cls ? (*env)->GetStaticMethodID(env, cls, name, arg ? "(Ljava/lang/String;)Ljava/lang/String;" : "()Ljava/lang/String;") : NULL;
+	jstring const js = arg && m ? (*env)->NewStringUTF(env, arg) : NULL;
+	jstring const r = !m ? NULL : arg ? (jstring)(*env)->CallStaticObjectMethod(env, cls, m, js) : (jstring)(*env)->CallStaticObjectMethod(env, cls, m);
+	if ((*env)->ExceptionCheck(env)) {
+		(*env)->ExceptionClear(env);
+	} else if (r) {
+		char const *const c = (*env)->GetStringUTFChars(env, r, NULL);
+		if (c) {
+			snprintf(out, n, "%s", c);
+			(*env)->ReleaseStringUTFChars(env, r, c);
+			ok = true;
+		}
+	}
+	if (r) {
+		(*env)->DeleteLocalRef(env, r);
+	}
+	if (js) {
+		(*env)->DeleteLocalRef(env, js);
+	}
+	if (cls) {
+		(*env)->DeleteLocalRef(env, cls);
+	}
+	(*env)->DeleteLocalRef(env, act);
+	return ok;
+}
+
+bool bust_android_packs_folder(char *const name, size_t const n) { return call_static_string("packsFolderName", NULL, name, n) && name[0]; }
+
+int bust_android_packs_folder_list(char names[][256], int const max)
+{
+	static char all[16384];
+	int count = 0;
+	if (!call_static_string("packsFolderList", NULL, all, sizeof all)) {
+		return 0;
+	}
+	for (char const *l = all; l && *l && count < max;) {
+		char const *const e = strchr(l, '\n');
+		size_t const len = e ? (size_t)(e - l) : strlen(l);
+		if (len > 0 && len < 256 && !memchr(l, '/', len)) {   /* a name, never a path */
+			memcpy(names[count], l, len);
+			names[count][len] = 0;
+			count++;
+		}
+		l = e ? e + 1 : NULL;
+	}
+	return count;
+}
+
+int bust_android_packs_folder_open(char const *const name)
+{
+	char fd[32];
+	if (!call_static_string("packsFolderOpen", name, fd, sizeof fd)) {
+		return -1;
+	}
+	return fd[0] ? atoi(fd) : -1;
+}
+
+static atomic_int g_folder_picked;
+
+JNIEXPORT void JNICALL Java_io_opengroove_engine_BustActivity_nativePacksFolderPicked(JNIEnv *const env, jclass const cls)
+{
+	(void)env; (void)cls;
+	atomic_store(&g_folder_picked, 1);
+}
+
+bool bust_android_take_folder(void) { return atomic_exchange(&g_folder_picked, 0) != 0; }
 void bust_android_restart(void) { call_static("restartApp", "()V"); }
+
+/* The login a dialog of the system's gave (BustActivity.loginDialog), until it is taken; wiped then. */
+static pthread_mutex_t g_login_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_login_user[64], g_login_pass[128];
+static bool g_login_given;
+
+JNIEXPORT void JNICALL Java_io_opengroove_engine_BustActivity_nativeLoginEntered(JNIEnv *const env, jclass const cls, jstring const user, jstring const password)
+{
+	(void)cls;
+	char const *const u = user ? (*env)->GetStringUTFChars(env, user, NULL) : NULL;
+	char const *const p = password ? (*env)->GetStringUTFChars(env, password, NULL) : NULL;
+	pthread_mutex_lock(&g_login_lock);
+	snprintf(g_login_user, sizeof g_login_user, "%s", u ? u : "");
+	snprintf(g_login_pass, sizeof g_login_pass, "%s", p ? p : "");
+	g_login_given = true;
+	pthread_mutex_unlock(&g_login_lock);
+	if (u) {
+		(*env)->ReleaseStringUTFChars(env, user, u);
+	}
+	if (p) {
+		(*env)->ReleaseStringUTFChars(env, password, p);
+	}
+}
+
+void bust_android_login_dialog(char const *const texts)
+{
+	char none[8];
+	call_static_string("loginDialog", texts, none, sizeof none);
+}
+
+bool bust_android_take_login(char user[64], char password[128])
+{
+	pthread_mutex_lock(&g_login_lock);
+	bool const given = g_login_given;
+	if (given) {
+		memcpy(user, g_login_user, sizeof g_login_user);
+		memcpy(password, g_login_pass, sizeof g_login_pass);
+		memset(g_login_pass, 0, sizeof g_login_pass);
+		g_login_given = false;
+	}
+	pthread_mutex_unlock(&g_login_lock);
+	return given;
+}
 
 bool bust_android_take_picked(int *const fd, char *const name, size_t const name_size)
 {
@@ -525,26 +650,22 @@ bool bust_android_take_picked(int *const fd, char *const name, size_t const name
 
 bool bust_android_import_paths(char *const dest, size_t const dest_size, char *const work, size_t const work_size)
 {
-	/* the OBB directory beside the external files' (as bust_android_setup finds it), the work directory in the files' */
+	/* the packs' folder in the external files (a folder: the import names the pack by its edition), the work directory beside it */
 	char const *ext = SDL_GetAndroidExternalStoragePath();
 	if (!ext) {
 		return false;
 	}
-	char obb_dir[1024];
-	snprintf(obb_dir, sizeof obb_dir, "%s", ext);
-	char *const data = strstr(obb_dir, "/Android/data/");
-	if (!data) {
-		return false;
+	struct stat st;
+	snprintf(dest, dest_size, "%s/packs/", ext);
+	bust_make_dirs(dest);
+	if (stat(dest, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		/* a device whose storage layer makes no directory there: the OBB directory, which the system made */
+		char const *const obb = getenv("BUST_PACKS_EXTRA");
+		if (!obb || !*obb) {
+			return false;
+		}
+		snprintf(dest, dest_size, "%s/", obb);
 	}
-	char pkg[256];
-	snprintf(pkg, sizeof pkg, "%s", data + strlen("/Android/data/"));
-	char *const slash = strchr(pkg, '/');
-	if (slash) {
-		*slash = 0;
-	}
-	snprintf(data, sizeof obb_dir - (size_t)(data - obb_dir), "/Android/obb/%s", pkg);
-	bust_make_dirs(obb_dir);
-	snprintf(dest, dest_size, "%s/main.1.%s.obb", obb_dir, pkg);
 	snprintf(work, work_size, "%s/import", ext);
 	return true;
 }
@@ -800,9 +921,14 @@ void bust_android_setup(void)
 	if (cache && *cache) {
 		setenv("XDG_CACHE_HOME", cache, 0);
 	}
-	/* the OBB that bustpack obb writes (main.<version>.io.opengroove.engine.obb), in the app's OBB directory
-	 * (Android/obb/<package>, beside Android/data/<package>; readable by the app without a permission): the newest */
+	/* the packs' folders (app/packs.h): the app's own, in its external files (what a computer reaches over USB, and where
+	 * an import writes), then its OBB directory (Android/obb/<package>, beside Android/data/<package>; readable by the
+	 * app without a permission), where a pack named as an expansion file (bustpack obb: main.<version>.<package>.obb) is
+	 * found as any other. Which pack is played is the engine's choice (the remembered one, else the first found). */
 	struct stat st;
+	snprintf(buf, sizeof buf, "%s/packs", ext);
+	bust_make_dirs(buf);
+	setenv("BUST_PACKS_DIR", buf, 0);
 	char obb_dir[1024];
 	snprintf(obb_dir, sizeof obb_dir, "%s", ext);
 	char *const data = strstr(obb_dir, "/Android/data/");
@@ -814,37 +940,14 @@ void bust_android_setup(void)
 			*slash = 0;
 		}
 		snprintf(data, sizeof obb_dir - (size_t)(data - obb_dir), "/Android/obb/%s", pkg);
-		DIR *const d = opendir(obb_dir);
-		if (!d) {
-			__android_log_print(ANDROID_LOG_WARN, "bust", "cannot open %s: %s", obb_dir, strerror(errno));
+		setenv("BUST_PACKS_EXTRA", obb_dir, 0);
+		/* some devices let the app open its OBB by name but not list the folder: the names an OBB has there */
+		char names[8 * 300];
+		size_t at = 0;
+		for (int v = 1; v <= 8 && at < sizeof names; v++) {
+			at += (size_t)snprintf(names + at, sizeof names - at, "%smain.%d.%s.obb", v > 1 ? ":" : "", v, pkg);
 		}
-		int best = -1;
-		for (struct dirent const *e = d ? readdir(d) : NULL; e; e = readdir(d)) {
-			int version = 0;
-			size_t const n = strlen(e->d_name);
-			if (strncmp(e->d_name, "main.", 5) || n < 4 || strcmp(e->d_name + n - 4, ".obb")) {
-				continue;
-			}
-			if (sscanf(e->d_name + 5, "%d", &version) != 1 || version <= best) {
-				continue;
-			}
-			best = version;
-			snprintf(buf, sizeof buf, "%s/%s", obb_dir, e->d_name);
-		}
-		if (d) {
-			closedir(d);
-		}
-		/* some ROMs deny listing the directory (execute-only for the app) while opening a file by name works */
-		for (int v = 1; best < 0 && v <= 64; v++) {
-			char cand[1280];
-			snprintf(cand, sizeof cand, "%s/main.%d.%s.obb", obb_dir, v, pkg);
-			if (access(cand, R_OK) == 0) {
-				best = v; snprintf(buf, sizeof buf, "%s", cand);
-			}
-		}
-		if (best >= 0) {
-			setenv("BUST_PACK", buf, 0);
-		}
+		setenv("BUST_PACKS_NAMES", names, 0);
 	}
 	/* the disc tree or a pack pushed by android/push-data.sh: internal storage first, then the external one */
 	char const *const roots[] = { own, ext };
@@ -861,11 +964,9 @@ void bust_android_setup(void)
 	/* no game data at all: an empty disc directory of the app's own, so the engine starts without its content (the
 	 * content-less run, .claude/docs/engine/CONTENT.md "Fallbacks") and offers the import (.claude/docs/engine/ANDROID.md "Importing the
 	 * game data") instead of exiting */
-	if (!getenv("BUST_DISC") && !getenv("BUST_PACK")) {
-		snprintf(buf, sizeof buf, "%s/nodata", own);
-		bust_make_dirs(buf);
-		setenv("BUST_DISC", buf, 0);
-	}
+	snprintf(buf, sizeof buf, "%s/nodata", own);
+	bust_make_dirs(buf);
+	setenv("BUST_NODATA", buf, 0);
 	/* debug: KEY=VALUE lines in env.txt, internal storage first (`run-as <package>` writes it where that works) then the external
 	 * files directory (`adb shell` writes it), become environment variables, e.g. BUST_TIMING_LOG=1, BUST_TRACE=<file>; an
 	 * Android app has no other way to be given them */

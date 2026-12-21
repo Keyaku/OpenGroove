@@ -8,25 +8,8 @@
 #define BUST_APP_DISC_SETUP_H
 
 #include "../util/bust_a_groove.h"
+#include "packs.h"
 
-enum { BUST_PACKS_MAX = 8 };
-
-typedef struct {
-	char path[1024];
-	int region;           /* bust_region, BUST_REGION_COUNT when no edition's boot file is in it */
-	int content_version;  /* the content scripts' version it carries, -1 none */
-	bool current;         /* made by an engine of this content version */
-	u64 size;
-} bust_pack_info;
-
-/* The packs' directory, with a trailing slash (BUST_PACKS_DIR wins over <data dir>/packs/). */
-char const *bust_packs_dir(void);
-/* An edition's pack path in the packs' directory: <dir><boot file>.bustpak. */
-void bust_pack_path_for(int region, char *out, size_t n);
-/* The facts of a pack file; false when it is no pack. */
-bool bust_pack_info_read(char const *path, bust_pack_info *out);
-/* The packs in the directory, by edition (at most max); the count. */
-int bust_packs_scan(bust_pack_info *out, int max);
 /* The edition a disc tree is (its boot file at the root), BUST_REGION_COUNT when none. */
 int bust_disc_tree_region(char const *tree);
 /* The system's language as the game's (format/lang.h bust_lang_choose's numbering), English when the game has not it:

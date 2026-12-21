@@ -1380,11 +1380,156 @@ bool bust_platform_import_paths(bust_platform const *const p, char *const dest, 
 #endif
 }
 
-void bust_platform_restart(bust_platform const *const p)
+#if !defined(__ANDROID__) && !BUST_MOBILE
+/* The folder the system's dialog gave (its callback may run on another thread), until it is taken. */
+static SDL_Mutex *g_folder_lock;
+static char g_folder_path[1100];
+static bool g_folder_given;
+
+static void folder_given(char const *const path)
+{
+	SDL_LockMutex(g_folder_lock);
+	snprintf(g_folder_path, sizeof g_folder_path, "%s", path);
+	g_folder_given = true;
+	SDL_UnlockMutex(g_folder_lock);
+}
+
+static void SDLCALL folder_picked(void *const user, char const *const *const list, int const filter)
+{
+	(void)user; (void)filter;
+	if (list && list[0]) {   /* NULL an error, an empty list a dialog closed: nothing changes */
+		folder_given(list[0]);
+	}
+}
+#endif
+
+bool bust_platform_has_login_dialog(bust_platform const *const p)
+{
+	(void)p;
+#ifdef __ANDROID__
+	return true;
+#else
+	return false;
+#endif
+}
+
+void bust_platform_login_dialog(bust_platform const *const p, char const *const title, char const *const user_label, char const *const password_label,
+	char const *const send, char const *const cancel, char const *const user)
+{
+	(void)p;
+#ifdef __ANDROID__
+	char texts[512];
+	snprintf(texts, sizeof texts, "%s\n%s\n%s\n%s\n%s\n%s", title, user_label, password_label, send, cancel, user);
+	bust_android_login_dialog(texts);
+#else
+	(void)title; (void)user_label; (void)password_label; (void)send; (void)cancel; (void)user;
+#endif
+}
+
+bool bust_platform_take_login(bust_platform const *const p, char user[64], char password[128])
+{
+	(void)p;
+#ifdef __ANDROID__
+	return bust_android_take_login(user, password);
+#else
+	(void)user; (void)password;
+	return false;
+#endif
+}
+
+void bust_platform_pick_folder(bust_platform const *const p)
+{
+#if defined(__ANDROID__)
+	(void)p;
+	bust_android_pick_folder();
+#elif BUST_MOBILE
+	(void)p;
+#else
+	if (!g_folder_lock) {
+		g_folder_lock = SDL_CreateMutex();
+	}
+	/* a run without a dialog: the folders it would give, one a call (':' between them), the last one from then on */
+	char const *preset = getenv("BUST_PICK_FOLDER");
+	if (preset && *preset) {
+		static int calls;
+		for (int k = 0; k < calls && strchr(preset, ':'); k++) {
+			preset = strchr(preset, ':') + 1;
+		}
+		calls++;
+		char one[1100];
+		snprintf(one, sizeof one, "%.*s", (int)strcspn(preset, ":"), preset);
+		folder_given(one);
+	} else {
+		SDL_ShowOpenFolderDialog(folder_picked, NULL, p ? (SDL_Window *)p->window : NULL, NULL, false);
+	}
+#endif
+}
+
+void bust_platform_forget_folder(bust_platform const *const p)
+{
+	(void)p;
+#ifdef __ANDROID__
+	bust_android_forget_folder();
+#endif
+}
+
+bool bust_platform_packs_folder(bust_platform const *const p, char *const name, size_t const n)
+{
+	(void)p;
+#ifdef __ANDROID__
+	return bust_android_packs_folder(name, n);
+#else
+	name[0] = 0;
+	(void)n;
+	return false;
+#endif
+}
+
+bool bust_platform_take_folder(bust_platform const *const p)
+{
+	(void)p;
+#if defined(__ANDROID__)
+	return bust_android_take_folder();
+#elif BUST_MOBILE
+	return false;
+#else
+	if (!g_folder_lock) {
+		return false;
+	}
+	SDL_LockMutex(g_folder_lock);
+	bool const given = g_folder_given;
+	SDL_UnlockMutex(g_folder_lock);
+	return given;
+#endif
+}
+
+bool bust_platform_picked_folder(bust_platform const *const p, char *const path, size_t const n)
+{
+	(void)p;
+	path[0] = 0;
+#if !defined(__ANDROID__) && !BUST_MOBILE
+	if (g_folder_lock) {
+		SDL_LockMutex(g_folder_lock);
+		if (g_folder_given) {
+			snprintf(path, n, "%s", g_folder_path);
+			g_folder_given = false;
+		}
+		SDL_UnlockMutex(g_folder_lock);
+	}
+#else
+	(void)n;
+#endif
+	return path[0] != 0;
+}
+
+bool bust_platform_restart(bust_platform const *const p)
 {
 	(void)p;
 #ifdef __ANDROID__
 	bust_android_restart();
+	return true;
+#else
+	return false;
 #endif
 }
 

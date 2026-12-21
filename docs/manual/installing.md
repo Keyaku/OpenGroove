@@ -30,7 +30,7 @@ Signing for Windows, macOS and iOS needs paid certificates, which the project do
 | Android | The system's file picker opens: pick the disc's `.bin` (not the `.cue`, since the picker hands over one file). A pack made on a computer is taken too. |
 | iOS | Import the disc once with the desktop version, then copy the pack it makes (`packs/` in its data folder, below) into OpenGroove's folder with the Files app. |
 
-The import asks nothing but the disc: the game takes the system's language (OPTIONS > SYSTEM > LANGUAGE changes it) and makes a pack of about 205 MB, in under a minute on a recent phone. Each edition is imported the same way; OPTIONS > SYSTEM > DISC switches between them. A disc can also be named on the command line: `bust_a_groove "/path/to/Bust a Groove.cue"`. [Running](running.md) has the command line and the packs in full.
+The import asks nothing but the disc: the game takes the system's language (OPTIONS > SYSTEM > LANGUAGE changes it) and makes a pack of about 205 MB, in under a minute on a recent phone. Each edition is imported the same way; OPTIONS > SYSTEM > GAME DATA switches between them. A disc can also be named on the command line: `bust_a_groove "/path/to/Bust a Groove.cue"`. [Running](running.md) has the command line and the packs in full.
 
 ## Where things are kept
 
@@ -39,8 +39,8 @@ The import asks nothing but the disc: the game takes the system's language (OPTI
 | Linux, macOS | `~/.config/bust_a_groove/` | `~/.local/share/bust_a_groove/packs/` |
 | Flatpak | `~/.var/app/io.github.Keyaku.OpenGroove/config/bust_a_groove/` | `~/.var/app/io.github.Keyaku.OpenGroove/data/bust_a_groove/packs/` |
 | Windows | `%APPDATA%\bust_a_groove\` | `%USERPROFILE%\.local\share\bust_a_groove\packs\` |
-| Android | the app's internal storage | `Android/obb/io.opengroove.engine/` |
-| iOS | the app's own storage | the app's Documents (`game.pack`, or the first `*.bustpak`) |
+| Android | the app's internal storage | `Android/data/io.opengroove.engine/files/packs/` (also read: `Android/obb/io.opengroove.engine/` and a folder you choose) |
+| iOS | the app's own storage | the app's Documents and its `packs` folder |
 
 Every run keeps its log, to attach to a problem report: `last_run.log` in `~/.local/state/bust_a_groove/` on Linux (`~/.var/app/io.github.Keyaku.OpenGroove/.local/state/bust_a_groove/` for the Flatpak), `log.txt` in `Android/data/io.opengroove.engine/files/` on Android and in the app's folder in Files on iOS. It is written over at each start and holds at most 1 MB ([Running](running.md)).
 
@@ -61,7 +61,7 @@ bustpack bundle --release OpenGroove-<version>-<system>.<ext> --disc "Bust a Gro
 | Linux | a self-installing `.run` (from the `.tar.gz`) | Installs the program into `~/.local/share/OpenGroove/`, the game's data where the game reads it, and an application menu entry (with an Uninstall action), then starts the game. Mark it executable if your file manager asks. |
 | Windows | a self-installing `.exe` (from the `.zip`) | Asks first, then installs into `%LOCALAPPDATA%\Programs\OpenGroove\` for the current user (no administrator rights), adds a Start menu shortcut and an entry under *Settings > Apps* to uninstall it, and starts the game. Unsigned: SmartScreen warns as above. |
 | macOS | `OpenGroove.app` with the data inside (a `.zip`, from the `.zip`) | Move it to Applications. The first start copies the data to where the game reads it. Open it as an unsigned build (above); if macOS calls it damaged, run `codesign --force --deep -s - /Applications/OpenGroove.app` once. |
-| Android | an `.apk` with the data inside (from the `.apk`) | Install it. The first start copies the data to the game's OBB folder, showing the progress, and starts again on it. |
+| Android | an `.apk` with the data inside (from the `.apk`) | Install it. The first start copies the data to the game's packs folder, showing the progress, and starts again on it. |
 | iOS | an `.ipa` with the data inside (from the `.ipa`) | Sideload it as above. The first start copies the data into the app's Documents. |
 
 An Android package must be signed again, since any change to an APK voids its signature: give your key with `--keystore FILE --ks-alias NAME` (`--ks-pass` and `--key-pass` take `pass:...`, `env:VAR` or `file:PATH`; without them you are asked). It needs `ANDROID_HOME` set to an Android SDK with its build-tools. Signed with a key other than the release's, the package cannot be installed over the release (uninstall that first), and later releases will not install over it.

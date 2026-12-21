@@ -57,7 +57,9 @@ typedef struct {
 	bool marked;                               /* drawn with the list's mark (the page's current choice) */
 	bool needed;                               /* OPTION: a shader in force needs its value: a star after the label (the page sets it) */
 	bool choice;                               /* ACTION: one of a set, the marked one in force: a tap on it selected runs it */
+	u8 field;                                  /* ACTION: its value is a text the player types, drawn in a box as typed (the page sets it): 1, 2 while typed into */
 	char label[BUST_PAGE_TEXT];
+	char value[BUST_PAGE_TEXT];                /* ACTION: a text at the value's place (the page sets it); empty none */
 	char option[64];                           /* OPTION: the setting's name; with a dot a mod's own (script/mod_settings.h) */
 	char script[48];                           /* OPTION: the module asked about the row (bust_page_script_*); empty none */
 	char choices[BUST_PAGE_CHOICES][16];       /* OPTION: its values' labels */

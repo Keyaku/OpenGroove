@@ -33,7 +33,7 @@ An interactive run records the disc (the tree, or the pack) in `<data>/last_disc
 
 ### The disc window
 
-A desktop start with no disc named and none remembered opens a small window (`--choose-disc` opens it on purpose, and OPTIONS > SYSTEM > DISC does the same after a question). The disc is dropped on the window, or chosen with BROWSE (the system's file dialog). It takes a `.cue`, a `.bin`, an `.iso` or a pack. A list of the discs already imported shows each one's edition and size and whether its data is up to date. A language list at the top right sets the window's and the game's language; on a first start it opens in the system's language where the game has it.
+A desktop start with no disc named and none remembered opens a small window (`--choose-disc` opens it on purpose, and OPTIONS > SYSTEM > GAME DATA > IMPORT GAME DATA does the same). The disc is dropped on the window, or chosen with BROWSE (the system's file dialog). It takes a `.cue`, a `.bin`, an `.iso` or a pack. A list of the discs already imported shows each one's edition and size and whether its data is up to date. A language list at the top right sets the window's and the game's language; on a first start it opens in the system's language where the game has it.
 
 Nothing is asked but the disc. A first start plays in the system's language where the game has it (English otherwise), on every platform; OPTIONS > SYSTEM > LANGUAGE changes it at any time, as the import's progress screen says. The import always makes the smaller pack (the songs and movies through the engine's coders, about 195 MB for PAL); `bustpack --quick` makes a larger one sooner.
 
@@ -239,6 +239,30 @@ The page has the original's look (a menu file's `look`, [MENUS.md](../../.claude
 
 The LANGUAGE row in SYSTEM's GAME DATA tab picks English, French, German, Italian or Spanish, and a sixth choice, the port's own text in Japanese. A change applies on APPLY, in place: the content, the translations, the menus' art and the announcer are loaded again. The five European languages are the disc's own; the NTSC-U disc carries them all, though its own menu offers two, and the Japanese disc has one. `--lang N` picks the language for one run. [LANGUAGES.md](../../.claude/docs/engine/LANGUAGES.md) describes the sources of each language's words.
 
+### Game data
+
+Confirm on the GAME DATA row of SYSTEM's GAME DATA tab opens the page of the packs the engine found, the folder of packs and the import. It looks in the packs folder ([Where the files are](#where-the-files-are); `BUST_PACKS_DIR` moves it) and in the folders of `BUST_PACKS_EXTRA`; Android and iOS add their own ([platforms.md](platforms.md)). It also looks in one folder of your choice. Only regular files named `*.bustpak`, `*.obb` or `game.pack` that hold a valid pack are listed. The scan follows no link, reads no more than the pack's header, contents list and version, and runs nothing from a pack.
+
+The page has three parts:
+
+- IMPORTED PACKS lists the packs in the app's own folders: what an import wrote and what was put there.
+- PACKS FOLDER holds the FOLDER row. Its value is NOT SET until a folder is chosen: Confirm opens the system's folder dialog. A folder with no pack in it is refused with a notice and is not kept. A kept folder lists its packs under ORIGINAL (no mod inside) and MODS, and they are played from where they are. FORGET THE FOLDER stops looking there and touches none of its files.
+- IMPORT GAME DATA opens the disc window on a desktop (a `.cue`, a `.bin`, an `.iso`, a folder of the disc's files or a pack) and the system's document picker on Android.
+
+Two files of the same content are listed once: a pack that was imported and is also in the chosen folder shows under IMPORTED PACKS only.
+
+Each pack's row shows:
+
+| Part | Meaning |
+|---|---|
+| Edition and version | The disc edition (PAL, NTSC-U, JA) and the version of the content inside (`V97`). A gold star marks a pack of the running engine's version. A pack of another version still plays: its content is made again at the start. |
+| Origin | ORIGINAL: a pack this engine makes from an unmodified disc. UNKNOWN: any other pack without a mod in it (made by another version, from a different dump, or changed by hand). MODDED: a disc's pack with a mod inside. MOD: a mod alone, which is not a disc and cannot be played by itself. |
+| Mark | The list's mark on the pack being played. |
+
+The help line names the file and its size, and says whether a mod in it changes the game. A mod of textures and translated text alone does not, and leaves [RetroAchievements](retroachievements.md) earnable; any other mod blocks them. The engine recognises and labels a mod inside a pack and does not load it yet.
+
+Confirm on another pack asks PLAY THIS DISC?; YES remembers it and starts the game again on it.
+
 ### The game rows
 
 OPTIONS > SOUND holds the volumes, the output, the song's version, the music and sound effect tests and, on Android, SOUND DELAY for a Bluetooth output with a CALIBRATE screen that sets it by ear. The delay applies only while the sound goes to a Bluetooth output: the battle follows the music as heard, the dancers' own sounds are sent early, and the movies' pictures wait for their sound. A sound that answers a press (a menu's, a miss) cannot be sent early. OPTIONS > GAME holds DIFFICULTY, PROMPTS, ENTERED STEPS (the steps of a prompt row already entered drawn dimmed, off by default; a step is marked only once the coming confirm will count it, and the confirm's own button never is), ATTACK BUTTON (the attack's button beside the stock icons, dimmed while no attack can be made, off by default), ANNOUNCE BATTLERS, FEVER TIME, ON LOSS (a RETRY / QUIT prompt after a lost Story round, or the original's CONTINUE? countdown with its buttons named), DANCER WANDERING, PRESS TIMING, INTRO POSES, and the save slot's STAGE ORDER and CPU CURVE. The versus select also offers the stage the original's never does, once its dancer is unlocked. On the stage with a giant, the giant is the computer's dancer as in the original; in the Tutorial it is the player's, in versus the dancer of whoever picked first, else the other's, and without that dancer both stand on the buildings. EXTRA > CHEATS has a GIANT goof that gives the place to the first picker's dancer (the player's against the computer) whoever it is. CONTROLS holds the keyboard and pad bindings, the button icon set and the touch layout ([CONTROLLERS.md](../../.claude/docs/engine/CONTROLLERS.md)). SAVES manages the six save slots, which load the latest save at the start and save as the game goes.
@@ -281,6 +305,7 @@ A pack is selected with `--pack FILE` or `$BUST_PACK`, or recorded in `last_disc
 |---|---|
 | `BUST_DISC`, `BUST_PACK` | The disc and the pack, as `--disc` and `--pack`. |
 | `BUST_PACKS_DIR` | The directory of imported packs, over `<data>/packs/`. |
+| `BUST_PACKS_EXTRA` | More folders to look for packs in, absolute paths with `:` between them (`;` on Windows). |
 | `BUST_SCRIPTS` | The content root. |
 | `BUST_ENGINE_SCRIPTS` | The engine's own scripts directory. |
 | `BUST_MODS` | The mods directory, over `<config>/mods/`. |

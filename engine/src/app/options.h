@@ -49,8 +49,7 @@ typedef enum {
 	BUST_SETTING_ROW_ORIENTATION,    /* ORIENTATION (a phone): LANDSCAPE / PORTRAIT */
 	BUST_SETTING_ROW_DISPLAY_OUT,    /* DISPLAY OUT (Android): MIRROR / EXTEND, locked without an external display */
 	BUST_SETTING_ROW_OUTPUT_RES,     /* OUTPUT RESOLUTION (Android): the external display's mode under EXTEND */
-	BUST_SETTING_ROW_IMPORT,         /* IMPORT GAME DATA (Android): the system's picker for the player's disc image or pack */
-	BUST_SETTING_ROW_DISC,           /* GAME DATA's CHANGE DISC: the edition played; Cross asks, then the disc window (main.c) */
+	BUST_SETTING_ROW_DISC,           /* GAME DATA: the edition played; Cross opens the page of the packs, the folder and the import (app/packs_page.h) */
 	BUST_SETTING_ROW_LANGUAGE,       /* the first row of SYSTEM: applied in place on APPLY */
 	/* The keyboard's actions, one row each, in bust_action's order (row - BUST_SETTING_ROW_KEY_CONFIRM is the action). */
 	BUST_SETTING_ROW_KEY_CONFIRM,

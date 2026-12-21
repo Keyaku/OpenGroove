@@ -384,7 +384,25 @@ void bust_platform_set_gesture_exclusion(bust_platform const *p, int const (*rec
 bool bust_platform_pick_game_data(bust_platform const *p);
 bool bust_platform_take_picked(bust_platform const *p, int *fd, char *name, size_t name_size);
 bool bust_platform_import_paths(bust_platform const *p, char *dest, size_t dest_size, char *work, size_t work_size);
-void bust_platform_restart(bust_platform const *p);
+/* The app started again; false where the system starts no program (iOS): the caller closes the game instead. */
+bool bust_platform_restart(bust_platform const *p);
+/* A login asked in a dialog of the system's own whose fields its password managers fill (Android's autofill): whether
+ * the system has one; the dialog opened with its texts (the title, the fields' names, the buttons', the name to start
+ * with); its answer, once. */
+bool bust_platform_has_login_dialog(bust_platform const *p);
+void bust_platform_login_dialog(bust_platform const *p, char const *title, char const *user_label, char const *password_label, char const *send, char const *cancel,
+	char const *user);
+bool bust_platform_take_login(bust_platform const *p, char user[64], char password[128]);
+/* The folder of packs the player keeps (app/packs.h): the system's folder picker opened (a desktop's dialog, Android's
+ * document tree; BUST_PICK_FOLDER=<path>[:<path>...] answers for a desktop's without a dialog, a path a call); whether one was just chosen
+ * (bust_platform_take_folder), then its path on a desktop, once (bust_platform_picked_folder; false on Android, which
+ * keeps the tree itself: its name as shown is bust_platform_packs_folder's, false when none is chosen);
+ * Android's forgotten. */
+void bust_platform_pick_folder(bust_platform const *p);
+void bust_platform_forget_folder(bust_platform const *p);
+bool bust_platform_packs_folder(bust_platform const *p, char *name, size_t n);
+bool bust_platform_take_folder(bust_platform const *p);
+bool bust_platform_picked_folder(bust_platform const *p, char *path, size_t n);
 /* The device's own screen in tenths of a millimetre (Android, from its density); false when unknown. */
 bool bust_platform_screen_size(bust_platform const *p, int *w_tenths_mm, int *h_tenths_mm);
 /* The finished GL frame on the external display, fitted; false when there is none (the caller presents it on the phone). */

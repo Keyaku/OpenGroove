@@ -124,7 +124,7 @@ The Windows, macOS and iOS builds are unsigned, so their system warns on the fir
 
 On Android, the first start opens the file picker: pick the disc's `.bin`. On iOS, copy in a pack made by the desktop version ([Installing](docs/manual/installing.md)).
 
-Each edition you own can be imported the same way and switched under OPTIONS > SYSTEM > DISC.
+Each edition you own can be imported the same way and switched under OPTIONS > SYSTEM > GAME DATA.
 
 ## Controls
 

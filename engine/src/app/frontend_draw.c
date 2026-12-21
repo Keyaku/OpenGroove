@@ -4051,6 +4051,9 @@ static void key_cells(bust_fe_list_row const *const rows, int const n)
 static int row_value_w(bust_fe_list_row const *const row)
 {
 	bust_fe_widget const *const kw = row->widget && row->widget->kind == BUST_FE_WIDGET_KEYS ? row->widget : NULL;
+	if (row->widget && row->widget->kind == BUST_FE_WIDGET_FIELD) {
+		return BUST_FE_FIELD_W;
+	}
 	return kw ? kw->choice_count * g_key_cell + (kw->choice_count - 1) * KEY_SEP : value_width(row->value);
 }
 
@@ -4364,6 +4367,53 @@ static void draw_legend(bust_fe_art const *const art, bust_renderer *const r, bu
 	static int const hits[2] = { (int)BUST_PAD_CROSS, (int)BUST_PAD_TRIANGLE };
 	static char const *const roles[2] = { "legend.play", "legend.stop" };
 	draw_buttons(art, r, words, icon, 2, wd->playing ? 0 : 1, wd->playing, x0, x1, y, ticks, BUST_HIT_PAD, hits, "legend", roles);
+}
+
+/* A typed field (BUST_FE_WIDGET_FIELD) whose value's cell is at (x, y), c1 high: an opaque box FIELD_PAD_Y beyond the
+ * cell above and below, its rim lit on the cursor's row, the text's end that fits inside, a caret after it while typed. */
+enum { FIELD_PAD_X = 4, FIELD_PAD_Y = 3 };
+
+/* The end of `text` that is at most `room` wide as `width` measures it, whole UTF-8 characters. */
+static char const *field_tail(char const *text, int const room, int (*const width)(bust_renderer const *r, char const *t, int size), bust_renderer const *const r, int const size)
+{
+	while (*text && width(r, text, size) > room) {
+		do {
+			text++;
+		} while (((unsigned char)*text & 0xc0) == 0x80);
+	}
+	return text;
+}
+
+static int field_width_face(bust_renderer const *const r, char const *const t, int const size) { return bust_font_text_width(r, BUST_TF_JAPANESE, t, size); }
+static int field_width_menu(bust_renderer const *const r, char const *const t, int const size) { (void)r; (void)size; return bust_ascifont_width(t, LIST_VALUE_FONT); }
+
+static void draw_field(bust_fe_art const *const art, bust_renderer *const r, bust_fe_widget const *const fw, int const row, int const x, int const y, int const c1,
+	char const *const text, bool const sel, u32 const ticks)
+{
+	int const y0 = y - FIELD_PAD_Y, h = c1 + 2 * FIELD_PAD_Y, room = BUST_FE_FIELD_W - 2 * FIELD_PAD_X - 2;
+	bool const face = bust_font_text_available(BUST_TF_JAPANESE);
+	int const size = c1 + 2;
+	char const *const tail = field_tail(text, room, face ? field_width_face : field_width_menu, r, size);
+	if (!bust_ui_plate("field", row, x, y0, x + BUST_FE_FIELD_W, y0 + h, false, BUST_UI_SIZE(BUST_UI_FIXED, BUST_UI_FIXED))) {
+		return;   /* recorded, not drawn */
+	}
+	u32 const rim = fw->choice ? 0xffd040u : sel ? 0xffffffu : 0x707070u;
+	fill(r, x, y0, BUST_FE_FIELD_W, h, rim);
+	fill(r, x + 1, y0 + 1, BUST_FE_FIELD_W - 2, h - 2, 0x101018u);
+	int tw = 0;
+	if (face) {
+		tw = bust_font_text_width(r, BUST_TF_JAPANESE, tail, size);
+		if (*tail) {
+			/* the face's line starts a third of its size above its capitals: they are put on the cell's lines */
+			bust_font_text_draw(r, BUST_TF_JAPANESE, tail, x + FIELD_PAD_X, y + (c1 - size) / 2 - size / 3, size, 0xf0f0f0u, 0xff000000u);
+		}
+	} else {
+		tw = bust_ascifont_width(tail, LIST_VALUE_FONT);
+		bust_ascifont_draw(&art->font, r, 0, 0, x + FIELD_PAD_X, y, tail, LIST_VALUE_FONT, sel ? 0 : 1);
+	}
+	if (fw->choice && (ticks / 30) % 2 == 0) {
+		fill(r, x + FIELD_PAD_X + tw + 1, y0 + 2, 1, h - 4, 0xf0f0f0u);
+	}
 }
 
 bool bust_fe_draw_list_flags(bust_fe_art const *const art, bust_renderer *const r, u32 const ticks, char const *title, bust_fe_list_row const *rows,
@@ -4732,13 +4782,14 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 				viw += VALUE_ICON_GAP;
 			}
 		}
-		if (vtext) {
+		bust_fe_widget const *const fw = widget_of(row, BUST_FE_WIDGET_FIELD);
+		if (vtext && !fw) {
 			fit_text(vtext, under ? room - viw : room - lw - vgap - viw, LIST_VALUE_FONT, val, sizeof val);
 		}
 		/* the value in font 1 (its cell centred on font 2's below) */
 		bust_fe_widget const *const kw = widget_of(row, BUST_FE_WIDGET_KEYS);
 		int const kcell = kw ? key_cell_w() : 0;
-		int const vw = kw ? kw->choice_count * kcell + (kw->choice_count - 1) * KEY_SEP : bust_ascifont_width(val, LIST_VALUE_FONT);
+		int const vw = kw ? kw->choice_count * kcell + (kw->choice_count - 1) * KEY_SEP : fw ? BUST_FE_FIELD_W : bust_ascifont_width(val, LIST_VALUE_FONT);
 		int const line = bust_lay_i("list.line", 0), line_gap = units[i] > 1 && l.pitch < line ? l.pitch : line, rh = l.pitch * units[i];
 		int const c2 = bust_ascifont_cell(2), c1 = bust_ascifont_cell(LIST_VALUE_FONT);
 		if (row->heading) {   /* a section heading: centred on the GAME page's section plate (the original's 240 wide, wider for a longer title) */
@@ -4793,7 +4844,7 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 						.fy = (s16)(2 + (c2 - 7) / 2), .role = "mark" });
 				}
 				bust_ui_close(&rt);
-				if (viw || val[0]) {
+				if (viw || val[0] || fw) {
 					BUST_UI_BOX(&rt, { .size = BUST_UI_SIZE(BUST_UI_CONTENT, BUST_UI_FIXED), .min_h = (s16)c1, .dir = BUST_UI_ROW, .gap = VALUE_ICON_GAP, .align_y = BUST_UI_CENTRE,
 						.floating = BUST_UI_ON_PARENT, .anchor = BUST_UI_ANCHOR(2, 0), .fy = (s16)((c2 - c1) / 2 + (under ? line * lines : 0) + 2), .role = "value" }) {
 						if (viw) {
@@ -4843,6 +4894,8 @@ bool bust_fe_draw_list_look(bust_fe_art const *const art, bust_renderer *const r
 		}
 		if (kw && vt >= 0) {
 			draw_keys(art, r, kw, i, rb[vt].x, rb[vt].y, kcell, y - 5, y - 5 + rh, row->enabled);
+		} else if (fw && vt >= 0) {
+			draw_field(art, r, fw, i, rb[vt].x, rb[vt].y, c1, vtext ? vtext : "", sel, ticks);
 		} else if (val[0]) {
 			bust_ui_box const *const o = &rb[vt];
 			if (bust_ui_add(BUST_UI_TEXT, "value", i, o->x, o->y, o->x + vw, o->y + c1, LIST_VALUE_FONT, pal, val)) {

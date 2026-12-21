@@ -36,10 +36,12 @@
 #include "../../src/app/audio_export.h"
 #include "../../src/app/disc_pack.h"
 #include "../../src/app/icons.h"
+#include "../../src/app/packs.h"
 #include "../../src/app/paths.h"
 #include "../../src/format/assets.h"
 #include "../../src/format/discimg.h"
 #include "../../src/format/music.h"
+#include "../../src/game/region.h"
 #include "../../src/pack/cdsector.h"
 #include "../../src/pack/crc32.h"
 #include "../../src/pack/deflate.h"
@@ -376,6 +378,7 @@ static void usage(void)
 	fprintf(stderr,
 		"usage: bustpack pack   --disc DIR --out game.bustpak [--music flac] [--quick]\n"
 		"       bustpack list   game.bustpak\n"
+		"       bustpack info   game.bustpak\n"
 		"       bustpack unpack game.bustpak --out DIR\n"
 		"       bustpack verify game.bustpak --disc DIR\n"
 		"       bustpack extract IMAGE --out DIR\n"
@@ -458,6 +461,19 @@ int main(int const argc, char **const argv)
 			fprintf(stderr, "bustpack: cannot write the icons under %s\n", out); return 1;
 		}
 		printf("wrote %d icons\n", n);
+		return 0;
+	}
+	if (!strcmp(cmd, "info") && pack) {   /* what the engine tells of the pack, and its row for app/known_packs.inc */
+		bust_pack_info in;
+		if (!bust_pack_info_read(pack, &in)) {
+			fprintf(stderr, "bustpack: %s is not a pack\n", pack); return 1;
+		}
+		printf("%s: %s, content version %d%s, %s%s, %llu bytes\n", pack, in.region < BUST_REGION_COUNT ? bust_region_name((bust_region)in.region) : "no disc",
+			in.content_version, in.current ? " (this engine's)" : "", bust_pack_origin_name(in.origin),
+			in.origin >= BUST_PACK_MODDED ? in.fair ? " (texts and textures)" : " (changes the game)" : "", (unsigned long long)in.size);
+		if (in.region < BUST_REGION_COUNT) {
+			printf("\t{ 0x%08xu, %d, %d },\n", (unsigned)in.fingerprint, in.region, in.content_version);
+		}
 		return 0;
 	}
 	if (!strcmp(cmd, "list") && pack) {

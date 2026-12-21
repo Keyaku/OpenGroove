@@ -3253,7 +3253,7 @@ static void data_check(bust_assets *const assets, char const *dir, char const *c
 				pv < BUST_CONTENT_VERSION ? "an older" : "a newer", pv, BUST_CONTENT_VERSION);
 		}
 		/* its entries' families: the archives, the content, the plain files, the songs (audio/: an older pack's FLAC songs) */
-		static char const *const family[] = { "arc/", "cds/", "content/", "file/", "xa/", "audio/", "entries" };
+		static char const *const family[] = { "arc/", "cds/", "content/", "file/", "xa/", "audio/", "mod/", "entries" };
 		u32 unknown = 0;
 		char first[64] = "";
 		for (u32 i = 0; i < bust_pack_count(p); i++) {

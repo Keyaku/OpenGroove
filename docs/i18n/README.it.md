@@ -124,7 +124,7 @@ Le versioni per Windows, macOS e iOS non sono firmate, quindi il sistema avvisa 
 
 Su Android il primo avvio apre la selezione dei file: scegli il `.bin` del disco. Su iOS copia un pacchetto creato dalla versione per computer ([Installazione](../manual/installing.md)).
 
-Ogni edizione che possiedi si importa allo stesso modo e si cambia in OPZIONI > SISTEMA > DISCO.
+Ogni edizione che possiedi si importa allo stesso modo e si cambia in OPZIONI > SISTEMA > DATI DI GIOCO.
 
 ## Comandi
 

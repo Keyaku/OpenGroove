@@ -15,6 +15,7 @@
 #include "ascifont.h"
 #include "cheevos_page.h"
 #include "hud.h"
+#include "packs_page.h"
 #include "pad_icons.h"
 #include "page_values.h"
 #include "shaders.h"
@@ -46,7 +47,7 @@ bool bust_option_page_all_unlocked(bust_records const *const r)
 
 /* The settings that are actions: their value says what the confirm does. */
 static struct { int row; char const *action; } const row_actions[] = {
-	{ BUST_SETTING_ROW_TOUCH_LAYOUT, "touch_layout" }, { BUST_SETTING_ROW_IMPORT, "import" }, { BUST_SETTING_ROW_DISC, "change_disc" },
+	{ BUST_SETTING_ROW_TOUCH_LAYOUT, "touch_layout" }, { BUST_SETTING_ROW_DISC, "game_data" },
 };
 
 /* A setting's row given its place in the table: its label, why it is locked, its action; false when it is not listed. */
@@ -74,9 +75,6 @@ static bool bind_setting(bust_page_row *const r, bust_option_ctx const *const c)
 			snprintf(r->action, sizeof r->action, "%s", row_actions[i].action);
 		}
 	}
-	if (r->setting == BUST_SETTING_ROW_DISC) {
-		snprintf(r->confirm[0], sizeof r->confirm[0], "%s", bust_text("settings.change_disc"));
-	}
 	return true;
 }
 
@@ -99,10 +97,11 @@ int bust_option_page_rows(char const *const name, bust_option_ctx const *const c
 {
 	int const count = !strcmp(name, "shaders") ? bust_shaders_page_rows(rows, BUST_PAGE_ROWS, title, title_size)
 		: !strcmp(name, BUST_CHEEVOS_PAGE) ? bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, title_size)
+		: !strcmp(name, BUST_PACKS_PAGE) ? bust_packs_page_rows(rows, BUST_PAGE_ROWS, title, title_size)
 		: bust_script_page_rows(name, ctx, rows, title, title_size);
 	bool used[BUST_SETTING_ROW_COUNT] = { false };
 	int n = 0;
-	bool const shaders = !strcmp(name, "shaders") || !strcmp(name, BUST_CHEEVOS_PAGE);   /* the engine's own pages: their headings stay without rows */
+	bool const shaders = !strcmp(name, "shaders") || !strcmp(name, BUST_CHEEVOS_PAGE) || !strcmp(name, BUST_PACKS_PAGE);   /* the engine's own pages: their headings stay without rows */
 	for (int i = 0; i < count; i++) {
 		bust_page_row *const r = &rows[i];
 #ifdef BUST_RELEASE
@@ -190,6 +189,7 @@ static u32 page_key(bust_option_page const *const pg)
 	h = bust_modsettings_fold(h);
 	h = bust_shaders_fold(h);
 	h = bust_cheevos_page_fold(h);
+	h = !strcmp(pg->name, BUST_PACKS_PAGE) ? bust_packs_page_fold(h) : h;
 	int const more[4] = { bust_option_page_all_unlocked(pg->records), bust_lang_text_letter(), bust_menu_bluetooth_state(),
 		bust_content_get()->ui.opt_available };
 	return bust_fnv(h, more, sizeof more);
@@ -279,10 +279,9 @@ static void take_tab(bust_option_page *const pg, int const n)
 /* The page read again (what is listed and locked follows the settings and the record), the cursor on the row it was on. */
 static void reload(bust_option_page *const pg)
 {
-	char label[BUST_PAGE_TEXT] = "", option[24] = "";
+	bust_page_row was = { 0 };   /* told by its label, option and action: two rows of a table may share a label */
 	if (pg->cursor >= 0 && pg->cursor < pg->count) {
-		memcpy(label, pg->rows[pg->cursor].label, sizeof label);
-		memcpy(option, pg->rows[pg->cursor].option, sizeof option);
+		was = pg->rows[pg->cursor];
 	}
 	int const n = read_all(pg);
 	measure(pg, n);
@@ -291,7 +290,8 @@ static void reload(bust_option_page *const pg)
 		pg->cursor = 0;
 	}
 	for (int i = 0; i < pg->count; i++) {
-		if ((label[0] || option[0]) && !strcmp(pg->rows[i].label, label) && !strcmp(pg->rows[i].option, option)) {
+		if ((was.label[0] || was.option[0]) && !strcmp(pg->rows[i].label, was.label) && !strcmp(pg->rows[i].option, was.option)
+			&& !strcmp(pg->rows[i].action, was.action)) {
 			pg->cursor = i;
 			break;
 		}
@@ -607,9 +607,7 @@ static void run(bust_option_page *const pg, bust_page_row const *const row)
 		pg->event = BUST_PAGE_EV_CALIBRATE;
 	} else if (!strcmp(row->action, "touch_layout")) {
 		pg->event = BUST_PAGE_EV_TOUCH_LAYOUT;
-	} else if (!strcmp(row->action, "import")) {
-		pg->event = BUST_PAGE_EV_IMPORT;
-	} else if (!strcmp(row->action, "change_disc")) {
+	} else if (!strcmp(row->action, "game_data")) {
 		pg->event = BUST_PAGE_EV_DISC;
 	} else if (!strcmp(row->action, "shader_off")) {
 		bust_shaders_choose_off(BUST_SHADER_SCENE);
@@ -619,6 +617,8 @@ static void run(bust_option_page *const pg, bust_page_row const *const row)
 		bust_shaders_pick(bust_page_values_settings(), atoi(row->action + 7));   /* with the settings it needs */
 	} else if (bust_cheevos_page_run(row->action)) {
 		/* RETROACHIEVEMENTS' own (cheevos_page.h) */
+	} else if (bust_packs_page_run(row->action)) {
+		pg->event = BUST_PAGE_EV_PACKS;   /* GAME DATA's own (packs_page.h): what it asked is the main loop's to do */
 	} else {
 		bust_errorf("page: menus.%s: unknown action \"%s\"\n", pg->name, row->action);
 	}
@@ -917,8 +917,13 @@ static char const *fill_widget(bust_option_page const *const pg, int const i, bu
 		w->playing = bust_option_page_playing(pg);
 		return NULL;
 	}
+	if (row->kind == BUST_PAGE_ACTION && row->field) {
+		w->kind = BUST_FE_WIDGET_FIELD;
+		w->choice = row->field == 2;
+		return row->value;
+	}
 	if (row->kind != BUST_PAGE_OPTION) {
-		return NULL;
+		return row->kind == BUST_PAGE_ACTION && row->value[0] ? row->value : NULL;
 	}
 	int const action = row->setting >= 0 ? bust_option_action(row->setting) : -1;
 	if (row->listed && action >= 0) {   /* a key row: its two places, the one in focus lit on the cursor's row */

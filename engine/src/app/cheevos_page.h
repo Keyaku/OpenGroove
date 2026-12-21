@@ -3,7 +3,8 @@
  * A settings page built by the engine (option_page.h bust_option_page_rows), as SHADERS is. Logged in: headings for the
  * login and the count, a row for each achievement (marked when earned, dimmed when the engine cannot judge it; the row's
  * help is its description, a press shows it as a notice), and LOG OUT behind a question. Without a login: USER and
- * PASSWORD, each typed with the system's keyboard once its row is confirmed (the password shown as stars), and LOG IN. .claude/docs/engine/RETROACHIEVEMENTS.md "The page".
+ * PASSWORD, each a boxed field (the name as typed, the password as stars) typed with the system's keyboard once its
+ * row is confirmed, or both in the system's own dialog where it has one that password managers fill, and LOG IN. .claude/docs/engine/RETROACHIEVEMENTS.md "The page".
  */
 #ifndef BUST_APP_CHEEVOS_PAGE_H
 #define BUST_APP_CHEEVOS_PAGE_H
@@ -36,6 +37,13 @@ int bust_cheevos_page_typing(void);
 /* What was typed since the last call (the system's text), and the editing keys: Enter goes from the name to the password
  * and ends the password's, Escape ends either. True when anything changed. */
 bool bust_cheevos_page_type(char const *text, bool backspace, bool enter, bool escape);
+/* The login's fields are typed in a dialog of the system's (Android: its autofill services, the password managers,
+ * fill them), not in the page: a field's row confirmed asks for it. */
+void bust_cheevos_page_set_system_dialog(bool on);
+/* A field's row asked for the system's dialog, once: the name typed so far, to start it with. */
+bool bust_cheevos_page_take_dialog(char user[64]);
+/* The dialog's answer: the fields take it and the login starts when both are filled. */
+void bust_cheevos_page_set_login(char const *user, char const *password);
 /* The typing ended and the password forgotten (the page closed). */
 void bust_cheevos_page_leave(void);
 /* LOG IN was confirmed: the name and the password, once (the page's copy of the password is wiped). */

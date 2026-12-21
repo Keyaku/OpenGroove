@@ -32,7 +32,7 @@ The engine runs on the desktop (Linux, Windows, macOS), on Android and on iOS fr
 
 ### First start on the desktop
 
-A start with no disc named and none remembered opens the disc window: drop the disc's `.cue` or `.bin` (or an `.iso`, or a pack) on it, press BROWSE for the system's file dialog, or pick a disc already imported. The import extracts the image, packs it to `<data dir>/packs/<boot file>.bustpak` with a progress bar, and the program starts again on the new pack. The chosen pack is remembered in `<data dir>/last_disc`, so later starts need no window. `--choose-disc` (and SYSTEM's CHANGE DISC) opens the window first. A disc or pack named on the command line, `--headless`, an automation script or `--shot` skip it.
+A start with no disc named and none remembered opens the disc window: drop the disc's `.cue` or `.bin` (or an `.iso`, or a pack) on it, press BROWSE for the system's file dialog, or pick a disc already imported. The import extracts the image, packs it to `<data dir>/packs/<boot file>.bustpak` with a progress bar, and the program starts again on the new pack. The chosen pack is remembered in `<data dir>/last_disc`, so later starts need no window. `--choose-disc` (and GAME DATA's IMPORT GAME DATA) opens the window first. A disc or pack named on the command line, `--headless`, an automation script or `--shot` skip it.
 
 ### Window and display
 
@@ -52,14 +52,20 @@ There is no Gradle. `engine/android/build.sh` drives the NDK, `javac`, R8, `aapt
 - `ABIS="arm64-v8a armeabi-v7a x86 x86_64"` builds several ABIs.
 - The device scripts (`install.sh`, `push-obb.sh`, `run.sh`, `deploy.sh`) refuse to run unless `ANDROID_SERIAL` names an attached device, so several connected devices cannot be confused.
 
-### The packs and the OBB
+### The packs and where they go
 
-The APK holds no game data. The game data is a pack in the form of an Android expansion file, `main.<versionCode>.<package>.obb`, placed in `/sdcard/Android/obb/io.opengroove.engine/`, which an app reads without a storage permission. The engine takes the highest `main.<N>.*.obb` there.
+The APK holds no game data. The game data is a pack, a `.bustpak` file; an Android expansion file (`main.<versionCode>.<package>.obb`) is the same file under another name. The app looks for packs in three places and lists what it finds in OPTIONS > SYSTEM > GAME DATA > GAME DATA ([running.md](running.md#game-data)):
+
+- its own packs folder, `/sdcard/Android/data/io.opengroove.engine/files/packs/`, where an import writes;
+- its OBB folder, `/sdcard/Android/obb/io.opengroove.engine/`, which an app reads without a storage permission;
+- a folder of your choice, picked with the system's folder picker (the FOLDER row of that page). The app is given read access to that one folder and asks for no storage permission. A folder with no pack in it is not kept, and a pack there that is a copy of an imported one is listed once.
+
+It plays the pack chosen in that page, else the first it finds of its own version.
 
 Two ways to make it:
 
 - **On a computer:** `make` builds `bustpack` with the game, then `build/bustpack obb --disc "<dump>.cue" --out obb/` writes the file (about 200 MB). `android/push-obb.sh` copies it to the device, or any file manager or USB copy does.
-- **On the device:** OPTIONS > SYSTEM > GAME DATA > IMPORT GAME DATA opens the system's document picker. It takes a raw `.bin`, a cooked `.iso` or a pack built on a computer (told by its magic bytes). A `.cue` is refused with PICK THE .BIN, since the picker hands over one file. The import writes the OBB as a `.part` file and renames it when whole, shows the step on screen (CHECKING THE FILE, READING THE DISC, PACKING, COPYING), then restarts the app on the new data. A failure leaves the old data unchanged and asks TRY AGAIN?, with the reason and the row to import from later: YES opens the picker again, NO goes on to the main menu. The free space is checked first. Packing a disc image holds about 220 MB of RAM at its peak (the packer's batches; it is freed when the app restarts), so on a device with less than 512 MB make the pack on a computer (the first way above) and import that.
+- **On the device:** OPTIONS > SYSTEM > GAME DATA > IMPORT GAME DATA opens the system's document picker. It takes a raw `.bin`, a cooked `.iso` or a pack built on a computer (told by its magic bytes). A `.cue` picked alone is refused with PICK THE .BIN; picked together with its `.bin` (a long press selects several), the `.bin` is imported. A folder of the disc's files is taken by the desktop's disc window only. The import writes the pack into the packs folder as a `.part` file and renames it when whole, shows the step on screen (CHECKING THE FILE, READING THE DISC, PACKING, COPYING), then restarts the app on the new data. A failure leaves the old data unchanged and asks TRY AGAIN?, with the reason and the row to import from later: YES opens the picker again, NO goes on to the main menu. The free space is checked first. Packing a disc image holds about 220 MB of RAM at its peak (the packer's batches; it is freed when the app restarts), so on a device with less than 512 MB make the pack on a computer (the first way above) and import that.
 
 An app started with no game data runs the content-less engine, says NO GAME DATA and opens the picker; a ready-to-play package ([installing.md](installing.md#ready-to-play-packages)) copies its own pack instead. The app has the system make its OBB directory at its start. When copying an OBB with `push-obb.sh`, push it before installing the APK: a directory made by the shell first is not the app's, and the app cannot open it.
 
@@ -83,14 +89,14 @@ An app started with no game data runs the content-less engine, says NO GAME DATA
 | What | Where |
 |---|---|
 | Settings and save slots | `/data/data/io.opengroove.engine/files/` (`config/`, `data/`) |
-| The pack | the newest `main.<N>.*.obb` in `Android/obb/<package>/`, else `files/game.pack` |
+| The packs | `Android/data/<package>/files/packs/`, `Android/obb/<package>/`, and the folder chosen in GAME DATA |
 | The content scripts | `files/scripts`, unpacked from the pack |
 | The engine's own scripts | packed as APK assets and copied to `files/engine-scripts`; a start writes only the files whose bytes changed |
 | The log | `/sdcard/Android/data/io.opengroove.engine/files/log.txt` and logcat, tag `bust`; a development build's `log.txt` holds all of stderr (`stdout.txt` beside it) |
 
 The app takes no command line from a shortcut. `android/run.sh --battle --gl` restarts it with arguments, and `env.txt` in the app's files directory (`KEY=VALUE` lines, loaded into the environment before the engine starts) sets `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_AUTO`, `BUST_TOUCH_LOG`, `BUST_STRICT_DATA` and the like. `android/set-env.sh KEY=VALUE ...` writes it owned by the app.
 
-Some devices refuse `run-as` or list the OBB directory with an error; the engine falls back to probing the file names, and the OBB route works either way.
+Some devices refuse `run-as` or list the OBB directory with an error; the engine then asks that folder for the OBB's names, and the OBB route works either way.
 
 ### Lifecycle
 
@@ -113,7 +119,7 @@ build/bustpack pack --disc "<dump>.cue" --out game.bustpak    # the game data, f
 
 ### Game data and paths
 
-- Copy `game.bustpak` into the app's folder in the Files app (Documents). The engine takes `Documents/game.pack`, else the first `*.bustpak` or `*.obb` there; an unpacked tree in `Documents/disc/` also works.
+- Copy `game.bustpak` into the app's folder in the Files app (Documents), or into its `packs` folder there. The engine lists every `*.bustpak`, `*.obb` and `game.pack` of the two in OPTIONS > SYSTEM > GAME DATA > GAME DATA and plays the one chosen, else the first of its own version; choosing another closes the game, which plays it when opened again. An unpacked tree in `Documents/disc/` also works.
 - Settings and saves are in `Library/Application Support/{config,data,state}`, not shown in Files. `Documents/log.txt` is visible in Files: a release's holds the engine's messages, a development build's all of stderr, with `stdout.txt` beside it.
 - The app takes no command line. `Documents/env.txt` holds `KEY=VALUE` lines that override the environment, as on Android. `BUST_CONSOLE=7777` there opens the debug console as a loopback TCP listener, which makes it the way to drive the app from the device itself.
 
@@ -160,7 +166,7 @@ On a device with a touch screen, or on the desktop under `--touch-sim`, the menu
 | Window | every window row listed | fullscreen; display modes read from the device | fullscreen, native pixel density |
 | Vsync | a setting | always on | always on |
 | Command line | full | an intent extra (`android/run.sh`), `env.txt` | none; `env.txt` |
-| Game data | `--disc`, a pack, the first-start window | an OBB, the import, or `files/game.pack` | a pack or tree in Documents |
+| Game data | `--disc`, a pack, the first-start window | packs in its folders, or the import | packs or a tree in Documents |
 | Config path | `$XDG_CONFIG_HOME/bust_a_groove/`, Windows `%APPDATA%\bust_a_groove\` | `files/config/` in the app's storage | `Library/Application Support/config/` |
 | Log | stderr and `<state dir>/last_run.log` | logcat and `log.txt` in the external files directory | the device's console and `Documents/log.txt` |
 | Audio | SDL3's default device | the output's own rate and burst, low-latency mode, game usage | CoreAudio, `playback` category |

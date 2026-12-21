@@ -66,6 +66,9 @@ page:retroachievements "LOG IN" "Logs in to RetroAchievements and keeps the logi
 page:retroachievements "LOG OUT" "Forgets the login kept on this device. Achievements already earned stay on your account."
 page:retroachievements BACK "Return to the extras."
 
+page:game_data "FORGET THE FOLDER" "The folder is no longer looked in. Nothing in it is touched."
+page:game_data BACK "Return to the options."
+
 
 system "GRAPHICS TYPE" "PS1 (ORIGINAL) the PlayStation's look, PS1 (CUSTOM) it with your changes, ENHANCED cleaner, PERFORMANCE faster, CUSTOM yours."
 system "WINDOW TYPE" "Windowed, borderless or fullscreen."
@@ -105,7 +108,7 @@ system "INTRO MOVIE" "Play the opening movie at start."
 system "ORIENTATION" "How the game is held: LANDSCAPE wide, or PORTRAIT upright with the picture on top and the touch controller below."
 system "DISPLAY OUT" "With a screen plugged in: MIRROR shows the phone on it; EXTEND shows the game there, the phone holding the touch controller."
 system "OUTPUT RESOLUTION" "The plugged-in screen's resolution under EXTEND. How fast the game runs depends on your device."
-system "IMPORT GAME DATA" "Pick your own disc image (a .bin) or a pack built on a computer: the game is made ready from it, then starts again."
+system "GAME DATA" "The disc being played. Confirm lists the game data found: play another, choose a folder of packs, or import more."
 system LANGUAGE "The game's language."
 system * "A system setting of this port."
 

@@ -25,6 +25,8 @@
 #include "../app/cheevos_app.h"
 #include "../app/cheevos_map.h"
 #include "../app/cheevos_page.h"
+#include "../app/packs.h"
+#include "../app/packs_page.h"
 #include "../app/dance_view.h"
 #include "../app/debugctl.h"
 #include "../app/disc_setup.h"
@@ -142,7 +144,7 @@
 static void open_page(bust_option_page *const pg, char const *name, bust_slots *const slots, bust_slot **slot, bust_progress **const progress,
 	bust_run *const run)
 {
-	bool const settings_page = !strcmp(name, "system") || !strcmp(name, "controls");   /* nothing of a save's: no slot is taken for them */
+	bool const settings_page = !strcmp(name, "system") || !strcmp(name, "controls") || !strcmp(name, BUST_PACKS_PAGE);   /* nothing of a save's: no slot is taken for them */
 	if (!settings_page && !*slot && bust_slots_select(slots, 0)) {
 		*slot = bust_slots_current(slots);
 		if (*slot) {
@@ -852,9 +854,11 @@ static void draw_menu_help(bust_renderer *r, char const *const screen, char cons
 	int const effect = !strcmp(screen, "page:shaders") ? bust_shaders_by_name(key) : -1;
 	/* an achievement's row: its description, the server's own text */
 	bool const cheevo = !strcmp(screen, "page:" BUST_CHEEVOS_PAGE) && bust_cheevos_page_help(key, text, (int)sizeof text);
+	/* a pack's row: its file and what its marks mean */
+	bool const pack = !strcmp(screen, "page:" BUST_PACKS_PAGE) && bust_packs_page_help(key, text, (int)sizeof text);
 	if (effect >= 0) {   /* a shader effect's row: its description and what it needs (app/shaders.h), in the language already */
 		bust_shaders_help(effect, text, sizeof text);
-	} else if (cheevo) {
+	} else if (cheevo || pack) {
 		/* written already */
 	} else if (!bust_script_help(screen, key, text, (int)sizeof text)) {
 		if (strcmp(screen, "lock") || !key) {
@@ -2421,7 +2425,7 @@ typedef struct app {
 	bust_scene scene;
 	bool perspective;
 	bust_settings_ctx sctx;
-	bool want_import, want_touch_layout, change_disc;   /* what a page's row asked for, done at its place in the pass */
+	bool want_import, want_touch_layout, change_disc, restart_on_pack;   /* what a page's row asked for, done at its place in the pass */
 	int human_id;
 	int difficulty;
 	bust_progress *progress;
@@ -2607,6 +2611,74 @@ static app *g_prompt_app;   /* for end_frame's prompts_draw */
 
 /* A screen of the port's is up over the menu (SAVES, a settings page, the manual, NETWORK): it takes the input and the drawing. */
 /* RETROACHIEVEMENTS' page has a field being typed into (cheevos_page.h): the keyboard is the field's. */
+/* The chosen folder as GAME DATA shows it: the system's name for it on Android, a desktop's path's last part. */
+static void packs_folder_shown(app const *const a)
+{
+	char folder[64];
+	if (!bust_platform_packs_folder(&a->plat, folder, sizeof folder)) {
+		char const *const path = bust_packs_folder();
+		char const *name = path;
+		for (char const *q = path; *q; q++) {
+			if ((*q == '/' || *q == '\\') && q[1]) {
+				name = q + 1;
+			}
+		}
+		snprintf(folder, sizeof folder, "%s", name);
+		size_t const len = strlen(folder);
+		if (len > 1 && (folder[len - 1] == '/' || folder[len - 1] == '\\')) {
+			folder[len - 1] = 0;
+		}
+	}
+	bust_packs_page_set_folder(folder);
+}
+
+static void packs_folder_forget(app const *const a)
+{
+	bust_platform_forget_folder(&a->plat);
+	bust_packs_folder_set(NULL);
+	packs_folder_shown(a);
+}
+
+/* A folder the system's picker gave: kept when it holds a pack, else forgotten and the player told. */
+static void packs_folder_chosen(app const *const a)
+{
+	char path[1100];
+	if (bust_platform_picked_folder(&a->plat, path, sizeof path)) {
+		bust_packs_folder_set(path);
+	}
+	if (bust_packs_folder_count() == 0) {
+		bust_infof("game data: no pack in the chosen folder\n");
+		packs_folder_forget(a);
+		notice_set(bust_tr_plain("NO PACK IN THAT FOLDER"), bust_tr_plain("THE FOLDER IS NOT KEPT"), NULL);
+		return;
+	}
+	packs_folder_shown(a);
+}
+
+/* What GAME DATA's confirmed row asked (app/packs_page.h): the game again on another pack, the import, the folder. */
+static void packs_asked(app *const a)
+{
+	char path[1200];
+	bust_packs_ask const ask = bust_packs_page_take(path, sizeof path);
+	if (ask == BUST_PACKS_ASK_PLAY) {
+		if (!bust_packs_remember(path)) {
+			bust_errorf("cannot remember %s as the disc\n", path); return;
+		}
+		bust_infof("game data: starting again on %s\n", path);
+		a->restart_on_pack = true;
+	} else if (ask == BUST_PACKS_ASK_IMPORT) {
+		if (bust_platform_mobile()) {
+			a->want_import = true;
+		} else {
+			a->change_disc = true;
+		}
+	} else if (ask == BUST_PACKS_ASK_FOLDER) {
+		bust_platform_pick_folder(&a->plat);
+	} else if (ask == BUST_PACKS_ASK_FORGET) {
+		packs_folder_forget(a);
+	}
+}
+
 static bool cheevos_typing(app const *const a)
 {
 	return a->opage.open && !strcmp(a->opage.name, BUST_CHEEVOS_PAGE) && bust_cheevos_page_typing() != 0;
@@ -2927,9 +2999,8 @@ static int boot_disc(app *const a)
 		if (lf) {
 			if (fgets(last_disc, sizeof last_disc, lf)) {
 				last_disc[strcspn(last_disc, "\r\n")] = 0;
-				size_t const ll = strlen(last_disc);
-				if (ll > 8 && !strcmp(last_disc + ll - 8, ".bustpak")) {
-					a->pack_path = last_disc;   /* a pack picked in the dialog */
+				if (bust_pack_path_is(last_disc)) {
+					a->pack_path = last_disc;   /* a pack picked in the dialog or in GAME DATA's table */
 				} else if (last_disc[0]) {
 					a->disc = last_disc;
 				}
@@ -2937,17 +3008,36 @@ static int boot_disc(app *const a)
 			fclose(lf);
 		}
 	}
+	/* the platform's empty disc directory is no disc to come back to: the folders are looked through again */
+	char const *const nodata = getenv("BUST_NODATA");
+	if (a->disc == last_disc && nodata && !strcmp(last_disc, nodata)) {
+		a->disc = NULL;
+	}
 	/* a remembered pack or tree that is gone is forgotten */
 	if (a->disc == last_disc || a->pack_path == last_disc) {
 		struct stat st;
-		if (stat(last_disc, &st) != 0) {
+		static char opened[1200];
+		bool const pack = a->pack_path == last_disc;
+		if (pack ? !bust_pack_path_open(last_disc, opened, sizeof opened) || stat(opened, &st) != 0 : stat(last_disc, &st) != 0) {
 			bust_warnf("the remembered disc %s is gone\n", last_disc); a->disc = NULL; a->pack_path = NULL;
+		} else if (pack && strcmp(opened, last_disc)) {
+			a->pack_path = opened;   /* a pack of Android's chosen folder: read through its descriptor */
+		}
+	}
+	static char picked[1200];
+	if (!a->disc && !a->pack_path && bust_platform_mobile()) {
+		/* a phone has no disc window: the packs' folders are looked through (app/packs.h), and with nothing there the
+		 * game starts without content on the platform's empty disc directory and offers the import */
+		static char found[1200];
+		if (bust_packs_pick(found, sizeof found) && bust_pack_path_open(found, picked, sizeof picked)) {
+			a->pack_path = picked;
+		} else {
+			a->disc = getenv("BUST_NODATA");
 		}
 	}
 	/* A player's start with no disc known (or --choose-disc): the disc window (app/disc_setup.h). A pack picked there is
 	 * played now; one just imported starts the program again on it (the import loaded its content in this process). */
-	static char picked[1200];
-	bool const player = !a->headless && !a->auto_path && !a->shot && !getenv("BUST_NO_PICKER");
+	bool const player = !bust_platform_mobile() && !a->headless && !a->auto_path && !a->shot && !getenv("BUST_NO_PICKER");
 	bool const named = a->disc != last_disc && a->pack_path != last_disc && (a->disc || a->pack_path);
 	if (player && !named && (a->choose_disc || (!a->disc && !a->pack_path))) {
 		char sp[1200];
@@ -2991,7 +3081,8 @@ static int boot_disc(app *const a)
 		}
 		char abs[1200];
 		bust_absolute_path(a->disc, abs, sizeof abs);
-		if (!a->headless && !a->auto_path && !a->shot && strcmp(abs, last_disc) && bust_make_dirs(bust_data_dir())) {   /* a player's run: remembered for one without a disc */
+		bool const empty = nodata && (!strcmp(a->disc, nodata) || !strcmp(abs, nodata));
+		if (!empty && !a->headless && !a->auto_path && !a->shot && strcmp(abs, last_disc) && bust_make_dirs(bust_data_dir())) {   /* a player's run: remembered for one without a disc */
 			FILE *const lf = fopen(last_path, "w");
 			if (lf) {
 				fprintf(lf, "%s\n", abs); fclose(lf);
@@ -3129,6 +3220,13 @@ static int boot_content(app *const a, char **argv)
 	bust_engine_dirs_init(argv[0]);   /* before the disc: the disc window's import packs the content scripts, which reads the engine's */
 	if (rc < 0) {
 		rc = boot_disc(a);
+		bust_packs_set_loaded(a->pack_path);
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+		bust_packs_page_set_system(false, false, true, false);   /* packs come through the Files app; no program starts another */
+#else
+		bust_packs_page_set_system(true, true, false, !bust_platform_mobile());
+#endif
+		packs_folder_shown(a);
 	}
 	if (rc < 0) {
 		rc = boot_exports(a);
@@ -4995,6 +5093,22 @@ static int debug_freeze(app *a)
 	if (g_con.want_step > 0) {
 		a->paused = false; a->frozen = false; a->dbg_step = g_con.want_step; g_con.want_step = 0;
 	}
+	if (a->restart_on_pack) {   /* GAME DATA's pack chosen and remembered: the program again, on it */
+		a->restart_on_pack = false;
+		if (a->auto_path) {   /* an automated run ends here: what it starts again on is the remembered pack, its log says which */
+			bust_option_page_abandon(&a->opage);
+			return LOOP_QUIT;
+		}
+		if (bust_platform_mobile()) {
+			bust_option_page_abandon(&a->opage);
+			if (!bust_platform_restart(&a->plat)) {
+				return LOOP_QUIT;   /* iOS starts no program: the game closes, the player's next start is on the pack */
+			}
+		} else if (relaunch(NULL)) {
+			bust_option_page_abandon(&a->opage);
+			return LOOP_QUIT;
+		}
+	}
 	if (a->change_disc) {   /* SYSTEM's CHANGE DISC: the program again on the disc window, this one quits */
 		a->change_disc = false;
 		if (relaunch("--choose-disc")) {
@@ -6115,8 +6229,8 @@ static char const *cheevos_unfair_why(app const *const a)
 	if (a->dbg_auto) {
 		return "DEBUG AUTOPLAY IS ON";
 	}
-	if (bust_modfiles_count() > 0) {
-		return "A MOD IS INSTALLED";
+	if (bust_modfiles_unfair() > 0) {
+		return "A MOD IS INSTALLED";   /* one that changes more than texts and textures */
 	}
 	if (a->progress && bust_mods_any(&a->progress->mods)) {
 		return "A CHEAT OR HANDICAP IS ON";
@@ -6182,6 +6296,16 @@ static void cheevos_game(app *const a)
 static void cheevos_login(app *const a)
 {
 	char user[64], password[128];
+	/* where the system has a dialog its password managers fill, the fields are typed there: a field's row opens it, its
+	 * answer fills the page's fields and logs in */
+	bust_cheevos_page_set_system_dialog(bust_platform_has_login_dialog(&a->plat) && !a->headless);
+	if (bust_cheevos_page_take_dialog(user)) {
+		bust_platform_login_dialog(&a->plat, "RetroAchievements", bust_tr_plain("USER"), bust_tr_plain("PASSWORD"), bust_tr_plain("LOG IN"), bust_tr_plain("BACK"), user);
+	}
+	if (bust_platform_take_login(&a->plat, user, password)) {
+		bust_cheevos_page_set_login(user, password);
+		memset(password, 0, sizeof password);
+	}
 	if (!bust_cheevos_page_take_login(user, password)) {
 		return;
 	}
@@ -6852,7 +6976,7 @@ static void import_failed(app *const a, char const *const reason)
 	snprintf(d->info[1], sizeof d->info[1], "%s", reason ? bust_text(reason) : "");
 	snprintf(d->info[2], sizeof d->info[2], "%s", bust_text("import.later"));
 	snprintf(d->info[3], sizeof d->info[3], "%s", bust_text("import.where"));
-	snprintf(d->info[4], sizeof d->info[4], "%s", bust_text("settings.import_game_data"));
+	snprintf(d->info[4], sizeof d->info[4], "%s", bust_text("import.row"));
 	d->info_count = 5;
 	bust_pause_open(d);
 	d->choice = 0;
@@ -8860,12 +8984,16 @@ static bool input_overlays(app *a)
 			shader_test_open(a);
 		} else if (event == BUST_PAGE_EV_TOUCH_LAYOUT) {
 			a->want_touch_layout = true;
-		} else if (event == BUST_PAGE_EV_IMPORT) {
-			a->want_import = true;
-		} else if (event == BUST_PAGE_EV_DISC) {
-			a->change_disc = true;
+		} else if (event == BUST_PAGE_EV_DISC) {   /* SYSTEM's GAME DATA: its page in SYSTEM's place */
+			bust_option_page_abandon(&a->opage);
+			open_page(&a->opage, BUST_PACKS_PAGE, a->slots, &a->slot, &a->progress, &a->run);
+		} else if (event == BUST_PAGE_EV_PACKS) {
+			packs_asked(a);
 		} else {
 			sound_test(a, event);
+		}
+		if (bust_platform_take_folder(&a->plat)) {   /* a folder of packs just chosen: GAME DATA reads it */
+			packs_folder_chosen(a);
 		}
 		if (a->opage.changed) {   /* the slot's settings or record: saved, and the battles take them */
 			a->opage.changed = false;

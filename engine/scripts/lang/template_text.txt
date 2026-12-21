@@ -349,3 +349,17 @@ Your password, used once to log in and never kept: only the login the site retur
 Logs in to RetroAchievements and keeps the login on this device.=
 Forgets the login kept on this device. Achievements already earned stay on your account.=
 The engine does not serve the memory this achievement reads: it cannot be earned here.=
+The disc being played.=
+A mod alone, not a disc.=
+Its mod changes texts and textures only: achievements count.=
+Its mod changes the game: no achievements.=
+Made by another version of the game: import the disc again.=
+The disc as this version packs it.=
+Not a pack this version makes of a disc it knows.=
+A disc image (.cue and .bin), a folder of the disc's files or a pack. The game starts again to ask for it.=
+A disc image (.bin, or the .cue and .bin picked together) or a pack.=
+A pack put in the game's folder with the Files app is found here.=
+A folder of yours whose packs are played from where they are. A pack put in the game's own folder is found too:=
+A folder of yours whose packs are played from where they are.=
+The folder is no longer looked in. Nothing in it is touched.=
+The disc being played. Confirm lists the game data found: play another, choose a folder of packs, or import more.=

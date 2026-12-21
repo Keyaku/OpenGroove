@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -83,8 +82,8 @@ void bust_ios_setup(void)
 	if (is_dir(buf)) {
 		setenv("BUST_DISC", buf, 0);
 	}
-	/* a pack: game.pack, else the first *.bustpak or *.obb by name (what `bustpack pack` / `bustpack obb` write); a prepared
-	 * package's own pack (app/bundled_pack.h) is copied to game.pack on its first start, so the plain app's updates keep it */
+	/* a prepared package's own pack (app/bundled_pack.h) is copied to game.pack on its first start, so the plain app's
+	 * updates keep it */
 	snprintf(buf, sizeof buf, "%s/game.pack", docs);
 	{
 		char src[1200];
@@ -92,25 +91,12 @@ void bust_ios_setup(void)
 			fprintf(stderr, "ios: cannot copy the bundled pack to %s\n", buf);
 		}
 	}
-	if (access(buf, R_OK) == 0) {
-		setenv("BUST_PACK", buf, 0);
-	} else {
-		char best[256] = "";
-		DIR *const d = opendir(docs);
-		for (struct dirent const *e = d ? readdir(d) : NULL; e; e = readdir(d)) {
-			size_t const n = strlen(e->d_name);
-			bool const pack = (n > 8 && !strcmp(e->d_name + n - 8, ".bustpak")) || (n > 4 && !strcmp(e->d_name + n - 4, ".obb"));
-			if (pack && e->d_name[0] != '.' && (!best[0] || strcmp(e->d_name, best) < 0)) {
-				snprintf(best, sizeof best, "%s", e->d_name);
-			}
-		}
-		if (d) {
-			closedir(d);
-		}
-		if (best[0]) {
-			snprintf(buf, sizeof buf, "%s/%s", docs, best); setenv("BUST_PACK", buf, 0);
-		}
-	}
+	/* the packs' folders (app/packs.h): Documents/packs, made so the Files app shows it, then Documents itself, where
+	 * game.pack and the packs of earlier versions are. The game plays the pack remembered, else the one the scan picks. */
+	snprintf(buf, sizeof buf, "%s/packs", docs);
+	bust_make_dirs(buf);
+	setenv("BUST_PACKS_DIR", buf, 0);
+	setenv("BUST_PACKS_EXTRA", docs, 0);
 	read_env((snprintf(buf, sizeof buf, "%s/env.txt", docs), buf));
 	/* the content scripts extracted from the disc (CONTENT.md); the default is disc/../scripts, inside Documents */
 	snprintf(buf, sizeof buf, "%s/scripts", own);

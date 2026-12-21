@@ -75,6 +75,7 @@ struct bust_pack {
 	bust_io io;
 	entry *e;
 	u32 count;
+	u32 toc_crc;   /* the header's: the table's checksum */
 	/* the entries read ahead (bust_pack_prefetch), each handed out once by bust_pack_get; under `pre_lock` */
 	atomic_flag pre_lock;
 	struct { int index; u8 *data; size_t size; } pre[PREFETCH_MAX];
@@ -148,9 +149,28 @@ static void file_close(void *const user)
 	bust_free(fi);
 }
 
+/* A descriptor's own name ("/proc/self/fd/N") is read through a copy of the descriptor: opening the name opens the file
+ * behind it anew, which the system refuses for a file handed over by its document picker. */
+static FILE *open_for_reading(char const *const path)
+{
+#if defined(__unix__) || defined(__APPLE__)
+	int fd = -1;
+	char tail = 0;
+	if (sscanf(path, "/proc/self/fd/%d%c", &fd, &tail) == 1 && fd >= 0) {
+		int const copy = dup(fd);
+		FILE *const f = copy < 0 ? NULL : fdopen(copy, "rb");
+		if (!f && copy >= 0) {
+			close(copy);
+		}
+		return f;
+	}
+#endif
+	return fopen(path, "rb");
+}
+
 bust_pack *bust_pack_open(char const *const path)
 {
-	FILE *const f = fopen(path, "rb");
+	FILE *const f = open_for_reading(path);
 	if (!f) {
 		return NULL;
 	}
@@ -257,6 +277,7 @@ bust_pack *bust_pack_open_io(bust_io const *const io)
 		bust_pack_close(p);
 		return NULL;
 	}
+	p->toc_crc = toc_crc;
 	char const *const log = getenv("BUST_PACK_LOG");
 	if (log && *log) {
 		atomic_flag_clear(&p->log_lock);
@@ -286,6 +307,7 @@ void bust_pack_close(bust_pack *const p)
 }
 
 u32 bust_pack_count(bust_pack const *const p) { return p ? p->count : 0; }
+u32 bust_pack_fingerprint(bust_pack const *const p) { return p ? p->toc_crc : 0; }
 char const *bust_pack_name(bust_pack const *const p, u32 i) { return p && i < p->count ? p->e[i].name : NULL; }
 int bust_pack_kind_at(bust_pack const *const p, u32 i) { return p && i < p->count ? p->e[i].kind : 0; }
 u64 bust_pack_size_at(bust_pack const *const p, u32 i) { return p && i < p->count ? p->e[i].raw : 0; }

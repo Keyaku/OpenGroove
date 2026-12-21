@@ -46,6 +46,8 @@ bust_pack *bust_pack_open(char const *path);
 void bust_pack_close(bust_pack *p);
 
 u32 bust_pack_count(bust_pack const *p);
+/* The checksum of the table of contents (every entry's name, size and checksum): the same for the same pack's bytes. */
+u32 bust_pack_fingerprint(bust_pack const *p);
 char const *bust_pack_name(bust_pack const *p, u32 index);
 int bust_pack_kind_at(bust_pack const *p, u32 index);
 u64 bust_pack_size_at(bust_pack const *p, u32 index);   /* the raw size */

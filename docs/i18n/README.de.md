@@ -124,7 +124,7 @@ Die Versionen für Windows, macOS und iOS sind nicht signiert, daher warnt das S
 
 Unter Android öffnet der erste Start die Dateiauswahl: die `.bin` der Disc wählen. Unter iOS ein Paket kopieren, das die Desktop-Version erstellt hat ([Installation](../manual/installing.md)).
 
-Jede Ausgabe, die du besitzt, lässt sich genauso importieren und unter OPTIONEN > SYSTEM > DISC wechseln.
+Jede Ausgabe, die du besitzt, lässt sich genauso importieren und unter OPTIONEN > SYSTEM > SPIELDATEN wechseln.
 
 ## Steuerung
 

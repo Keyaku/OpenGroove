@@ -29,7 +29,12 @@ local function page_row(action)
 	end
 	return false
 end
-local function label(action) local at = row_of(action) return at and state().page.rows[at].label or "" end
+-- a field's text as typed, with a line after it while it is typed into
+local function label(action)
+	local at = row_of(action)
+	local r = at and state().page.rows[at]
+	return r and (r.text .. (r.field == 2 and "_" or "")) or ""
+end
 
 expect(wait_until(on("title"), 4000), "the title")
 expect(state().cheevos == -1, "no client before a login (" .. tostring(state().cheevos) .. ")")
@@ -51,14 +56,14 @@ expect(state().page.rows[1].label == "NOT LOGGED IN" and row_of("ra_login") and 
 expect(page_row("ra_user"), "the cursor reaches USER")
 press("cross") wait(6)
 type("Player") wait(6)
-expect(label("ra_user") == "USER: PLAYER_", "the name as typed, in capitals (" .. label("ra_user") .. ")")
+expect(label("ra_user") == "Player_", "the name as typed, its capitals and small letters kept (" .. label("ra_user") .. ")")
 type("x") wait(4) key(string.char(8)) wait(6)
-expect(label("ra_user") == "USER: PLAYER_", "Backspace takes a letter back (" .. label("ra_user") .. ")")
+expect(label("ra_user") == "Player_", "Backspace takes a letter back (" .. label("ra_user") .. ")")
 key(ENTER) wait(6)
 type("secret") wait(6)
-expect(label("ra_user") == "USER: PLAYER" and label("ra_pass") == "PASSWORD: ******_", "Enter goes on to the password, shown as stars (" .. label("ra_pass") .. ")")
+expect(label("ra_user") == "Player" and label("ra_pass") == "******_", "Enter goes on to the password, shown as stars (" .. label("ra_pass") .. ")")
 key(ENTER) wait(6)
-expect(label("ra_pass") == "PASSWORD: ******" and state().screen == "page", "Enter ends the typing, the page stays")
+expect(label("ra_pass") == "******" and state().screen == "page", "Enter ends the typing, the page stays")
 expect(page_row("ra_login"), "the cursor reaches LOG IN")
 press("cross")
 expect(wait_until(function(s) return s.cheevos > 0 end, 3000), "the login loads the set (" .. tostring(state().cheevos) .. ")")

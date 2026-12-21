@@ -256,7 +256,7 @@ int main(void)
 			}
 			/* ORIENTATION on a phone's own screen, either system; the heading where the system has a row */
 			CHECK(orient == (phone ? 1 : 0), "device %d: ORIENTATION listed %d", k, orient);
-			CHECK(out == (os == BUST_OS_ANDROID && phone ? 2 : 0) && (android >= 0) == (os == BUST_OS_ANDROID || (os && phone)) && (android < 0 || android == last_head),
+			CHECK(out == (os == BUST_OS_ANDROID && phone ? 2 : 0) && (android >= 0) == (os && phone) && (android < 0 || android == last_head),
 				"device %d: the system's rows %d under heading %d (last %d)", k, out, android, last_head);
 			CHECK(win == 0 || !os, "device %d: a mobile build lists no WINDOW RESOLUTION", k);
 #ifdef BUST_VULKAN
@@ -910,25 +910,17 @@ int main(void)
 		bust_settings_destroy(d);
 	}
 
-	{   /* GAME DATA's DISC: Cross asks CHANGE DISC? (NO first); NO and Back leave it, YES sets change_disc; Left / Right do nothing */
+	{   /* GAME DATA's DISC: Left / Right do nothing; Cross asks nothing and is the page's event, on which the main loop opens the
+	     * packs' table (app/packs_page.h) */
 		bust_option_page sd;
 		memset(&sd, 0, sizeof sd);
 		open_page(&sd, "system", s);
 		at_row(&sd, BUST_SETTING_ROW_DISC);
-		CHECK(cur(&sd) == BUST_SETTING_ROW_DISC, "SYSTEM lists the DISC row");
+		CHECK(cur(&sd) == BUST_SETTING_ROW_DISC, "SYSTEM lists the GAME DATA row");
 		bust_option_page_input(&sd, BUST_PAD_RIGHT, NULL, 0);
-		CHECK(!sd.asking && !(sd.event == BUST_PAGE_EV_DISC), "Right on DISC asks nothing");
+		CHECK(!sd.asking && !(sd.event == BUST_PAGE_EV_DISC), "Right on GAME DATA asks nothing");
 		bust_option_page_input(&sd, BUST_PAD_CROSS, NULL, 0);
-		CHECK(sd.asking && sd.ask_kind == BUST_PAGE_ASK_ROW && sd.sub == 0, "Cross asks CHANGE DISC?, NO first");
-		bust_option_page_input(&sd, BUST_PAD_CROSS, NULL, 0);
-		CHECK(!sd.asking && !(sd.event == BUST_PAGE_EV_DISC) && sd.open, "NO keeps the disc and the screen");
-		bust_option_page_input(&sd, BUST_PAD_CROSS, NULL, 0);
-		bust_option_page_input(&sd, BUST_PAD_BACK, NULL, 0);
-		CHECK(!sd.asking && !(sd.event == BUST_PAGE_EV_DISC) && sd.open, "Back answers NO");
-		bust_option_page_input(&sd, BUST_PAD_CROSS, NULL, 0);
-		bust_option_page_input(&sd, BUST_PAD_DOWN, NULL, 0);
-		bust_option_page_input(&sd, BUST_PAD_CROSS, NULL, 0);
-		CHECK((sd.event == BUST_PAGE_EV_DISC), "YES asks for the change");
+		CHECK(!sd.asking && sd.event == BUST_PAGE_EV_DISC && sd.open, "Cross asks for the packs' table, with no question");
 		bust_option_page_abandon(&sd);
 	}
 

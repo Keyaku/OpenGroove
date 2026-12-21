@@ -10,8 +10,10 @@
 #include <sys/stat.h>
 
 #include "../format/discimg.h"
+#include "../game/region.h"
 #include "bundled_pack.h"
 #include "disc_pack.h"
+#include "packs.h"
 #include "paths.h"
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/statvfs.h>
@@ -107,11 +109,35 @@ static void on_copy(void *const user, int const done_mb, int const total_mb)
 	atomic_store(&g.done, done_mb);
 }
 
+/* The pack written at `tmp` put in its place and remembered as the disc the next start plays. A destination that is a
+ * folder (it ends with '/': the packs' folder) takes the pack under its edition's name, <boot file>.bustpak, or under
+ * mod.bustpak when it holds no disc's boot file. */
+static bool place(char const *const tmp)
+{
+	char final[1300];
+	size_t const n = strlen(g.dest);
+	if (n && g.dest[n - 1] == '/') {
+		bust_pack_info info;
+		if (!bust_pack_info_read(tmp, &info)) {
+			return false;
+		}
+		snprintf(final, sizeof final, "%s%s.bustpak", g.dest, info.region < BUST_REGION_COUNT ? bust_region_exe_name((bust_region)info.region) : "mod");
+	} else {
+		snprintf(final, sizeof final, "%s", g.dest);
+	}
+	if (!bust_replace_file(tmp, final)) {
+		return false;
+	}
+	bust_packs_remember(final);
+	return true;
+}
+
 static void *run(void *const arg)
 {
 	(void)arg;
 	char tmp[1200];
-	snprintf(tmp, sizeof tmp, "%s.part", g.dest);
+	size_t const dn = strlen(g.dest);
+	snprintf(tmp, sizeof tmp, "%s%s.part", g.dest, dn && g.dest[dn - 1] == '/' ? "import" : "");
 	if (!strncmp(g.source, BUST_IMPORT_BUNDLED, strlen(BUST_IMPORT_BUNDLED))) {
 		/* a prepared package's own pack (app/bundled_pack.h): copied as it is */
 		atomic_store(&g.phase, BUST_IMPORT_PHASE_COPYING);
@@ -121,8 +147,8 @@ static void *run(void *const arg)
 			fail("import.cannot_read");
 		} else if (free_bytes(g.work) < size + (64uLL << 20)) {
 			fail("import.no_space");
-		} else if (!bust_bundled_pack_copy(src, g.dest, on_copy, NULL)) {
-			fail("import.cannot_write");
+		} else if (!bust_bundled_pack_copy(src, tmp, on_copy, NULL) || !place(tmp)) {
+			remove(tmp); fail("import.cannot_write");
 		} else {
 			atomic_store(&g.phase, BUST_IMPORT_PHASE_DONE);
 		}
@@ -148,7 +174,7 @@ static void *run(void *const arg)
 		if (free_bytes(g.work) < (unsigned long long)size + (64uLL << 20)) {
 			fail("import.no_space");
 		} else if (copy_pack(in, size, tmp)) {
-			if (bust_replace_file(tmp, g.dest)) {
+			if (place(tmp)) {
 				atomic_store(&g.phase, BUST_IMPORT_PHASE_DONE);
 			} else {
 				remove(tmp); fail("import.cannot_write");
@@ -174,7 +200,7 @@ static void *run(void *const arg)
 			bust_disc_tree_remove(t);
 			if (r != 0) {
 				remove(tmp); fail("import.not_a_disc");
-			} else if (!bust_replace_file(tmp, g.dest)) {
+			} else if (!place(tmp)) {
 				remove(tmp); fail("import.cannot_write");
 			} else {
 				atomic_store(&g.phase, BUST_IMPORT_PHASE_DONE);

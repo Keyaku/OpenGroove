@@ -354,7 +354,7 @@ TEST_ENV ?= DRI_PRIME=1
 # the attack replays' captures, a job each (ATTACK_ONLY): together they were a single run of nearly two minutes
 ATTACK_CAPTURES := FRIE HEAT STRI HAM KERY PINK KITY HIRO GAS KAPO ROBO SYOW PET SHOP
 # the longest first, so that a run's end is not waiting on one started last (tests/report.sh lists the slowest)
-TEST_SLOW := settings_sweep shader_benchmark cheevos_game $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
+TEST_SLOW := settings_sweep shader_benchmark cheevos_game game_data $(addprefix attack_replay_,$(ATTACK_CAPTURES)) beat_music round_reset stretch mdcodec disc_setup syow_replay robo_replay
 TEST_NAMES := $(TEST_SLOW) $(filter-out attack_replay $(TEST_SLOW),$(patsubst build/test_test_%,%,$(TESTS)))
 
 # The settings in combination (tests/settings_matrix.py): an all-pairs set of the SYSTEM rows and the shaders, and every

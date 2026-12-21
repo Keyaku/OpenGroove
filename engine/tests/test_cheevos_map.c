@@ -117,19 +117,21 @@ static void page(void)
 	CHECK(n == 1 && rows[0].kind == BUST_PAGE_HEADER, "logging in: one heading (%d rows)", n);
 	/* the bound page of a game without RetroAchievements: the login's fields, typed */
 	n = bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
-	CHECK(n == 4 && !strcmp(rows[0].label, "NOT LOGGED IN") && !strcmp(rows[1].label, "USER: ") && !strcmp(rows[2].label, "PASSWORD: ") && !rows[3].enabled,
+	CHECK(n == 4 && !strcmp(rows[0].label, "NOT LOGGED IN") && !strcmp(rows[1].label, "USER") && !strcmp(rows[2].label, "PASSWORD") && rows[1].field == 1 && rows[2].field == 1 && !rows[1].value[0]
+		&& !rows[2].value[0] && !rows[3].enabled,
 		"nothing bound: NOT LOGGED IN, empty fields, LOG IN dimmed");
 	char user[64], pass[128];
 	CHECK(!bust_cheevos_page_typing() && !bust_cheevos_page_type("x", false, false, false), "nothing is typed before a field is confirmed");
 	bust_cheevos_page_run("ra_user");
 	bust_cheevos_page_type("Some One1", false, false, false);
 	bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
-	CHECK(bust_cheevos_page_typing() == 1 && !strcmp(rows[1].label, "USER: SOMEONE1_"), "a name: no space, capitals shown, a line after it: %s", rows[1].label);
+	CHECK(bust_cheevos_page_typing() == 1 && !strcmp(rows[1].value, "SomeOne1") && rows[1].field == 2, "a name: no space, shown as typed, its field typed into: %s", rows[1].value);
 	bust_cheevos_page_type("", true, true, false);
 	CHECK(bust_cheevos_page_typing() == 2, "Backspace, then Enter goes on to the password");
 	bust_cheevos_page_type("p w\xc3\xa9", false, false, false);
 	bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
-	CHECK(!strcmp(rows[1].label, "USER: SOMEONE") && !strcmp(rows[2].label, "PASSWORD: *****_") && rows[3].enabled, "the password as stars, LOG IN offered: %s", rows[2].label);
+	CHECK(!strcmp(rows[1].value, "SomeOne") && rows[1].field == 1 && !strcmp(rows[2].value, "*****") && rows[2].field == 2 && rows[3].enabled,
+		"the password as stars, LOG IN offered: %s", rows[2].value);
 	bust_cheevos_page_type("", true, false, false);
 	bust_cheevos_page_type("", false, true, false);
 	CHECK(!bust_cheevos_page_typing() && !bust_cheevos_page_take_login(user, pass), "Enter ends the typing; no login before LOG IN");
@@ -137,12 +139,25 @@ static void page(void)
 	CHECK(bust_cheevos_page_take_login(user, pass) && !strcmp(user, "SomeOne") && !strcmp(pass, "p w"), "LOG IN hands the name and the password as typed (a whole character taken back)");
 	CHECK(!bust_cheevos_page_take_login(user, pass), "once");
 	bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
-	CHECK(!strcmp(rows[2].label, "PASSWORD: ") && !rows[3].enabled, "the page's password is gone with it");
+	CHECK(!rows[2].value[0] && !rows[3].enabled, "the page's password is gone with it");
 	bust_cheevos_page_run("ra_pass");
 	bust_cheevos_page_type("zz", false, false, true);
 	bust_cheevos_page_leave();
 	bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
-	CHECK(!bust_cheevos_page_typing() && !strcmp(rows[2].label, "PASSWORD: "), "the page left: the typing ended, the password forgotten");
+	CHECK(!bust_cheevos_page_typing() && !rows[2].value[0], "the page left: the typing ended, the password forgotten");
+	/* the system's dialog in the fields' place: a field's row asks for it, its answer fills both and logs in */
+	bust_cheevos_page_set_system_dialog(true);
+	bust_cheevos_page_run("ra_pass");
+	CHECK(!bust_cheevos_page_typing() && bust_cheevos_page_take_dialog(user) && !bust_cheevos_page_take_dialog(user),
+		"with a dialog of the system's a field's row asks for it, once");
+	bust_cheevos_page_set_login("Other Name", "");
+	CHECK(!bust_cheevos_page_take_login(user, pass), "an answer without a password logs nothing in");
+	bust_cheevos_page_set_login("Other Name", "s3cr#t");
+	bust_cheevos_page_rows(rows, BUST_PAGE_ROWS, title, (int)sizeof(title));
+	CHECK(!strcmp(rows[1].value, "OtherName") && !strcmp(rows[2].value, "******"), "the answer fills the fields (%s)", rows[1].value);
+	CHECK(bust_cheevos_page_take_login(user, pass) && !strcmp(user, "OtherName") && !strcmp(pass, "s3cr#t"), "and logs in with it");
+	bust_cheevos_page_set_system_dialog(false);
+	bust_cheevos_page_leave();
 	char text[64];
 	CHECK(!bust_cheevos_page_help("ra_301", text, (int)sizeof(text)) && !bust_cheevos_page_run("back") && bust_cheevos_page_run("ra_301"),
 		"nothing bound: no help, the page's actions taken and harmless");

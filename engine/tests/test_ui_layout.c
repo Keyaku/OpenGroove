@@ -15,16 +15,22 @@
  *  - a styled row drawn from its kept drawing is the one its function draws (script/ui_style.h bust_style_set_check), in all
  *    of the above and with the styled lists scrolling in a low frame; the legend pulses while a sound plays. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <unistd.h>
 
 #include "../src/app/cheevos_page.h"
 #include "../src/app/hit.h"
+#include "../src/app/packs.h"
+#include "../src/app/packs_page.h"
 #include "../src/app/pad_icons.h"
 #include "../src/app/page_values.h"
 #include "../src/app/shaders.h"
 #include "../src/app/translate.h"
 #include "../src/app/ui_probe.h"
 #include "../src/format/lang.h"
+#include "../src/pack/pack.h"
 #include "../src/script/content.h"
 #include "../src/script/layout.h"
 #include "../src/script/page.h"
@@ -742,6 +748,26 @@ static bust_cheevos *sample_set(void)
 	return g_sample;
 }
 
+/* A pack of a boot file's name (NULL: none), this content version and one more entry (NULL: none): what GAME DATA lists. */
+static bool sample_pack(char const *const dir, char const *const file, char const *const exe, char const *const more)
+{
+	char path[256], name[64], v[64];
+	snprintf(path, sizeof path, "%s/%s", dir, file);
+	bust_pack_writer *const w = bust_pack_writer_create(path);
+	if (!w) {
+		return false;
+	}
+	bool ok = true;
+	if (exe) {
+		snprintf(name, sizeof name, "file/%s", exe);
+		ok = bust_pack_writer_add(w, name, BUST_PACK_DATA, (u8 const *)"", 0, false);
+	}
+	int const n = snprintf(v, sizeof v, "[content]\nversion = %d\n", bust_content_version());
+	ok = ok && bust_pack_writer_add(w, "content/version.bdat", BUST_PACK_DATA, (u8 const *)v, (size_t)n, true);
+	ok = ok && (!more || bust_pack_writer_add(w, more, BUST_PACK_DATA, (u8 const *)"test", 4, false));
+	return bust_pack_writer_finish(w) && ok;
+}
+
 int main(int const argc, char **const argv)
 {
 	bust_assets *const a = bust_assets_open(argc > 1 ? argv[1] : ".");
@@ -751,7 +777,26 @@ int main(int const argc, char **const argv)
 	}
 	bust_style_set_check(true);
 	bust_shaders_scan();
-	static char const *const pages[] = { "sound", "game", "system", "controls", "cheats", "shaders", BUST_CHEEVOS_PAGE };
+	static char const *const pages[] = { "sound", "game", "system", "controls", "cheats", "shaders", BUST_CHEEVOS_PAGE, BUST_PACKS_PAGE };
+	/* GAME DATA's table: two editions (one played), a modded pack and a mod alone; its second variant has no pack at all,
+	 * its third is a system without the import (the question's other words) */
+	char packs_dir[128], packs_none[160], cmd[512];
+	snprintf(packs_dir, sizeof packs_dir, "/tmp/bust_test_ui_layout_%d", (int)getpid());
+	snprintf(packs_none, sizeof packs_none, "%s/none", packs_dir);
+	snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", packs_dir, packs_dir);
+	CHECK(system(cmd) == 0 && sample_pack(packs_dir, "a.bustpak", bust_region_exe_name(BUST_REGION_PAL), NULL)
+		&& sample_pack(packs_dir, "b.bustpak", bust_region_exe_name(BUST_REGION_NTSC_U), "mod/sample/scripts/a.lua")
+		&& sample_pack(packs_dir, "c.bustpak", NULL, "mod/sample/textures/a.png"), "the sample packs");
+	/* a chosen folder: a pack without a mod and one with (ORIGINAL and MODS), beside a copy of an imported one (left out) */
+	char packs_folder[160];
+	snprintf(packs_folder, sizeof packs_folder, "%s/folder", packs_dir);
+	snprintf(cmd, sizeof cmd, "mkdir -p %s", packs_folder);
+	CHECK(system(cmd) == 0 && sample_pack(packs_folder, "a.bustpak", bust_region_exe_name(BUST_REGION_PAL), NULL)
+		&& sample_pack(packs_folder, "d.bustpak", bust_region_exe_name(BUST_REGION_JA), NULL)
+		&& sample_pack(packs_folder, "e.bustpak", bust_region_exe_name(BUST_REGION_JA), "mod/night/textures/a.png"), "the chosen folder's packs");
+	setenv("BUST_PACKS_EXTRA", "", 1);
+	snprintf(cmd, sizeof cmd, "%s/a.bustpak", packs_dir);
+	bust_packs_set_loaded(cmd);
 	bust_cheevos *const ra = sample_set();   /* RETROACHIEVEMENTS with a set of long titles; without one in its second variant */
 #if defined(BUST_CHEEVOS)
 	CHECK(ra != NULL, "the sample set loads");
@@ -789,11 +834,21 @@ int main(int const argc, char **const argv)
 			for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
 				g_count_at[0] = g_count_at[1] = 0;
 				bool const cheevos = !strcmp(pages[p], BUST_CHEEVOS_PAGE);
+				bool const packs = !strcmp(pages[p], BUST_PACKS_PAGE);
 				/* RETROACHIEVEMENTS: the set; no login (the fields); the set with what stands in the way; the set asked for */
-				for (int variant = 0; variant < (cheevos ? 4 : !strcmp(pages[p], "shaders") && effect >= 0 ? 2 : 1); variant++) {
+				for (int variant = 0; variant < (cheevos ? 4 : packs ? 3 : !strcmp(pages[p], "shaders") && effect >= 0 ? 2 : 1); variant++) {
 					if (cheevos) {
 						bust_cheevos_page_bind_client(variant == 1 ? NULL : ra, variant == 3 ? BUST_CHEEVOS_APP_LOADING : BUST_CHEEVOS_APP_READY);
 						bust_cheevos_page_note(variant == 2 ? "A CHEAT OR HANDICAP IS ON" : NULL);
+					} else if (packs) {
+						setenv("BUST_PACKS_DIR", variant == 1 ? packs_none : packs_dir, 1);
+						bust_packs_page_set_folder(variant == 0 ? "A FOLDER OF A LONG NAME" : NULL);
+						if (variant == 0) {
+							setenv("BUST_PACKS_FOLDER", packs_folder, 1);
+						} else {
+							setenv("BUST_PACKS_FOLDER", "", 1);   /* none, whatever the data directory holds */
+						}
+						bust_packs_page_set_system(variant != 2, variant != 2, variant == 2, variant == 1);
 					} else if (variant) {
 						bust_shaders_choose(effect);
 					}
@@ -833,6 +888,10 @@ int main(int const argc, char **const argv)
 					if (cheevos) {
 						bust_cheevos_page_note(NULL);
 						bust_cheevos_page_bind_client(NULL, BUST_CHEEVOS_APP_OFF);
+					} else if (packs) {
+						bust_packs_page_set_folder(NULL);
+						bust_packs_page_set_system(true, true, false, true);
+						setenv("BUST_PACKS_FOLDER", "", 1);   /* none, whatever the data directory holds */
 					} else if (variant) {
 						bust_shaders_choose_off(BUST_SHADER_SCENE);
 					}
@@ -851,6 +910,8 @@ int main(int const argc, char **const argv)
 	drawn += benchmark_question(a, s, &m, &rec);
 	drawn += network_screens(a, s);
 	CHECK(bust_style_ready("game") && bust_style_ready("original"), "a row drawn from its kept drawing is its function's");
+	snprintf(cmd, sizeof cmd, "rm -rf %s", packs_dir);
+	CHECK(system(cmd) == 0, "the sample packs removed");
 	bust_page_values_set_settings(NULL);
 	bust_cheevos_close(ra);
 	bust_settings_destroy(s);
