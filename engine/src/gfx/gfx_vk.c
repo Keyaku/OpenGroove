@@ -2252,6 +2252,15 @@ void bust_vk_begin(bust_vk *const v, u32 const clear_color)
 /* The flat layer's lists and the kept ones (bust_vk_flat_bake_later) change places. */
 static void swap_bake(bust_vk *const v) { bust_gpu_stream_swap(&v->gpu.f.flat_st, &v->bake_st); }   /* the flat layer with the last frame's kept one */
 
+/* A frame's list into a mapped buffer. A list never filled has no memory yet (a frame of no polygon, an order with no
+ * blended face): its pointer is null and its length nothing, which memcpy may not be given. */
+static void list_copy(void *const to, void const *const from, size_t const bytes)
+{
+	if (bytes) {
+		memcpy(to, from, bytes);
+	}
+}
+
 /* The vertex and index buffers at least this large (made again, larger, when the frame's lists outgrow them). */
 static bool buffers_fit(bust_vk *const v, VkDeviceSize const vbytes, VkDeviceSize const ibytes)
 {
@@ -2747,19 +2756,15 @@ void bust_vk_end(bust_vk *const v)
 		bust_gpu_triangles_reverse(v->gpu.f.st.idx, v->gpu.f.st.idx_count);
 		bust_gpu_triangles_reverse(v->gpu.f.cut.idx, v->gpu.f.cut.idx_count);
 	}
-	memcpy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
-	memcpy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
+	list_copy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
+	list_copy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
 	if (ordered) {
-		if (v->gpu.f.cut.idx_count) {   /* a list never filled has no memory yet */
-			memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count, v->gpu.f.cut.idx, (size_t)v->gpu.f.cut.idx_count * sizeof(u32));
-		}
-		if (v->gpu.f.blended.idx_count) {
-			memcpy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count + v->gpu.f.cut.idx_count, v->gpu.f.blended.idx, (size_t)v->gpu.f.blended.idx_count * sizeof(u32));
-		}
+		list_copy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count, v->gpu.f.cut.idx, (size_t)v->gpu.f.cut.idx_count * sizeof(u32));
+		list_copy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count + v->gpu.f.cut.idx_count, v->gpu.f.blended.idx, (size_t)v->gpu.f.blended.idx_count * sizeof(u32));
 	}
 	if (bake) {
-		memcpy((u8 *)v->vbuf.map + voff, v->bake_st.vtx, (size_t)bake_v);
-		memcpy((u8 *)v->ibuf.map + ioff, v->bake_st.idx, (size_t)bake_i);
+		list_copy((u8 *)v->vbuf.map + voff, v->bake_st.vtx, (size_t)bake_v);
+		list_copy((u8 *)v->ibuf.map + ioff, v->bake_st.idx, (size_t)bake_i);
 	}
 	mesh_flush(v);
 	VkCommandBuffer const c = v->cmd;
@@ -2851,8 +2856,8 @@ void bust_vk_finish(bust_vk *const v)
 	if (!buffers_fit(v, (VkDeviceSize)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx), (VkDeviceSize)v->gpu.f.st.idx_count * sizeof(u32))) {
 		return;
 	}
-	memcpy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
-	memcpy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
+	list_copy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
+	list_copy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
 	VkCommandBuffer const c = v->cmd;
 	v->vkResetCommandBuffer(c, 0);
 	VkCommandBufferBeginInfo const bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
@@ -2879,8 +2884,8 @@ static void bake_submit(bust_vk *v, int const x, int const y, int const w, int c
 	if (!buffers_fit(v, (VkDeviceSize)v->gpu.f.flat_st.vtx_count * sizeof(bust_gpu_vtx), (VkDeviceSize)v->gpu.f.flat_st.idx_count * sizeof(u32))) {
 		return;
 	}
-	memcpy(v->vbuf.map, v->gpu.f.flat_st.vtx, (size_t)v->gpu.f.flat_st.vtx_count * sizeof(bust_gpu_vtx));
-	memcpy(v->ibuf.map, v->gpu.f.flat_st.idx, (size_t)v->gpu.f.flat_st.idx_count * sizeof(u32));
+	list_copy(v->vbuf.map, v->gpu.f.flat_st.vtx, (size_t)v->gpu.f.flat_st.vtx_count * sizeof(bust_gpu_vtx));
+	list_copy(v->ibuf.map, v->gpu.f.flat_st.idx, (size_t)v->gpu.f.flat_st.idx_count * sizeof(u32));
 	VkCommandBuffer const c = v->cmd;
 	v->vkResetCommandBuffer(c, 0);
 	VkCommandBufferBeginInfo const bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
@@ -3167,8 +3172,8 @@ static void layer_draw(bust_vk *const v, VkCommandBuffer const c, int const aw, 
 			return;
 		}
 	}
-	memcpy(vbuf->map, v->gpu.f.st.vtx, (size_t)vb);
-	memcpy(ibuf->map, v->gpu.f.st.idx, (size_t)ib);
+	list_copy(vbuf->map, v->gpu.f.st.vtx, (size_t)vb);
+	list_copy(ibuf->map, v->gpu.f.st.idx, (size_t)ib);
 	/* the rectangle's part of the image (a picture wider than the window is cut by the scissor), both turned with the
 	 * draws (v->draw_turns) */
 	int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > aw ? aw : x + w, y1 = y + h > ah ? ah : y + h;
