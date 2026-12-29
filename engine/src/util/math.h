@@ -43,10 +43,118 @@ mat4 mat_identity(void);
 mat4 mat_mul(mat4 a, mat4 b);
 mat4 mat_translate(f32 x, f32 y, f32 z);
 mat4 mat_scale(f32 x, f32 y, f32 z);
+/* mat_translate(t) x r x mat_scale(s), the value those two products give, for a node's local matrix. */
+mat4 mat_trs(vec3 t, mat4 const *r, vec3 s);
+
+/* Whether the last row is (0, 0, 0, 1): a rotation, scale and translation, no projection. */
+static inline bool mat_affine(mat4 const *const m)
+{
+	return m->m[3][0] == 0.0f && m->m[3][1] == 0.0f && m->m[3][2] == 0.0f && m->m[3][3] == 1.0f;
+}
+
+/* A row of a times a column of b's first three rows, summed from zero in their order. */
+static inline f32 mat_row3(f32 const a0, f32 const a1, f32 const a2, f32 const b0, f32 const b1, f32 const b2)
+{
+	f32 s = 0;
+	s += a0 * b0;
+	s += a1 * b1;
+	s += a2 * b2;
+	return s;
+}
+
+/* a x b written into r, which is neither of them: mat_mul's product (it is this one), for a loop over many matrices,
+ * which a call by value has copied in and out. */
+static inline void mat_mul_into(mat4 *restrict const r, mat4 const *const a, mat4 const *const b)
+{
+	if (mat_affine(a) && mat_affine(b)) {
+		/* The same sums without the terms that are a product by the last row's zeros, and the translation's by its one:
+		 * the value the loop below gives, to the bit (a sum that starts at +0 is never -0, so a dropped +-0 changes
+		 * nothing), in nine sixteenths of its multiplications. The poses are products of such matrices. */
+		for (int i = 0; i < 3; i++) {
+			f32 const a0 = a->m[i][0], a1 = a->m[i][1], a2 = a->m[i][2];
+			r->m[i][0] = mat_row3(a0, a1, a2, b->m[0][0], b->m[1][0], b->m[2][0]);
+			r->m[i][1] = mat_row3(a0, a1, a2, b->m[0][1], b->m[1][1], b->m[2][1]);
+			r->m[i][2] = mat_row3(a0, a1, a2, b->m[0][2], b->m[1][2], b->m[2][2]);
+			f32 s = mat_row3(a0, a1, a2, b->m[0][3], b->m[1][3], b->m[2][3]);
+			s += a->m[i][3];
+			r->m[i][3] = s;
+		}
+		r->m[3][0] = r->m[3][1] = r->m[3][2] = 0.0f;
+		r->m[3][3] = 1.0f;
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		for (int j = 0; j < 4; j++) {
+			f32 s = 0;
+			for (int k = 0; k < 4; k++) {
+				s += a->m[i][k] * b->m[k][j];
+			}
+			r->m[i][j] = s;
+		}
+	}
+}
+
+/* mat_trs's matrix written into m, which is not r (it is this one). */
+static inline void mat_trs_into(mat4 *restrict const m, vec3 const t, mat4 const *const r, vec3 const s)
+{
+	if (!mat_affine(r)) {
+		*m = mat_mul(mat_translate(t.x, t.y, t.z), mat_mul(*r, mat_scale(s.x, s.y, s.z)));
+		return;
+	}
+	f32 const tr[3] = { t.x, t.y, t.z };
+	for (int i = 0; i < 3; i++) {
+		f32 x = 0, y = 0, z = 0, w = 0;
+		x += r->m[i][0] * s.x;
+		y += r->m[i][1] * s.y;
+		z += r->m[i][2] * s.z;
+		w += r->m[i][3];
+		w += tr[i];
+		m->m[i][0] = x; m->m[i][1] = y; m->m[i][2] = z; m->m[i][3] = w;
+	}
+	m->m[3][0] = m->m[3][1] = m->m[3][2] = 0.0f;
+	m->m[3][3] = 1.0f;
+}
+
+/* lrintf of a value a 32-bit integer holds: the nearest whole number, a tie to the even one (the default rounding),
+ * without the C library's call. Under 2^23 the sum with 2^23 is a whole number, rounded by the addition itself; from
+ * there on a float is whole. tests/test_math.c. */
+static inline s32 bust_lrintf(f32 const x)
+{
+	f32 const whole = 8388608.0f;
+	f32 const a = x < 0.0f ? -x : x;
+	if (!(a < whole)) {
+		return (s32)x;
+	}
+	f32 const r = (a + whole) - whole;
+	return (s32)(x < 0.0f ? -r : r);
+}
+/* lroundf of a value a 32-bit integer holds: the nearest whole number, a tie away from zero, without the C library's
+ * call. Under 2^23 a float and its whole part differ by a float, so the part past the whole number is exact and its
+ * comparison with a half is lroundf's; from there on a float is whole. tests/test_math.c. */
+static inline s32 bust_lroundf(f32 const x)
+{
+	s32 const whole = (s32)x;
+	f32 const past = x - (f32)whole;
+	return past >= 0.5f ? whole + 1 : past <= -0.5f ? whole - 1 : whole;
+}
 mat4 mat_rotate_ps1(s16 rx, s16 ry, s16 rz);
+/* The same matrix written into m, for a loop over many (a pose's nodes). */
+void mat_rotate_ps1_into(mat4 *m, s16 rx, s16 ry, s16 rz);
 /* EXE 0x8004bbb0: Rx * Ry * Rz (4096 a turn; the ROBO stage's robot matrices in the RAM). */
 mat4 mat_rotate_xyz(s16 rx, s16 ry, s16 rz);
 vec3 mat_transform_point(mat4 m, vec3 p);
+/* The same of a matrix where it is (no copy of it a point), and the point's z alone. */
+static inline vec3 mat_point(mat4 const *const m, vec3 const p)
+{
+	return (vec3){ m->m[0][0] * p.x + m->m[0][1] * p.y + m->m[0][2] * p.z + m->m[0][3],
+		m->m[1][0] * p.x + m->m[1][1] * p.y + m->m[1][2] * p.z + m->m[1][3],
+		m->m[2][0] * p.x + m->m[2][1] * p.y + m->m[2][2] * p.z + m->m[2][3] };
+}
+
+static inline f32 mat_point_z(mat4 const *const m, vec3 const p)
+{
+	return m->m[2][0] * p.x + m->m[2][1] * p.y + m->m[2][2] * p.z + m->m[2][3];
+}
 vec3 mat_transform_dir(mat4 m, vec3 v);
 mat4 mat_inverse_affine(mat4 m);
 mat4 mat_invert(mat4 m);

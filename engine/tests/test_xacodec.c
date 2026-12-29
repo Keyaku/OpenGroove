@@ -363,11 +363,22 @@ static void test_entry(void)
 		bust_free(form);
 		bust_free(back);
 	}
-	/* the entry with the sound through its coder, then the quick pack's (the packed sectors deflated) */
-	for (int coded = 1; coded >= 0; coded--) {
+	/* the ISO's view of the same sectors (2048 bytes after the subheader), for an older pack's entry */
+	u8 *logical = malloc((size_t)N * 2048);
+	for (u32 i = 0; i < N; i++) {
+		memcpy(logical + (size_t)i * 2048, raw + (size_t)i * BUST_CD_SECTOR + 24, 2048);
+	}
+	/* the entry with the sound through its coder, the quick pack's (the packed sectors deflated), an older pack's (the
+	 * logical sectors deflated) */
+	static char const *const magic[3] = { "XAC4", "XAC2", "XAC1" };
+	static char const *const what[3] = { "coded", "quick", "logical" };
+	for (int form = 0; form < 3; form++) {
+	bool const coded = form == 0, is_logical = form == 2;
+	u8 const *const want = is_logical ? logical : raw;
+	size_t const ssize = is_logical ? 2048 : BUST_CD_SECTOR;
 	size_t en = 0;
-	u8 *entry = bust_music_song_entry(raw, N, true, coded != 0, &en);
-	CHECK(entry && en > 28 && !memcmp(entry, coded ? "XAC4" : "XAC2", 4), "the entry is made (%s)", coded ? "coded" : "quick");
+	u8 *entry = bust_music_song_entry(want, N, !is_logical, coded, &en);
+	CHECK(entry && en > 28 && !memcmp(entry, magic[form], 4), "the entry is made (%s)", what[form]);
 	if (coded) {
 		CHECK(entry && en < (size_t)N * BUST_XAC_SECTOR * 5 / 6, "and takes less than five sixths of the sound's bytes (%u)", (unsigned)en);
 	}
@@ -388,11 +399,15 @@ static void test_entry(void)
 		bool is_raw = false;
 		bool const read = m && bust_music_song_sectors(m, 0, &got, &n, &is_raw);
 		if (!pass) {
-			CHECK(read && n == N && is_raw && !memcmp(got, raw, (size_t)N * BUST_CD_SECTOR), "the player reads the same %d sectors from the pack", N);
+			CHECK(read && n == N && is_raw == !is_logical && !memcmp(got, want, (size_t)N * ssize), "the player reads the same %d sectors from the pack (%s)", N, what[form]);
 		} else {
 			CHECK(m && !read, "a damaged chunk is refused");
 		}
 		bust_free(got);
+		if (!pass) {   /* a song opened ahead of its play (the finale's, behind a round's) */
+			CHECK(m && !bust_music_prepare_streamed(m, 1), "a song the pack has no chunked entry of is not opened ahead");
+			CHECK(m && bust_music_prepare_streamed(m, 0) && bust_music_play(m, 0), "the song opened ahead plays (%s)", what[form]);
+		}
 		if (m) {
 			bust_music_destroy(m);
 		}
@@ -403,6 +418,7 @@ static void test_entry(void)
 	}
 	bust_free(entry);
 	}
+	free(logical);
 	free(raw);
 	free(snd);
 }

@@ -9,7 +9,8 @@
 #include "rendezvous.h"
 #include "udp_link.h"
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !BUST_NET_NONE   /* the wait in bust_lobby_pump: the rendezvous server's */
+#define HAVE_POLL 1
 #include <poll.h>
 #endif
 
@@ -388,7 +389,7 @@ static void sweep(bust_lobby *const l)
 void bust_lobby_pump(bust_lobby *const l, u64 const now_us, int const wait_ms)
 {
 	l->now = now_us;
-#ifndef _WIN32
+#if HAVE_POLL
 	if (wait_ms > 0) {
 		struct pollfd pf = { l->sock, POLLIN, 0 };
 		poll(&pf, 1, wait_ms);

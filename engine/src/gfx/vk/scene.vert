@@ -58,12 +58,15 @@ void main() {
 	// TEXTURE UPSCALING: an indexed texture held at s times its size has s - 1 in its width's bits 13 and 14
 	// (gpu_draw.h BUST_GPU_SCALE_SHIFT), and bit 15 where its method has a filter (its height's bit 15: CONTOUR's); its
 	// texels are then the scaled plane's
-	uint scale = aPal.z == 1u ? ((aTex.z >> 13u) & 3u) + 1u : 1u;
+	// mode 3: such a texture's texels read from the store (gpu_draw.h bust_gpu_store), by the direct pipelines: the place is
+	// its view's origin with BUST_GPU_STORE_BIAS added, the size and the scale as they are
+	bool held = aPal.z == 1u || aPal.z == 3u;
+	uint scale = held ? ((aTex.z >> 13u) & 3u) + 1u : 1u;
 	// its plane has a filter (scene.frag FILTER): twice its scale, and 16 more where the filter is CONTOUR's (the height's top bit)
 	float filtered = aPal.z == 1u && aTex.z >= 0x8000u ? 2.0 * float(scale) + (aTex.w >= 0x8000u ? 16.0 : 0.0) : 0.0;
-	uvec2 size = (aPal.z == 1u ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;
+	uvec2 size = (held ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;
 	vUV = aUV * float(scale);
-	vTexF = vec4(vec2(aTex.xy), vec2(size));
+	vTexF = vec4(vec2(aTex.xy) - (aPal.z == 3u ? 4096.0 : 0.0), vec2(size));
 	vPalF = vec4(1.0 / vec2(max(size, uvec2(1u))), float(int(aPal.x) + row), floor(aCol.a + 0.5) + filtered);
 	// the alpha carries the STP bit (0 transparent, 0.5 STP clear, 1 STP set): every texel but the transparent, the
 	// STP-clear ones alone, or the STP-set ones alone (an 8-bit alpha over 0.75 is over 191.5 / 255)

@@ -24,6 +24,82 @@ static u32 exp5(u32 v) { v &= 0x1f; return (v << 3) | (v >> 2); }
 #define GREEN (exp5(31) << 8)
 #define BLUE  (exp5(31))
 
+/* The back-face test against the shoelace summed in doubles, which is what it must come to on every polygon: corners on
+ * the grid of sixteenths and off it, both windings, three and four corners, and the faces its single-precision sum cannot
+ * decide (corners in a line, one of them a float's step off the line, two corners at one place). */
+static u32 lcg_state = 0x2545f491u;
+static u32 lcg(void)
+{
+	lcg_state = lcg_state * 1664525u + 1013904223u;
+	return lcg_state >> 8;
+}
+
+static bool back_face_in_doubles(bust_poly const *const p)
+{
+	f64 area = 0;
+	for (int i = 0; i < p->nverts; i++) {
+		int const j = i + 1 < p->nverts ? i + 1 : 0;
+		area += (f64)p->x[i] * p->y[j] - (f64)p->x[j] * p->y[i];
+	}
+	return p->cull_cw ? area <= 0 : area >= 0;
+}
+
+static void test_back_face(void)
+{
+	bust_renderer *const r = bust_gfx_create(512, 240);
+	long wrong = 0, culled = 0;
+	enum { POLYS = 400000 };
+	for (int k = 0; k < POLYS; k++) {
+		bust_poly p;
+		memset(&p, 0, sizeof p);
+		p.nverts = 3 + (int)(lcg() & 1);
+		p.cull_cw = (lcg() & 1) != 0;
+		int const kind = k % 4;
+		f32 const scale = kind == 1 ? 1.0f / 16.0f : 1.0f / 4096.0f;
+		for (int i = 0; i < p.nverts; i++) {
+			p.x[i] = (f32)((int)(lcg() % (kind == 1 ? 32768u : 8388608u)) - (kind == 1 ? 16384 : 4194304)) * scale;
+			p.y[i] = (f32)((int)(lcg() % (kind == 1 ? 32768u : 8388608u)) - (kind == 1 ? 16384 : 4194304)) * scale;
+		}
+		if (kind >= 2) {
+			/* every corner on the line through the first two, then one of them moved by 0 to 2 steps of its float */
+			for (int i = 2; i < p.nverts; i++) {
+				f32 const t = (f32)(lcg() % 4096u) / 1024.0f - 1.0f;
+				p.x[i] = p.x[0] + (p.x[1] - p.x[0]) * t;
+				p.y[i] = p.y[0] + (p.y[1] - p.y[0]) * t;
+			}
+			if (kind == 3 && (lcg() & 3) == 0) {
+				p.x[1] = p.x[0]; p.y[1] = p.y[0];
+			}
+			int const which = (int)(lcg() % (u32)p.nverts);
+			int const steps = (int)(lcg() % 5u) - 2;
+			u32 bits;
+			memcpy(&bits, &p.y[which], sizeof bits);
+			bits += (u32)steps;
+			memcpy(&p.y[which], &bits, sizeof bits);
+		}
+		bool const got = bust_gfx_culled(r, &p), want = back_face_in_doubles(&p);
+		wrong += got != want;
+		culled += got;
+	}
+	CHECK(wrong == 0, "back-face test: %ld of %d polygons decided otherwise than the doubles' shoelace", wrong, (int)POLYS);
+	CHECK(culled > POLYS / 4 && culled < POLYS * 3 / 4, "back-face test: %ld of %d culled", culled, (int)POLYS);
+	bust_poly p;
+	memset(&p, 0, sizeof p);
+	p.nverts = 3;
+	p.x[1] = 4.0f; p.y[2] = 4.0f;   /* (0,0) (4,0) (0,4): a positive area */
+	CHECK(bust_gfx_culled(r, &p), "a positive area is dropped without cull_cw");
+	p.double_sided = true;
+	CHECK(!bust_gfx_culled(r, &p), "a double-sided polygon is never culled");
+	p.double_sided = false;
+	p.cull_cw = true;
+	CHECK(!bust_gfx_culled(r, &p), "cull_cw keeps a positive area");
+	p.x[1] = 0.0f; p.y[2] = 0.0f;   /* three corners at one place: no area, dropped under either winding */
+	CHECK(bust_gfx_culled(r, &p), "no area is dropped with cull_cw");
+	p.cull_cw = false;
+	CHECK(bust_gfx_culled(r, &p), "no area is dropped without cull_cw");
+	bust_gfx_destroy(r);
+}
+
 /* ── A synthetic 4bpp TIM ────────────────────────────────────────────────────
  *
  * 4x4 texels, one 16-colour CLUT row:
@@ -894,6 +970,7 @@ static void test_flat_layer(void)
 
 int main(void)
 {
+	test_back_face();
 	test_flat_layer();
 	test_view_y0();
 	test_texture_updates();

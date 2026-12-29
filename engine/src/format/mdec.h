@@ -9,7 +9,8 @@
  *
  *   dequantise   DC: dc * quant[0];  AC: (level * quant[k] * qscale + 4) >> 3
  *   IDCT         two passes of a fixed cosine matrix, 64-bit sums, each result
- *                rounded from 32 fractional bits, clamped to -128..127
+ *                rounded from 32 fractional bits, clamped to -128..127 (summed
+ *                from the coefficients that are not zero: the same sums)
  *   colour       Y + 128 plus the chroma terms in 16-bit fixed point:
  *                1.402 Cr; -0.3437 Cb - 0.7143 Cr; 1.772 Cb (chroma doubled
  *                in both directions, no filtering)
@@ -39,6 +40,8 @@ typedef enum {
  * the macroblocks decoded so far are in `out` and the rest are black. */
 bust_mdec_status bust_mdec_decode(u8 const *data, size_t size, int width, int height,
 	u32 *out);
+/* The same picture as width * height * 4 bytes, R, G, B and 255: a direct texture's plane (format/texture.h). */
+bust_mdec_status bust_mdec_decode_rgba(u8 const *data, size_t size, int width, int height, u8 *rgba);
 
 /* The AC codes' table, for a coder of the bitstream (pack/mdcodec.h). The code the next 16 bits of a stream open
  * with: its length without the sign bit that follows it (0: none of the table's; the end of block `10` and the escape

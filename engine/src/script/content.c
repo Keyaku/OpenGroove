@@ -1157,9 +1157,8 @@ static bool ui_texts(bdat const *f, char const *name, bust_opt_text *const out, 
 }
 
 /* The language's frontend.bdat (CONTENT.md "What is generated") into the registry. */
-static bool read_ui(bdat const *f, bust_ui_def *const u, char *const err, size_t const es)
+static bool read_ui(bdat const *f, bust_ui_def *const u, int *const v, char *const err, size_t const es)
 {
-	static int v[BUST_OPT_PRIMS * 12];
 	static char names[BUST_VIEW_MOVES][BUST_UI_STR];
 	if (ui_table(f, "fonts", 4, -1, v, NULL, 4, 4, err, es) < 0) {
 		return false;
@@ -1287,7 +1286,10 @@ static bool load_ui(bust_ui_def *const u)
 		bust_errorf("content: no frontend (the language's content is missing: the menus use the built-in font)\n");
 		return true;
 	}
-	bool const ok = f && read_ui(f, u, err, sizeof err);
+	/* the tables' numbers are read into a scratch array the largest table fits (1.5 MB), the read's alone */
+	int *const v = f ? bust_calloc((size_t)BUST_OPT_PRIMS * 12, sizeof *v) : NULL;
+	bool const ok = v && read_ui(f, u, v, err, sizeof err);
+	bust_free(v);
 	bdat_free(f);
 	if (!ok) {
 		bust_errorf("content: %s\n", err);
@@ -2824,21 +2826,26 @@ static void view_defaults(bust_ui_def *const u)
 	 * the menus' font cannot draw, extracted empty) takes the engine's name of its move id (empty names must not read
 	 * as no table, or the Japanese labels and places would be replaced by the engine's) */
 	if (u->view_label[BUST_VIEW_S_ROUTE][0]) {
-		static bust_ui_def own;
-		static bool made;
-		if (!made) {
-			memset(&own, 0, sizeof own); view_defaults(&own); made = true;
+		bool unnamed = false;
+		for (int i = 0; i < BUST_VIEW_MOVES; i++) {
+			unnamed = unnamed || !u->view_move_name[i][0];
 		}
+		bust_ui_def *const own = unnamed ? bust_calloc(1, sizeof *own) : NULL;   /* the engine's table, for its names */
+		if (!own) {
+			return;
+		}
+		view_defaults(own);
 		for (int i = 0; i < BUST_VIEW_MOVES; i++) {
 			if (u->view_move_name[i][0]) {
 				continue;
 			}
 			for (int k = 0; k < BUST_VIEW_MOVES; k++) {
-				if (own.view_move_id[k] == u->view_move_id[i]) {
-					snprintf(u->view_move_name[i], BUST_UI_STR, "%s", own.view_move_name[k]); break;
+				if (own->view_move_id[k] == u->view_move_id[i]) {
+					snprintf(u->view_move_name[i], BUST_UI_STR, "%s", own->view_move_name[k]); break;
 				}
 			}
 		}
+		bust_free(own);
 		return;
 	}
 	static char const *const letters[29] = { "NEUTRAL", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
@@ -2923,13 +2930,10 @@ static void apply_names(bust_content *const c)
 	bdat_free(f);
 }
 
-bool bust_content_load(bust_script *s)
+/* The content read into `c` (zeroed): the stages, the dancers, the rules, the moves, the UI and the modules. False when
+ * something it cannot do without is missing or wrong. */
+static bool content_read(bust_script *s, bust_content *const c)
 {
-	if (!s) {
-		return false;
-	}
-	static bust_content c;
-	memset(&c, 0, sizeof c);
 	lua_State *const L = bust_script_state(s);
 	/* the stages: stages/stages.bdat lists the disc's (id code; ids 0 .. 11), each in stages/<code>.bdat (.claude/docs/engine/CONTENT.md);
 	 * a stage whose file is missing or malformed is left out (a hole: no code), reported */
@@ -2948,7 +2952,7 @@ bool bust_content_load(bust_script *s)
 		bdat_row_text(list, sec, i, 0, idt, sizeof idt);
 		bdat_row_text(list, sec, i, 1, code, sizeof code);
 		int const id = atoi(idt);
-		if (id < 0 || id >= BUST_CONTENT_STAGES || c.stage[id].code[0]) {
+		if (id < 0 || id >= BUST_CONTENT_STAGES || c->stage[id].code[0]) {
 			bust_errorf("content: %s:%d: a new id 0 .. 11 is required (the row is left out)\n", path, bdat_row_line(list, sec, i)); continue;
 		}
 		lower(code, low, sizeof low);
@@ -2957,37 +2961,37 @@ bool bust_content_load(bust_script *s)
 		layers ly;
 		bool ok = lay_open(&ly, sp, code, L);
 		if (ok) {
-			parse_stage_layers(&ly, &c, id, id, id + BUST_CONTENT_STAGES, id, false);
+			parse_stage_layers(&ly, c, id, id, id + BUST_CONTENT_STAGES, id, false);
 			ok = !ly.err[0];
 		}
 		if (!ok) {
 			bust_errorf("content: stage %s is left out: %s\n", code, ly.err);
-			memset(&c.stage[id], 0, sizeof c.stage[id]);
+			memset(&c->stage[id], 0, sizeof c->stage[id]);
 		}
 		lay_free(&ly);
 	}
 	bdat_free(list);
-	c.stage_count = BUST_CONTENT_STAGES;
-	bool ok = add_custom_slots(&c, L);
+	c->stage_count = BUST_CONTENT_STAGES;
+	bool ok = add_custom_slots(c, L);
 	bust_rules_begin();
 	load_music(g_shared_dir);
-	if (ok && load_characters(s, &c)) {
+	if (ok && load_characters(s, c)) {
 		char rerr[300];
-		if (!bust_rules_load_shared(g_shared_dir, rules_code_id, &c, rerr, sizeof rerr)) {
+		if (!bust_rules_load_shared(g_shared_dir, rules_code_id, c, rerr, sizeof rerr)) {
 			bust_errorf("content: %s\n", rerr); ok = false;
 		}
 	} else {
 		ok = false;
 	}
-	if (!ok || !load_moves(s, &c.moves) || !load_ui(&c.ui) ||
-		!install_module_tables(L, &c) || !load_modules(s, &c) || !load_character_modules(s, &c)) {
+	if (!ok || !load_moves(s, &c->moves) || !load_ui(&c->ui) ||
+		!install_module_tables(L, c) || !load_modules(s, c) || !load_character_modules(s, c)) {
 		return false;
 	}
-	resolve_dancers(&c);
+	resolve_dancers(c);
 	{   /* a dancer without rule rows takes the engine's (data/rules_default.bdat); content without a ladder runs the roster */
 		int ids[BUST_ROSTER_MAX], n = 0;
 		for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-			if (!c.character[i].code[0]) {
+			if (!c->character[i].code[0]) {
 				continue;
 			}
 			if (!bust_rules_staged_dancer(i)) {
@@ -2997,13 +3001,30 @@ bool bust_content_load(bust_script *s)
 		}
 		bust_rules_default_ladder(ids, n);
 	}
-	apply_names(&c);
-	view_defaults(&c.ui);
+	apply_names(c);
+	view_defaults(&c->ui);
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {   /* the HUD's plates: the dancer's own name (a custom one without: its code, as the selects) */
-		bust_rules_set_name(i, c.character[i].name[0] ? c.character[i].name : c.character[i].base[0] ? c.character[i].code : NULL);
+		bust_rules_set_name(i, c->character[i].name[0] ? c->character[i].name : c->character[i].base[0] ? c->character[i].code : NULL);
 	}
-	c.loaded = true;
-	g_content = c;
+	c->loaded = true;
+	return true;
+}
+
+bool bust_content_load(bust_script *s)
+{
+	if (!s) {
+		return false;
+	}
+	/* read apart, and in force only when whole; the copy is the read's alone (2 MB, not a static table's) */
+	bust_content *const c = bust_calloc(1, sizeof *c);
+	bool const ok = c && content_read(s, c);
+	if (ok) {
+		g_content = *c;
+	}
+	bust_free(c);
+	if (!ok) {
+		return false;
+	}
 	g_generation++;
 	bust_rules_commit();
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {

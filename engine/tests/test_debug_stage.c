@@ -134,8 +134,12 @@ int main(int const argc, char **const argv)
 	bust_modfiles_reset();
 
 	printf("test: the content without a disc\n");
+	/* remove() takes an empty directory: an older run's first, then the check that this one made none */
+	char const *const made = "build/test_debug_stage/scripts/language-e";
+	remove(made);
 	bust_assets *const as = bust_assets_open("build/test_debug_stage/nodisc");
 	CHECK(as && bust_content_ensure_default(as), "the content loads with nothing");
+	CHECK(remove(made) != 0, "a disc with nothing to extract gets no content directory beside it");
 	int const dbg = bust_debug_stage_id();
 	bust_stage_def const *const ds = bust_content_stage(dbg);
 	CHECK(dbg >= BUST_CONTENT_STAGES && ds && ds->own && ds->fallback && !strcmp(bust_stage_code(dbg), BUST_DEBUG_STAGE), "the debug stage is a stage of its own (%d)", dbg);
@@ -202,7 +206,7 @@ int main(int const argc, char **const argv)
 	bust_mesh const *const m = &st.stage.mesh;
 	int far = 0, lit = 0;
 	for (int i = 0; i < m->native_face_count; i++) {
-		far += m->native_faces[i].far; lit += m->native_faces[i].shade[0] >= 0;
+		far += m->native_faces[i].backmost; lit += m->native_faces[i].shade[0] >= 0;
 	}
 	CHECK(m->native && m->node_count == 5 && m->native_face_count == 442 && far == 288 && lit == 436,
 		"its Lua geometry: 5 nodes, 442 triangles, the floor's 288 at the floor's depth, 436 lit (%d %d %d %d)", m->node_count, m->native_face_count, far, lit);

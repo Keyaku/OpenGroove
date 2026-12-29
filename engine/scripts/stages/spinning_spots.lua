@@ -7,8 +7,7 @@ local asr, idiv = bust.math.asr, bust.math.idiv
 
 local M = {}
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 
 -- the pools' sixteen corners (self.pools, the data node's points) x 3 / 8, then turned by the angle; kept for those pools and
 -- that angle

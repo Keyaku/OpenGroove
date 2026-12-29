@@ -63,19 +63,26 @@ function M.setup(self, t)
 			turn = 0, hs = 0, speed = 0, roll = 0, xrot = 0, pos = { 0, 0, 0 }, target = { 0, 0, 0 }, saved = { 0, 0, 0 } }
 		self.palette[t.row[k + 1]] = 0xff
 	end
-	for i = 0, SMOKE - 1 do self.smoke[i] = { alive = false } end
+	-- the smoke's records are made once and reused
+	for i = 0, SMOKE - 1 do
+		self.smoke[i] = { alive = false, visible = false, frame = 0, abr = 2, bright = 0, size = 0, delay = 0, life = 0, marks = 0, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
+	self.smoke_shown, self.sp, self.mat = {}, { 0, 0, 0 }, {}
 	self.timer, self.spawn_state, self.spawn_side, self.burst = 0, 0, 0, false
 	self.vol_state, self.vol, self.vol_dir, self.vol2, self.vol2_dir = 0, 0x32, 0, 0x50, 0
 	self.flash, self.flash_w, self.ncue = 0, 0, 0
 end
 
 -- f_801e445c: a smoke particle appearing after 3 frames per index
-local function smoke_spawn(self, pos, vel, idx)
+local function smoke_spawn(self, px, py, pz, vx, vy, vz, idx)
+	local smoke = self.smoke
 	for i = 0, SMOKE - 1 do
-		if not self.smoke[i].alive then
-			local size = s16(rnd(self, 0x40) + 0xc0)
-			self.smoke[i] = { alive = true, visible = false, frame = 0, abr = 2, bright = 0x80, size = size, delay = idx * 3, life = 0x20,
-				pos = { pos[1], pos[2], pos[3] }, vel = { vel[1], vel[2], vel[3] } }
+		local p = smoke[i]
+		if not p.alive then
+			p.size = s16(rnd(self, 0x40) + 0xc0)
+			p.alive, p.visible, p.frame, p.abr, p.bright, p.delay, p.life, p.marks = true, false, 0, 2, 0x80, idx * 3, 0x20, 0
+			local pos, vel = p.pos, p.vel
+			pos[1], pos[2], pos[3], vel[1], vel[2], vel[3] = px, py, pz, vx, vy, vz
 			return
 		end
 	end
@@ -108,7 +115,7 @@ local function spawn(self, kind, side)
 	if kind == 2 then
 		if side == 0 or side == 1 then p[1], t[1] = 0, 0 else p[3], t[3] = 0, 0 end
 	end
-	b.saved = { t[1], t[2], t[3] }
+	b.saved[1], b.saved[2], b.saved[3] = t[1], t[2], t[3]
 	local dx, dz = t[1] - p[1], t[3] - p[3]
 	local a = s16(bust.math.ratan2(dz, dx))
 	if side == 3 then a = s16(a + 0x1000) end
@@ -151,12 +158,12 @@ end
 local function kill(b) b.alive, b.visible = false, false end
 
 local function burst_smoke(self, b)
+	local px, py, pz = s16(b.pos[1]), s16(b.pos[2]), s16(b.pos[3])
 	for i = 0, 3 do
-		local pos = { s16(b.pos[1]), s16(b.pos[2]), s16(b.pos[3]) }
 		local vx = s16(rnd_pm(self, 0x70))
 		local vy = s16(rnd(self, 0x90))
 		local vz = s16(rnd_pm(self, 0x70))
-		smoke_spawn(self, pos, { vx, vy, vz }, i)
+		smoke_spawn(self, px, py, pz, vx, vy, vz, i)
 	end
 	self.flash = 0x2000
 end
@@ -173,7 +180,7 @@ local function bot_frame(self, k, dt, sp)
 		if b.sub == 1 then
 			b.timer = s16(b.timer - dt)
 			if b.timer <= 0 then
-				b.target = { mul12(cos(b.h0), 0x600), 0, mul12(sin(b.h0), 0x600) }
+				b.target[1], b.target[2], b.target[3] = mul12(cos(b.h0), 0x600), 0, mul12(sin(b.h0), 0x600)
 				b.timer = eta(b.target, b.pos, b.speed)
 				if M.onscreen(self, b.pos) then cue(self, -1, rnd(self, 3) + 2, self.vol) end
 				b.sub = b.sub + 1
@@ -181,14 +188,14 @@ local function bot_frame(self, k, dt, sp)
 		elseif b.sub == 0 then
 			if dist2(b.pos[1], b.pos[3]) < 0x600 then
 				if hsp < 0x20 then
-					b.target = { mul12(cos(b.h0 - 0x400), 0x600), 0, mul12(sin(b.h0 - 0x400), 0x600) }
+					b.target[1], b.target[2], b.target[3] = mul12(cos(b.h0 - 0x400), 0x600), 0, mul12(sin(b.h0 - 0x400), 0x600)
 					b.timer = eta(b.target, b.pos, b.speed)
 					b.sub = b.sub + 1
 				else b.sub = 3 end
 			end
 		elseif b.sub == 2 then
 			b.timer = s16(b.timer - dt)
-			if b.timer <= 0 then b.target = { b.saved[1], b.saved[2], b.saved[3] } b.sub = b.sub + 1 end
+			if b.timer <= 0 then b.target[1], b.target[2], b.target[3] = b.saved[1], b.saved[2], b.saved[3] b.sub = b.sub + 1 end
 		elseif b.sub == 3 then
 			if dist2(b.pos[1], b.pos[3]) >= 0x1400 then kill(b) return end
 		else kill(b) return end
@@ -286,15 +293,15 @@ end
 
 -- f_801e4554
 local function smoke_frame(p, dt)
+	local pos, vel = p.pos, p.vel
 	for _ = 1, dt do
 		if p.delay >= 1 then
 			p.delay = p.delay - 1
 			if p.delay < 1 then p.visible, p.delay = true, 0 end
 		else
-			for c = 1, 3 do p.pos[c] = s16(p.pos[c] + p.vel[c]) end
-			p.vel[1] = s16(p.vel[1] - idiv(p.vel[1], 5))
-			p.vel[2] = s16(p.vel[2] - idiv(p.vel[2], 16))
-			p.vel[3] = s16(p.vel[3] - idiv(p.vel[3], 5))
+			local vx, vy, vz = vel[1], vel[2], vel[3]
+			pos[1], pos[2], pos[3] = s16(pos[1] + vx), s16(pos[2] + vy), s16(pos[3] + vz)
+			vel[1], vel[2], vel[3] = s16(vx - idiv(vx, 5)), s16(vy - idiv(vy, 16)), s16(vz - idiv(vz, 5))
 			p.size = s16(p.size + 1)
 			if p.life < 1 then
 				if p.frame < 0xf then p.frame = p.frame + 1 end
@@ -360,7 +367,7 @@ function M.step(self, tier, dt, gate, sp)
 		for i = 0, SMOKE - 1 do
 			local sm = self.smoke[i]
 			if sm.alive then
-				if dt > 0 then sm.marks = (sm.marks or 0) + 1 end
+				sm.marks = sm.marks + 1
 				smoke_frame(sm, dt)
 			end
 		end
@@ -372,9 +379,10 @@ end
 
 -- each robot's node: RotMatrix(xrot + 0x800, h + 0x400, roll + 0x800) x 0.375 at its position, hidden unless alive and visible
 local function pose(self)
+	local m, scale = self.mat, self.params.scale
 	for k = 0, BOTS - 1 do
 		local b = self.bot[k]
-		local m = bust.math.rot_xyz(s16(b.xrot + 0x800), s16(b.h + 0x400), s16(b.roll + 0x800), self.params.scale)
+		bust.math.rot_xyz(s16(b.xrot + 0x800), s16(b.h + 0x400), s16(b.roll + 0x800), scale, m)
 		m[4], m[8], m[12] = b.pos[1], b.pos[2], b.pos[3]
 		bust.mesh.world(b.node, m)
 		if not b.alive or not b.visible then bust.mesh.hide(b.node) end
@@ -392,6 +400,9 @@ function M.init(self, ctx)
 	M.setup(self, t)
 	self.on = true
 	self.smoke_set = bust.scene.billboards(SMOKE, { camera = true, extent = "scale", late = true })
+	self.lights = { { 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0, 0, 0 } }   -- the flash's two lights, read into
+	-- the two sheets, made with the round: a sheet's first request reads and decodes it
+	self.tex_fade, self.tex_fresh = bust.vram.texture("common"), bust.vram.texture(self.params.smoke[1], self.params.smoke[2])
 	pose(self)
 end
 
@@ -404,8 +415,9 @@ local function flash(self)
 	if w <= 0 then return end
 	local sl = bust.dancer.flag5(1) and 1 or 2
 	local ot = 3 - sl
-	local bk, lcm = bust.light.get(sl)
-	local obk, olcm = bust.light.get(ot)
+	local kept = self.lights
+	local bk, lcm = bust.light.get(sl, kept[1], kept[2])
+	local obk, olcm = bust.light.get(ot, kept[3], kept[4])
 	if not bk or not obk then return end
 	local tb, tc = self.t.flash_bk, self.t.flash_col
 	for k = 0, 2 do
@@ -420,7 +432,9 @@ end
 function M.after_lights(self, ctx)
 	if not self.on then return end
 	local sx, sz, sh = bust.dancer.special()
-	M.step(self, ctx.tier, ctx.dt, self.gate, sx and { sx, sz, sh } or nil)
+	local sp = self.sp
+	if sx then sp[1], sp[2], sp[3] = sx, sz, sh end
+	M.step(self, ctx.tier, ctx.dt, self.gate, sx and sp or nil)
 	self.gate = 0
 	flash(self)
 	pose(self)
@@ -434,27 +448,31 @@ end
 function M.show_smoke(self)
 	local set, p = self.smoke_set, self.params
 	if not set then return end
+	local smoke, shown, cell, scene = self.smoke, self.smoke_shown, self.t.smoke_cell, bust.scene
+	local tex_fresh, tex_fade = self.tex_fresh, self.tex_fade
 	for i = 0, SMOKE - 1 do
-		local s, n = self.smoke[i], i + 1
+		local s, n = smoke[i], i + 1
 		if s.alive then
 			local fading = s.abr ~= 2
-			local tex = fading and bust.vram.texture("common") or bust.vram.texture(p.smoke[1], p.smoke[2])
-			local c = (s.frame & 0xf) * 4
-			local cu, cv, cw, ch = self.t.smoke_cell[c + 1], self.t.smoke_cell[c + 2], s16(self.t.smoke_cell[c + 3]), s16(self.t.smoke_cell[c + 4])
+			local tex = fading and tex_fade or tex_fresh
+			local c, pos = (s.frame & 0xf) * 4, s.pos
+			local cu, cv, cw, ch = cell[c + 1], cell[c + 2], s16(cell[c + 3]), s16(cell[c + 4])
 			local row, blend = fading and p.fade_row or s.frame, fading and "subtractive" or "additive"
-			if (s.marks or 0) <= 1 then   -- placed anew until its second move (not blended before it)
-				bust.scene.billboard(set, n, s.pos[1], s.pos[2], s.pos[3], cu, cv, cw, ch, 0, row, -1, tex, blend)
-				bust.scene.billboard_extent(set, n, s.size, 0)
+			if s.marks <= 1 then   -- placed anew until its second move (not blended before it)
+				scene.billboard(set, n, pos[1], pos[2], pos[3], cu, cv, cw, ch, 0, row, -1, tex, blend)
+				scene.billboard_extent(set, n, s.size, 0)
 			else
-				bust.scene.billboard_at(set, n, s.pos[1], s.pos[2], s.pos[3], nil, s.size, 0)
-				bust.scene.billboard_cell(set, n, cu, cv, cw, ch)
-				bust.scene.billboard_texture(set, n, -1, tex, blend)
-				bust.scene.billboard_row(set, n, row)
+				scene.billboard_at(set, n, pos[1], pos[2], pos[3], nil, s.size, 0)
+				scene.billboard_cell(set, n, cu, cv, cw, ch)
+				scene.billboard_texture(set, n, -1, tex, blend)
+				scene.billboard_row(set, n, row)
 			end
-			bust.scene.billboard_colour(set, n, s.bright, s.bright, s.bright)
-			bust.scene.billboard_show(set, n, s.visible and tex ~= 0)
-		else
-			bust.scene.billboard_off(set, n)
+			scene.billboard_colour(set, n, s.bright, s.bright, s.bright)
+			scene.billboard_show(set, n, s.visible and tex ~= 0)
+			shown[i] = true
+		elseif shown[i] then
+			scene.billboard_off(set, n)
+			shown[i] = false
 		end
 	end
 end

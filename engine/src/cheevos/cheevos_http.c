@@ -197,7 +197,7 @@ static bool client_load(bust_cheevos_http *const h)
 	return curl_load(&h->curl);
 }
 #elif RA_CLIENT == RA_CLIENT_ANDROID
-/* BustHttp.request (android/java): the system's HttpURLConnection, on this worker's thread. Its answer is the status in
+/* BustHttp.request (ports/android/java): the system's HttpURLConnection, on this worker's thread. Its answer is the status in
  * four bytes, most significant first, then the body. */
 static void call_run(void *const work)
 {

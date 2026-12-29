@@ -12,6 +12,7 @@
 #include "../src/app/projection.h"
 #include "../src/model/panorama.h"
 #include "../src/script/stage_script.h"
+#include "../src/util/math.h"
 #include "stage_script_util.h"
 
 static int failures;
@@ -41,6 +42,21 @@ static bust_pano_def const *def(char const *const code)
 
 static char const *g_disc;
 
+/* v >> 12 as the scripts' asr gives it: the floor */
+static s32 floor12(s32 const v) { return v >= 0 ? v >> 12 : -((-v + 4095) >> 12); }
+
+/* n quads' corners, texels, texture and row alike */
+static bool same_quads(bust_pano_quad const *const a, bust_pano_quad const *const b, int const n)
+{
+	for (int k = 0; k < n; k++) {
+		if (memcmp(a[k].bx, b[k].bx, sizeof a[k].bx) || memcmp(a[k].by, b[k].by, sizeof a[k].by) || memcmp(a[k].u, b[k].u, sizeof a[k].u) ||
+			memcmp(a[k].v, b[k].v, sizeof a[k].v) || a[k].tex != b[k].tex || a[k].clut_row != b[k].clut_row) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /* The content script of stage `code` (its data/stages entry), half `odd` of band `layer` at frame counter `tick`. */
 static int content(char const *const code, char const *const module, int layer, int const odd, u32 const tick, bust_pano_quad *const q)
 {
@@ -66,6 +82,33 @@ static int content(char const *const code, char const *const module, int layer, 
 	}
 	lua_settop(L, top);
 	return n;
+}
+
+/* A list's quads as the engine reads them: whole and fractional corners, values out of a field's range, fields left out. */
+static void test_quads(void)
+{
+	printf("test: a list's quads\n");
+	lua_State *const L = bust_script_state(bust_content_runtime());
+	int const top = lua_gettop(L);
+	bust_pano_quad q[4];
+	int n = -1;
+	if (luaL_dostring(L, "return { { bx = { 1, 2, 3, 4 }, by = { 5, 6, 7, 8 }, u = { 9, 10, 11, 300 }, v = { 13, 14, 15, 16 }, tex = 2, row = 3, dy = -4 },"
+		" { bx = { 2.75, 3.75, 2.75, 3.75 }, by = { 1.0, 2, 3, 4 } }, { bx = { -1.25, 7.0, -1.25, 7 }, u = { 1 } }, { tex = 1 } }") == LUA_OK) {
+		n = bust_stage_pano_quads(L, -1, q, 4);
+	}
+	lua_settop(L, top);
+	CHECK(n == 4, "%d quads read of 4", n);
+	if (n != 4) {
+		return;
+	}
+	CHECK(q[0].bx[0] == 1 && q[0].bx[1] == 2 && q[0].bx[2] == 3 && q[0].bx[3] == 4 && q[0].bx_frac == 0.0f, "whole corners");
+	CHECK(q[0].by[0] == 5 && q[0].by[3] == 8 && q[0].u[0] == 9 && q[0].u[3] == 44 && q[0].v[1] == 14 && q[0].v[3] == 16, "by, u (a byte), v");
+	CHECK(q[0].tex == 2 && q[0].clut_row == 3 && q[0].screen_dy == -4, "tex, row, dy");
+	CHECK(q[1].bx[0] == 2 && q[1].bx[1] == 3 && q[1].bx[2] == 2 && q[1].bx[3] == 3 && q[1].bx_frac == 0.75f, "fractional corners: the floor and the first's fraction");
+	CHECK(q[1].by[0] == 1 && q[1].by[1] == 2 && q[1].u[0] == 0 && q[1].v[3] == 0, "a float with a whole value; fields left out are 0");
+	CHECK(q[2].bx[0] == -2 && q[2].bx[1] == 7 && q[2].bx[2] == -2 && q[2].bx[3] == 7 && q[2].bx_frac == 0.75f, "a negative fraction floors down");
+	CHECK(q[2].u[0] == 1 && q[2].u[1] == 0 && q[2].by[0] == 0, "a short field");
+	CHECK(q[3].bx[0] == 0 && q[3].bx_frac == 0.0f && q[3].tex == 1, "no corners at all");
 }
 
 int main(int const argc, char **const argv)
@@ -220,6 +263,23 @@ int main(int const argc, char **const argv)
 			CHECK(x0 == want[w].x0 && y0 == want[w].y0 && x3 == want[w].x3 && y3 == want[w].y3 && e->u[3] == want[w].u3 && e->v[3] == want[w].v3,
 				"FRIE case %u: (%.0f, %.0f)..(%.0f, %.0f) uv3 (%d, %d)", w, x0, y0, x3, y3, e->u[3], e->v[3]);
 		}
+		/* the half's list is kept between calls: under a sway the palm's top edge turns about (0x5c, 0xd2), its foot and
+		 * the band's quads stay, and the sway's end puts the edge back */
+		bust_pano_quad rest[BUST_PANO_MAX_QUADS];
+		int const n0 = content("FRIE", "stages.horizon.palm", 0, 0, 0, rest);
+		stage_script_do("T.self.sway = -0x100 return 0", 0);
+		int const n1 = content("FRIE", "stages.horizon.palm", 0, 0, 0, q);
+		s32 const c = bust_sin((-0x100 & 0xfff) + 0x400), sn = bust_sin(-0x100 & 0xfff);
+		CHECK(n0 == 7 && n1 == 7, "FRIE A: %d and %d quads of 7", n0, n1);
+		if (n0 == 7 && n1 == 7) {
+			CHECK(q[0].bx[0] == floor12(c * -0x3c + sn * 0x50) + 0x5c && q[0].bx[1] == floor12(c * 0x14 + sn * 0x50) + 0x5c &&
+				q[0].by[0] == floor12(sn * -0x3c + c * -0x50) + 0xd2 && q[0].by[1] == floor12(sn * 0x14 + c * -0x50) + 0xd2,
+				"the swayed palm's top edge: (%d, %d) (%d, %d)", q[0].bx[0], q[0].by[0], q[0].bx[1], q[0].by[1]);
+			CHECK(q[0].bx[0] != rest[0].bx[0] && q[0].bx[2] == rest[0].bx[2] && q[0].by[3] == rest[0].by[3], "the edge moved, the foot stays");
+			CHECK(same_quads(&q[1], &rest[1], 6), "the band's quads are the same under a sway");
+			stage_script_do("T.self.sway = 0 return 0", 0);
+			CHECK(content("FRIE", "stages.horizon.palm", 0, 0, 0, q) == 7 && same_quads(q, rest, 7), "the sway's end: the rest list again");
+		}
 	}
 	printf("test: HAM's bands\n");
 	{
@@ -235,6 +295,7 @@ int main(int const argc, char **const argv)
 		CHECK(!bust_pano_def_for("STRI", &none), "a stage without a panorama");
 		CHECK(bust_pano_def_for("KAPO", &none) && none.by_index && none.ntex == 4, "KAPO's sky: four slots, content per half index");
 	}
+	test_quads();
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;
 	}

@@ -12,7 +12,7 @@ enum { ENTRIES = 128 };
 
 typedef struct {
 	char module[48], hook[16];
-	u64 calls, us, bytes;
+	u64 calls, us, bytes, worst_us, worst_bytes;
 } entry;
 
 static entry g_e[ENTRIES];
@@ -62,6 +62,12 @@ void bust_script_prof_end(bust_prof_mark const *const m, char const *module, cha
 	e->calls++;
 	e->us += us;
 	e->bytes += bytes;
+	if (us > e->worst_us) {
+		e->worst_us = us;
+	}
+	if (bytes > e->worst_bytes) {
+		e->worst_bytes = bytes;
+	}
 }
 
 static int by_time(void const *const a, void const *const b)
@@ -79,16 +85,17 @@ size_t bust_script_prof_report(char *const out, size_t const n)
 	memcpy(sorted, g_e, (size_t)g_n * sizeof g_e[0]);
 	qsort(sorted, (size_t)g_n, sizeof sorted[0], by_time);
 	size_t used = 0;
-	int k = snprintf(out, n, "%-28s %-13s %8s %10s %9s %10s", "module", "hook", "calls", "ms", "us/call", "bytes/call");
+	int k = snprintf(out, n, "%-28s %-13s %8s %10s %9s %9s %10s %10s", "module", "hook", "calls", "ms", "us/call", "worst us",
+		"bytes/call", "worst");
 	used = k > 0 ? ((size_t)k < n ? (size_t)k : n - 1) : 0;
 	for (int i = 0; i < g_n; i++) {
 		if (used + 1 >= n) {
 			break;
 		}
 		entry const *const e = &sorted[i];
-		k = snprintf(out + used, n - used, "\n%-28s %-13s %8llu %10.2f %9.2f %10llu", e->module, e->hook, (unsigned long long)e->calls,
-			(double)e->us / 1000.0, e->calls ? (double)e->us / (double)e->calls : 0.0,
-			(unsigned long long)(e->calls ? e->bytes / e->calls : 0));
+		k = snprintf(out + used, n - used, "\n%-28s %-13s %8llu %10.2f %9.2f %9llu %10llu %10llu", e->module, e->hook,
+			(unsigned long long)e->calls, (double)e->us / 1000.0, e->calls ? (double)e->us / (double)e->calls : 0.0,
+			(unsigned long long)e->worst_us, (unsigned long long)(e->calls ? e->bytes / e->calls : 0), (unsigned long long)e->worst_bytes);
 		if (k < 0) {
 			break;
 		}

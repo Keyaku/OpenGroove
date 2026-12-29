@@ -60,7 +60,10 @@ local function order_text(o)
 	return table.concat(t, " ")
 end
 
+local changes = 0   -- the console's words so far: a list is written again after one
+
 function M.console(args)
+	changes = changes + 1
 	local d = M.debug
 	local w = {}
 	for x in args:gmatch("%S+") do w[#w + 1] = x end
@@ -159,10 +162,15 @@ function M.content(self, ctx, layer, key)
 	return out
 end
 
--- the sky's lists for the four keys (the panorama is asked by half index & 3), again every tick (the sky's choice, the
--- console's debug words); the strips' scroll is drawn
+-- the sky's lists for the four keys (the panorama is asked by half index & 3), written again at the tick after the sky's
+-- choice or a console's debug word changed them; the strips' scroll is drawn
 local Q = require("stages.horizon.quads")
-function M.publish(self, ctx) Q.publish(self, ctx, M.content, 1, 4) end
-function M.tick(self, ctx) M.publish(self, ctx) end
+function M.publish(self, ctx)
+	Q.publish(self, ctx, M.content, 1, 4)
+	self.listed_sky, self.listed_changes = self.sky or false, changes
+end
+function M.tick(self, ctx)
+	if (self.sky or false) ~= self.listed_sky or changes ~= self.listed_changes then M.publish(self, ctx) end
+end
 
 return M

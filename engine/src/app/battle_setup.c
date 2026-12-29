@@ -1,4 +1,5 @@
 /* battle_setup.c — loads a battle's stage, dancers and camera. */
+#include "../util/sect.h"
 #include "battle_setup.h"
 
 #include <math.h>
@@ -1346,6 +1347,21 @@ static void round_tail(bust_battle_setup *const s, bust_battle_state *const b)
 		sc->stage_light = s->lights.l0;
 	}
 	bust_stage_behaviours_init(s, b);   /* the modules the stage runs (data/stages) */
+	for (int side = 0; side < 2; side++) {
+		bust_attack_warm(&s->attack[side], &s->attack_art[side]);
+		/* the look-ahead's copies of the effect's state (attack_ahead), made here: a state's first copy makes every table
+		 * and set of it, the later ones write over them. The records stay as they were, as nothing reads a copy before
+		 * its first look-ahead. */
+		bust_attack *const copies[2] = { &s->attack_next[side], &s->attack_mid[side] };
+		for (int k = 0; k < 2; k++) {
+			bust_attack const kept = *copies[k];
+			bust_effect_copy(copies[k], &s->attack[side]);
+			bool const scripted = copies[k]->scripted;
+			*copies[k] = kept;
+			copies[k]->scripted = scripted;
+		}
+	}
+	bust_host_collect();   /* the load's garbage goes now: the round starts on a collected heap */
 	bust_setup_reset_camera(s);
 
 	/* The dancers wait until the chart says otherwise. */
@@ -1619,9 +1635,13 @@ static void play_clip_cues(bust_battle_setup *const s, bust_battle_state const *
 
 /* The attacker's posed nodes for the attack module. `ahead`: the run-ahead frame (drawing between ticks), which reads a
  * point one game frame on. Under the smooth types the two dancers are posed a game frame on for it (`posed_ahead`,
- * pose_ghost): the point is the body's own there. A companion, and any body when nothing is drawn between frames, is
- * posed for this frame only: its point is carried on by its own move over the last game frame (point_cache). */
-typedef struct { bust_scene const *sc; int actor; bool companion; bool ahead; u32 frame; bool posed_ahead; } attack_body;
+ * pose_ghost), at the frame's first read of a body (`reach`: the ticks on it reads at): the point is the body's own
+ * there. A companion, and any body when nothing is drawn between frames, is posed for this frame only: its point is
+ * carried on by its own move over the last game frame (point_cache). */
+typedef struct { bust_scene const *sc; int actor; bool companion; bool ahead; u32 frame; bool posed_ahead; u32 reach; } attack_body;
+
+/* The two dancers posed `reach` ticks on, for a read of the look ahead (the look ahead's dancers, below). */
+static void ghost_reach(u32 reach);
 
 /* The points the effects read on the last two game frames, by dancer, node and offset (a flash at a hand, a prop's parent). */
 typedef struct { bool used, has_prev; s8 actor; bool companion; s16 node; s16 v[3]; u32 frame; s32 now[3], prev[3]; } point_entry;
@@ -1664,6 +1684,9 @@ static bool attack_body_to_view(void *const user, s32 const world[3], s32 out[3]
 static int attack_body_hand(void *const user, int const parent)
 {
 	attack_body const *const ab = (attack_body const *)user;
+	if (ab->ahead) {
+		ghost_reach(ab->reach);
+	}
 	if (ab->companion || ab->actor < 0 || ab->actor >= ab->sc->actor_count || parent < 0 || parent >= BUST_MAX_NODES) {
 		return 0;
 	}
@@ -1677,6 +1700,9 @@ static int attack_body_hand(void *const user, int const parent)
 static bool attack_body_point(void *const user, int const node, s16 const v[3], s32 out[3])
 {
 	attack_body const *const ab = (attack_body const *)user;
+	if (ab->ahead) {
+		ghost_reach(ab->reach);
+	}
 	vec3 w;
 	vec3 const mv = v3((f32)v[0], (f32)v[1], (f32)v[2]);
 	if (ab->companion ? !bust_scene_companion_point(ab->sc, ab->actor, node, mv, &w) : !bust_scene_node_point(ab->sc, ab->actor, node, mv, &w)) {
@@ -1731,6 +1757,7 @@ static bust_attack_body attack_body_of(bust_battle_setup const *s, bust_battle_s
 	ab->ahead = false;
 	ab->posed_ahead = false;
 	ab->frame = 0;
+	ab->reach = 0;
 	bust_char_def const *const cd = bust_content_character(s->scene->actors[side].code);
 	bust_attack_body o = { attack_body_point, attack_body_hand, attack_body_to_view, ab, head_node(s, side),
 		cd && cd->head_nodes[1] ? cd->head_nodes[1] : 8,
@@ -1752,7 +1779,7 @@ static bool attack_companion_of(bust_battle_setup const *const s, bust_battle_st
 		return false;
 	}
 	bust_char_def const *const rd = bust_content_character(c->code);
-	ab->sc = sc; ab->actor = side; ab->companion = true; ab->ahead = false; ab->posed_ahead = false; ab->frame = 0;
+	ab->sc = sc; ab->actor = side; ab->companion = true; ab->ahead = false; ab->posed_ahead = false; ab->frame = 0; ab->reach = 0;
 	memset(out, 0, sizeof *out);
 	out->point = attack_body_point; out->hand = attack_body_hand; out->to_view = attack_body_to_view; out->user = ab;
 	out->head = rd && rd->head_nodes[0] ? rd->head_nodes[0] : 12;
@@ -1822,19 +1849,16 @@ bool bust_setup_attack_event(bust_battle_setup *const s, bust_battle_state const
 	return true;
 }
 
-/* A dancer posed `k` ticks on, for the attacks' look ahead (called for each tick in turn: under a crossfade a tick's
- * output is blended from the one before, as the picture's poses are): the clip's sample there, standing where the
- * picture has the body then (`between`: on the walk from the last A_POS step to this one; drawn on the ticks, that
- * rule's place). Nothing a pose sets off (cues, attacks, hand commands) runs, and the caller puts the dancer back. */
-static void pose_ghost(bust_battle_setup *const s, bust_battle_state const *b, int i, bool const between, u32 k)
+/* Where the picture has dancer `i` standing `k` ticks on (`between`: on the walk from the last A_POS step to this one;
+ * drawn on the ticks, that rule's place), as the scene's place of it; false when its clip is not the round's (left). */
+static bool stand_ghost(bust_battle_setup *const s, bust_battle_state const *const b, int const i, bool const between, u32 const k)
 {
 	bust_scene *const sc = s->scene;
-	bust_actor *const a = &sc->actors[i];
+	bust_actor const *const a = &sc->actors[i];
 	bust_battle_dancer const *const d = &b->dancer[i];
 	if (a->clip < 0 || a->clip >= a->anim.clip_count || a->clip != b->dancer[i].clip) {
-		return;
+		return false;
 	}
-	sc->player_pos[i] = v3((f32)d->xform_t[0], (f32)d->xform_t[1], (f32)d->xform_t[2]);
 	sc->dancer_pos[i] = v3((f32)d->pos[0], (f32)d->pos[1], (f32)d->pos[2]);
 	if (d->placed && b->clock.tick - d->pos_tick < 2u) {
 		/* drawn on the ticks a step is half-way on its own tick and whole on the next (pose_actors) */
@@ -1843,6 +1867,22 @@ static void pose_ghost(bust_battle_setup *const s, bust_battle_state const *b, i
 			(f32)d->pos_prev[1] + (f32)(d->pos[1] - d->pos_prev[1]) * w, (f32)d->pos_prev[2] + (f32)(d->pos[2] - d->pos_prev[2]) * w);
 	}
 	sc->dancer_pos[i] = v3_add(sc->dancer_pos[i], s->dancer_offset[i]);
+	return true;
+}
+
+/* A dancer posed `k` ticks on, for the attacks' look ahead (called for each tick in turn: under a crossfade a tick's
+ * output is blended from the one before, as the picture's poses are): the clip's sample there, standing where the
+ * picture has the body then (stand_ghost). Nothing a pose sets off (cues, attacks, hand commands) runs, and the caller
+ * puts the dancer back. */
+static void pose_ghost(bust_battle_setup *const s, bust_battle_state const *b, int i, bool const between, u32 k)
+{
+	bust_scene *const sc = s->scene;
+	bust_actor *const a = &sc->actors[i];
+	bust_battle_dancer const *const d = &b->dancer[i];
+	if (!stand_ghost(s, b, i, between, k)) {
+		return;
+	}
+	sc->player_pos[i] = v3((f32)d->xform_t[0], (f32)d->xform_t[1], (f32)d->xform_t[2]);
 	a->place = bust_scene_placement(sc, i);
 	int clip, f0, f1, blend;
 	f32 frac;
@@ -1866,12 +1906,13 @@ static void attack_ahead(bust_battle_setup *const s, bust_battle_state const *b,
 	bust_attack_body body = attack_body_of(s, b, p, &ab), other = attack_body_of(s, b, tgt, &ao);
 	bust_rng rng = *game_rng(s);
 	*dst = s->attack[p];
-	bust_effect_copy(dst, &s->attack[p]);   /* its own state: the copy steps, the effect does not */
+	BUST_SECT("ahead copy", bust_effect_copy(dst, &s->attack[p]));   /* its own state: the copy steps, the effect does not */
 	dst->other2_on = attack_companion_of(s, b, tgt, &acp, &dst->other2);
 	ab.frame = ao.frame = acp.frame = (s->attack_tick >> 1) + 1;
 	ab.ahead = ao.ahead = acp.ahead = true;
 	ab.posed_ahead = ao.posed_ahead = ghost;
-	bust_attack_frame(dst, dt, &rng, small_world(b), &body, &other);
+	ab.reach = ao.reach = acp.reach = (u32)dt;
+	BUST_SECT("ahead run", bust_attack_frame(dst, dt, &rng, small_world(b), &body, &other));
 }
 
 /* A dancer's state as posing changes it, from src into dst: all of it but its meshes and clips (mesh, anim, prop), which
@@ -1887,16 +1928,71 @@ static void actor_pose_copy(bust_actor *const dst, bust_actor const *const src)
 	memcpy((char *)dst + p1, (char const *)src + p1, sizeof *dst - p1);
 }
 
+/* The look ahead's dancers: each stands where the picture has it that far on (the place a script's ctx reads), and is
+ * posed there, tick by tick, when a frame of the look ahead first reads a body (a flash at a hand, a held prop's
+ * parent); both are put back at its end. An effect that reads no body (a shimmer down the screen, a rain) costs no
+ * pose, nor the two dancers' keeping. `k`: the ticks on they are posed at; 0: as the tick left them. */
+static struct {
+	bust_battle_setup *s;
+	bust_battle_state const *b;
+	bool on, between;
+	u32 k;
+	vec3 player[2], dancer[2];
+} g_ghost;
+static bust_actor g_ghost_keep[2];
+
+static void ghost_begin(bust_battle_setup *const s, bust_battle_state const *const b, bool const on, bool const between)
+{
+	g_ghost.s = s;
+	g_ghost.b = b;
+	g_ghost.on = on;
+	g_ghost.between = between;
+	g_ghost.k = 0;
+	for (int i = 0; on && i < 2; i++) {
+		g_ghost.dancer[i] = s->scene->dancer_pos[i];
+	}
+}
+
+static void ghost_reach(u32 const reach)
+{
+	if (!g_ghost.on || g_ghost.k >= reach) {
+		return;
+	}
+	bust_scene *const sc = g_ghost.s->scene;
+	for (int i = 0; !g_ghost.k && i < 2; i++) {
+		actor_pose_copy(&g_ghost_keep[i], &sc->actors[i]);
+		g_ghost.player[i] = sc->player_pos[i];
+	}
+	while (g_ghost.k < reach) {
+		g_ghost.k++;
+		for (int i = 0; i < 2; i++) {
+			BUST_SECT("ahead pose", pose_ghost(g_ghost.s, g_ghost.b, i, g_ghost.between, g_ghost.k));
+		}
+	}
+}
+
+static void ghost_end(void)
+{
+	bust_scene *const sc = g_ghost.s->scene;
+	for (int i = 0; g_ghost.on && i < 2; i++) {
+		if (g_ghost.k) {
+			actor_pose_copy(&sc->actors[i], &g_ghost_keep[i]);
+			sc->player_pos[i] = g_ghost.player[i];
+		}
+		sc->dancer_pos[i] = g_ghost.dancer[i];
+	}
+	g_ghost.on = false;
+	g_ghost.k = 0;
+}
+
 /* The attacks' look ahead, on copies (drawing between frames). Drawn between ticks it is the next game frame, two ticks
  * on (attack_next), with the tick between them (attack_mid): a draw walks this frame's pieces to the middle one's
  * places, then to the next frame's. Drawn on the ticks (the smooth types) it is the frame's second tick, shown there as
  * it is. A straight walk between two game frames leaves a fast hand by up to 4 pixels in the middle and comes back, once
- * a game frame. Under the smooth types the dancers are posed that far on for the reads and put back. */
+ * a game frame. Under the smooth types the dancers are posed that far on for the reads (ghost_reach) and put back. */
 static void attacks_ahead(bust_battle_setup *const s, bust_battle_state const *b, bool const between)
 {
 	bust_scene *const sc = s->scene;
-	static bust_actor keep[2];
-	vec3 keep_player[2], keep_dancer[2];
 	bool any = false;
 	for (int p = 0; p < 2; p++) {
 		s->attack_next_ok[p] = bust_attack_active(&s->attack[p]);
@@ -1909,32 +2005,24 @@ static void attacks_ahead(bust_battle_setup *const s, bust_battle_state const *b
 	if (!any) {
 		return;
 	}
-	bool const ghost = sc->smooth_props && sc->actor_count >= 2;
-	for (int i = 0; ghost && i < 2; i++) {
-		actor_pose_copy(&keep[i], &sc->actors[i]);
-		keep_player[i] = sc->player_pos[i];
-		keep_dancer[i] = sc->dancer_pos[i];
-	}
+	bool const posed = sc->smooth_props && sc->actor_count >= 2;
+	ghost_begin(s, b, posed, between);
 	for (u32 k = 1; k <= span; k++) {
-		for (int i = 0; ghost && i < 2; i++) {
-			pose_ghost(s, b, i, between, k);
+		for (int i = 0; posed && i < 2; i++) {
+			stand_ghost(s, b, i, between, k);
 		}
 		for (int p = 0; p < 2; p++) {
 			if (!s->attack_next_ok[p]) {
 				continue;
 			}
 			if (k == span) {
-				attack_ahead(s, b, p, &s->attack_next[p], (int)span, ghost);
-			} else if (ghost) {
-				attack_ahead(s, b, p, &s->attack_mid[p], (int)k, ghost); s->attack_mid_ok[p] = true;
+				BUST_SECT("ahead frame", attack_ahead(s, b, p, &s->attack_next[p], (int)span, posed));
+			} else if (posed) {
+				BUST_SECT("ahead frame", attack_ahead(s, b, p, &s->attack_mid[p], (int)k, posed)); s->attack_mid_ok[p] = true;
 			}
 		}
 	}
-	for (int i = 0; ghost && i < 2; i++) {
-		actor_pose_copy(&sc->actors[i], &keep[i]);
-		sc->player_pos[i] = keep_player[i];
-		sc->dancer_pos[i] = keep_dancer[i];
-	}
+	ghost_end();
 }
 
 /* The attack effects' per-frame functions, once per game frame (2 ticks); frozen while the pause hides the dancers.
@@ -1979,7 +2067,7 @@ static void step_attacks(bust_battle_setup *const s, bust_battle_state const *b,
 			attack_body acp;
 			s->attack[p].other2_on = attack_companion_of(s, b, tgt, &acp, &s->attack[p].other2);
 			ab.frame = ao.frame = (s->attack_tick >> 1) + 1;   /* the game frame (never 0: 0 reads no cache) */
-			bust_attack_frame(&s->attack[p], 2, game_rng(s), small_world(b), &body, &other);
+			BUST_SECT("attack frame", bust_attack_frame(&s->attack[p], 2, game_rng(s), small_world(b), &body, &other));
 			for (int k = 0; k < s->attack[p].cue_count && s->sfx; k++) {
 				bust_sfx_play_cue(s->sfx, (u16)s->attack[p].cues[k], BUST_SFX_SIDE_ANY, s->attack[p].cue_slots[k], -1);
 			}
@@ -2017,7 +2105,7 @@ static void step_attacks(bust_battle_setup *const s, bust_battle_state const *b,
 				s->voice_ctl(s->voice_user, s->attack[p].voice_ops[k].slot, s->attack[p].voice_ops[k].vol_l, s->attack[p].voice_ops[k].vol_r);
 			}
 		}
-		attacks_ahead(s, b, between);
+		BUST_SECT("attacks ahead", attacks_ahead(s, b, between));
 		s->attack_gate = 0;
 	}
 	s->attack_tick = now;
@@ -2287,8 +2375,8 @@ void bust_setup_pose_dancers(bust_battle_setup *s, bust_battle_state const *b)
 	 * at 0: taken for an on-ticks draw, the attacks' look ahead spans one tick, and a prop walks in a frame's first tick and
 	 * stands through its second */
 	bool const between = sub > 0.0f || (s->draws_between && sc->smooth_props);
-	pose_actors(s, b, tick_due ? 0.0f : sub, between);
-	step_attacks(s, b, between);
+	BUST_SECT("pose actors", pose_actors(s, b, tick_due ? 0.0f : sub, between));
+	BUST_SECT("attacks' frame", step_attacks(s, b, between));
 	if (tick_due) {
 		pose_actors(s, b, sub, true);
 	}
@@ -2632,9 +2720,15 @@ static bool attack_project_view(void *const user, s32 const v[3], s32 *const sx,
 	return *otz > 0;
 }
 
+/* A whole value `w` of the way toward another, rounded as lroundf does; two equal ones are that value (an effect's
+ * strips keep their rows, shades and colours from frame to frame: most of a quad's values). */
+static inline s32 toward(s32 const a, s32 const n, f32 const w)
+{
+	return a == n ? a : bust_lroundf((f32)a + (f32)(n - a) * w);
+}
+
 /* A quad `w` of the way toward the same quad of the next frame (its corners, shades and colours; the texture's cell stays
- * this frame's), when the two are the same kind of quad. */
-/* A quad moved toward its place in the next frame; false when the two are not the same kind (left as it is). */
+ * this frame's), when the two are the same kind of quad; false when they are not (left as it is). */
 static bool blend_quad(bust_attack_quad *const q, bust_attack_quad const *const n, f32 const w)
 {
 	if (q->flat != n->flat || q->rgb != n->rgb || q->atlas != n->atlas || q->common != n->common || q->frame != n->frame ||
@@ -2642,21 +2736,21 @@ static bool blend_quad(bust_attack_quad *const q, bust_attack_quad const *const 
 		return false;
 	}
 	for (int k = 0; k < 4; k++) {
-		q->x[k] = (s16)lroundf((f32)q->x[k] + (f32)(n->x[k] - q->x[k]) * w);
-		q->y[k] = (s16)lroundf((f32)q->y[k] + (f32)(n->y[k] - q->y[k]) * w);
-		q->shade[k] = (u8)lroundf((f32)q->shade[k] + (f32)(n->shade[k] - q->shade[k]) * w);
+		q->x[k] = (s16)toward(q->x[k], n->x[k], w);
+		q->y[k] = (s16)toward(q->y[k], n->y[k], w);
+		q->shade[k] = (u8)toward(q->shade[k], n->shade[k], w);
 		for (int c = 0; c < 3; c++) {
-			q->col[k][c] = (u8)lroundf((f32)q->col[k][c] + (f32)(n->col[k][c] - q->col[k][c]) * w);
+			q->col[k][c] = (u8)toward(q->col[k][c], n->col[k][c], w);
 		}
 	}
 	if (q->frame) {   /* a copy of the finished frame: its source moves with the quad */
 		for (int k = 0; k < 4; k++) {
-			q->fu[k] = (s16)lroundf((f32)q->fu[k] + (f32)(n->fu[k] - q->fu[k]) * w);
-			q->fv[k] = (s16)lroundf((f32)q->fv[k] + (f32)(n->fv[k] - q->fv[k]) * w);
+			q->fu[k] = (s16)toward(q->fu[k], n->fu[k], w);
+			q->fv[k] = (s16)toward(q->fv[k], n->fv[k], w);
 		}
 	}
 	if (q->otz && n->otz) {
-		q->otz = (s32)lroundf((f32)q->otz + (f32)(n->otz - q->otz) * w);   /* 0, the OT's head, stays so */
+		q->otz = toward(q->otz, n->otz, w);   /* 0, the OT's head, stays so */
 	}
 	return true;
 }
@@ -2793,8 +2887,8 @@ void bust_setup_draw_attacks(bust_battle_setup *s, bust_renderer *const r, bust_
 			static int const corner[4] = { 0, 1, 3, 2 };   /* the packet's 0 1 / 2 3 around the polygon */
 			for (int k = 0; k < 4; k++) {
 				int const c = corner[k];
-				q.x[k] = (fine ? fx[i][c] : (f32)lroundf(fx[i][c])) + (f32)ox;   /* whole pixels with the console's projection */
-				q.y[k] = fine ? fy[i][c] : (f32)lroundf(fy[i][c]);
+				q.x[k] = (fine ? fx[i][c] : (f32)bust_lroundf(fx[i][c])) + (f32)ox;   /* whole pixels with the console's projection */
+				q.y[k] = fine ? fy[i][c] : (f32)bust_lroundf(fy[i][c]);
 				q.u[k] = aq->frame ? (f32)(aq->fu[c] + ox) : aq->u[c];
 				q.v[k] = aq->frame ? (f32)aq->fv[c] : aq->v[c];
 				if (aq->rgb) {

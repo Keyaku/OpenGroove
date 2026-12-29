@@ -213,12 +213,12 @@ The tabs are DISPLAY, GRAPHICS, INTERFACE (with BACKGROUND and STARTUP) and GAME
 | Group | Rows |
 |---|---|
 | DISPLAY | GRAPHICS TYPE; WINDOW TYPE (windowed, borderless, full screen); WINDOW RESOLUTION; DISPLAY ASPECT (4:3, 16:9, 16:10, 21:9, 32:9); FIT MODE (fit or stretch); FRAME RATE (30, the display's rates, and unlimited); VSYNC |
-| GRAPHICS | RENDER RESOLUTION (match the window, or 1X to 8X the console's picture); RENDER ASPECT; RENDERER (software, OpenGL, Vulkan); DITHERING; TEXTURE UPSCALING (off, AUTO by the picture's size, or 2X, 3X or 4X the stage's and dancers' textures; ENHANCED sets AUTO); FONT SMOOTHING (off by default, ON, or AUTO: with texture upscaling, except in battles on a weak GPU); UPSCALE FILTER; VERTEX PRECISION (the console's wobble or precise); TEXTURE CORRECTION; DEPTH (sorted or refined); COLOUR DEPTH (15-bit or 24-bit); LIGHTING (original, soft, off); DEPTH FOG |
+| GRAPHICS | RENDER RESOLUTION (match the window, or 1X to 8X the console's picture); RENDER ASPECT; RENDERER (software, OpenGL, Vulkan); DITHERING; TEXTURE UPSCALING (off, AUTO by the picture's size, or 2X, 3X or 4X the stage's and dancers' textures; ENHANCED sets AUTO); FONT SMOOTHING (off by default, ON, or AUTO: with texture upscaling, except in battles on a weak GPU); UPSCALE FILTER; VERTEX PRECISION (the console's wobble or precise); TEXTURE CORRECTION; DEPTH (sorted or refined); COLOUR DEPTH (24-bit, the console's 15-bit, or under Vulkan a 16-bit frame, lighter on a weak GPU); LIGHTING (original, soft, off); DEPTH FOG |
 | INTERFACE | SHOW HUD; SHOW SCORE; SHOW FPS |
 | BACKGROUND | ACTIVE IN BACKGROUND; MUTE IN BACKGROUND |
 | STARTUP | LOGOS; INTRO MOVIE |
 
-A phone or a tablet lists a shorter set (the type sets the rest) and always fits the picture to the screen. The renderer choices on each platform are in [platforms.md](platforms.md).
+A phone or a tablet lists a shorter set (the type sets the rest) and always fits the picture to the screen. The renderer choices on each platform are in [platforms.md](platforms.md). A machine whose hardware draws one picture only (the PSP) has one graphics set: the engine holds the PS1 type's values and 15-bit colour there whatever the settings file says, and lists RENDER ASPECT, DITHERING and FRAME RATE alone of these rows. The processor's clock there is the system's: under 300 MHz a round is drawn at 30 pictures a second.
 
 ### Sound
 
@@ -269,7 +269,7 @@ OPTIONS > SOUND holds the volumes, the output, the song's version, the music and
 
 ## Asset packs
 
-An asset pack is one file made from the player's disc. It holds the textures as the disc's own TIM images and the sound clips as the disc's own ADPCM blocks, both deflated like the other data, the movies and songs as the disc's sectors in a packed form that gives every byte back (the songs' sound and the movies' frames through coders of the engine's own, `src/pack/xacodec.c` and `src/pack/mdcodec.c`), and the content scripts, so a pack alone starts the game. A game run from a pack draws the same frames as one run from the disc. A pack holds game data: it is a build product and is never distributed.
+An asset pack is one file made from the player's disc. It holds the textures as the disc's own TIM images and the sound clips as the disc's own ADPCM blocks, both deflated like the other data, the movies and songs as the disc's sectors in a packed form that gives every byte back (the songs' sound and the movies' frames through coders of the engine's own, `src/pack/xacodec.c` and `src/pack/mdcodec.c`), both in chunks that are read and unpacked as they play, and the content scripts, so a pack alone starts the game. A game run from a pack draws the same frames as one run from the disc. A pack holds game data: it is a build product and is never distributed.
 
 `bustpack` makes and inspects packs. `make` builds it beside the game (`build/bustpack`; `make pack` builds it alone).
 

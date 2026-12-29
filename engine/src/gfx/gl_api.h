@@ -80,6 +80,9 @@ enum {
 	GL_TEXTURE_WRAP_S = 0x2802,
 	GL_TEXTURE_WRAP_T = 0x2803,
 	GL_CLAMP_TO_EDGE = 0x812F,
+	GL_REPEAT = 0x2901,
+	GL_UNSIGNED_SHORT_5_5_5_1 = 0x8034,
+	GL_HIGH_FLOAT = 0x8DF2,
 	GL_TEXTURE0 = 0x84C0,
 	GL_TEXTURE1 = 0x84C1,
 	GL_TEXTURE2 = 0x84C2,
@@ -128,7 +131,8 @@ enum {
  * depth clear and desktop 3.3 no float one; glInvalidateFramebuffer is ES 3.0's and desktop 4.3's, glDiscardFramebufferEXT ES 2.0's
  * extension for the same (EXT_discard_framebuffer); the uniform blocks' calls are ES 3.0's and desktop 3.1's (the GPU
  * meshes, which a context without them does not get); a linked program's binary is ES 3.0's and desktop 4.1's (gfx_gl.c
- * "program binaries": without it an effect's programs are linked where they are set). */
+ * "program binaries": without it an effect's programs are linked where they are set); glGetShaderPrecisionFormat is
+ * ES 2.0's and desktop 4.1's (whether a fragment shader has highp floats: the lite pipeline's test). */
 #define BUST_GL_OPTIONAL_FUNCS(X) \
 	X(void, glGetProgramBinary, (GLuint, GLsizei, GLsizei *, GLenum *, void *)) \
 	X(void, glProgramBinary, (GLuint, GLenum, void const *, GLsizei)) \
@@ -139,6 +143,7 @@ enum {
 	X(void, glDepthRangef, (GLfloat, GLfloat)) \
 	X(void, glInvalidateFramebuffer, (GLenum, GLsizei, GLenum const *)) \
 	X(void, glDiscardFramebufferEXT, (GLenum, GLsizei, GLenum const *)) \
+	X(void, glGetShaderPrecisionFormat, (GLenum, GLenum, GLint *, GLint *)) \
 	X(void, glBindBufferBase, (GLenum, GLuint, GLuint)) \
 	X(GLuint, glGetUniformBlockIndex, (GLuint, GLchar const *)) \
 	X(void, glUniformBlockBinding, (GLuint, GLuint, GLuint)) \
@@ -218,6 +223,7 @@ enum {
 	X(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
 	X(void, glUniform1i, (GLint, GLint)) \
 	X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
+	X(void, glUniform3f, (GLint, GLfloat, GLfloat, GLfloat)) \
 	X(void, glUniform2i, (GLint, GLint, GLint)) \
 	X(void, glUseProgram, (GLuint)) \
 	X(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, void const *)) \

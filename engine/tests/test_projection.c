@@ -201,6 +201,21 @@ int main(void)
 				break;
 			}
 		}
+		/* the bound a skipped node's test stands on (mesh_soft.c run_off): no divide under bust_gte_div_least of its own
+		 * distance, and that bound never rises with the distance, so the farthest point's holds for every nearer one */
+		int under = 0, rises = 0, reached = 0;
+		for (u32 h = 1; h <= (u32)BUST_GTE_DIV_H_MOST; h++) {
+			s32 before = 0x1ffff;
+			for (u32 sz = 0; sz <= 0xffff; sz++) {
+				s32 const least = bust_gte_div_least(h, sz), hw = bust_gte_div(h, sz);
+				under += hw < least;
+				reached += hw == least;
+				rises += least > before;
+				before = least;
+			}
+		}
+		CHECK(under == 0 && rises == 0, "no divide falls under its bound, which never rises with the distance (%d under, %d rises)", under, rises);
+		CHECK(reached > 0, "the bound is reached (%d times): it is no lower than it must be", reached);
 	}
 
 	printf("%s\n", failures ? "FAILURES" : "OK");

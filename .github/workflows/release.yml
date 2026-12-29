@@ -182,7 +182,7 @@ jobs:
           RELEASE: "1"
           ABIS: arm64-v8a armeabi-v7a x86 x86_64
           VERSION_CODE: ${{ github.run_number }}
-        run: KEYSTORE="$RUNNER_TEMP/release.keystore" VERSION_NAME="${VER#v}" android/build.sh
+        run: KEYSTORE="$RUNNER_TEMP/release.keystore" VERSION_NAME="${VER#v}" ports/android/build.sh
       - name: Package
         if: steps.key.outputs.have == '1'
         run: |
@@ -195,7 +195,7 @@ jobs:
           path: dist/OpenGroove-*.apk
 
   ios:
-    # Built on Linux (engine/ios/build.sh): an ad-hoc signed .ipa that a sideloading tool signs again on install.
+    # Built on Linux (engine/ports/ios/build.sh): an ad-hoc signed .ipa that a sideloading tool signs again on install.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -210,7 +210,7 @@ jobs:
       - name: Build
         working-directory: engine
         # the bundle's version is numbers only: v0.1.0-rc1 -> 0.1.0
-        run: v="${VER#v}"; RELEASE=1 VERSION="${v%%-*}" ios/build.sh
+        run: v="${VER#v}"; RELEASE=1 VERSION="${v%%-*}" ports/ios/build.sh
       - name: Package
         run: |
           mkdir -p dist

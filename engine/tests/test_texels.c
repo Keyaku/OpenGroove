@@ -1,7 +1,9 @@
 /* test_texels.c — the texel kinds a GPU back end keeps beside a texture (src/gfx/texels.h): a 4-bit texture's cells and
  * palette rows, the kinds a box spans under a row, the wide form an index over 15 turns on, a direct texture's alpha,
- * the version a change of kinds takes, and the memo's answers. No disc needed.
+ * the version a change of kinds takes, and the memo's answers; and the shaders' wrap of a texel into its texture. No disc
+ * needed.
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -102,10 +104,58 @@ static void check_direct(void)
 	bust_texels_free(&k);
 }
 
+/* The fragment shaders' wrap of a texel into its texture (vk/scene.frag main and up_index, gfx_gl.c scene_fs), in the
+ * single-precision floats they work in: the texel less the size times the floor of (the texel + 0.5) x the size's
+ * reciprocal, the reciprocal rounded as the vertex shader's division rounds it. It must be the whole-number remainder
+ * for every size a plane can have (a texture's side to 8191, held at up to four times it) and every texel a polygon's
+ * coordinates reach, the ones on either side of each multiple of the size first. */
+static int wrap_of(volatile float const texel, volatile float const size)
+{
+	volatile float const recip = 1.0f / size;
+	volatile float const half = texel + 0.5f;
+	volatile float const q = floorf(half * recip);
+	volatile float const prod = size * q;
+	return (int)(texel - prod);
+}
+
+static void check_wrap(void)
+{
+	int bad = 0;
+	for (int size = 1; size <= 4 * 8191 && bad < 5; size += size < 4200 ? 1 : 7) {
+		for (int k = -40; k <= 40 && bad < 5; k++) {
+			for (int d = -2; d <= 2; d++) {
+				int const texel = k * size + d, want = ((texel % size) + size) % size;
+				if (texel < -1000000 || texel > 1000000) {
+					continue;
+				}
+				int const got = wrap_of((float)texel, (float)size);
+				if (got != want) {
+					CHECK(false, "texel %d wraps into a size of %d as %d (%d)", texel, size, want, got); bad++;
+				}
+			}
+		}
+	}
+	/* every texel of a wide range, for the sizes that are and are not a power of two */
+	static int const sizes[] = { 1, 2, 3, 5, 7, 16, 24, 48, 63, 64, 96, 100, 127, 128, 192, 255, 256, 384, 511, 640, 768, 1023, 3072, 4095, 8191 };
+	for (size_t i = 0; i < sizeof sizes / sizeof sizes[0] && bad < 5; i++) {
+		int const size = sizes[i];
+		for (int texel = -70000; texel <= 70000; texel++) {
+			int const want = ((texel % size) + size) % size, got = wrap_of((float)texel, (float)size);
+			if (got != want) {
+				CHECK(false, "texel %d wraps into a size of %d as %d (%d)", texel, size, want, got);
+				if (++bad >= 5) {
+					break;
+				}
+			}
+		}
+	}
+}
+
 int main(void)
 {
 	check_indexed();
 	check_direct();
+	check_wrap();
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;
 	}

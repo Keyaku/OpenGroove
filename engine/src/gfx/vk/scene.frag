@@ -7,6 +7,8 @@ layout(constant_id = 2) const bool SOLID = false;    // no transparency test: ev
 layout(constant_id = 4) const int FILTER = 0;        // TEXTURE UPSCALING's filter (upscale.h BUST_UPSCALE_FILTER_*): 1 SMOOTH, 2 CONTOUR, 3 ADAPTIVE
 
 layout(constant_id = 5) const bool COVER = false;    // a layer's opaque draw of CONTOUR's planes alone: the lettering's share of each pixel goes out as the alpha
+layout(constant_id = 6) const bool FLAT = false;     // untextured polygons alone: no texel is read (gfx_vk.c PIPE_FLAT)
+layout(constant_id = 7) const bool WRAP = true;      // the texel is wrapped into its texture; false (gfx_vk.c PIPE_INSIDE): the polygons read none past the atlas's ring
 
 layout(location = 0) in vec2 vUV;
 layout(location = 1) in vec3 vCol;
@@ -59,9 +61,7 @@ const float DITHER[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -
 uint up_index(vec2 t)
 {
 	vec2 size = vTexF.zw;
-	t -= size * floor(t * vPalF.xy);
-	t -= size * step(size, t);
-	t += size * (1.0 - step(0.0, t));
+	t -= size * floor((t + 0.5) * vPalF.xy);   // main's wrap
 	return texelFetch(uIndex, ivec2(t + vTexF.xy), 0).r;
 }
 vec4 up_entry(uint i) { return texelFetch(uPal, ivec2(int(i), int(vPalF.z)), 0); }
@@ -243,17 +243,25 @@ void main() {
 	// the Gouraud colour, rounded to 8 bits as the GPU does
 	vec3 sh = floor(vCol * 255.0 + 0.5);
 	// the texel, wrapped into the texture (gfx_gl.c's scene_fs: in floats, the size's reciprocal the vertex shader's),
-	// then its place in the plane
+	// then its place in the plane. The quotient is taken half a texel in: a whole texel over a whole size is then at
+	// least half a size's reciprocal from a whole number, far more than the reciprocal's rounding moves it, so its
+	// floor is the exact one and nothing is left to set right (two selects a pixel did that before: a fifth of this
+	// shader's time on a tile-based phone GPU)
 	vec2 size = vTexF.zw;
 	vec2 tf = floor(vUV);
-	tf -= size * floor(tf * vPalF.xy);
-	tf -= size * step(size, tf);
-	tf += size * (1.0 - step(0.0, tf));
+	// a polygon that stays in its texture reads at most the ring around its plane (gpu_draw.h BUST_GPU_RING), where the
+	// wrap's own texel is: the same pixels without it, a seventh less of this shader on such a GPU
+	if (WRAP) tf -= size * floor((tf + 0.5) * vPalF.xy);
 	ivec2 t = ivec2(tf + vTexF.xy);
 	vec4 tx;
 	float ink = 1.0;
 	bool letter = false;
-	if (DIRECT) {
+	if (FLAT) {
+		// an untextured polygon's texel is the atlas's neutral one, 128 in every channel (gpu_draw.c
+		// bust_gpu_frame_flat_place): its value here, and neither read of it (two a pixel, each a pass of the texture unit
+		// over the polygon on a tile-based GPU). It is opaque to every pass such a polygon is drawn in.
+		tx = vec4(128.0 / 255.0);
+	} else if (DIRECT) {
 		tx = texelFetch(uDirect, t, 0);
 	} else if (FILTER != 0 && vPalF.w > 1.5) {
 		vec2 dx = dFdx(vUV), dy = dFdy(vUV);
@@ -270,16 +278,23 @@ void main() {
 	// the alpha carries the STP bit (0 transparent, 0.5 STP clear, 1 STP set); the pass's range is the vertex shader's
 	// (a shader that can discard is shaded for every layer of a pixel on a tile-based GPU; one that cannot, for the visible
 	// layer alone and nothing behind it)
-	if (!SOLID) { if (letter ? ink <= 0.0 : tx.a < vKill.x || tx.a > vKill.y) discard; }
+	if (!SOLID && !FLAT) { if (letter ? ink <= 0.0 : tx.a < vKill.x || tx.a > vKill.y) discard; }
 	// Gouraud modulation: texel * vertex_colour / 128, truncated; over 255 the target's 8 bits (or the console's
-	// colour below) stop it
-	vec3 texel = floor(tx.rgb * 255.0 + 0.5);
-	vec3 c = floor(texel * sh * (1.0 / 128.0));
+	// colour below) stop it. The neutral texel leaves the colour as it is: 128 x a whole number / 128
 #ifdef FX
+	vec3 texel = FLAT ? vec3(128.0) : floor(tx.rgb * 255.0 + 0.5);
+	vec3 c = FLAT ? sh : floor(texel * sh * (1.0 / 128.0));
 	// the shade stage, on the 3D scene's polygons: the modulated colour, the Gouraud colour and the texel, 0..255 (the
 	// colour past 255 where a bright shade lights a bright texel). What it returns is rounded and stopped at 0 and 255 by
 	// the target's 8 bits, or by the console's colour below: nothing here, once a layer of a pixel
 	if (vScene != 0.0) c = fx_shade(c, sh, texel);
+#else
+	// A texel as it is read is n / 255, and n x the colour / 128 is a whole number of 128ths: the product of the read value
+	// and the colour x 255 / 128, a 500th added (far more than the floats' rounding moves it, far less than a 128th), has
+	// that quotient's floor, for all 256 x 256 pairs, without the texel's own rounding to n (a product, a sum and a floor
+	// less a pixel: such a GPU pays for each as for a part of a texel read). A filter's blend of colours is no n / 255:
+	// rounded to 8 bits first, as before
+	vec3 c = FLAT ? sh : FILTER != 0 ? floor(floor(tx.rgb * 255.0 + 0.5) * sh * (1.0 / 128.0)) : floor(tx.rgb * (sh * (255.0 / 128.0)) + 0.002);
 #endif
 	if (PS1) {   // the dither by the pixel's place (row 0 on top), then 5 bits a channel expanded by bit replication
 #ifdef FX

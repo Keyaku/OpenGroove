@@ -93,12 +93,39 @@ int main(void)
 		bust_renderer *const sw = bust_gfx_create(W, H);
 		bust_renderer *const hw = bust_gfx_create(W, H);
 		bust_gfx_attach_gl(hw, gl);
-		upscale_check(sw, hw, "texture upscaling");
-		bust_gfx_set_upscale_method(hw, BUST_UPSCALE_SMOOTH);
-		bust_gfx_set_upscale(hw, 2);
-		filter_check(hw, bust_gl_filters(gl), "the filters");
-		part_check(hw, "texture upscaling");
-		kinds_scaled_check(sw, hw, "texture upscaling");
+		if (bust_gl_is_lite(gl)) {
+			/* BUST_GL_LITE=1 with BUST_GLES=2: the lite pipeline holds a texture's own texels, so the setting scales
+			 * nothing and the scene's textures are drawn as the software rasteriser draws them unscaled */
+			CHECK(getenv("BUST_WEAK_GPU") || bust_gfx_gpu_weak(hw), "a GPU the lite pipeline draws counts as a weak one (TEXTURE UPSCALING offers OFF and AUTO)");
+			u8 index[UP_W * UP_H];
+			for (int i = 0; i < UP_W * UP_H; i++) {
+				index[i] = (u8)((i % UP_W / 3 + i / UP_W / 2) % 5);
+			}
+			bust_texture t;
+			upscale_texture(&t, index, true);
+			u32 const hid = bust_gfx_upload_texture(hw, &t);
+			bust_texture_free(&t);
+			upscale_texture(&t, index, false);
+			u32 const sid = bust_gfx_upload_texture(sw, &t);
+			bust_texture_free(&t);
+			for (int scale = 1; scale <= 4; scale += 3) {
+				bust_gfx_set_upscale(hw, scale);
+				for (int row = 0; row < 2; row++) {
+					upscale_settle(hw, hid, row);
+					upscale_draw(sw, sid, 1, row);
+					int const d = upscale_diff(sw, hw);
+					CHECK(d == 0, "the lite pipeline at TEXTURE UPSCALING %dX, row %d: %d pixels differ from the unscaled texture's", scale, row, d);
+				}
+			}
+			CHECK(part_sent(hw) == 0, "the lite pipeline has no texel scaled (%llu)", (unsigned long long)part_sent(hw));
+		} else {
+			upscale_check(sw, hw, "texture upscaling");
+			bust_gfx_set_upscale_method(hw, BUST_UPSCALE_SMOOTH);
+			bust_gfx_set_upscale(hw, 2);
+			filter_check(hw, bust_gl_filters(gl), "the filters");
+			part_check(hw, "texture upscaling");
+			kinds_scaled_check(sw, hw, "texture upscaling");
+		}
 		bust_gfx_attach_gl(hw, NULL);
 		bust_gfx_destroy(sw);
 		bust_gfx_destroy(hw);

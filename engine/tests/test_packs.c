@@ -186,14 +186,19 @@ int main(void)
 	CHECK(!bust_packs_page_run("shader_1"), "another page's action is not taken");
 
 	/* a system without the import and without a restart of its own (iOS): no IMPORT row, the question says the game closes */
-	bust_packs_page_set_system(false, false, true, false);
+	bust_packs_page_set_system(false, false, true, false, true);
 	int const ios = bust_packs_page_rows(rows, BUST_PAGE_ROWS, title, sizeof title);
 	CHECK(ios == rn - 1 && row_of(rows, ios, "IMPORT GAME DATA") < 0 && row_of(rows, ios, "FOLDER") == 8 && !strcmp(rows[8].value, "FILES APP") && rows[9].gap == 8,
 		"no IMPORT row, the folder is the Files app's (%d)", ios);
 	CHECK(bust_packs_page_run("gd_folder") && bust_packs_page_take(path, sizeof path) == BUST_PACKS_ASK_NONE, "which has no folder to choose");
 	CHECK(strstr(rows[2].confirm[1], "CLOSES"), "the question says the game closes (%s)", rows[2].confirm[1]);
 	CHECK(bust_packs_page_help("gd_folder", help, sizeof help) && !strstr(help, a) && strstr(help, "Files app"), "the folder's help names the Files app, no path (%s)", help);
-	bust_packs_page_set_system(true, true, false, true);
+	/* a machine without a dialog to choose a folder: its packs and BACK alone */
+	bust_packs_page_set_system(false, false, false, false, false);
+	int const bare = bust_packs_page_rows(rows, BUST_PAGE_ROWS, title, sizeof title);
+	CHECK(row_of(rows, bare, "PACKS FOLDER") < 0 && row_of(rows, bare, "FOLDER") < 0 && row_of(rows, bare, "IMPORT GAME DATA") < 0
+		&& row_of(rows, bare, "IMPORTED PACKS") == 0 && row_of(rows, bare, "BACK") == bare - 1, "no folder's rows and no IMPORT (%d)", bare);
+	bust_packs_page_set_system(true, true, false, true, true);
 
 	/* the folder the player chose: its packs after the app's own, a copy of one of those (another file, the same content)
 	 * left out, the rest under ORIGINAL and MODS */

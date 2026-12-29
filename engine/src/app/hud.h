@@ -28,6 +28,9 @@ void bust_hud_set_faces(int side, bust_icons_scheme const *sc, int const btn[4],
  * BUST_TF_PIXEL) at the same 6-unit cell when it is there. */
 void bust_hud_word(bust_renderer *r, int x, int y, char const *text, u32 color);
 bool bust_hud_face(bust_renderer *r, int side, int x, int y, int w, int h, int nib, bool lit);
+/* The four face symbols of each side's icon set made ready for a round's prompts and attack buttons (bust_padicons_warm):
+ * called behind a round's loading page, so no pass of the round reads an icon's file. */
+void bust_hud_warm_faces(bust_renderer *r);
 /* A step or button shown as not to press (ENTERED STEPS, ATTACK BUTTON): its plain picture at BUST_HUD_DIM_SHADE (0x80 full);
  * on the beat's flash an entered step's plain picture rises to BUST_HUD_DIM_FLASH, never the lit one. */
 enum { BUST_HUD_DIM_SHADE = 0x30, BUST_HUD_DIM_FLASH = 0x60 };

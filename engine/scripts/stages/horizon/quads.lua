@@ -18,6 +18,21 @@ function Q.rect(x0, y0, x1, y1, tex, row, u0, v0, u1, v1)
 		u = { u8(u0), u8(u1), u8(u0), u8(u1) }, v = { u8(v0), u8(v0), u8(v1), u8(v1) } }
 end
 
+-- a rectangle made by Q.rect moved to (x0, y0)..(x1, y1), written into its own tables
+function Q.place(q, x0, y0, x1, y1)
+	local bx, by = q.bx, q.by
+	x0, y0, x1, y1 = s16(x0), s16(y0), s16(x1), s16(y1)
+	bx[1], bx[2], bx[3], bx[4] = x0, x1, x0, x1
+	by[1], by[2], by[3], by[4] = y0, y0, y1, y1
+end
+
+-- its texel rows v0..v1, written into its own table
+function Q.rows(q, v0, v1)
+	local v = q.v
+	v0, v1 = u8(v0), u8(v1)
+	v[1], v[2], v[3], v[4] = v0, v0, v1, v1
+end
+
 -- quad k (0-based) over points pts (x, y pairs) by the index table idx (4 a quad), texels from the (u, v, w, h) table uv
 function Q.indexed(pts, idx, k, uv, tex, row)
 	local q = { bx = {}, by = {}, tex = tex, row = row }
@@ -53,7 +68,8 @@ function Q.table_quads(t, tex, out)
 end
 
 -- this instance's panorama lists (bust.stage.pano, kept until written again): content(self, ctx, layer, key) for each band
--- layer and half key (the half's parity, or for a by-index panorama its index & 3)
+-- layer and half key (the half's parity, or for a by-index panorama its index & 3); nil from it is the list it gave
+-- before, standing for one more write
 function Q.publish(self, ctx, content, layers, keys)
 	for layer = 0, layers - 1 do for key = 0, keys - 1 do bust.stage.pano(layer, key, content(self, ctx, layer, key)) end end
 end

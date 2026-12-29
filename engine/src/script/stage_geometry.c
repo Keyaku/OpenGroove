@@ -271,7 +271,7 @@ bool bust_stage_geometry_build(char const *const code, bust_mesh *m, int const *
 			nf2->rgb[0] = c255(mean.x); nf2->rgb[1] = c255(mean.y); nf2->rgb[2] = c255(mean.z);
 			nf2->abr = (s8)abr;
 			nf2->double_sided = dbl;
-			nf2->far = far;
+			nf2->backmost = far;
 		}
 		m->nodes[node].type = m->nodes[node].type == 3 ? 3 : 1;
 		lua_settop(L, faces);

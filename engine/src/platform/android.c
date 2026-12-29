@@ -1,5 +1,5 @@
 /* android.c — the Android start-up (.claude/docs/engine/ANDROID.md): HOME/XDG in internal storage, the game data (the OBB that
- * bustpack obb writes, or what android/push-data.sh pushed), the committed scripts copied out of the APK's assets,
+ * bustpack obb writes, or what ports/android/push-data.sh pushed), the committed scripts copied out of the APK's assets,
  * then the engine on a large stack. */
 #if defined(__ANDROID__)
 #include "android.h"
@@ -25,6 +25,11 @@
 #include <SDL3/SDL_main.h>
 
 #include "../app/paths.h"
+#include "../util/machine.h"
+
+#if !BUST_MACHINE_PHONE
+#error "the build names ports/android/src/android_machine.h as BUST_MACHINE_H (util/machine.h)"
+#endif
 
 int bust_android_display_modes(int (*out)[3], int const max)
 {
@@ -149,7 +154,7 @@ static int call_static_ints(char const *const name, int *const out, int const ma
 
 bool bust_android_desktop_mode(void) { return call_static("desktopMode", "()Z"); }
 
-/* AAudio's own functions (libaaudio, Android 8.0 on), looked up once: the stream SDL publishes (android/build.sh's patch)
+/* AAudio's own functions (libaaudio, Android 8.0 on), looked up once: the stream SDL publishes (ports/android/build.sh's patch)
  * is read with them. */
 typedef int (*aa_timestamp_fn)(void *stream, int clockid, int64_t *frame_position, int64_t *time_ns);
 typedef int64_t (*aa_frames_fn)(void *stream);
@@ -244,7 +249,7 @@ bool bust_android_output_latency(double *const seconds)
 	if (s < 0.0 || s > 1.0) {
 		return false;
 	}
-	/* what SDL's ring holds ahead of the stream when it was not given the low-latency mode (android/build.sh's patch) */
+	/* what SDL's ring holds ahead of the stream when it was not given the low-latency mode (ports/android/build.sh's patch) */
 	*seconds = s + (double)SDL_GetNumberProperty(SDL_GetGlobalProperties(), "SDL.audio.aaudio.queued", 0) / hz;
 	return true;
 }
@@ -949,7 +954,7 @@ void bust_android_setup(void)
 		}
 		setenv("BUST_PACKS_NAMES", names, 0);
 	}
-	/* the disc tree or a pack pushed by android/push-data.sh: internal storage first, then the external one */
+	/* the disc tree or a pack pushed by ports/android/push-data.sh: internal storage first, then the external one */
 	char const *const roots[] = { own, ext };
 	for (int i = 0; i < 2; i++) {
 		snprintf(buf, sizeof buf, "%s/disc", roots[i]);

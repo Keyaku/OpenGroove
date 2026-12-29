@@ -370,20 +370,23 @@ test-run/gfx_gl_es1: build/test_test_gfx_gl
 	@sh tests/run_test.sh gfx_gl_es1 $< "$(DISC)" $(TEST_ENV) BUST_GLES=1
 test-run/gfx_gl_es2: build/test_test_gfx_gl
 	@sh tests/run_test.sh gfx_gl_es2 $< "$(DISC)" $(TEST_ENV) BUST_GLES=2
+# the same checks through the lite pipeline (gfx_gl.c: an ES 2.0 context's without highp fragment floats)
+test-run/gfx_gl_lite: build/test_test_gfx_gl
+	@sh tests/run_test.sh gfx_gl_lite $< "$(DISC)" $(TEST_ENV) BUST_GLES=2 BUST_GL_LITE=1
 # the Vulkan back end on its own shaders as the engine's compiler builds them (BUST_VK_SHC=1, src/gfx/shc.h), not the
 # SPIR-V the build carries: the same pictures, so the compiler is checked against the one the build used
 test-run/gfx_vk_shc: build/test_test_gfx_vk
 	@sh tests/run_test.sh gfx_vk_shc $< "$(DISC)" $(TEST_ENV) BUST_VK_SHC=1
 test-run/gpu_mesh_shc: build/test_test_gpu_mesh
 	@sh tests/run_test.sh gpu_mesh_shc $< "$(DISC)" $(TEST_ENV) BUST_VK_SHC=1
-TEST_VARIANTS := gfx_gl_es1 gfx_gl_es2 gfx_vk_shc gpu_mesh_shc
+TEST_VARIANTS := gfx_gl_es1 gfx_gl_es2 gfx_gl_lite gfx_vk_shc gpu_mesh_shc
 
 test: $(addprefix test-run/,$(TEST_NAMES) $(TEST_VARIANTS))
 	@sh tests/report.sh $(TEST_NAMES) $(TEST_VARIANTS)
 
 # The tests that need the disc tree, its extracted content or the battle RAM (CI has none): `make test-nodata` runs all
 # the others, each of which must pass on a machine with no game data at all.
-DATA_TESTS := art_font beat light_sets stage_depth stage_layers char_materials beat_music camera_rounds chart completion content custom_dancer dancer_pos data_check mesh_threads gpu_mesh extract_dancer \
+DATA_TESTS := art_font beat light_sets stage_depth stage_layers char_materials beat_music camera_rounds chart completion content custom_dancer dancer_pos data_check mesh_threads gpu_mesh gl_lite extract_dancer \
 	extract_floor frontend frontend_draw icons kapo_replay light_anim light_replay loading_page mesh mod_files mods music \
 	sound_page mod_page list_fit early_cues panorama pose pose_blend progression ref_sfx roster round_release round_reset script_camera \
 	shadow_nodes sound_cues stage stage_fx char_packets char_pool chart_oracle kery_swap $(addprefix attack_replay_,$(ATTACK_CAPTURES))

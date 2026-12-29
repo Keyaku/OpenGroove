@@ -6,6 +6,7 @@
 
 #include "../game/beat.h"
 #include "../script/stage_script.h"
+#include "../util/sect.h"
 
 void bust_stage_behaviours_init(bust_battle_setup *const s, bust_battle_state *const b)
 {
@@ -74,18 +75,18 @@ void bust_stage_behaviours_tick(bust_battle_setup *const s, bust_battle_state *c
 {
 	bust_scene *const sc = s->scene;
 	bool const frame = (b->clock.tick & 1) == 0;
-	bust_stage_world_at(s, (f64)b->clock.tick);
+	BUST_SECT("stage world", bust_stage_world_at(s, (f64)b->clock.tick));
 	/* the poses' last change (scene.h smooth_props): every frame's, and a tick hook's that poses again between frames */
 	u32 const before = poses_hash(sc);
-	bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_TICK);
+	BUST_SECT("scripts' tick", bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_TICK));
 	if (frame) {
-		bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_FRAME);
+		BUST_SECT("scripts' frame", bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_FRAME));
 	}
 	if (frame) {
 		bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_BEFORE_LIGHTS);
 	}
 	if (sc->light_on && frame) {
-		bust_light_anim_frame(&s->lights, tier, b->ctx.beat_counter, 2, sc->light);
+		BUST_SECT("lights", bust_light_anim_frame(&s->lights, tier, b->ctx.beat_counter, 2, sc->light));
 	}
 	if (frame) {
 		bust_stage_scripts_run(s, b, r, tier, BUST_STAGE_HOOK_AFTER_LIGHTS);

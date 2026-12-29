@@ -360,7 +360,7 @@ typedef struct {
 	int renderer;           /* a bust_renderer_kind */
 	int render_rate;        /* frames a second, BUST_RENDER_RATE_MAX for no cap */
 	int lock_rate;          /* draw only when the game clock says so */
-	int ps1_colour;         /* 15-bit colour with the GPU's dither */
+	int ps1_colour;         /* COLOUR DEPTH, a bust_colour_depth: 24-bit, the console's 15-bit with the GPU's dither, or a 16-bit frame */
 	int tex_upscale;        /* TEXTURE UPSCALING: OFF, AUTO or the scale (BUST_TEX_UPSCALE_*; gfx.h bust_gfx_set_upscale); off by default, AUTO with ENHANCED */
 	int font_smooth;        /* FONT SMOOTHING: AUTO, ON or OFF, the default (BUST_FONT_SMOOTH_*) */
 	int dither;             /* the dither under the 15-bit colour (off: plain truncation, banded); a setting of its own, whatever the graphics type */
@@ -556,6 +556,23 @@ bool bust_settings_mobile(bust_settings const *s);
  * AUTO alone (options.c) and is drawn without its filters. Not stored. */
 void bust_settings_set_weak_gpu(bust_settings *s, bool weak);
 bool bust_settings_weak_gpu(bust_settings const *s);
+/* A machine of one graphics set (the PSP, whose chip draws the fixed-function pipeline: gfx/ff.h), told by main.c: the PS1
+ * type's values, the console's colour and the screen's own size whatever the file or a graphics type says. RENDER ASPECT,
+ * DITHERING and FRAME RATE stay the player's, the only rows of the picture listed there (options.c bust_option_hidden);
+ * its FRAME RATE is the round's too (bust_settings_console_pace). Not stored. */
+void bust_settings_set_fixed_set(bust_settings *s, bool on);
+bool bust_settings_fixed_set(bust_settings const *s);
+/* A machine whose processor's clock the system grants (util/machine.h BUST_MACHINE_CLOCK), told by main.c: the clock in
+ * force (MHz; 0: no such machine) and the lowest a round's picture is drawn every pass at, `round_full`. The clock is
+ * the system's: no row, not stored. */
+void bust_settings_set_clock(bust_settings *s, int mhz, int round_full);
+int bust_settings_clock(bust_settings const *s);
+/* A round's pictures a second (a round and its pause, practice's play, the Dance View): FRAME RATE, but
+ * BUST_ROUND_HZ_SLOW under a clock below `round_full`, where a round's pass does not fit a faster picture's time. The
+ * menus keep FRAME RATE. */
+enum { BUST_ROUND_HZ_SLOW = 30 };
+int bust_settings_round_hz(bust_settings const *s);
+bool bust_settings_round_slowed(bust_settings const *s);
 bool bust_settings_phone(bust_settings const *s);
 int bust_settings_show_fps(bust_settings const *s);
 void bust_settings_set_show_fps(bust_settings *s, int on);
@@ -652,6 +669,14 @@ int bust_settings_renderer(bust_settings const *s);
  * (every second vblank: 25 Hz PAL, 30 NTSC-U; main.c battle_frame), nothing is drawn between ticks, the stage objects and
  * the placement step at that rate. The other types draw every frame at the chosen rate. */
 bool bust_settings_ps1_look(bust_settings const *s);
+/* That motion is in force: under the PS1 look, but on a machine of one graphics set drawing BUST_CONSOLE_PACE_UNDER
+ * pictures a second and more. Such a machine has no other type to choose for a smooth round, so its FRAME RATE is the
+ * round's as well (bust_settings_round_hz): 30 keeps the console's pictures, a higher rate draws every pass as the other
+ * types do. */
+enum { BUST_CONSOLE_PACE_UNDER = 45 };
+bool bust_settings_console_pace(bust_settings const *s);
+/* The same outside a round, where the rate is FRAME RATE itself (a round's may be lower: bust_settings_round_hz). */
+bool bust_settings_console_pace_menus(bust_settings const *s);
 void bust_settings_set_renderer(bust_settings *s, int kind);
 /* The renderer the ENHANCED type draws with: OpenGL until the renderer benchmark (app/renderer_bench.h) names the faster
  * of the two on this machine. One value for every settings object of the run. With `s`, a settings object whose type
@@ -669,6 +694,12 @@ int bust_settings_rate_choices(bust_settings const *s, int *out, int max);
 void bust_settings_set_render_rate(bust_settings *s, int rate);
 int bust_settings_lock_rate(bust_settings const *s);
 void bust_settings_set_lock_rate(bust_settings *s, int on);
+/* COLOUR DEPTH. 24-bit; the console's 15-bit (gfx.h bust_gfx_set_ps1_colour); or the frame in 16 bits
+ * (bust_gfx_set_frame16), which only the Vulkan back end draws: the others show 24-bit under it. */
+typedef enum { BUST_COLOUR_24, BUST_COLOUR_PS1, BUST_COLOUR_16, BUST_COLOUR_COUNT } bust_colour_depth;
+int bust_settings_colour_depth(bust_settings const *s);
+void bust_settings_set_colour_depth(bust_settings *s, int depth);
+/* The console's colour: COLOUR DEPTH at 15-bit, and the choice between it (on) and 24-bit. */
 int bust_settings_ps1_colour(bust_settings const *s);
 void bust_settings_set_ps1_colour(bust_settings *s, int on);
 int bust_settings_projection(bust_settings const *s);
@@ -749,6 +780,8 @@ bool bust_settings_save(bust_settings const *s, char const *path);
 /* A hash of the bytes bust_settings_save would write (with projection / preset in place of the settings' own when
  * projection >= 0, as bust_settings_save_with_projection): equal hashes, an unchanged file. */
 u64 bust_settings_fingerprint(bust_settings const *s, int projection, int preset);
+/* Those bytes themselves in a new block (bust_free), their count in *size; NULL without memory. */
+u8 *bust_settings_file_bytes(bust_settings const *s, int projection, int preset, size_t *size);
 bool bust_settings_load(bust_settings *s, char const *path);
 
 /* The default settings file path, under the player's config directory. */

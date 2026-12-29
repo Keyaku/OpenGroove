@@ -8,8 +8,7 @@ local s16, idiv, imod, asr = bust.math.s16, bust.math.idiv, bust.math.imod, bust
 
 local M = {}
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function sin12(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local sin12 = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 
 local function rnd_mod(self, n) return n ~= 0 and imod(self.rng:next(), n) or 0 end   -- f_801e284c
 local function rnd_sym(self, n)                                                          -- f_801e2804
@@ -32,8 +31,9 @@ function M.init(self, ctx)
 			w = 300, h = 0x28, flip = 0, frame = 0, phase = 0, timer = 0 }
 	end
 	self.spark = {}
-	for k = 0, 63 do self.spark[k] = { alive = false } end
-	self.gate = 0
+	-- the sparks' records are made once; spark_on: the set's records in use (one is taken off once, as its spark ends)
+	for k = 0, 63 do self.spark[k] = { alive = false, fresh = false, cell = 0, bright = 0, pos = { 0, 0, 0 } } end
+	self.gate, self.spark_on = 0, {}
 	-- an FT4 from the projected base: half width (w << 10) / 5 / otz, up 2 (h << 8) / otz; u (frame + 1) * 32 .. + 31, v 0xc0
 	-- .. 0xff, additive (tpage | 0x20), the flames' row; the sparks: the EXE's billboard (0x80035b50), 16 x 16, scale 300,
 	-- additive, grey = the brightness's low byte, half sizes ((16 * 300 >> 12) << 5) / 5 / otz by (16 * 300 >> 12) << 2 / otz
@@ -62,7 +62,8 @@ local function spawn(self, x, y, z)   -- f_801e265c: the first free slot, bright
 	for k = 0, 63 do
 		local s = self.spark[k]
 		if not s.alive then
-			s.alive, s.cell, s.bright, s.pos, s.fresh = true, 0, 0xc0, { x, y, z }, true
+			local pos = s.pos
+			s.alive, s.cell, s.bright, s.fresh, pos[1], pos[2], pos[3] = true, 0, 0xc0, true, x, y, z
 			return
 		end
 	end
@@ -117,29 +118,33 @@ end
 
 -- the flames' sizes and cells, the sparks' places, brightness and cells; a spark gone dark is freed
 function M.show(self)
-	local p, fs, ss = self.params, self.flame_set, self.spark_set
+	local p, fs, ss, scene = self.params, self.flame_set, self.spark_set, bust.scene
 	if not fs then return end
 	for i = 0, p.count - 1 do
 		local f = self.flame[i]
-		bust.scene.billboard_at(fs, i + 1, f.pos[1], f.pos[2], f.pos[3], nil, f.w, f.h)
-		if f.frame ~= f.drawn_frame then bust.scene.billboard_cell(fs, i + 1, (f.frame + 1) * 32, 0xc0, 32, 64) f.drawn_frame = f.frame end
+		local pos, frame = f.pos, f.frame
+		scene.billboard_at(fs, i + 1, pos[1], pos[2], pos[3], nil, f.w, f.h)
+		if frame ~= f.drawn_frame then scene.billboard_cell(fs, i + 1, (frame + 1) * 32, 0xc0, 32, 64) f.drawn_frame = frame end
 	end
+	local on, uv, row, tim = self.spark_on, p.spark_uv, p.row, p.tim
 	for k = 0, 63 do
-		local s = self.spark[k]
+		local s, n = self.spark[k], k + 1
 		if s.alive then
-			local c = p.spark_uv[s.cell + 1]
+			local c, pos, bright = uv[s.cell + 1], s.pos, s.bright & 0xff
 			if s.fresh then
-				s.fresh = nil
-				bust.scene.billboard(ss, k + 1, s.pos[1], s.pos[2], s.pos[3], c[1], c[2], 16, 16, 0, p.row, p.tim, 0, "additive")
+				s.fresh = false
+				scene.billboard(ss, n, pos[1], pos[2], pos[3], c[1], c[2], 16, 16, 0, row, tim, 0, "additive")
 			else
-				bust.scene.billboard_at(ss, k + 1, s.pos[1], s.pos[2], s.pos[3])
-				bust.scene.billboard_cell(ss, k + 1, c[1], c[2], 16, 16)
+				scene.billboard_at(ss, n, pos[1], pos[2], pos[3])
+				scene.billboard_cell(ss, n, c[1], c[2], 16, 16)
 			end
-			bust.scene.billboard_size(ss, k + 1, 6, 4)
-			bust.scene.billboard_colour(ss, k + 1, s.bright & 0xff, s.bright & 0xff, s.bright & 0xff)
+			scene.billboard_size(ss, n, 6, 4)
+			scene.billboard_colour(ss, n, bright, bright, bright)
 			if s.bright == 0 then s.alive = false end
-		else
-			bust.scene.billboard_off(ss, k + 1)
+			on[k] = true
+		elseif on[k] then
+			scene.billboard_off(ss, n)
+			on[k] = false
 		end
 	end
 end

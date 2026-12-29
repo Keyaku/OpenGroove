@@ -219,14 +219,18 @@ void bust_hud_art_load(bust_hud_art *const a, bust_assets *const assets, bust_re
 		a->name_tex[id] = bust_gfx_upload_texture(r, &nt);
 		bust_gfx_lettering(r, a->name_tex[id]);
 	}
-	for (int i = 0; i < 4; i++) {
-		a->stock_frame[i] = (s8)bust_exe_u8(&exe, 0x80054d94u + (u32)i);
+	/* each table read into a copy of its own, then put in place whole: byte by byte, a link-time optimised build (the
+	 * PSP's) loses the bounds of the fields and warns of a write past them */
+	s8 stock[sizeof a->stock_frame];
+	for (int i = 0; i < BUST_ARRAY_LEN(stock); i++) {
+		stock[i] = bust_exe_s8(&exe, 0x80054d94u + (u32)i);
 	}
-	for (int i = 0; i < 7; i++) {
-		for (int k = 0; k < 4; k++) {
-			a->combo_glyph[i][k] = bust_exe_u8(&exe, 0x80054e04u + (u32)(i * 4 + k));
-		}
+	memcpy(a->stock_frame, stock, sizeof stock);
+	u8 glyph[sizeof a->combo_glyph];
+	for (int i = 0; i < BUST_ARRAY_LEN(glyph); i++) {
+		glyph[i] = bust_exe_u8(&exe, 0x80054e04u + (u32)i);
 	}
+	memcpy(a->combo_glyph, glyph, sizeof glyph);
 	if (bust_art_ja()) {
 		/* The Japanese banners keep their rectangles as immediates in each function, not in per-language tables (one
 		 * language, other art: .claude/docs/decomp/japan.md "The HUD"): {u, v, w, h} read at those instructions; u is the sheet's

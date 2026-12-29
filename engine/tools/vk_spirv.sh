@@ -8,6 +8,8 @@
 # the engine's compiler (src/gfx/shc.h) builds an effect's stages from when one is chosen (src/gfx/vk_fx.c).
 # and src/gfx/filter_glsl.h, scene.frag's filters as the macro gfx_gl.c's own fragment shader takes in.
 #   tools/vk_spirv.sh            (from engine/; a Vulkan build's tools: the Makefile fetches glslang)
+# A new shader: build/spirv links the code that names its arrays, so give src/gfx/vk/spirv.h and src/gfx/vk/glsl.h an empty
+# bust_vk_spv_<name> and bust_vk_glsl_<name> by hand first; this run then writes the real ones.
 set -eu
 cd "$(dirname "$0")/.."
 fl=src/gfx/filter_glsl.h

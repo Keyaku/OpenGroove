@@ -88,6 +88,9 @@ typedef struct {
 	bool giant_slot;
 } bust_battle_dancer;
 
+/* The song of the finale (DS_FINALE_OPEN starts it: song_request). */
+enum { BUST_BATTLE_FINALE_SONG = 0xe };
+
 typedef enum {
 	BUST_PHASE_PLAY = 0,   /* the song plays */
 	BUST_PHASE_SONG_END,   /* the stream ended; waiting for the last clips */
@@ -222,7 +225,7 @@ typedef struct {
 	bool fin_skipped;           /* the finale was skipped: the picture stays black until the round is left */               /* the finale follows the result's reaction (a skip is taken from then on) */
 	s32 fin_music_clock;        /* music_clock in the finale: 0 when its song starts (DS_FINALE_SYNC), +1 a tick (the camera's solo timeline) */
 	bool fin_parked;            /* the other player is parked in DS_DONE (DS_FINALE_ENTER): it gets no more commands and is not drawn */
-	int song_request;           /* a song the app should start (channel), -1 none */
+	int song_request;           /* a song the app should start (channel), -1 none: BUST_BATTLE_FINALE_SONG at the finale's opening */
 	bool music_ended;           /* set by the app when the song stopped or ran out */
 	u8 intro[BUST_BATTLE_PLAYERS];   /* dancer_intro_machine's state per player (PlayerState+0xa) */
 	bool intro_cue;             /* the start cue and its fade played (at pre - the lead, whoever's ready clip starts when) */

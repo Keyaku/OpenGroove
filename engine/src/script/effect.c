@@ -394,6 +394,16 @@ static void push_art_cached(lua_State *const L, bust_attack_art const *const art
 
 
 
+void bust_effect_warm_art(bust_attack_art const *const art)
+{
+	lua_State *const L = state();
+	if (!L || !art) {
+		return;
+	}
+	push_art_cached(L, art);
+	lua_pop(L, 1);
+}
+
 /* An effect's call: its attack, the art its ctx shows, the small-world flag. */
 typedef struct {
 	bust_attack const *a;

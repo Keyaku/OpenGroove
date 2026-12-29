@@ -7,7 +7,7 @@ Everything that reads the game writes its output under `proprietary/`, which git
 ## Setup
 
 ```sh
-./setup-venv.sh                       # once: a .venv with Pillow, numpy and trimesh
+tools/setup-venv.sh                   # once: a .venv with Pillow, numpy and trimesh
 .venv/bin/python tools/<path>.py --help
 ```
 
@@ -29,6 +29,7 @@ The source binary throughout is the PAL executable `SCES_013.13`: a PS-X EXE loa
 | `editions/` | Mapping the PAL build onto the NTSC-U and Japanese builds: address maps, the engine's translation tables, the art that differs. |
 | `decomp/` | Support for the C reconstruction in `decomp/`: ELF wrappers for Ghidra and radare2, symbol application and checks. |
 | `text/` | The disc's words and lettering: OCR of the label art and song titles, font matching, the translation template. |
+| `platform/` | `run.sh`: builds the game for a platform (this computer, the Flatpak, Android, the PSP) and launches it there; each computer's settings in `local/` (`platform/README.md`). |
 | `dev/` | Engine and repository maintenance: the debug console client, the frozen build, the controller icons, doc checks. |
 
 ## Getting data out of a disc

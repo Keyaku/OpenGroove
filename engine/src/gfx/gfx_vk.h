@@ -54,6 +54,11 @@ void bust_vk_resize(bust_vk *v, int width, int height);
 bust_gpu *bust_vk_base(bust_vk *v);
 void bust_vk_set_ps1_colour(bust_vk *v, bool on);
 void bust_vk_set_dither(bust_vk *v, bool on);
+/* The frame in 16 bits: the colour target R5G6B5 in place of RGBA8, from the next frame's start, where the device draws
+ * into such an image and no shader effect is on (its marks are the target's alpha). The colours are stored to the nearest
+ * of 5, 6 and 5 bits; the read-back widens them as a sampler does. bust_vk_frame16: the target is such a one now. */
+void bust_vk_set_frame16(bust_vk *v, bool on);
+bool bust_vk_frame16(bust_vk const *v);
 /* The frames come later than the rate asked for (the machine is what paces them): the submissions' thread then takes
  * the driver's calls at any rate. */
 void bust_vk_set_late(bust_vk *v, bool late);
@@ -69,9 +74,22 @@ void bust_vk_atlas_clear(bust_vk *v);
 /* The scaled planes' filter (upscale.h BUST_UPSCALE_FILTER_*), for the textures uploaded from here on (`letters`: for the lettering's alone): a constant of the
  * scene's pipelines, which a change makes again. */
 void bust_vk_set_filter(bust_vk *v, int filter, bool letters);
+/* The store on or off (gpu_draw.h bust_gpu_store: the palette textures' texels resolved, one read each): on where a texel
+ * read costs as on a weak GPU (gfx.c bust_gfx_gpu_weak), which pays for it in the store's memory, 2 MB for a round's
+ * unscaled textures; the same pixels either way. $BUST_VK_STORE=1 or 0 says it whatever this says. */
+void bust_vk_set_store(bust_vk *v, bool on);
 void bust_vk_frame_used(bust_vk *v);
 /* The draw calls and the vertices sent since the last call (BUST_TIMING_LOG), as bust_gl_take_stats. */
 void bust_vk_take_stats(bust_vk *v, u32 *draws, u32 *vertices);
+/* The draws since the last call made by a pipeline that does not wrap the texel (gpu_draw.h BUST_GPU_INSIDE): such a
+ * pipeline is made behind the draws, which the wrapping one makes until then with the same pixels (bust_vk_warm_wait
+ * waits for the one being made). */
+u32 bust_vk_take_unwrapped(bust_vk *v);
+/* The draws since the last call made by a pipeline that reads the store (gpu_draw.h bust_gpu_store), and the rectangles
+ * resolved into it. And the store as it stands: its image's size (0 before the first is made), the texels its views
+ * take and those of them left behind, and the views ready; false where the back end has no store. */
+void bust_vk_take_stored(bust_vk *v, u32 *draws, u32 *resolved);
+bool bust_vk_store_info(bust_vk const *v, int *w, int *h, long *used, long *lost, int *views);
 
 void bust_vk_begin(bust_vk *v, u32 clear_color);
 void bust_vk_end(bust_vk *v);

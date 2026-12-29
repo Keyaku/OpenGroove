@@ -12,7 +12,7 @@
  * obb writes the pack as OUTDIR/main.N.io.opengroove.engine.obb (N defaults to 1), the Android app's
  * expansion file (.claude/docs/engine/ANDROID.md): the pack itself under the name Android gives an app's OBB.
  *
- * icons writes the application icons (.claude/docs/engine/DISTRIBUTION.md): OUTDIR/steam/, OUTDIR/android/res/ (android/build.sh takes
+ * icons writes the application icons (.claude/docs/engine/DISTRIBUTION.md): OUTDIR/steam/, OUTDIR/android/res/ (ports/android/build.sh takes
  * that tree with ICONS=OUTDIR) and OUTDIR/ios/. From the disc or the pack, the save's icon and the title's logo; with neither, the text
  * "OpenGroove". Made from the disc they are game content: write them outside the repository.
  *

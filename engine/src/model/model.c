@@ -869,7 +869,7 @@ static int native_faces(bust_mesh const *const m, mat4 const *const pose, bust_f
 		}
 		memcpy(f.rgb, nf->rgb, 3);
 		f.double_sided = nf->double_sided;
-		f.far = nf->far;
+		f.backmost = nf->backmost;
 		fn(&f, user);
 		count++;
 	}
@@ -1330,16 +1330,23 @@ bool bust_anim_node_trs(bust_clip const *const c, int const gid, int k, s32 t[3]
 	return false;
 }
 
-bool bust_anim_node_euler(bust_clip const *c, int const gid, int k, s16 out[3])
+bool bust_anim_node_eulers(bust_clip const *const c, int const gid, int const k0, int const k1, s16 out0[3], s16 out1[3])
 {
 	for (int g = 0; g < c->ngroups; g++) {
 		if (c->node_ids[g] != gid) {
 			continue;
 		}
-		bust_anim_group_euler(c, g, k, out);
+		bust_anim_group_euler(c, g, k0, out0);
+		bust_anim_group_euler(c, g, k1, out1);
 		return true;
 	}
 	return false;
+}
+
+bool bust_anim_node_euler(bust_clip const *c, int const gid, int k, s16 out[3])
+{
+	s16 again[3];
+	return bust_anim_node_eulers(c, gid, k, k, out, again);
 }
 
 /* ── Character node-group maps ─────────────────────────────────────────────── */

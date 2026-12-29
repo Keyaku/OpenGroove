@@ -86,7 +86,7 @@ static char const *const PRELUDE =
 	"local ON = T.M.onscreen\n"
 	"function LOAD(F) local s = T.self T.M.setup(s, TABLES)\n"
 	"  for k = 0, 11 do for f, v in pairs(F.bots[k]) do s.bot[k][f] = copy(v) end end\n"
-	"  for i = 0, 127 do s.smoke[i] = copy(F.smoke[i]) end\n"
+	"  for i = 0, 127 do for f, v in pairs(F.smoke[i]) do s.smoke[i][f] = copy(v) end end\n"
 	"  for _, f in ipairs(WORDS) do s[f] = F[f] end s.rng:set(F.seed) end\n"
 	"function SAME(W) local s = T.self\n"
 	"  for k = 0, 11 do local a, b = s.bot[k], W.bots[k] if (a.alive or b.alive) and not eq(b, a) then return false end end\n"

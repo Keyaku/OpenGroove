@@ -34,12 +34,15 @@ int main(void)
 	printf("%s\n", t);
 	CHECK(!strstr(t, "stages.off"), "a call made while off is not counted");
 	char const *line = strstr(t, "stages.alloc");
-	unsigned long long calls = 0, bytes = 0;
+	unsigned long long calls = 0, bytes = 0, worst_us = 0, worst_bytes = 0;
 	double ms = 0, per = 0;
 	char hook[16] = "";
-	CHECK(line && sscanf(line, "stages.alloc %15s %llu %lf %lf %llu", hook, &calls, &ms, &per, &bytes) == 5, "the allocating call's line");
+	CHECK(line && sscanf(line, "stages.alloc %15s %llu %lf %lf %llu %llu %llu", hook, &calls, &ms, &per, &worst_us, &bytes, &worst_bytes) == 7,
+		"the allocating call's line");
 	CHECK(!strcmp(hook, "draw") && calls == 3, "three calls of draw (%s, %llu)", hook, calls);
 	CHECK(bytes >= 100 * 16, "a hundred tables allocated a call (%llu bytes)", bytes);
+	CHECK((double)worst_us >= per - 1.0 && worst_bytes >= bytes, "the longest call and the largest are no less than the mean (%llu us, %llu bytes)",
+		worst_us, worst_bytes);
 	CHECK(strstr(t, "stages.none") && strstr(t, "stages.alloc") < strstr(t, "stages.none"), "the costliest first");
 	bust_script_prof_reset();
 	bust_script_prof_report(t, sizeof t);

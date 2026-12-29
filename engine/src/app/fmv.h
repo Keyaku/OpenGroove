@@ -17,6 +17,7 @@ typedef bool (*bust_fmv_sink)(void *user, u32 const *argb, int width, int height
 
 typedef struct {
 	u32 frames;          /* frames decoded */
+	u32 dropped;         /* frames passed over as too late (bust_fmv_late) */
 	u32 errors;          /* frames whose bitstream did not decode cleanly */
 	double duration;     /* the movie's length, seconds (from its sectors) */
 	int width, height;
@@ -28,10 +29,20 @@ typedef struct {
  * file cannot be read. `stats` may be NULL. */
 bool bust_fmv_play(char const *path, bust_fmv_sink sink, void *user, bust_fmv_stats *stats);
 
-/* The same over an opened movie (format/str.h), which stays open; rewound first. */
+/* Whether the frame of time `seconds` is too late to show: it is then passed over, neither decoded nor given to the
+ * sink (a frame stands alone, so the next one decodes without it). */
+typedef bool (*bust_fmv_late)(void *user, double seconds);
+
+/* The same over an opened movie (format/str.h), which stays open; rewound first. `late` (may be NULL) is asked before
+ * each frame is decoded: a player that cannot decode every frame in its time keeps to the movie's clock by leaving
+ * some out (`stats->dropped`). */
 struct bust_str;
-bool bust_fmv_play_str(struct bust_str *s, bust_fmv_sink sink, void *user, bust_fmv_stats *stats);
-s16 *bust_fmv_audio_str(struct bust_str const *s, u32 *frames, u32 *rate);
+bool bust_fmv_play_str(struct bust_str *s, bust_fmv_sink sink, bust_fmv_late late, void *user, bust_fmv_stats *stats);
+
+/* A sink of textures' planes: each frame as width * height * 4 bytes, R, G, B and 255, in a block of bust_alloc's that
+ * the sink may keep (a texture takes it: gfx.h bust_gfx_upload_texture), setting *rgba to NULL. */
+typedef bool (*bust_fmv_plane_sink)(void *user, u8 **rgba, int width, int height, double seconds, u32 index);
+bool bust_fmv_play_planes(struct bust_str *s, bust_fmv_plane_sink sink, bust_fmv_late late, void *user, bust_fmv_stats *stats);
 
 /* The movie's audio as stereo 16-bit frames (free with bust_free); NULL when it
  * has none. */

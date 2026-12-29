@@ -83,7 +83,7 @@ perf record --call-graph dwarf,16384 --user-callchains -e cycles:u -F 999 -- \
 perf report --children
 ```
 
-Lua's inclusive time is the `lua_pcallk` row. Compare two builds with `--shot-frame N --shot X`, which runs one game frame per loop, so both do the same frames. `BUST_SCRIPT_PROF=1` prints the stage and effect scripts' cost per module and hook (calls, time, bytes allocated per call) when the run ends; the console's `prof` shows it during a run.
+Lua's inclusive time is the `lua_pcallk` row. Compare two builds with `--shot-frame N --shot X`, which runs one game frame per loop, so both do the same frames. `BUST_SCRIPT_PROF=1` logs the stage and effect scripts' cost per module and hook (calls, time and the longest call, bytes allocated per call and the most in one) when the run ends; the console's `prof` shows it during a run.
 
 ## Headless runs
 

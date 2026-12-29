@@ -37,8 +37,13 @@ bool bust_mdc_encode_frame(bust_mdc *c, u8 const *frame, size_t size, int width,
 /* The stream of the frames encoded (a bust_alloc buffer, its length in *size); NULL without memory. The coder is
  * done with. */
 u8 *bust_mdc_encode_end(bust_mdc *c, size_t *size);
+/* The same for the frames encoded since the start or the part before, and the coder goes on: the frames after make the
+ * next part, coded from what the coder holds of every frame before. A movie read a piece at a time is coded so (five
+ * bytes a part more than one stream). */
+u8 *bust_mdc_encode_part(bust_mdc *c, size_t *size);
 
-/* A stream's frames again, in order; `data` stays the caller's and must outlive the decoding. */
+/* A stream's frames again, in order; `data` stays the caller's and must outlive the decoding. Called again on the same
+ * coder, it goes on with the next part of a stream made in parts (bust_mdc_encode_part), which must come in order. */
 void bust_mdc_decode_begin(bust_mdc *c, u8 const *data, size_t size);
 /* The next frame's `size` bytes into out, with the picture's size its encoder was given. False on a damaged stream
  * (a frame that does not fit its length, a value out of range) or without memory. */

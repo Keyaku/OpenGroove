@@ -10,8 +10,12 @@
 #include "../src/game/attack.h"
 #include "../src/script/content.h"
 #include "../src/script/effect.h"
+#include "../src/script/host.h"
 #include "../src/script/stage_script.h"
 #include "testutil.h"
+
+#include "lauxlib.h"
+#include "lua.h"
 
 static int failures;
 #define CHECK(cond, ...) do { \
@@ -37,6 +41,92 @@ static bool project(void *const user, s32 const w[3], s32 *const sx, s32 *const 
 #define COUNT_ON(list) "(function() local n = 0 for _, e in ipairs(self." list ") do if e.on then n = n + 1 end end return n end)()"
 static int sparks(bust_attack const *a) { return FX(a, COUNT_ON("spark")); }
 static int rings(bust_attack const *a) { return FX(a, COUNT_ON("ring")); }
+
+/* Runs `code` with the two instances' states as its arguments (`a`, `b`; b NULL: one) and returns its result's truth. */
+static bool states(void const *const a, void const *const b, char const *const code)
+{
+	lua_State *const L = bust_host_state();
+	int const top = lua_gettop(L);
+	bool ok = false;
+	if (luaL_loadstring(L, code) == LUA_OK) {
+		int n = 0;
+		if (bust_host_push_entry(L, a)) {
+			lua_rawgeti(L, -1, 2); lua_remove(L, -2); n++;
+		}
+		if (b && bust_host_push_entry(L, b)) {
+			lua_rawgeti(L, -1, 2); lua_remove(L, -2); n++;
+		}
+		if (lua_pcall(L, n, 1, 0) == LUA_OK) {
+			ok = lua_toboolean(L, -1);
+		} else {
+			printf("  lua: %s\n", lua_tostring(L, -1));
+		}
+	} else {
+		printf("  lua: %s\n", lua_tostring(L, -1));
+	}
+	lua_settop(L, top);
+	return ok;
+}
+
+/* b's state is a's, table for table: equal values, every table of b's its own, and the tables joined in b as in a */
+#define SAME_STATE \
+	"local a, b = ... local map, back = {}, {} " \
+	"local function iso(x, y) " \
+	"  if type(x) ~= 'table' then return rawequal(x, y) end " \
+	"  if type(y) ~= 'table' or rawequal(x, y) then return false end " \
+	"  if map[x] ~= nil then return map[x] == y end " \
+	"  if back[y] ~= nil then return false end " \
+	"  map[x], back[y] = y, x " \
+	"  if getmetatable(x) ~= getmetatable(y) then return false end " \
+	"  local n = 0 " \
+	"  for k, v in next, x do " \
+	"    if type(k) ~= 'table' then n = n + 1 if not iso(v, rawget(y, k)) then return false end end " \
+	"  end " \
+	"  for k in next, y do if type(k) ~= 'table' then n = n - 1 end end " \
+	"  return n == 0 " \
+	"end " \
+	"return iso(a, b)"
+
+/* The copy of an instance over its copy before (script/host.c bust_host_copy): the state's every shape, and the tables
+ * the copy keeps. */
+static void check_copy_over(bust_attack *const a, bust_rng const *const rng)
+{
+	bust_attack c = *a;
+	bust_effect_copy(&c, a);
+	CHECK(states(a, &c, SAME_STATE), "a first copy has the effect's state");
+	CHECK(states(&c, NULL, "local s = ... KEPT = { s, s.spark, s.spark[1], s.ball[1] } return true"), "the copy's tables noted");
+	bust_rng r2 = *rng;
+	bust_attack_frame(&c, 2, &r2, false, NULL, NULL);
+	CHECK(!states(a, &c, SAME_STATE), "the copy's frame parts it from the effect");
+	/* every shape a state takes: a table met twice, a state holding itself, new and gone keys, a table for a number and
+	 * a number for a table, a metatable, a table as a key, a module's own table */
+	CHECK(states(a, NULL, "local s = ... SHARED = { 1, 2, 3 } META = { __index = function() return 7 end } "
+		"s.twice = s.spark[3] s.me = s s.new = { 1, 2, { x = 1 } } s.ring[1] = 5 s.count = { n = 2 } "
+		"setmetatable(s.ball[1], META) s.by_table = { [{ 7 }] = 5 } s.shared = SHARED s.other = SHARED return true"), "the effect's state changed");
+	/* and what a copy's own frame may leave in it: a key the effect lacks, one table at two places, a module's table */
+	CHECK(states(&c, NULL, "local s = ... s.junk = 1 s.spark[200] = { on = true } s.spark[2] = s.spark[1] s.ring = SHARED "
+		"s.new = SHARED OTHER = { 9 } s.count = OTHER setmetatable(s.spark[4], META) return true"), "the copy's state changed");
+	bust_effect_copy(&c, a);
+	CHECK(states(a, &c, SAME_STATE), "the copy over the copy has the effect's state");
+	CHECK(states(&c, NULL, "local s = ... return s == KEPT[1] and s.spark == KEPT[2] and s.ball[1] == KEPT[4]"), "the copy keeps its tables");
+	CHECK(states(&c, NULL, "local s = ... return s.spark[1] ~= s.spark[2] and s.twice == s.spark[3] and s.me == s and s.shared == s.other"), "the joins are the effect's");
+	CHECK(states(&c, NULL, "local s = ... return #SHARED == 3 and SHARED[1] == 1 and SHARED[3] == 3 and s.shared ~= SHARED and s.new ~= SHARED "
+		"and s.ring ~= SHARED and s.shared[2] == 2 and s.ball[1].nothing == 7 and getmetatable(s.spark[4]) == nil "
+		"and OTHER[1] == 9 and OTHER.n == nil and s.count ~= OTHER and s.count.n == 2"), "a module's table is neither the copy's nor written");
+	CHECK(states(a, &c, "local a, b = ... local ka, kb, n = next(a.by_table), next(b.by_table), 0 for _ in next, b.by_table do n = n + 1 end "
+		"return n == 1 and ka ~= kb and kb[1] == 7 and b.by_table[kb] == 5"), "a table as a key is copied");
+	/* nothing changed: the same again, and the tables stay */
+	CHECK(states(&c, NULL, "local s = ... KEPT = { s, s.new, s.new[3], s.count, s.by_table, s.shared } return true"), "noted again");
+	bust_effect_copy(&c, a);
+	CHECK(states(a, &c, SAME_STATE), "a copy of the same state");
+	CHECK(states(&c, NULL, "local s = ... return s == KEPT[1] and s.new == KEPT[2] and s.new[3] == KEPT[3] and s.count == KEPT[4] and s.shared == KEPT[6]"),
+		"and the same tables");
+	CHECK(states(a, NULL, "local s = ... s.twice, s.me, s.new, s.count, s.by_table, s.shared, s.other = nil s.ring[1] = { on = false } "
+		"setmetatable(s.ball[1], nil) SHARED, OTHER, META, KEPT = nil return true"), "the effect's state put back");
+	bust_effect_copy(&c, a);
+	CHECK(states(a, &c, SAME_STATE), "the copy follows the keys taken away");
+	bust_effect_free(&c);
+}
 
 int main(int const argc, char **const argv)
 {
@@ -110,6 +200,7 @@ int main(int const argc, char **const argv)
 		CHECK(bust_attack_draw(&next, &art, project, project, NULL, qn, BUST_ATTACK_QUADS) == n, "the copy draws the next frame's quads");
 		bust_effect_free(&next);
 	}
+	check_copy_over(&a, &rng);
 
 	bust_char_def const *const heat = bust_content_character("HEAT");
 	CHECK(heat && heat->attack_tex == 5 && heat->attack_origin[0] == 0 && heat->attack_origin[1] == 0, "HEAT's effect texture: entry 5 at a page origin");

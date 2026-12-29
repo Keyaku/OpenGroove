@@ -152,8 +152,9 @@ local SPARK_UV = { { 0x20, 0x18 }, { 0x60, 0x18 }, { 0xa0, 0x18 } }
 -- one quad set for the shots (mode 1) or the cage's walls (mode 2), a billboard set for the sparks (mode 3), written after
 -- the hooks that change them (.claude/docs/engine/CONTENT.md "Retained objects")
 local ART = {}   -- the effect texture's origin by side, from the event's art (not the state: the look-ahead copies that)
+local NO_ART = { tex_u = 0, tex_v = 0 }
 local function show(self, ctx)
-	local art = ART[self.side] or { tex_u = 0, tex_v = 0 }
+	local art = ART[self.side] or NO_ART
 	local recs = ctx.small and 1 or self.recs
 	local n = 0
 	if self.drawn == 1 then   -- a 128 x 128 quad through RotMatrix(rot), the scale and the position; 32 x 32 texels

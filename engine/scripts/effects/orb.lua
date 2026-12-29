@@ -10,7 +10,7 @@ function M.init(self)
 	self.size, self.amp, self.t, self.speed, self.reveal, self.age = 0, 0, 0, 0, 0, 0
 	self.corner = { 0, 0, 0, 0 }
 	self.cued = false
-	self.draws = {}
+	self.draws, self.ndraws = { 0, 0, 0, 0 }, 0   -- the frame's draws, up to two: each its ABR and its row
 	self.abr_bits = 0   -- the ABR bits the draws OR into the descriptor's tpage, kept for the round
 	self.set = bust.draw.sprites(2, { bias = -0xc4 })
 end
@@ -34,7 +34,8 @@ end
 
 local function draw_call(self, abr, row)
 	if abr ~= 0 then self.abr_bits = self.abr_bits | (abr - 1) end
-	if #self.draws < 2 then self.draws[#self.draws + 1] = { abr, row } end
+	local n = self.ndraws
+	if n < 2 then self.draws[2 * n + 1], self.draws[2 * n + 2], self.ndraws = abr, row, n + 1 end
 end
 
 -- the corners fade 16 a tick, the far pair 16 ticks after the near one; the orb ends when the far pair is out
@@ -56,7 +57,7 @@ local function fade(self, side, dt)
 end
 
 function M.frame(self, ctx, dt)
-	self.draws = {}
+	self.ndraws = 0
 	if not self.on then return end
 	if self.mode == 1 then
 		self.reveal = math.min(self.reveal + dt * 2, 0x40)
@@ -83,9 +84,10 @@ end
 -- brightness its four colours, the ABR bits ORed in so far; OT otz - 0xc4: a sprite set (.claude/docs/engine/CONTENT.md "Retained
 -- objects") written after the hooks that change it
 local ART = {}   -- the effect texture's origin by side, from the event's art (not the state: the look-ahead copies that)
+local NO_ART = { tex_u = 0, tex_v = 0 }
 local function show(self, ctx)
-	local art = ART[self.side] or { tex_u = 0, tex_v = 0 }
-	local n = #self.draws
+	local art = ART[self.side] or NO_ART
+	local n = self.ndraws
 	if n > 0 then
 		local u0 = art.tex_u + (self.mode == 1 and 0 or 0x40)
 		local u1 = u0 + 0x3f
@@ -95,10 +97,10 @@ local function show(self, ctx)
 		if self.mode == 1 then ya, yb = 0, 2 end
 		local ul, ur = u0, u1
 		if ctx.side == 0 then ul, ur = u1, u0 end
-		local c = self.corner
-		for k, d in ipairs(self.draws) do
+		local c, d = self.corner, self.draws
+		for k = 1, n do
 			bust.draw.sprite(self.set, k, s16(self.pos[1]), s16(self.pos[2]), s16(self.pos[3]), idiv(self.size << 11, 5), self.reveal * self.size * 4,
-				ul, ur, v0, v1, 0, d[2], d[1] ~= 0 and self.abr_bits or -1, ya, yb)
+				ul, ur, v0, v1, 0, d[2 * k], d[2 * k - 1] ~= 0 and self.abr_bits or -1, ya, yb)
 			bust.draw.sprite_shades(self.set, k, c[1], c[2], c[3], c[4])
 		end
 	end
@@ -114,6 +116,6 @@ function M.event(self, ctx, ...)
 end
 function M.frame(self, ctx, dt) frame(self, ctx, dt) show(self, ctx) end
 
-function M.active(self) return self.on or #self.draws > 0 end
+function M.active(self) return self.on or self.ndraws > 0 end
 
 return M

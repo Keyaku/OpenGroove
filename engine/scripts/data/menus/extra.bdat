@@ -18,6 +18,7 @@ action = manual   # the booklet (data/manual.bdat, app/manual_screen.h)
 [row]
 label = NETWORK
 action = network   # netplay: two devices (app/netplay.h, .claude/docs/engine/NETPLAY.md)
+visible = network   # not on a machine whose sockets cannot carry the links
 
 [row]
 label = CHEATS
@@ -27,6 +28,7 @@ page = cheats   # menus/cheats.bdat
 [row]
 label = SHADERS
 action = page
+visible = shaders   # not on a machine of one graphics set
 page = shaders   # built by the engine from scripts/shaders/ and the mods' shaders/ (app/shaders.h; .claude/docs/engine/SHADERS.md)
 
 [row]

@@ -78,6 +78,10 @@ type = ps4
 layout = dualsense
 type = ps5
 
+[pad]
+layout = dualshock3
+name = "PSP builtin joypad"             # a PSP's own buttons (SDL's name for them; its type is standard)
+
 # Microsoft
 [pad]
 layout = xbox360

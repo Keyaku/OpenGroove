@@ -331,7 +331,7 @@ char const *bust_vk_fx_text(char const *const file, int *const stage)
 	static struct { char const *file; char const *const *text; int stage; } const all[] = {
 		{ "scene.vert", &bust_vk_glsl_scene_vert, BUST_SHC_VERTEX }, { "scene.frag", &bust_vk_glsl_scene_frag, BUST_SHC_FRAGMENT },
 		{ "blit.vert", &bust_vk_glsl_blit_vert, BUST_SHC_VERTEX }, { "turn.vert", &bust_vk_glsl_turn_vert, BUST_SHC_VERTEX },
-		{ "turn.frag", &bust_vk_glsl_turn_frag, BUST_SHC_FRAGMENT }, { "picture.frag", &bust_vk_glsl_picture_frag, BUST_SHC_FRAGMENT },
+		{ "turn.frag", &bust_vk_glsl_turn_frag, BUST_SHC_FRAGMENT }, { "picture.frag", &bust_vk_glsl_picture_frag, BUST_SHC_FRAGMENT }, { "store.frag", &bust_vk_glsl_store_frag, BUST_SHC_FRAGMENT },
 		{ "fx_turn.vert", &bust_vk_glsl_fx_turn_vert, BUST_SHC_VERTEX }, { "hull.frag", &bust_vk_glsl_hull_frag, BUST_SHC_FRAGMENT },
 		{ "fx_post.glsl", &bust_vk_glsl_fx_post_glsl, BUST_SHC_FRAGMENT }, { "fx_screen.glsl", &bust_vk_glsl_fx_screen_glsl, BUST_SHC_FRAGMENT },
 	};

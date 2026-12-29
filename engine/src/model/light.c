@@ -114,7 +114,7 @@ void bust_light_node_matrix(bust_light const *const l, f32 const R[3][3], s16 ll
 	s32 r[3][3];
 	for (int i = 0; i < 3; i++) {
 		for (int j = 0; j < 3; j++) {
-			r[i][j] = (s32)lroundf(R[i][j] * 4096.0f);
+			r[i][j] = bust_lroundf(R[i][j] * 4096.0f);   /* a rotation's entry: within 1.0, far inside 32 bits */
 		}
 	}
 	for (int i = 0; i < 3; i++) {
@@ -128,65 +128,29 @@ void bust_light_node_matrix(bust_light const *const l, f32 const R[3][3], s16 ll
 	}
 }
 
+static u32 packed(u8 const base[3])
+{
+	return (u32)base[0] | (u32)base[1] << 8 | (u32)base[2] << 16;
+}
+
+static void unpacked(u32 const c, u8 out[3])
+{
+	out[0] = (u8)(c & 0xff); out[1] = (u8)((c >> 8) & 0xff); out[2] = (u8)((c >> 16) & 0xff);
+}
+
 void bust_light_ncd(s16 const llm[3][3], bust_light const *const l, s32 const nx, s32 const ny, s32 const nz, u8 const base[3], u8 out[3])
 {
-	s32 ir[3];
-	for (int i = 0; i < 3; i++) {
-		ir[i] = clampi((llm[i][0] * nx + llm[i][1] * ny + llm[i][2] * nz) >> 12, 0, 0x7fff);
-	}
-	for (int j = 0; j < 3; j++) {
-		s64 t = ((s64)l->bk[j] << 16) + (s64)l->lcm[j][0] * ir[0] + (s64)l->lcm[j][1] * ir[1] + (s64)l->lcm[j][2] * ir[2];
-		s32 c = clampi((s32)(t >> 12), 0, 0x7fff);
-		out[j] = (u8)clampi((base[j] * c) >> 12, 0, 255);
-	}
+	unpacked(bust_light_sqr_rgb(llm, l, nx, ny, nz, 0, packed(base), false), out);
 }
 
 void bust_light_ncd_sqr(s16 const llm[3][3], bust_light const *const l, s32 const nx, s32 const ny, s32 const nz, int const sqr, u8 const base[3], u8 out[3])
 {
-	s32 ir[3];
-	for (int i = 0; i < 3; i++) {
-		ir[i] = clampi((llm[i][0] * nx + llm[i][1] * ny + llm[i][2] * nz) >> 12, 0, 0x7fff);
-	}
-	for (int k = 0; k < sqr; k++) {
-		for (int i = 0; i < 3; i++) {
-			ir[i] = clampi((ir[i] * ir[i]) >> 12, 0, 0x7fff);
-		}
-	}
-	for (int j = 0; j < 3; j++) {
-		s64 t = ((s64)l->bk[j] << 16) + (s64)l->lcm[j][0] * ir[0] + (s64)l->lcm[j][1] * ir[1] + (s64)l->lcm[j][2] * ir[2];
-		s32 c = clampi((s32)(t >> 12), 0, 0x7fff);
-		out[j] = (u8)clampi((base[j] * c) >> 12, 0, 255);
-	}
+	unpacked(bust_light_sqr_rgb(llm, l, nx, ny, nz, sqr, packed(base), false), out);
 }
 
 void bust_light_ncd_soft(s16 const llm[3][3], bust_light const *const l, s32 const nx, s32 const ny, s32 const nz, int const sqr, u8 const base[3], u8 out[3])
 {
-	s32 ir[3], io[3];   /* each light's term: wrapped, and the original's */
-	for (int i = 0; i < 3; i++) {
-		/* the wrap up to a term of 1.0, the original's term past it (a normal longer than 1.0: the shiny records'
-		 * highlights), so a term is never under the original's */
-		s32 const d = clampi((llm[i][0] * nx + llm[i][1] * ny + llm[i][2] * nz) >> 12, -0x1000, 0x7fff);
-		s32 const h = ((d > 0x1000 ? 0x1000 : d) + 0x1000) >> 1;   /* 0 facing away .. 1.0 facing the light */
-		s32 const w = (h * h) >> 12;
-		ir[i] = w > d ? w : d;
-		io[i] = d < 0 ? 0 : d;
-	}
-	for (int k = 0; k < sqr; k++) {
-		for (int i = 0; i < 3; i++) {
-			ir[i] = clampi((ir[i] * ir[i]) >> 12, 0, 0x7fff);
-			io[i] = clampi((io[i] * io[i]) >> 12, 0, 0x7fff);
-		}
-	}
-	for (int j = 0; j < 3; j++) {
-		/* a light that takes colour away (a negative entry of the colour matrix: KAPO's stage) keeps the original's term:
-		 * wrapped, it would darken past the original's own edge. So no channel is under the original's. */
-		s64 t = (s64)l->bk[j] << 16;
-		for (int i = 0; i < 3; i++) {
-			t += (s64)l->lcm[j][i] * (l->lcm[j][i] > 0 ? ir[i] : io[i]);
-		}
-		s32 c = clampi((s32)(t >> 12), 0, 0x7fff);
-		out[j] = (u8)clampi((base[j] * c) >> 12, 0, 255);
-	}
+	unpacked(bust_light_soft_rgb(llm, l, nx, ny, nz, sqr, packed(base), false), out);
 }
 
 void bust_light_anim_init(bust_light_anim *const a, char const *code) { bust_light_anim_init_alt(a, code, false); }

@@ -54,12 +54,15 @@ typedef struct {
 	u32 *chunk_index;           /* CHUNKS: offset (from the entry's start), packed length, CRC-32 per chunk */
 	u8 *packed;
 	u8 *form;                   /* CHUNKS of packed sectors (XAC2 and later): one chunk's packed form, inflated */
-	/* CHUNKS with the sound coded apart (XAC3, XAC4): the song's starting model, and a thread of the source's own (ahead_work)
-	 * that makes the sectors ahead of the player: the chunk it plays and the next one, each in a slot. The sound's
-	 * decoding is about a millisecond a sector on a phone, every 53 ms of music: in the audio callback that is a core
-	 * taken from the game's thread now and then (a frame in forty lost at 60 a second on one). The callback's side
-	 * (src_sector) takes finished sectors under the lock and waits only after a jump to a chunk not made yet.
-	 * The thread's alone: the decoder, the form reader, a sector's sound, the running CRC, `packed` and `form`. */
+	/* CHUNKS: a thread of the source's own (ahead_work) makes the sectors ahead of the player: the chunk it plays and the
+	 * next one, each in a slot. In the audio callback a chunk's work holds the device and, where that thread comes before
+	 * the game's (a handheld's kernel, which shares a processor by priority alone), the game: a coded sound's decoding
+	 * (XAC3, XAC4) is about a millisecond a sector on a phone, every 53 ms of music (a frame in forty lost at 60 a second
+	 * on one); a chunk's inflating and sums are 50 ms at once on a 333 MHz MIPS, every 3.4 s of music (three pictures
+	 * lost). The callback's side (src_sector) takes finished sectors under the lock and waits only after a jump to a
+	 * chunk not made yet. The thread's alone: the decoder, the form reader, a sector's sound, the running CRC, `packed`
+	 * and `form`.
+	 * With the sound coded apart (XAC3, XAC4): the song's starting model and its decoder. */
 	bust_xac_model *model;
 	bust_xac_decoder *dec;
 	bust_cds_reader rd;
@@ -80,8 +83,6 @@ typedef struct {
 	int channel;
 	u32 *chunk_slot;
 	u32 slots_known;            /* chunk_slot[0 .. slots_known - 1] are set */
-	u8 *buf;                    /* CHUNKS: one chunk */
-	s64 buf_at;                 /* the chunk in buf; -1 none */
 } song_src;
 
 struct bust_music {
@@ -113,11 +114,15 @@ struct bust_music {
 	bust_music_hook_fn hook;
 	void *hook_user;
 
-	/* The ring buffer of decoded stereo frames. */
+	/* The ring buffer of decoded stereo frames, and after it in the same block the frames of one decoding step
+	 * (MUSIC_CHUNK_FRAMES: 38 KB, more than an audio thread's whole stack where that is a console's 32 KB). */
 	s16 *ring;
+	s16 *step;
 	u32 ring_frames;   /* the frames in the ring */
 	u32 ring_read;     /* the next frame to read */
 	u32 ring_write;    /* the next frame to write */
+	u32 read_frames;   /* the frames of the last read, and their length in seconds (bust_music_read) */
+	double read_seconds;
 	bool eof;
 
 	/* The loop (bust_music_set_loop), in the song's frames: decoding reaches loop_end and goes on from loop_start, the
@@ -204,10 +209,7 @@ static void src_free(song_src *src)
 	if (!src) {
 		return;
 	}
-	bust_free(src->mem);
-	bust_free(src->chunk_index);
-	bust_free(src->packed);
-	if (src->ahead_on) {
+	if (src->ahead_on) {   /* before anything its thread reads is released */
 		pthread_mutex_lock(&src->mu);
 		src->quit = true;
 		pthread_cond_signal(&src->wake);
@@ -220,6 +222,9 @@ static void src_free(song_src *src)
 	if (src->file) {
 		fclose(src->file);
 	}
+	bust_free(src->mem);
+	bust_free(src->chunk_index);
+	bust_free(src->packed);
 	bust_free(src->chunk_slot);
 	bust_free(src->form);
 	bust_free(src->model);
@@ -227,7 +232,6 @@ static void src_free(song_src *src)
 	bust_free(src->sound);
 	bust_free(src->cur.buf);
 	bust_free(src->nxt.buf);
-	bust_free(src->buf);
 	bust_free(src);
 }
 
@@ -240,16 +244,17 @@ static song_src *src_new(int const kind, bool const raw)
 	src->kind = kind;
 	src->raw = raw;
 	src->ssize = raw ? BUST_XA_SECTOR_SIZE : BUST_XA_LOGICAL_SIZE;
-	src->buf_at = -1;
 	return src;
 }
 
 /* The sectors of chunk `c` of a coded song. */
 static u32 chunk_sectors(song_src const *src, s64 c) { return (u32)c + 1 == src->chunks ? src->sectors - (u32)c * src->per_chunk : src->per_chunk; }
 
-/* The thread that makes a coded song's sectors ahead (song_src.ahead). It works on one chunk at a time, `at`: the
- * player's while that is unfinished, then the next one's. The lock is held but for the reads and the decoding; what
- * those wrote is dropped when the player jumped meanwhile (the slot was given another chunk). */
+/* The thread that makes a chunked song's sectors ahead (song_src.ahead). It works on one chunk at a time, `at`: the
+ * player's while that is unfinished, then the next one's. A chunk whose sound is coded apart is made a sector at a time
+ * (a sector's decoding is the long part, and the player takes each as it is made); any other whole (its inflating is).
+ * The lock is held but for the reads and the decoding; what those wrote is dropped when the player jumped meanwhile (the
+ * slot was given another chunk). */
 static void *ahead_work(void *const arg)
 {
 	song_src *src = (song_src *)arg;
@@ -276,22 +281,35 @@ static void *ahead_work(void *const arg)
 		s64 const c = sl->chunk;
 		u32 const index = sl->made, n = sl->n;
 		u8 *out = sl->buf + (size_t)index * src->ssize;
+		u32 done = 1;
 		bool ok = true;
 		pthread_mutex_unlock(&src->mu);
-		if (start || at != c) {   /* the chunk's form without its sound, then the sound's stream */
+		if (start || at != c) {
 			u32 const off = src->chunk_index[3 * c], len = src->chunk_index[3 * c + 1];
 			size_t got = 0, used = 0;
 			at = -1;
-			ok = index == 0 && bust_pack_read_at(src->pk, src->base + off, src->packed, len) == len
-				&& bust_inflate(src->packed, len, src->form, BUST_CDS_MAX(src->per_chunk), &got, &used)
-				&& bust_cds_read_begin(&src->rd, src->form, got, true) && src->rd.sectors == n;
-			if (ok) {
-				bust_xac_decode_begin(src->dec, src->packed + used, len - used, src->model);
-				src->run_crc = 0;
-				at = c;
+			size_t const whole = (size_t)n * src->ssize;
+			ok = index == 0 && bust_pack_read_at(src->pk, src->base + off, src->packed, len) == len;
+			if (ok && src->dec) {   /* the chunk's form without its sound, then the sound's stream */
+				ok = bust_inflate(src->packed, len, src->form, BUST_CDS_MAX(src->per_chunk), &got, &used)
+					&& bust_cds_read_begin(&src->rd, src->form, got, true) && src->rd.sectors == n;
+				if (ok) {
+					bust_xac_decode_begin(src->dec, src->packed + used, len - used, src->model);
+					src->run_crc = 0;
+					at = c;
+				}
+			} else if (ok && src->form) {   /* the sectors' packed form: unpacked with their EDC, which the chunk's CRC covers */
+				ok = bust_inflate(src->packed, len, src->form, BUST_CDS_MAX(src->per_chunk), &got, NULL) && bust_cds_sectors(src->form, got) == n
+					&& bust_cds_unpack_into(src->form, got, true, out, whole);
+			} else if (ok) {   /* the sectors themselves, deflated */
+				ok = bust_inflate(src->packed, len, out, whole, &got, NULL) && got == whole;
+			}
+			if (ok && !src->dec) {
+				ok = bust_crc32(0, out, whole) == src->chunk_index[3 * c + 2];
+				done = n;
 			}
 		}
-		if (ok) {
+		if (ok && src->dec) {
 			int const snd = bust_cds_read_sound(&src->rd);
 			ok = (!snd || bust_xac_decode_sector(src->dec, snd == 2, src->sound)) && bust_cds_read_sector(&src->rd, snd ? src->sound : NULL, out);
 			if (ok) {
@@ -308,7 +326,7 @@ static void *ahead_work(void *const arg)
 			at = -1; continue;
 		}
 		if (ok) {
-			sl->made++;
+			sl->made += done;
 		} else {
 			sl->bad = true; at = -1;
 		}
@@ -318,7 +336,7 @@ static void *ahead_work(void *const arg)
 	return NULL;
 }
 
-/* A coded song's sector, from the thread's slots. */
+/* A song's sector, from its thread's slots. */
 static u8 const *ahead_sector(song_src *src, u32 k)
 {
 	s64 const c = k / src->per_chunk;
@@ -331,7 +349,7 @@ static u8 const *ahead_sector(song_src *src, u32 k)
 		src->nxt = t;
 		src->nxt.chunk = -1;
 	}
-	if (src->want != c) {
+	if (src->want != c || src->cur.chunk != c) {   /* a chunk given up as bad is asked for again: its thread sleeps */
 		src->want = c;
 		pthread_cond_signal(&src->wake);
 	}
@@ -510,35 +528,8 @@ static u8 const *src_sector(song_src *src, u32 k)
 	switch (src->kind) {
 	case SRC_MEM:
 		return src->mem + (size_t)k * src->ssize;
-	default: {
-		if (src->ahead_on) {
-			return ahead_sector(src, k);
-		}
-		u32 const c = k / src->per_chunk;
-		u32 const n = (c + 1 == src->chunks ? src->sectors - c * src->per_chunk : src->per_chunk);
-		if (src->buf_at != (s64)c) {
-			u32 const off = src->chunk_index[3 * c], len = src->chunk_index[3 * c + 1], crc = src->chunk_index[3 * c + 2];
-			size_t got = 0;
-			src->buf_at = -1;
-			if (bust_pack_read_at(src->pk, src->base + off, src->packed, len) != len) {
-				return NULL;
-			}
-			if (src->form) {   /* the sectors' packed form: unpacked with their EDC, which the chunk's CRC covers */
-				if (!bust_inflate(src->packed, len, src->form, BUST_CDS_MAX(src->per_chunk), &got, NULL) || bust_cds_sectors(src->form, got) != n
-					|| !bust_cds_unpack_into(src->form, got, true, src->buf, (size_t)n * src->ssize)) {
-					return NULL;
-				}
-				got = (size_t)n * src->ssize;
-			} else if (!bust_inflate(src->packed, len, src->buf, (size_t)n * src->ssize, &got, NULL) || got != (size_t)n * src->ssize) {
-				return NULL;
-			}
-			if (bust_crc32(0, src->buf, got) != crc) {
-				return NULL;
-			}
-			src->buf_at = c;
-		}
-		return src->buf + (size_t)(k % src->per_chunk) * src->ssize;
-	}
+	default:
+		return ahead_sector(src, k);
 	}
 }
 
@@ -576,14 +567,11 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 	src->chunks = chunks;
 	src->chunk_index = bust_alloc((size_t)chunks * 12);
 	src->packed = bust_alloc(maxlen ? maxlen : 1);
-	if (!coded) {
-		src->buf = bust_alloc((size_t)per * ssize);   /* a coded song's sectors are in its two slots */
-	}
 	u8 *const ix = bust_alloc((size_t)chunks * 12);
 	if (packed_sectors) {
 		src->form = bust_alloc(BUST_CDS_MAX(per));
 	}
-	bool ok = src->chunk_index && src->packed && (coded || src->buf) && ix && (!packed_sectors || src->form) && bust_pack_read_at(pk, off + 24, ix, (size_t)chunks * 12) == (size_t)chunks * 12;
+	bool ok = src->chunk_index && src->packed && ix && (!packed_sectors || src->form) && bust_pack_read_at(pk, off + 24, ix, (size_t)chunks * 12) == (size_t)chunks * 12;
 	if (ok && coded) {   /* the starting model, deflated, after the index */
 		u64 const at = off + 24 + (u64)chunks * 12;
 		size_t const mlen = bust_xac_model_bytes(version);
@@ -605,22 +593,6 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 		}
 		bust_free(mz);
 		bust_free(mb);
-		src->cur.buf = bust_alloc((size_t)per * ssize);
-		src->nxt.buf = bust_alloc((size_t)per * ssize);
-		src->cur.chunk = src->nxt.chunk = src->want = -1;
-		ok = ok && src->cur.buf && src->nxt.buf;
-		if (ok) {
-			pthread_mutex_init(&src->mu, NULL);
-			pthread_cond_init(&src->wake, NULL);
-			pthread_cond_init(&src->made_cv, NULL);
-			src->ahead_on = pthread_create(&src->ahead, NULL, ahead_work, src) == 0;
-			if (!src->ahead_on) {
-				pthread_mutex_destroy(&src->mu);
-				pthread_cond_destroy(&src->wake);
-				pthread_cond_destroy(&src->made_cv);
-				ok = false;
-			}
-		}
 	}
 	for (u32 c = 0; c < chunks; c++) {
 		if (!ok) {
@@ -632,6 +604,23 @@ static song_src *src_chunks(bust_pack const *pk, int const song)
 		ok = src->chunk_index[3 * c + 1] <= maxlen && (u64)src->chunk_index[3 * c] + src->chunk_index[3 * c + 1] <= size;
 	}
 	bust_free(ix);
+	src->cur.buf = bust_alloc((size_t)per * ssize);
+	src->nxt.buf = bust_alloc((size_t)per * ssize);
+	src->cur.chunk = src->nxt.chunk = -1;
+	src->want = 0;   /* the song's first chunks are made from now, before it plays */
+	ok = ok && src->cur.buf && src->nxt.buf;
+	if (ok) {   /* the thread, once everything it reads is in place */
+		pthread_mutex_init(&src->mu, NULL);
+		pthread_cond_init(&src->wake, NULL);
+		pthread_cond_init(&src->made_cv, NULL);
+		src->ahead_on = pthread_create(&src->ahead, NULL, ahead_work, src) == 0;
+		if (!src->ahead_on) {
+			pthread_mutex_destroy(&src->mu);
+			pthread_cond_destroy(&src->wake);
+			pthread_cond_destroy(&src->made_cv);
+			ok = false;
+		}
+	}
 	if (!ok) {
 		src_free(src); return NULL;
 	}
@@ -789,6 +778,25 @@ u8 *bust_music_song_entry(u8 const *d, u32 n, bool const raw, bool coded, size_t
 	return e;
 }
 
+/* A song read as it plays: the tree's file, else the pack's chunked entry. NULL when the song has neither. Its opening
+ * is a few small reads, and its thread makes the first sectors from then on. */
+static song_src *music_read_streamed(bust_music const *const m, int const song)
+{
+	bust_xa_song const *const xs = bust_xa_song_of(song);
+	if (!xs) {
+		return NULL;
+	}
+	if (m->root[0]) {
+		char path[1024];
+		snprintf(path, sizeof(path), "%s/%s", m->root, music_files[xs->file]);
+		song_src *const src = src_file(path, xs->channel);
+		if (src) {
+			return src;
+		}
+	}
+	return m->assets && bust_assets_pack(m->assets) ? src_chunks(bust_assets_pack(m->assets), song) : NULL;
+}
+
 /* The song's sectors: from the unpacked tree, the channel's own (one in eight) read from the file as they play; from a pack, its chunked entry, else its whole-song entry, else the whole file/XA/ entry's
  * song copied out. */
 static song_src *music_read_song(bust_music *m, int const song)
@@ -798,19 +806,11 @@ static song_src *music_read_song(bust_music *m, int const song)
 		return NULL;
 	}
 	char const *name = music_files[xs->file];
-	if (m->root[0]) {
-		char path[1024];
-		snprintf(path, sizeof(path), "%s/%s", m->root, name);
-		song_src *const src = src_file(path, xs->channel);
-		if (src) {
-			return src;
-		}
+	song_src *src = music_read_streamed(m, song);
+	if (src) {
+		return src;
 	}
 	if (m->assets && bust_assets_pack(m->assets)) {
-		song_src *src = src_chunks(bust_assets_pack(m->assets), song);
-		if (src) {
-			return src;
-		}
 		/* a pack from before the chunks: the song's own entry, whole, RAW or logical */
 		for (int k = 0; k < 2; k++) {
 			char ename[64];
@@ -870,10 +870,11 @@ bust_music *bust_music_create(char const *const disc_root)
 	while (n > 1 && m->root[n - 1] == '/') {
 		m->root[--n] = 0;
 	}
-	m->ring = bust_alloc((size_t)MUSIC_RING_FRAMES * 2 * sizeof(s16));
+	m->ring = bust_alloc(((size_t)MUSIC_RING_FRAMES + MUSIC_CHUNK_FRAMES) * 2 * sizeof(s16));
 	if (!m->ring) {
 		bust_free(m); return NULL;
 	}
+	m->step = m->ring + (size_t)MUSIC_RING_FRAMES * 2;
 	bust_xa_decoder_init(&m->dec);
 	m->song = -1;
 	m->pending_song = -1;
@@ -990,7 +991,7 @@ bool bust_music_song_sectors(bust_music *const m, int const song, u8 **data, u32
 	return true;
 }
 
-bool bust_music_prepare(bust_music *m, int const song)
+static bool music_prepare(bust_music *const m, int const song, bool const streamed_only)
 {
 	if (!m || song < 0 || song >= BUST_XA_SONGS || !(m->root[0] || m->assets)) {
 		return false;
@@ -998,7 +999,7 @@ bool bust_music_prepare(bust_music *m, int const song)
 	if ((m->data && m->data_song == song) || (m->pending && m->pending_song == song)) {
 		return true;
 	}
-	song_src *const src = music_read_song(m, song);
+	song_src *const src = streamed_only ? music_read_streamed(m, song) : music_read_song(m, song);
 	if (!src) {
 		return false;
 	}
@@ -1007,6 +1008,10 @@ bool bust_music_prepare(bust_music *m, int const song)
 	m->pending_song = song;
 	return true;
 }
+
+bool bust_music_prepare(bust_music *const m, int const song) { return music_prepare(m, song, false); }
+
+bool bust_music_prepare_streamed(bust_music *const m, int const song) { return music_prepare(m, song, true); }
 
 bool bust_music_play(bust_music *m, int const song)
 {
@@ -1265,7 +1270,7 @@ void bust_music_stop(bust_music *const m)
 /* The song's frame `m->dec_frame` into the ring, by the loop's rules: a frame before the loop's start after a jump back is
  * dropped (the decoder running up to it), the frames before the start are kept for the crossfade, and those before the end
  * are mixed with them. True when the frame was the loop's last: the decoder goes back. */
-static bool ring_put(bust_music *const m, s16 l, s16 r, bool const rejoin)
+static inline bool ring_put(bust_music *const m, s16 l, s16 r, bool const rejoin)
 {
 	u64 const f = m->dec_frame++;
 	if (m->loop_on) {
@@ -1289,10 +1294,10 @@ static bool ring_put(bust_music *const m, s16 l, s16 r, bool const rejoin)
 			r = (s16)((r * (0x1000 - t) + m->loop_head[k * 2 + 1] * t) >> 12);
 		}
 	}
-	u32 const w = m->ring_write % MUSIC_RING_FRAMES;
+	u32 const w = m->ring_write;   /* kept inside the ring: no division a frame */
 	m->ring[w * 2] = l;
 	m->ring[w * 2 + 1] = r;
-	m->ring_write++;
+	m->ring_write = w + 1 == MUSIC_RING_FRAMES ? 0 : w + 1;
 	m->ring_frames++;
 	return m->loop_on && f + 1 == m->loop_end;
 }
@@ -1303,7 +1308,7 @@ static void music_fill(bust_music *const m, u32 const want)
 	if (!m->playing || m->eof) {
 		return;
 	}
-	s16 chunk[MUSIC_CHUNK_FRAMES * 2];
+	s16 *const chunk = m->step;
 	if (m->pcm) {
 		while (m->ring_frames < want && m->ring_frames + MUSIC_CHUNK_FRAMES <= MUSIC_RING_FRAMES) {
 			u32 got = m->pcm_frames - m->pcm_pos;
@@ -1415,15 +1420,20 @@ u32 bust_music_read(bust_music *const m, s16 *const out, u32 const frames)
 		if (take > avail) {
 			take = avail;
 		}
-		for (u32 i = 0; i < take; i++) {
-			u32 const idx = (m->ring_read + i) % MUSIC_RING_FRAMES;
-			out[(written + i) * 2] = m->ring[idx * 2];
-			out[(written + i) * 2 + 1] = m->ring[idx * 2 + 1];
-		}
-		m->ring_read = (m->ring_read + take) % MUSIC_RING_FRAMES;
+		/* up to the ring's end, then from its start */
+		u32 const first = take < MUSIC_RING_FRAMES - m->ring_read ? take : MUSIC_RING_FRAMES - m->ring_read;
+		memcpy(&out[(size_t)written * 2], &m->ring[(size_t)m->ring_read * 2], (size_t)first * 2 * sizeof(s16));
+		memcpy(&out[(size_t)(written + first) * 2], m->ring, (size_t)(take - first) * 2 * sizeof(s16));
+		m->ring_read = m->ring_read + take >= MUSIC_RING_FRAMES ? m->ring_read + take - MUSIC_RING_FRAMES : m->ring_read + take;
 		m->ring_frames -= take;
 		written += take;
-		m->position += (double)take / (double)BUST_XA_RATE_37800;
+		/* a read's share of a second, kept for the next read of as many frames (the mixer's are all of one size): a
+		 * double's division is the processor's own work where it has only single floats */
+		if (take != m->read_frames) {
+			m->read_frames = take;
+			m->read_seconds = (double)take / (double)BUST_XA_RATE_37800;
+		}
+		m->position += m->read_seconds;
 	}
 	return written;
 }

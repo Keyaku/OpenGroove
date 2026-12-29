@@ -212,7 +212,7 @@ bool bdat_set_section(lua_State *L, int idx, bdat const *const f, int sec, char 
 		}
 		/* a.b.c: the tables a and a.b, made when absent */
 		lua_pushvalue(L, idx);
-		char const *part = key;
+		char *part = key;
 		char *dot;
 		while ((dot = strchr(part, '.'))) {
 			*dot = 0;

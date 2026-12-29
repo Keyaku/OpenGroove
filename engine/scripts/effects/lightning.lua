@@ -19,8 +19,8 @@ end
 
 function M.init(self)
 	self.beam, self.beam_drawn, self.bolt, self.bolt_drawn = {}, {}, {}, {}
-	for i = 1, BEAMS do self.beam[i] = { state = 0 }; self.beam_drawn[i] = { state = 0 } end
-	for i = 1, BOLTS do self.bolt[i] = { on = false }; self.bolt_drawn[i] = { on = false } end
+	for i = 1, BEAMS do self.beam[i] = { state = 0 }; self.beam_drawn[i] = { state = 0, age = 0, a = { 0, 0, 0 }, b = { 0, 0, 0 } } end
+	for i = 1, BOLTS do self.bolt[i] = { on = false }; self.bolt_drawn[i] = { on = false, frame = 0, size = 0, pos = { 0, 0, 0 } } end
 	self.beams_set, self.bolts_set = bust.draw.bands(BEAMS, { width = 0x1200 }), bust.draw.billboards(BOLTS)
 	self.beam_next, self.bolt_next = 1, 1
 end
@@ -84,24 +84,29 @@ local function beam_frame(self, b, dt)
 	b.state = 0
 end
 
-local function copy(t)
-	local o = {}
-	for k, v in pairs(t) do o[k] = type(v) == "table" and { v[1], v[2], v[3] } or v end
-	return o
-end
-
+-- The drawn records: what the draw reads of each beam and bolt, as it was before this frame moved it. Written in place:
+-- a frame makes no table.
 function M.frame(self, ctx, dt)
 	for i = 1, BEAMS do
-		self.beam_drawn[i] = copy(self.beam[i])   -- drawn as they were before this frame moved them
-		if self.beam[i].state ~= 0 then beam_frame(self, self.beam[i], dt) end
+		local b, d = self.beam[i], self.beam_drawn[i]
+		d.state = b.state
+		if b.state ~= 0 then
+			local a, e, da, de = b.a, b.b, d.a, d.b
+			d.age = b.age
+			da[1], da[2], da[3], de[1], de[2], de[3] = a[1], a[2], a[3], e[1], e[2], e[3]
+			beam_frame(self, b, dt)
+		end
 	end
 	for i = 1, BOLTS do
-		local o = self.bolt[i]
-		self.bolt_drawn[i] = copy(o)
+		local o, d = self.bolt[i], self.bolt_drawn[i]
+		d.on = o.on
 		if o.on then
+			local p, dp = o.pos, d.pos
+			d.frame, d.size = o.frame, o.size
+			dp[1], dp[2], dp[3] = p[1], p[2], p[3]
 			o.frame = o.frame + 1
 			if o.frame < 4 then
-				for _ = 1, dt do for c = 1, 3 do o.pos[c] = o.pos[c] + o.vel[c] end end
+				for _ = 1, dt do for c = 1, 3 do p[c] = p[c] + o.vel[c] end end
 			else
 				o.on = false
 			end
@@ -117,8 +122,9 @@ local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
 -- the bolts (the EXE's billboard, 16 x 16 cells from u 0x40, the art's row by frame), as they were before the frame moved
 -- them: two sets (.claude/docs/engine/CONTENT.md "Retained objects") written after the hooks that change them
 local ROWS = {}   -- the art's rows by side, from the event's art (not the state: the look-ahead copies that)
+local NO_ROWS = { 0, 0, 0, 0 }
 local function show(self)
-	local rows = ROWS[self.side] or { 0, 0, 0, 0 }
+	local rows = ROWS[self.side] or NO_ROWS
 	for i = 1, BEAMS do
 		local b = self.beam_drawn[i]
 		if b.state == 1 then bust.draw.band(self.beams_set, i, b.a[1], b.a[2], b.a[3], b.b[1], b.b[2], b.b[3], 0, 0xc0, 0, 0x18, b.age, 1)

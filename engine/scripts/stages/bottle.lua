@@ -10,8 +10,7 @@ local idiv, asr, s16, u16 = bust.math.idiv, bust.math.asr, bust.math.s16, bust.m
 
 local M = {}
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 
 -- the integer square root (SquareRoot0, 0x8004a5e0)
 local function isqrt(v) return math.floor(math.sqrt(v)) end
@@ -37,16 +36,18 @@ function M.init(self, ctx)
 	self.seg_b[4] = 0xffff
 	-- f_801e35c0's setup: a 0x800, state 0, the slosh timer 0, speed 0x80
 	self.a, self.state, self.slosh, self.speed = 0x800, 0, 0, 0x80
+	-- the squash, the segments' scales, the teat and the drops' records are kept: a frame writes into them
 	self.squash = { 0x1000, 0x1000, 0x1000 }
-	self.scale = {}
+	self.scale = { [0] = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } }
 	self.axis = d[1]
 	self.base_y = bust.mesh.node_translation(p.bottle)[2]   -- node 1's y (+0x11c, * 0x600 >> 12)
 	-- the drops: two groups of 64 records (0x801e3ad8, 0xf00 a group), the count 0x801e58dc, the dead count 0x801e58da,
 	-- the heading 0x801e58de, the flag 0x801e58e6
 	self.rng = bust.math.shared_rng() or bust.math.rng(1)   -- the game's one rand()
 	self.drops = { [0] = {}, [1] = {} }
+	for g = 0, 1 do for i = 0, 63 do self.drops[g][i] = M.drop(g, i) end end
 	self.count, self.dead, self.heading, self.flag = 0, 0, 0, 0
-	self.teat = { 0, 0, 0 }
+	self.teat, self.shown_n = { 0, 0, 0 }, 0   -- self.shown: the drops stepped this frame, shown_n of them
 	if p.drop then self.drop_set, self.drop_on, self.show_n = bust.scene.billboards(128, 0x60), {}, 0 end
 	self.on = true
 end
@@ -60,12 +61,14 @@ function M.level(self, level)
 	while b < 3 and u > self.seg_b[b + 1] do b = b + 1 end
 	local frac = self.seg_h[b] ~= 0 and (((u - self.seg_b[b]) & 0xffffffff) * 0x1000) // self.seg_h[b] or 0
 	frac = frac & 0xffffffff
+	local ratio = self.ratio[b]
 	for j = 0, 3 do
-		if j < b then self.scale[j] = { 0x1000, 0x1000, 0x1000 }
+		local sc = self.scale[j]
+		if j < b then sc[1], sc[2], sc[3] = 0x1000, 0x1000, 0x1000
 		elseif j == b then
-			local xz = ((self.ratio[b] * (0x1000 - frac) + frac * 0x1000) >> 12) & 0xffffffff
-			self.scale[j] = { xz, frac, xz }
-		else self.scale[j] = { self.ratio[b], 0, self.ratio[b] } end
+			local xz = ((ratio * (0x1000 - frac) + frac * 0x1000) >> 12) & 0xffffffff
+			sc[1], sc[2], sc[3] = xz, frac, xz
+		else sc[1], sc[2], sc[3] = ratio, 0, ratio end
 	end
 end
 
@@ -89,8 +92,8 @@ function M.frame(self, ctx, dt)
 		if s16(self.a) > 0xbff then self.a, self.state = 0xc00, 2 end
 		a = s16(self.a)
 		level = asr(tsin(frame) * (0x200 - idiv(a - 0x800, 2)) + rsin(a - idiv(a, 0x800) * 0x800) * 0xa00 + 0x1000000, 13)
-		local s = rsin(self.a)
-		self.squash = { 0x1000 - idiv(s, 2), 0x1000 + idiv(s, 2), 0x1000 - idiv(s, 2) }
+		local s, q = rsin(self.a), self.squash
+		q[1], q[2], q[3] = 0x1000 - idiv(s, 2), 0x1000 + idiv(s, 2), 0x1000 - idiv(s, 2)
 	elseif self.state == 2 then   -- f_801e2c04: on to 0x1400, the pour
 		local sp = asr(s16(self.a) - 0xc00, 5) + 0x20
 		self.a = u16(self.a + sp * dt)
@@ -99,24 +102,24 @@ function M.frame(self, ctx, dt)
 		self.flag = self.flag | (idiv(v - 0xc00, 0x500) & 0xff)
 		local w = v - idiv(v, 0x800) * 0x800
 		level = asr(rsin(w) * (asr(v, 12) * 0x600 + 0xa00) + 0x1000000, 13)
-		local s = rsin(self.a)
-		self.squash = { 0x1000 - idiv(s, 2), idiv(s, asr(v, 12) * 2 + 2) + 0x1000, 0x1000 - idiv(s, 2) }
+		local s, q = rsin(self.a), self.squash
+		q[1], q[2], q[3] = 0x1000 - idiv(s, 2), idiv(s, asr(v, 12) * 2 + 2) + 0x1000, 0x1000 - idiv(s, 2)
 	else                           -- f_801e2e6c: back to 0x800, the cycle again
 		local sp = asr(s16(self.a) - 0x400, 5) + 0x10
 		self.a = u16(self.a + sp * dt)
 		local v = s16(self.a)
 		if v > 0x7ff then v, self.a, self.state = 0x800, 0x800, 0 end
 		level = asr(tsin(frame) * (v - 0x400) + rsin(self.a) * 0x1000 + 0x1000000, 13)
-		local s = rsin(self.a)
-		self.squash = { 0x1000 - idiv(s, 2), idiv(s, 4) + 0x1000, 0x1000 - idiv(s, 2) }
+		local s, q = rsin(self.a), self.squash
+		q[1], q[2], q[3] = 0x1000 - idiv(s, 2), idiv(s, 4) + 0x1000, 0x1000 - idiv(s, 2)
 	end
 	M.level(self, level)
 	if ctx.tier >= 1 then
 		-- the teat (0x801e3ac8 / cc / d0): the axis point's x and z, its y lerped from node 1's by the squash
-		local ax = self.axis
+		local ax, teat = self.axis, self.teat
 		local ty = asr(ax[2] * 0x600, 12)
-		self.teat = { asr(ax[1] * 3, 3), asr((ty - self.base_y) * self.squash[2], 12) + self.base_y, asr(ax[3] * 3, 3) }
-		self.shown = nil
+		teat[1], teat[2], teat[3] = asr(ax[1] * 3, 3), asr((ty - self.base_y) * self.squash[2], 12) + self.base_y, asr(ax[3] * 3, 3)
+		self.shown_n = 0
 		-- f_801e27b4: after the sequence, f_801e3080 while the pour's flag (0x801e58e6) is up: the drops spawn, fall and
 		-- fade until the last of group 1 is gone
 		if self.flag > 0 then M.drops(self, dt) end
@@ -169,35 +172,51 @@ end
 
 local function rnd(self, n) return self.rng:next() % n end
 
+-- group g's record i, with every field: made once (init), taken again by each pour
+function M.drop(g, i)
+	return { x = 0, y = 0, z = 0, vx = 0, vz = 0, slot = g * 64 + i + 1, fresh = true, sx = 0, vy = 0, sz = 0, fade = 0, phase = 0, min = 0, shade = 0,
+		size = 0, drawn_size = 0, drawn_shade = 0 }
+end
+
 -- f_801e36c0(group, i): a drop at the teat, its heading the group's side of 0x801e58de +- 0x200
 function M.spawn(self, g, i)
 	local t = self.teat
 	local ang = (self.heading + g * 0x800 + rnd(self, 0x400) - 0x200) & 0xfff
-	local d = { x = t[1], y = t[2], z = t[3], vx = rsin(ang + 0x400) * 2, vz = rsin(ang) * 2, slot = g * 64 + i + 1, fresh = true }
+	local d = self.drops[g][i]
+	if not d then
+		d = M.drop(g, i)
+		self.drops[g][i] = d
+	end
+	d.x, d.y, d.z, d.vx, d.vz, d.fresh = t[1], t[2], t[3], rsin(ang + 0x400) * 2, rsin(ang) * 2, true
 	d.sx = rnd(self, 8) + 4
 	d.vy = rnd(self, 16) + 0x80
 	d.sz = rnd(self, 8) + 4
 	d.fade = 0xff
 	d.phase = s16(self.rng:next() >> 3)
 	d.min = rnd(self, 3) + 3
-	self.drops[g][i] = d
 end
 
 -- f_801e3388(group, i): the step (y under a pull of 4 a tick, flat at 0), the fade by 2 a tick (dead under its floor:
--- the dead count takes the group's index), the colour from the phase
+-- the dead count takes the group's index), the colour from the phase. It runs for every live drop, up to 128 a frame, so
+-- the EXE's integer operations are written in place, not called (bust.math): `// 0x1000` is the arithmetic shift by 12
+-- (a floor division), the s16 cast is the 16 bits under a moved sign, and a division or a remainder that truncates is
+-- the magnitude's with the sign put back.
 function M.step(self, g, d, dt)
-	local vy = d.vy
-	d.vy = d.vy - dt * 4
-	d.x = asr(d.x * 0x1000 + d.vx * d.sx * 4, 12)
-	d.y = d.y + vy * dt + ((dt * dt * 4) >> 1)
-	d.z = asr(d.z * 0x1000 + d.vz * d.sz * 4, 12)
-	if d.y < 1 then d.y, d.fade = 0, 0 end
-	d.fade = s16(d.fade - dt * 2)
-	if d.fade < d.min then d.fade, self.dead = 0, self.dead + g end
+	local vy, fade, min = d.vy, d.fade, d.min
+	d.vy = vy - dt * 4
+	d.x = (d.x * 0x1000 + d.vx * d.sx * 4) // 0x1000
+	local y = d.y + vy * dt + ((dt * dt * 4) >> 1)
+	d.z = (d.z * 0x1000 + d.vz * d.sz * 4) // 0x1000
+	if y < 1 then y, fade = 0, 0 end
+	d.y = y
+	fade = ((fade - dt * 2 + 0x8000) & 0xffff) - 0x8000
+	if fade < min then fade, self.dead = 0, self.dead + g end
 	local ph = d.phase + dt * 0x200
-	d.phase = s16(ph - idiv(ph, 0x800) * 0x800)
-	d.shade = idiv(rsin(d.phase & 0xfff) * d.fade, 4096) & 0xff
-	d.size = idiv(d.fade, d.min)
+	ph = ph >= 0 and ph & 0x7ff or -(-ph & 0x7ff)   -- ph % 0x800 as C has it; within 16 bits, so its s16 cast is itself
+	d.phase, d.fade = ph, fade
+	local v = rsin(ph & 0xfff) * fade
+	d.shade = (v >= 0 and v >> 12 or -(-v >> 12)) & 0xff
+	d.size = fade // min   -- neither is negative: the fade is 0 or at least min
 end
 
 -- f_801e3080: 4 more a tick up to 0x40 in each group, every live one stepped; once the group-1 deaths reach the count,
@@ -207,20 +226,21 @@ function M.drops(self, dt)
 	self.count = s16(self.count + dt * 4)
 	if self.count > 0x3f then self.count = 0x40 end
 	for g = 0, 1 do for i = old, self.count - 1 do M.spawn(self, g, i) end end
-	self.shown = {}
+	local shown, n = self.shown, 0
+	if not shown then shown = {} self.shown = shown end
 	for g = 0, 1 do
+		local drops = self.drops[g]
 		for i = self.dead, self.count - 1 do
-			local d = self.drops[g][i]
-			if d then M.step(self, g, d, dt); self.shown[#self.shown + 1] = d end
+			local d = drops[i]
+			if d then M.step(self, g, d, dt); n = n + 1; shown[n] = d end
 		end
 	end
+	self.shown_n = n
 	if idiv(self.dead, self.count) > 0 then
 		self.count, self.dead, self.flag = 0, 0, 0
 		self.heading = s16(self.rng:next() >> 3)
 	end
 end
-
-local NONE = {}
 
 -- billboard_draw: 0x3a x 0x3a, additive, grey = the drop's colour, scale its size, 0x60 OT bins nearer: the drops stepped
 -- this frame on, the others off
@@ -230,21 +250,26 @@ function M.show_drops(self)
 	local on = self.drop_on
 	self.show_n = self.show_n + 1
 	local n = self.show_n
-	for _, d in ipairs(self.shown or NONE) do
+	local shown = self.shown
+	local scene = bust.scene
+	local at, scale, colour = scene.billboard_at, scene.billboard_scale, scene.billboard_colour
+	for j = 1, shown and self.shown_n or 0 do
+		local d = shown[j]
 		local k = d.slot
+		local shade = d.shade
 		if d.fresh then
-			d.fresh, d.drawn_size = nil, d.size
-			bust.scene.billboard(set, k, s16(d.x), s16(d.y), s16(d.z), q.u, q.v, 0x3a, 0x3a, d.size, q.row, q.tim, 0, "additive", d.shade)
+			d.fresh, d.drawn_size, d.drawn_shade = false, d.size, shade
+			scene.billboard(set, k, s16(d.x), s16(d.y), s16(d.z), q.u, q.v, 0x3a, 0x3a, d.size, q.row, q.tim, 0, "additive", shade)
 		else
-			bust.scene.billboard_at(set, k, d.x, d.y, d.z)
-			if d.size ~= d.drawn_size then bust.scene.billboard_scale(set, k, d.size) d.drawn_size = d.size end
-			bust.scene.billboard_colour(set, k, d.shade, d.shade, d.shade)
+			at(set, k, d.x, d.y, d.z)
+			if d.size ~= d.drawn_size then scale(set, k, d.size) d.drawn_size = d.size end
+			if shade ~= d.drawn_shade then colour(set, k, shade, shade, shade) d.drawn_shade = shade end
 		end
 		on[k] = n
 	end
 	for k = 1, 128 do
 		local v = on[k]
-		if v and v ~= n then bust.scene.billboard_off(set, k) on[k] = nil end
+		if v and v ~= n then scene.billboard_off(set, k) on[k] = false end
 	end
 end
 

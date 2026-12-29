@@ -9,6 +9,7 @@
  * `script = <module>` returns a function called with ctx when the row is chosen, answering with an action name or
  * `{ menu = "<list>" }`; ctx: two_pads, any_cleared, has_rows(name)). The original five draw their art unless the row has a
  * label; any other row needs one. A condition is [not] two_pads | any_cleared | all_unlocked | disc_options (the disc's option screen was extracted) | retroachievements (built with RetroAchievements) | tells_bluetooth (the system tells whether the sound goes to a Bluetooth output) | bluetooth (it does now) |
+ * network (the build's sockets carry netplay's links) | shaders (the machine draws with a renderer that takes shader effects) |
  * has_rows <list>; a row that
  * is not visible is left out, one not available is dimmed. A BACK row is added, last, only where the list asks for one
  * (back = TEXT: its label); a submenu's BACK is otherwise its bottom bar's button. */
@@ -52,5 +53,8 @@ void bust_script_menu_install(void);
 void bust_menu_set_bluetooth(bool told, bool now);
 /* As set: bit 0 told, bit 1 now. */
 int bust_menu_bluetooth_state(void);
+/* What the condition shaders answers (true until told): false on a machine of one graphics set, whose chip takes none
+ * (app/settings.h bust_settings_set_fixed_set). */
+void bust_menu_set_shaders(bool can);
 
 #endif

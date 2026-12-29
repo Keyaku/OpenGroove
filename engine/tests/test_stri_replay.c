@@ -40,11 +40,14 @@ static void state_lua(u8 const *const m, char *o)
 	sprintf(o, "} }");
 }
 
-/* SET(t, rng, n): the instance from a state, its rng at the captured word and n draws on; SAME(want): the timer and every
- * live record's fields (the script's own extra fields aside) */
+/* SET(t, rng, n): the instance (as init made it: its records are kept) from a state, its rng at the captured word and n
+ * draws on; SAME(want): the timer and every live record's fields (the script's own extra fields aside) */
 static char const *const PRELUDE =
 	"local function copy(t) if type(t) ~= 'table' then return t end local c = {} for k, v in pairs(t) do c[k] = copy(v) end return c end\n"
-	"function SET(t, st, n) local s = T.self for k, v in pairs(copy(t)) do s[k] = v end s.rng = bust.math.rng(0) s.rng:set(st)\n"
+	"function SET(t, st, n) local s = T.self\n"
+	"  for k, v in pairs(copy(t)) do\n"
+	"    if k == 'drops' then for i, r in pairs(v) do for f, x in pairs(r) do s[k][i][f] = x end end else s[k] = v end\n"
+	"  end s.rng = bust.math.rng(0) s.rng:set(st)\n"
 	"  for _ = 1, n do s.rng:next() end end\n"
 	"local function eq(a, b) if type(a) ~= 'table' then return a == b end if type(b) ~= 'table' then return false end\n"
 	"  for k, v in pairs(a) do if not eq(v, b[k]) then return false end end return true end\n"
@@ -59,6 +62,7 @@ int main(int const argc, char **const argv)
 		printf("no content; skipped\nOK\n"); return 0;
 	}
 	stage_script_do(PRELUDE, 0);
+	stage_script_do("T.M.init(T.self, {}) return 0", 0);
 	char const *const env = getenv("BUST_STRI_CAPTURE");
 	if (env && *env) {
 		snprintf(p, sizeof p, "%s", env);

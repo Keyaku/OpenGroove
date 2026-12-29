@@ -1,6 +1,8 @@
 /* slots.c — the save slots. */
 #include "slots.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +11,7 @@
 #include "../util/bust_a_groove.h"
 #include "../util/sink.h"
 #include "paths.h"
+#include "save_mark.h"
 #include "translate.h"
 
 /* The .keys file's tag for the actions' layout (an older file begins with a binding count, at most BUST_KEY_COUNT). */
@@ -103,11 +106,15 @@ bust_slots *bust_slots_create(void)
 	return s;
 }
 
+typedef struct bust_slots_job bust_slots_job;
+static bool writer_wait(bust_slots *s);
+
 void bust_slots_destroy(bust_slots *const s)
 {
 	if (!s) {
 		return;
 	}
+	(void)writer_wait(s);
 	bust_settings_destroy(s->settings);
 	bust_free(s);
 }
@@ -578,12 +585,15 @@ bool bust_slots_load(bust_slots *const s, char const *const dir)
 	if (!s || !dir) {
 		return false;
 	}
+	(void)writer_wait(s);
 	snprintf(s->dir, sizeof(s->dir), "%s", dir);
+	bust_save_mark_begin();
 	/* The shared settings. */
 	char spath[BUST_SLOT_DIR_MAX + 64];
 	settings_path(spath, sizeof(spath), dir);
 	bust_settings_load(s->settings, spath);
 	load_slot_files(s);
+	bust_save_mark_end();
 	return true;
 }
 
@@ -683,9 +693,12 @@ bool bust_slots_set_content(bust_slots *const s, u64 const key)
 	if (!s || s->content == key) {
 		return false;
 	}
+	(void)writer_wait(s);
 	s->content = key;
 	if (s->dir[0]) {
+		bust_save_mark_begin();
 		load_slot_files(s);
+		bust_save_mark_end();
 	} else {
 		for (int i = 0; i < BUST_SLOT_COUNT; i++) {
 			progress_reset(&s->slots[i].progress);
@@ -711,11 +724,12 @@ static bool slot_files_write(bust_slots *const s, int const i, char const *const
 	return slot_write(slot, p) && slot_write(slot, cp) && roster_write(slot, p, g_roster_kept[i].kept);
 }
 
-bool bust_slots_save(bust_slots *const s, char const *const dir)
+static bool slots_save(bust_slots *const s, char const *const dir)
 {
 	if (!s || !dir) {
 		return false;
 	}
+	(void)writer_wait(s);
 	bust_slot *const cur = bust_slots_current(s);
 	if (cur && s->dir[0] && !strcmp(dir, s->dir)) {
 		/* the directory loaded: only what differs from its files */
@@ -808,7 +822,274 @@ bool bust_slots_changed(bust_slots const *const s)
 	return !s->saved_valid || slots_fingerprint(s, &c) != s->saved_hash;
 }
 
-bool bust_slots_autosave(bust_slots *const s)
+/* ---- an autosave's files ---- */
+
+/* An autosave is a list of file operations with their bytes, made from what is to be saved (job_make) and run in order
+ * (job_run): where it was made for bust_slots_autosave, by a thread of its own for bust_slots_autosave_begin. The thread
+ * reads its job alone. One job at a time: writer_wait ends the one in flight, and every function here that reads or
+ * writes the save folder calls it first. */
+typedef enum { OP_DIRS, OP_WRITE, OP_ATOMIC, OP_REPLACE, OP_REMOVE } op_kind;
+/* What an operation that fails does to its job: nothing, mark it failed, or mark it and end it there. */
+typedef enum { FAIL_PASSES, FAIL_MARKS, FAIL_ENDS } op_fail;
+
+typedef struct {
+	u8 kind, fail;
+	bool needs_ok;   /* skipped once the job is marked failed */
+	bool text;       /* OP_WRITE: the file is opened as text, as the settings' and the roster's are */
+	char *path;
+	char *to;        /* OP_REPLACE: the file `path` becomes */
+	u8 *data;        /* OP_WRITE, OP_ATOMIC: the file's bytes */
+	size_t size;
+} save_op;
+
+enum { SAVE_OPS = 12 };
+struct bust_slots_job {
+	save_op ops[SAVE_OPS];
+	int count;
+	int slot;          /* the slot written */
+	bool built;        /* every path and block was allocated */
+	bool ok;           /* the result, the caller's to read once the job has run */
+	bool threaded;
+	atomic_bool done;  /* the thread has run the job */
+	pthread_t thread;
+};
+
+/* A copy of a path for the job to keep. */
+static char *job_path(bust_slots_job *const j, char const *const path)
+{
+	size_t const n = strlen(path) + 1;
+	char *const copy = bust_alloc(n);
+	if (!copy) {
+		j->built = false;
+		return NULL;
+	}
+	memcpy(copy, path, n);
+	return copy;
+}
+
+/* The job's next operation, on `path`. job_make's list is fixed and fits SAVE_OPS. */
+static save_op *job_op(bust_slots_job *const j, op_kind const kind, op_fail const fail, bool const needs_ok, char const *const path)
+{
+	save_op *const op = &j->ops[j->count < SAVE_OPS ? j->count++ : SAVE_OPS - 1];
+	op->kind = (u8)kind;
+	op->fail = (u8)fail;
+	op->needs_ok = needs_ok;
+	bust_free(op->path);
+	op->path = job_path(j, path);
+	return op;
+}
+
+/* The operation's bytes: a copy of p, or (take) p itself, a block from a memory sink. */
+static void op_bytes(bust_slots_job *const j, save_op *const op, void const *const p, size_t const n, bool const take)
+{
+	if (!p && n) {
+		j->built = false;
+		return;
+	}
+	op->size = n;
+	if (take) {
+		op->data = (u8 *)p;
+		return;
+	}
+	op->data = bust_alloc(n ? n : 1);
+	if (!op->data) {
+		j->built = false;
+		return;
+	}
+	if (n) {
+		memcpy(op->data, p, n);
+	}
+}
+
+static void job_free(bust_slots_job *const j)
+{
+	if (!j) {
+		return;
+	}
+	for (int i = 0; i < j->count; i++) {
+		bust_free(j->ops[i].path);
+		bust_free(j->ops[i].to);
+		bust_free(j->ops[i].data);
+	}
+	bust_free(j);
+}
+
+/* The files of the slot in use and of the shared settings, as a job: the settings, then the slot's block and bindings
+ * beside it under temporary names and renamed over the slot's, its roster, its copy, and the slot to load next start. */
+static bust_slots_job *job_make(bust_slots const *const s, bust_slot const *const cur)
+{
+	bust_slots_job *const j = bust_calloc(1, sizeof *j);
+	if (!j) {
+		return NULL;
+	}
+	j->built = true;
+	j->slot = s->current;
+	char spath[BUST_SLOT_DIR_MAX + 64], sd[BUST_SLOT_DIR_MAX], lp[BUST_SLOT_DIR_MAX + 64];
+	char path[1200], tmp[1300], keys[1300], tmpkeys[1400], cp[1300], cpkeys[1400], rp[1500];
+	settings_path(spath, sizeof spath, s->dir);
+	slot_dir(s, sd, sizeof sd);
+	slot_path(path, sizeof path, sd, s->current);
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	snprintf(keys, sizeof keys, "%.*s.keys", (int)(sizeof keys - 8), path);
+	snprintf(tmpkeys, sizeof tmpkeys, "%s.keys", tmp);
+	copy_path(cp, sizeof cp, path);
+	snprintf(cpkeys, sizeof cpkeys, "%s.keys", cp);
+	roster_path(rp, sizeof rp, path);
+	last_path(lp, sizeof lp, sd);
+
+	/* the bytes: the settings' text with a one-run projection replaced by the file's own (save_settings), the block, the
+	 * bindings, the roster's text */
+	bust_settings *const view = bust_settings_saved_view(s->settings);
+	bust_settings const *const src = view ? view : s->settings;
+	bool const run = s->run_projection >= 0 && bust_settings_projection(src) == s->run_projection && bust_settings_preset(src) == s->run_preset;
+	size_t settings_n = 0;
+	u8 *const settings = bust_settings_file_bytes(src, run ? s->file_projection : -1, run ? s->file_preset : -1, &settings_n);
+	bust_settings_destroy(view);
+	bust_save b;
+	slot_pack(cur, &b);
+	u8 block[BUST_SAVE_FILE_SIZE_CRC];
+	size_t const block_n = bust_save_file_bytes(&b, block);
+	bust_sink k;
+	bust_sink_init_mem(&k);
+	keys_emit(cur, &k);
+	char const *const kept = g_roster_kept[s->current].kept;
+	char last[16];
+	int const last_n = snprintf(last, sizeof last, "%d\n", s->current);
+
+	(void)job_op(j, OP_DIRS, FAIL_ENDS, false, s->dir);
+	save_op *op = NULL;
+	if (settings) {   /* no memory for its text: the file stays as it is */
+		op = job_op(j, OP_WRITE, FAIL_PASSES, false, spath);
+		op->text = true;
+		op_bytes(j, op, settings, settings_n, true);
+	}
+	(void)job_op(j, OP_DIRS, FAIL_ENDS, false, sd);
+	op_bytes(j, job_op(j, OP_ATOMIC, FAIL_ENDS, false, tmp), block, block_n, false);
+	u8 const *const bindings = k.ok ? k.mem : NULL;
+	if (!k.ok) {   /* no memory for the bindings' text: no file is written empty over the player's */
+		j->built = false;
+	}
+	op_bytes(j, job_op(j, OP_ATOMIC, FAIL_ENDS, false, tmpkeys), bindings, k.len, false);
+	char const *const from[2] = { tmp, tmpkeys }, *const onto[2] = { path, keys };
+	for (int i = 0; i < 2; i++) {
+		op = job_op(j, OP_REPLACE, FAIL_MARKS, true, from[i]);
+		op->to = job_path(j, onto[i]);
+	}
+	if (roster_any(kept)) {
+		bust_sink r;
+		bust_sink_init_mem(&r);
+		roster_emit(cur, kept, &r);
+		op = job_op(j, OP_WRITE, FAIL_MARKS, true, rp);
+		op->text = true;
+		op_bytes(j, op, r.ok ? r.mem : NULL, r.len, true);
+		if (!r.ok) {
+			bust_free(r.mem);
+			j->built = false;
+		}
+	} else {
+		(void)job_op(j, OP_REMOVE, FAIL_PASSES, true, rp);
+	}
+	/* the copy, after the slot: the next start checks one against the other */
+	op_bytes(j, job_op(j, OP_ATOMIC, FAIL_MARKS, true, cp), block, block_n, false);
+	op_bytes(j, job_op(j, OP_ATOMIC, FAIL_MARKS, true, cpkeys), bindings, k.len, false);
+	bust_free(k.mem);
+	if (last_n > 0) {
+		op_bytes(j, job_op(j, OP_ATOMIC, FAIL_PASSES, false, lp), last, (size_t)last_n, false);
+	}
+	if (!j->built) {
+		job_free(j);
+		return NULL;
+	}
+	return j;
+}
+
+static bool op_run(save_op const *const op)
+{
+	switch (op->kind) {
+	case OP_DIRS:
+		return bust_make_dirs(op->path);
+	case OP_WRITE: {
+		FILE *const f = fopen(op->path, op->text ? "w" : "wb");
+		if (!f) {
+			return false;
+		}
+		bool ok = fwrite(op->data, 1, op->size, f) == op->size;
+		if (fclose(f) != 0) {
+			ok = false;
+		}
+		return ok;
+	}
+	case OP_ATOMIC: {   /* whole or not at all: a temporary beside it, flushed to the disk, renamed over it */
+		char tmp[1500];
+		FILE *const f = bust_atomic_open(op->path, tmp, sizeof tmp, "wb");
+		if (!f) {
+			return false;
+		}
+		return bust_atomic_close(f, tmp, op->path, fwrite(op->data, 1, op->size, f) == op->size);
+	}
+	case OP_REPLACE:
+		return bust_replace_file(op->path, op->to);
+	case OP_REMOVE:
+		remove(op->path);
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void job_run(bust_slots_job *const j)
+{
+	static char const *const verb[] = { "make", "write", "write", "replace", "remove" };
+	j->ok = true;
+	bust_save_mark_begin();
+	for (int i = 0; i < j->count; i++) {
+		save_op const *const op = &j->ops[i];
+		if (op->needs_ok && !j->ok) {
+			continue;
+		}
+		if (op_run(op) || op->fail == FAIL_PASSES) {
+			continue;
+		}
+		bust_errorf("autosave: could not %s %s\n", verb[op->kind], op->kind == OP_REPLACE ? op->to : op->path);
+		j->ok = false;
+		if (op->fail == FAIL_ENDS) {
+			break;
+		}
+	}
+	bust_save_mark_end();
+}
+
+static void *job_thread(void *const arg)
+{
+	bust_slots_job *const j = arg;
+	job_run(j);
+	atomic_store(&j->done, true);
+	return NULL;
+}
+
+/* The job in flight ended and its result taken: false when it failed, and its files are then due again. */
+static bool writer_wait(bust_slots *const s)
+{
+	bust_slots_job *const j = s->job;
+	if (!j) {
+		return true;
+	}
+	if (j->threaded) {
+		pthread_join(j->thread, NULL);
+	}
+	bool const ok = j->ok;
+	if (!ok) {
+		s->saved_valid = false;
+		s->file_valid[j->slot] = false;
+	}
+	job_free(j);
+	s->job = NULL;
+	return ok;
+}
+
+/* The autosave's job made and started, on a thread when asked and there is one; false when nothing could be started.
+ * What the files hold is recorded as written here, and taken back by writer_wait when the job fails. */
+static bool autosave_start(bust_slots *const s, bool const threaded)
 {
 	if (!s || !s->dir[0]) {
 		return false;
@@ -817,47 +1098,51 @@ bool bust_slots_autosave(bust_slots *const s)
 	if (!cur) {
 		return false;
 	}
+	(void)writer_wait(s);
 	cur->used = true;
 	cur->progress.difficulty = bust_settings_difficulty(s->settings);
 	u64 const fp = slots_fingerprint(s, cur);
 	if (s->saved_valid && fp == s->saved_hash) {
 		return true;   /* nothing to write: the files hold this already */
 	}
-	if (!bust_make_dirs(s->dir)) {
-		bust_errorf("autosave: could not make %s\n", s->dir); return false;
-	}
-	char spath[BUST_SLOT_DIR_MAX + 64];
-	settings_path(spath, sizeof(spath), s->dir);
-	save_settings(s, spath);
-	char path[1200], tmp[1300], keys[1300], tmpkeys[1400], sd[BUST_SLOT_DIR_MAX];
-	slot_dir(s, sd, sizeof sd);
-	if (!bust_make_dirs(sd)) {
-		bust_errorf("autosave: could not make %s\n", sd); return false;
-	}
-	slot_path(path, sizeof(path), sd, s->current);
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	snprintf(keys, sizeof(keys), "%.*s.keys", (int)(sizeof(keys) - 8), path);
-	snprintf(tmpkeys, sizeof(tmpkeys), "%s.keys", tmp);
-	if (!slot_write(cur, tmp)) {
-		bust_errorf("autosave: could not write %s\n", tmp); return false;
-	}
-	bool ok = bust_replace_file(tmp, path) && bust_replace_file(tmpkeys, keys) && roster_write(cur, path, g_roster_kept[s->current].kept);
-	if (!ok) {
-		bust_errorf("autosave: could not replace %s\n", path);
-	}
-	char cp[1300];
-	copy_path(cp, sizeof cp, path);
-	if (ok && !slot_write(cur, cp)) {   /* the copy, after the slot: the next start checks one against the other */
-		bust_errorf("autosave: could not write %s\n", cp);
-		ok = false;
+	bust_slots_job *const j = job_make(s, cur);
+	if (!j) {
+		bust_errorf("autosave: no memory for the files of %s\n", s->dir);
+		return false;
 	}
 	s->conflict[s->current] = false;
-	write_last(s);
-	s->saved_valid = ok;
+	s->saved_valid = true;
 	s->saved_hash = fp;
-	s->file_valid[s->current] = ok;
+	s->file_valid[s->current] = true;
 	s->file_hash[s->current] = slot_files_fingerprint(cur, s->current);
-	return ok;
+	s->job = j;
+	j->threaded = threaded && pthread_create(&j->thread, NULL, job_thread, j) == 0;
+	if (!j->threaded) {
+		job_run(j);
+	}
+	return true;
+}
+
+bool bust_slots_autosave(bust_slots *const s)
+{
+	return autosave_start(s, false) && writer_wait(s);
+}
+
+void bust_slots_autosave_begin(bust_slots *const s)
+{
+	(void)autosave_start(s, true);
+}
+
+bool bust_slots_flush(bust_slots *const s)
+{
+	return !s || writer_wait(s);
+}
+
+void bust_slots_poll(bust_slots *const s)
+{
+	if (s && s->job && (!s->job->threaded || atomic_load(&s->job->done))) {
+		(void)writer_wait(s);
+	}
 }
 
 bool bust_slots_select(bust_slots *const s, int const slot)
@@ -865,6 +1150,7 @@ bool bust_slots_select(bust_slots *const s, int const slot)
 	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
 		return false;
 	}
+	(void)writer_wait(s);
 	/* Leaving a slot keeps the difficulty the player set on it. */
 	bust_slot *const prev = bust_slots_current(s);
 	if (prev) {
@@ -888,11 +1174,12 @@ bust_slot *bust_slots_current(bust_slots *const s)
 	return &s->slots[s->current];
 }
 
-bool bust_slots_delete(bust_slots *const s, int const slot)
+static bool slots_delete(bust_slots *const s, int const slot)
 {
 	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT) {
 		return false;
 	}
+	(void)writer_wait(s);
 	/* The slot's files go, and the slot becomes empty again. */
 	if (s->dir[0]) {
 		char p[BUST_SLOT_DIR_MAX + 64], sd[BUST_SLOT_DIR_MAX];
@@ -949,11 +1236,12 @@ int bust_slots_conflict(bust_slots const *const s)
 	return -1;
 }
 
-bool bust_slots_resolve(bust_slots *const s, int const slot, bool const use_copy)
+static bool slots_resolve(bust_slots *const s, int const slot, bool const use_copy)
 {
 	if (!s || slot < 0 || slot >= BUST_SLOT_COUNT || !s->conflict[slot] || !s->dir[0]) {
 		return false;
 	}
+	(void)writer_wait(s);
 	s->conflict[slot] = false;
 	char sd[BUST_SLOT_DIR_MAX], p[BUST_SLOT_DIR_MAX + 64], cp[BUST_SLOT_DIR_MAX + 80];
 	slot_dir(s, sd, sizeof sd);
@@ -1027,4 +1315,30 @@ bool bust_slots_set_name(bust_slots *const s, int const slot, char const *const 
 	}
 	out[n] = 0;
 	return true;
+}
+
+/* The entries that read or write the save folder themselves, under the saves' mark (save_mark.h); the writer's job and
+ * the loads mark their own. */
+bool bust_slots_save(bust_slots *const s, char const *const dir)
+{
+	bust_save_mark_begin();
+	bool const ok = slots_save(s, dir);
+	bust_save_mark_end();
+	return ok;
+}
+
+bool bust_slots_delete(bust_slots *const s, int const slot)
+{
+	bust_save_mark_begin();
+	bool const ok = slots_delete(s, slot);
+	bust_save_mark_end();
+	return ok;
+}
+
+bool bust_slots_resolve(bust_slots *const s, int const slot, bool const use_copy)
+{
+	bust_save_mark_begin();
+	bool const ok = slots_resolve(s, slot, use_copy);
+	bust_save_mark_end();
+	return ok;
 }

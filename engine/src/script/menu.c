@@ -116,6 +116,10 @@ void bust_menu_set_bluetooth(bool const told, bool const now)
 
 int bust_menu_bluetooth_state(void) { return g_bt_told | g_bt_now << 1; }
 
+static bool g_shaders = true;   /* bust_menu_set_shaders */
+
+void bust_menu_set_shaders(bool const can) { g_shaders = can; }
+
 static int depth;   /* has_rows nesting, against a list that names itself */
 
 bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_ctx const *menu, bool all_unlocked, bool *ok)
@@ -152,6 +156,10 @@ bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_c
 #else
 		v = false;
 #endif
+	} else if (!strcmp(cond, "network") && !arg[0]) {
+		v = !BUST_NET_NONE;
+	} else if (!strcmp(cond, "shaders") && !arg[0]) {
+		v = g_shaders;
 	} else if (!strcmp(cond, "has_rows") && arg[0] && strcmp(arg, "?")) {
 		v = false;
 		if (menu && depth < 4) {
@@ -166,7 +174,7 @@ bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_c
 		}
 	} else {
 		char err[300] = "";
-		bdat_fail(f, bdat_key_line(f, sec, key), err, sizeof err, "a condition: [not] two_pads, any_cleared, all_unlocked, disc_options, tells_bluetooth, bluetooth or has_rows <list>");
+		bdat_fail(f, bdat_key_line(f, sec, key), err, sizeof err, "a condition: [not] two_pads, any_cleared, all_unlocked, disc_options, retroachievements, tells_bluetooth, bluetooth, network, shaders or has_rows <list>");
 		bust_errorf("menu: %s\n", err);
 		*ok = false;
 		return false;

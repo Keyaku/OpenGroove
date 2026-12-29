@@ -28,6 +28,17 @@ void ex_record(void *const user, int const slot, s16 const *pcm, u32 const frame
 	e->plays++; e->slot = slot; e->loop = loop; e->l = l; e->r = r; e->frames = frames;
 }
 
+typedef struct { int plays, slot; s32 loop; int l, r; u32 frames, decoded; } vagrec;
+
+static void vag_record(void *const user, int const slot, u8 const *const vag, u32 const size, u32 const frames, u32 const rate, s32 const loop,
+	int const l, int const r)
+{
+	(void)rate;
+	vagrec *const g = user;
+	g->plays++; g->slot = slot; g->loop = loop; g->l = l; g->r = r; g->frames = frames;
+	g->decoded = vag_measure(vag, size, NULL);
+}
+
 static bust_sound_cue const *cue_of(bust_sound_bank const *const b, u16 const cue)
 {
 	for (int i = 0; i < b->cue_count; i++) {
@@ -125,6 +136,18 @@ int main(int const argc, char **const argv)
 		CHECK(bust_sfx_play_cue(rs, 0x1b02, BUST_SFX_SIDE_ANY, 28, -1) && e.plays == 1 && r1.plays == 0 && e.loop == 616 && e.slot == 28,
 			"the shots loop from sample 616 on their slot (%d, %d)", e.plays, e.loop);
 		CHECK(bust_sfx_play_cue(rs, 0x1b02, BUST_SFX_SIDE_ANY, -1, -1) && r1.plays == 1 && e.plays == 1, "on any slot once");
+		/* a player of stored clips takes the cue as the bank keeps it: the same count, loop and levels, and blocks that
+		 * decode to the samples the other players were given */
+		vagrec g;
+		memset(&g, 0, sizeof g);
+		exrec const before = e;
+		bust_sfx_set_player_vag(rs, vag_record, &g);
+		CHECK(bust_sfx_play_cue(rs, 0x1b02, BUST_SFX_SIDE_ANY, 28, -1) && g.plays == 1 && e.plays == before.plays && g.loop == 616 && g.slot == 28
+			&& g.frames == before.frames && g.l == before.l && g.r == before.r,
+			"the shots go to the player of stored clips as they are kept (%d plays, loop %d, %u frames, %d / %d)", g.plays, g.loop,
+			g.frames, g.l, g.r);
+		CHECK(g.decoded == g.frames, "their blocks hold the clip's %u samples (%u)", g.frames, g.decoded);
+		CHECK(bust_sfx_play_cue(rs, 0x1b02, BUST_SFX_SIDE_ANY, -1, -1) && g.plays == 2 && g.loop == -1 && r1.plays == 1, "and once on any slot");
 		bust_sfx_destroy(rs);
 		bust_sound_bank_free(&rb);
 	}

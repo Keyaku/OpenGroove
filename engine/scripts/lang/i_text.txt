@@ -49,6 +49,7 @@ Windowed, borderless or fullscreen.=Finestra, senza bordi o schermo intero.
 The window's size.=La dimensione della finestra.
 The shape of your display, so the picture is not stretched.=La forma del tuo schermo, perché l'immagine non sia stirata.
 Frames drawn a second: 30 for a slow machine, UNLIMITED for all it can, without VSync. The game's speed stays the original's.=Fotogrammi al secondo: 30 per macchine lente, ILLIMITATO per il massimo, senza VSync. La velocità del gioco resta l'originale.
+Frames drawn a second. At the system's CPU clock a round is drawn 30 times a second; the menus keep this rate.=Fotogrammi al secondo. Alla frequenza CPU del sistema un round è disegnato a 30; i menu mantengono questo valore.
 Wait for the display's refresh: no tearing, a little more latency.=Attende l'aggiornamento dello schermo: niente tearing, un po' più di latenza.
 The PlayStation's colour dither under 15-bit colour. Off: smoother, more banding.=Il dithering della PlayStation col colore a 15 bit. No: più liscio, più bande.
 The resolution the 3D scene is drawn at. AUTO 1440 (phones): up to 1440 lines, at most twice the screen's.=La risoluzione a cui si disegna la scena 3D. AUTO 1440 (telefoni): fino a 1440 righe, al massimo il doppio dello schermo.
@@ -60,6 +61,7 @@ ORIGINAL: the PlayStation's integer positions, which wobble. Higher: steadier sh
 ORIGINAL: the PlayStation's warping textures. Corrected: textures that stay in perspective.=ORIGINALE: le texture deformate della PlayStation. Corretto: texture che restano in prospettiva.
 SORTED: the original's order. REFINED: the same, with each dancer's own parts overlapping right.=ORDINATO: l'ordine originale. RAFFINATO: lo stesso, con le parti di ogni ballerino sovrapposte bene.
 15-bit colour as on the PlayStation, or full colour.=Colore a 15 bit come sulla PlayStation, o colore pieno.
+15-bit colour as on the PlayStation, full colour, or 16-bit: less work for a slower graphics chip, some banding.=Colore a 15 bit come sulla PlayStation, colore pieno, o 16 bit: meno lavoro per un chip grafico più lento, qualche banda.
 The lighting of the dancers and the stage: the original's, SOFT (rounder, lit past the edge), or none.=L'illuminazione di ballerini e livello: l'originale, MORBIDO (più rotonda, illuminata oltre il bordo) o nessuna.
 The original's fade to black with distance.=La dissolvenza al nero originale con la distanza.
 Whose button pictures the menus and prompts show. AUTO follows the pad in hand, or the keys.=Le immagini dei pulsanti di menu e indicazioni. AUTO segue il controller in mano, o i tasti.

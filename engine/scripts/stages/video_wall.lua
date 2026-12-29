@@ -13,8 +13,7 @@ local SPARK_UV = { { 0, 0xa0, 0x10, 0x10 }, { 0, 0xb0, 0x10, 0x10 }, { 0x10, 0xb
 
 local M = {}
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function sin12(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local sin12 = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 
 local function rnd_mod(self, n) return n ~= 0 and imod(self.rng:next(), n) or 0 end   -- f_801e284c
 local function rnd_sym(self, n)                                                          -- f_801e2804
@@ -54,7 +53,10 @@ function M.build(self, d)
 	self.pending, self.lit_any, self.frame_idx, self.tier_prev, self.cue_wait = 0, false, 0, 0, 0
 	self.tiles, self.lit_count = nil, 0   -- the tiles' list (build_tiles) is made anew
 	self.spark, self.spark_next = {}, 0
-	for k = 0, 95 do self.spark[k] = { alive = false } end
+	for k = 0, 95 do   -- made once with every field, reused
+		self.spark[k] = { alive = false, fresh = false, phase = 0, age = 0, size = 0, angle = 0, idx = 0, drawn_size = 0, drawn_row = 0,
+			pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
 	self.on = true
 end
 
@@ -76,18 +78,20 @@ local function spawn_sparks(self, x, y, z)
 	end
 	local base = bust.math.ratan2(z, x) & 0xfff
 	for _ = 1, 8 do
-		local s = { alive = true, fresh = true, phase = 0, age = 0 }
+		local s = self.spark[self.spark_next]   -- the next record of the ring, whatever it holds
+		local pos, vel = s.pos, s.vel
+		s.alive, s.fresh, s.phase, s.age = true, true, 0, 0
 		rnd_mod(self, 4)   -- byte 3, unused
 		s.size = s16(rnd_mod(self, 300) + 100)
 		s.angle = u16(rnd_mod(self, 0x1000))
 		s.idx = rnd_mod(self, 4)
-		s.pos = { (x + rnd_sym(self, 400)) * 0x1000, (y + rnd_sym(self, 800)) * 0x1000, (z + rnd_sym(self, 400)) * 0x1000 }
+		pos[1] = (x + rnd_sym(self, 400)) * 0x1000
+		pos[2] = (y + rnd_sym(self, 800)) * 0x1000
+		pos[3] = (z + rnd_sym(self, 400)) * 0x1000
 		local a = (((base + 0x800) & 0xfff) + rnd_sym(self, 0x140)) & 0xfff
-		local v0 = (rnd_mod(self, 200) + 10) * sin12(a + 0x400)
-		local v1 = rnd_mod(self, 10) << 12
-		local v2 = (rnd_mod(self, 200) + 10) * sin12(a)
-		s.vel = { v0, v1, v2 }
-		self.spark[self.spark_next] = s
+		vel[1] = (rnd_mod(self, 200) + 10) * sin12(a + 0x400)
+		vel[2] = rnd_mod(self, 10) << 12
+		vel[3] = (rnd_mod(self, 200) + 10) * sin12(a)
 		self.spark_next = (self.spark_next + 1) % 96
 	end
 end
@@ -103,7 +107,7 @@ local function show_sparks(self)
 			local uv = SPARK_UV[(s.idx & 3) + 1]
 			local row = 5 + (s.phase == 0 and (s.age & 1) or (s.age & 2))
 			if s.fresh then
-				s.fresh, s.drawn_size, s.drawn_row = nil, s.size, row
+				s.fresh, s.drawn_size, s.drawn_row = false, s.size, row
 				bust.scene.billboard(set, i, idiv(s.pos[1], 0x1000), idiv(s.pos[2], 0x1000), idiv(s.pos[3], 0x1000), uv[1], uv[2], uv[3], uv[4], s.size,
 					row, 5, 0, "additive")
 				bust.scene.billboard_turn(set, i, s.angle)
@@ -116,7 +120,7 @@ local function show_sparks(self)
 			on[k] = true
 		elseif on[k] then
 			bust.scene.billboard_off(set, i)
-			on[k] = nil
+			on[k] = false
 		end
 	end
 end
@@ -252,7 +256,13 @@ local function show_tiles(self)
 		bust.scene.quads_flip(self.unlit_set, (fi & 3) * 64, 0, (fi >> 2) + 1)
 	end
 	if self.tiles_lit == self.lit_count then return end
+	local one = self.lit_count == self.tiles_lit + 1 and self.lit_last   -- one tile lit since: it alone changes sets
 	self.tiles_lit = self.lit_count
+	if one then
+		bust.scene.quad_show(self.unlit_set, one, false)
+		bust.scene.quad_show(self.lit_set, one, true)
+		return
+	end
 	local k = 1
 	for wall = 0, WALLS - 1 do
 		for panel = 0, PANELS - 1 do
@@ -279,7 +289,8 @@ function M.frame(self, ctx, dt)
 			local c = self.rng:next() & 15
 			if not self.lit[a][b][c] then
 				self.lit[a][b][c] = true
-				self.lit_count = (self.lit_count or 0) + 1   -- the drawn list is rebuilt
+				self.lit_count = (self.lit_count or 0) + 1   -- the drawn sets follow (show_tiles)
+				self.lit_last = (a * PANELS + b) * TILES + c + 1
 				if not self.lit_any then self.lit_any = true; bust.stage.release_panorama() end
 				-- the tile's centre, the mean of its corners 0 and 3
 				local g = self.vert[a][b]

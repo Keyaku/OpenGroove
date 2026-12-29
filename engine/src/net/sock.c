@@ -1,6 +1,8 @@
 /* sock.c — the sockets the netplay links use, on POSIX and Winsock alike. */
 #include "sock.h"
 
+#if !BUST_NET_NONE
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -452,3 +454,4 @@ int bust_addr_unpack(u8 const *const in, int const len, bust_addr *const out)
 	}
 	return 0;
 }
+#endif

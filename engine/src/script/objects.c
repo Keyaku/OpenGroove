@@ -1,7 +1,15 @@
 /* objects.c — see objects.h. */
 #include "objects.h"
 
+/* The steps here are rounded one by one (the comment before plus_whole): no multiply and add fused into one rounding. */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
+
 #include <math.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -10,6 +18,7 @@
 
 #include "api.h"
 #include "api_list.h"
+#include "tick_blend.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846   /* strict C11 <math.h> does not define it; defined here */
@@ -45,33 +54,88 @@ mat4 bust_yaw_scale(vec3 const rest, s16 yaw, s64 const scale, s64 const dx, s64
 
 static u32 now_tick(void) { return X.b ? X.b->clock.tick : 0; }
 
+/* The last weight worked out: a set's records mostly moved on the same two ticks (the draws are one thread's). With it,
+ * the weight as a fraction num / 2^bits where it is one the whole numbers' sums hold (tick_blend.h). */
+static struct { u32 pt, ppt, now; f32 sub; bool ok; f64 w; bool frac; u32 num; int bits; } g_blend = { NO_TICK, NO_TICK, 0, 0.0f, false, 0.0, false, 0, 0 };
+
 static bool blend_w(u32 const pt, u32 const ppt, f64 *const w)
 {
 	if (!(X.sub > 0.0f) || pt == NO_TICK || ppt == NO_TICK) {
 		return false;
 	}
-	s64 const gap = (s64)pt - (s64)ppt;
-	if (gap < 1 || gap > 2) {
+	u32 const now = now_tick();
+	if (g_blend.pt != pt || g_blend.ppt != ppt || g_blend.now != now || g_blend.sub != X.sub) {
+		s64 const gap = (s64)pt - (s64)ppt;
+		f64 const v = gap < 1 || gap > 2 ? -1.0 : ((f64)((s64)now - (s64)pt) + (f64)X.sub) / (f64)gap;
+		g_blend.pt = pt; g_blend.ppt = ppt; g_blend.now = now; g_blend.sub = X.sub;
+		g_blend.ok = !(v >= 1.0 || v < 0.0);
+		g_blend.w = v;
+		g_blend.frac = g_blend.ok && bust_blend_frac((s64)now - (s64)pt, X.sub, gap, &g_blend.num, &g_blend.bits);
+	}
+	if (g_blend.ok) {
+		*w = g_blend.w;
+	}
+	return g_blend.ok;
+}
+
+/* a + (b - a) * w as its numerator over 2^g_blend.bits, for the weight blend_w gave last: false where the doubles are
+ * the way (the weight is no such fraction, or a or b is past the sums' range). */
+static bool blend_mix(s64 const a, s64 const b, s64 *const n)
+{
+	if (!g_blend.frac || !bust_blend_within(a) || !bust_blend_within(b)) {
 		return false;
 	}
-	f64 const v = ((f64)((s64)now_tick() - (s64)pt) + (f64)X.sub) / (f64)gap;
-	if (v >= 1.0 || v < 0.0) {
-		return false;
-	}
-	*w = v;
+	*n = bust_blend_mix((s32)a, (s32)b, g_blend.num, g_blend.bits);
 	return true;
 }
 
-typedef struct { f64 cur[3], prev[3]; u32 pt, ppt, last; } obj_pos;   /* last: the tick of its last move (billboard_spawn) */
+/* The arithmetic below was written in doubles, many of its steps rounded to f32 on the way (the scripts' own steps).
+ * Where a step's two operands are f32 values, the f32 operation gives the same bits as the double one rounded to f32: a
+ * sum, difference, product, quotient or square root rounded twice is rounded once when the wider format has 2p + 2 bits
+ * or more (53 >= 2 x 24 + 2). Such steps are worked in f32, one a statement (no multiply-add fused across them), and
+ * whole numbers in integers: a machine whose floating-point hardware is single precision runs a routine for every double
+ * operation. What is a double of its own (a point from a script, a blend between two ticks) stays one. */
 
-static void pos_place(obj_pos *const p, f64 const x, f64 const y, f64 const z) { p->cur[0] = x; p->cur[1] = y; p->cur[2] = z; p->pt = now_tick(); p->ppt = NO_TICK; }
+/* (f32)((f64)a + (f64)n) for a whole n: the f32 sum when n is an f32 value. */
+static f32 plus_whole(f32 const a, s64 const n)
+{
+	if (n > -0x1000000 && n < 0x1000000) {
+		f32 const m = (f32)(s32)n;
+		return a + m;
+	}
+	return (f32)((f64)a + (f64)n);
+}
+
+/* v * mul / div / t, each step truncated as in 64 bits: in 32 where v * mul fits. */
+static s64 scaled_over(s64 const v, s32 const mul, s32 const div, s64 const t)
+{
+	if (v > -0x2000000 && v < 0x2000000 && t > 0 && t < 0x10000 && mul > 0 && mul <= 32) {
+		return (s32)v * mul / div / (s32)t;
+	}
+	return v * mul / div / t;
+}
+
+/* last: the tick of its last move (billboard_spawn). icur, iprev: the two places as whole numbers, where all three of a
+ * place's coordinates are (wcur, wprev; tick_blend.h): a script's are, mostly. */
+typedef struct { f64 cur[3], prev[3]; u32 pt, ppt, last; s32 icur[3], iprev[3]; bool wcur, wprev; } obj_pos;
+
+static void pos_now(obj_pos *const p, f64 const x, f64 const y, f64 const z)
+{
+	p->cur[0] = x; p->cur[1] = y; p->cur[2] = z;
+	bool const wx = bust_blend_whole(x, &p->icur[0]), wy = bust_blend_whole(y, &p->icur[1]), wz = bust_blend_whole(z, &p->icur[2]);
+	p->wcur = wx && wy && wz;
+}
+
+static void pos_place(obj_pos *const p, f64 const x, f64 const y, f64 const z) { pos_now(p, x, y, z); p->pt = now_tick(); p->ppt = NO_TICK; }
 
 static void pos_move(obj_pos *const p, f64 x, f64 const y, f64 z)
 {
 	memcpy(p->prev, p->cur, sizeof p->cur);
+	memcpy(p->iprev, p->icur, sizeof p->icur);
+	p->wprev = p->wcur;
 	p->ppt = p->pt;
 	p->pt = p->last = now_tick();
-	p->cur[0] = x; p->cur[1] = y; p->cur[2] = z;
+	pos_now(p, x, y, z);
 }
 
 static void pos_drawn(obj_pos const *const p, f64 out[3])
@@ -350,6 +414,49 @@ static void *obj_at(lua_State *const L, int const kind)
 
 static f64 num(lua_State *const L, int i) { return (f64)luaL_checknumber(L, i); }
 
+/* A draw's points go through one view: its matrix in the projection's integers is taken once a draw (bust_objects_draw)
+ * where the projection keeps one, and a set whose records share points (a grid of quads: a tile's corners are its
+ * neighbours') has each projected once, found again by its bits. */
+enum { SEEN_POINTS = 64 };
+typedef struct { u32 key[3], draw; bust_projected pr; } seen_point;
+static struct { s32 im[3][4]; bool on; u32 draw; seen_point seen[SEEN_POINTS]; } g_view;
+
+static void view_begin(void)
+{
+	g_view.on = bust_scene_view_im(X.s->scene, X.view, g_view.im);
+	if (!++g_view.draw) {   /* the count came round: no point of an old draw is taken for this one's */
+		memset(g_view.seen, 0, sizeof g_view.seen);
+		g_view.draw = 1;
+	}
+}
+
+/* bust_scene_project under the draw's view */
+static void view_project(vec3 const at, bust_projected *const out)
+{
+	if (g_view.on) {
+		bust_scene_project_im(X.s->scene, g_view.im, at, out);
+	} else {
+		bust_scene_project(X.s->scene, X.view, at, out);
+	}
+}
+
+/* the same, of a point other records of the set may share */
+static void view_project_shared(vec3 const at, bust_projected *const out)
+{
+	if (!g_view.on) {
+		bust_scene_project(X.s->scene, X.view, at, out); return;
+	}
+	u32 key[3];
+	memcpy(key, &at, sizeof key);
+	seen_point *const sp = &g_view.seen[(key[0] * 0x9e3779b1u ^ key[1] * 0x85ebca6bu ^ key[2] * 0xc2b2ae35u) >> 26];
+	if (sp->draw != g_view.draw || sp->key[0] != key[0] || sp->key[1] != key[1] || sp->key[2] != key[2]) {
+		bust_scene_project_im(X.s->scene, g_view.im, at, &sp->pr);
+		memcpy(sp->key, key, sizeof key);
+		sp->draw = g_view.draw;
+	}
+	*out = sp->pr;
+}
+
 /* a set's point in the world as drawn (the record's own smoothing, then the rig's) */
 static vec3 set_point(obj_set const *const o, f64 const p[3])
 {
@@ -363,6 +470,17 @@ static vec3 set_point(obj_set const *const o, f64 const p[3])
 	return v3((f32)p[0], (f32)p[1], (f32)p[2]);
 }
 
+/* set_point of a point kept in f32: a double made of an f32 and cut back to one is that f32 */
+static vec3 set_point_f32(obj_set const *const o, f32 const p[3])
+{
+	if (o->rig_mode == RIG_FOLLOW) {   /* the rig's shift is a double's */
+		f64 const c[3] = { p[0], p[1], p[2] };
+		return set_point(o, c);
+	}
+	vec3 const at = v3(p[0], p[1], p[2]);
+	return o->rig_mode == RIG_FRAME ? mat_transform_point(g_rig[o->rig].frame, at) : at;
+}
+
 /* a record's point as drawn: its own smoothing, in whole units (truncated) for a set that says so */
 static void set_drawn(obj_set const *const o, obj_pos const *const p, f64 out[3])
 {
@@ -372,6 +490,46 @@ static void set_drawn(obj_set const *const o, obj_pos const *const p, f64 out[3]
 			out[k] = trunc(out[k]);
 		}
 	}
+}
+
+/* A record's point as drawn in whole numbers, coordinate k being n[k] / 2^*bits: the value set_drawn's doubles hold,
+ * exactly (tick_blend.h). False where the doubles are the way: a place that is not whole numbers, a set following a rig
+ * (its shift is a double's), a truncated coordinate that is minus zero. */
+static bool drawn_whole(obj_set const *const o, obj_pos const *const p, s64 n[3], int *const bits)
+{
+	if (o->rig_mode == RIG_FOLLOW || !p->wcur) {
+		return false;
+	}
+	f64 w;
+	if (!blend_w(p->pt, p->ppt, &w)) {
+		n[0] = p->icur[0]; n[1] = p->icur[1]; n[2] = p->icur[2];
+		*bits = 0;
+		return true;
+	}
+	if (!p->wprev || !blend_mix(p->iprev[0], p->icur[0], &n[0]) || !blend_mix(p->iprev[1], p->icur[1], &n[1]) || !blend_mix(p->iprev[2], p->icur[2], &n[2])) {
+		return false;
+	}
+	*bits = g_blend.bits;
+	if (!o->whole) {
+		return true;
+	}
+	for (int k = 0; k < 3; k++) {   /* towards zero */
+		s64 const t = n[k] < 0 ? -bust_blend_floor(-n[k], g_blend.bits) : bust_blend_floor(n[k], g_blend.bits);
+		if (!t && n[k] < 0) {
+			return false;
+		}
+		n[k] = t;
+	}
+	*bits = 0;
+	return true;
+}
+
+/* set_point of such a point: each coordinate the f32 the double's conversion gives. */
+static vec3 whole_point(obj_set const *const o, s64 const n[3], int const bits)
+{
+	vec3 const at = bits ? v3(bust_blend_f32(n[0], bits), bust_blend_f32(n[1], bits), bust_blend_f32(n[2], bits))
+		: v3((f32)(s32)n[0], (f32)(s32)n[1], (f32)(s32)n[2]);
+	return o->rig_mode == RIG_FRAME ? mat_transform_point(g_rig[o->rig].frame, at) : at;
 }
 
 /* The original links a mesh's faces from the ordering table 0x60 slots back (draw_frame's `ot - 0x180`) and the engine sorts a
@@ -390,6 +548,7 @@ static s32 nearer_bins(s32 const depth, int const bins)
 	return d > 0 ? d : 0;
 }
 static bool otz_visible(f64 const otz) { return otz >= 0x60 && otz < 0x1060; }
+static bool otz_shown(f32 const otz) { return otz >= 96.0f && otz < 4192.0f; }   /* the same of an otz still an f32 */
 
 /* ---- rigs: the API ---- */
 
@@ -511,7 +670,7 @@ static int f_billboard_spawn(lua_State *const L)
 	if (!r) {
 		return 0;
 	}
-	r->p.cur[0] = num(L, 3); r->p.cur[1] = num(L, 4); r->p.cur[2] = num(L, 5);
+	pos_now(&r->p, num(L, 3), num(L, 4), num(L, 5));
 	r->p.ppt = NO_TICK;
 	r->p.pt = r->p.last;
 	if (!lua_isnoneornil(L, 6)) {
@@ -639,7 +798,22 @@ static int f_billboard_off(lua_State *const L)
 }
 
 static s64 lround_d(f64 x) { return x >= 0 ? (s64)floor(x + 0.5) : -(s64)floor(-x + 0.5); }
-static s64 rsin(s64 a) { return lround_d(sin((f64)(a & 0xfff) * M_PI / 2048.0) * 4096.0); }
+
+/* The sine of a 4096th of a turn times 4096, rounded: each angle's worked out once (a machine without double-precision
+ * hardware spends thousands of instructions on one). An entry is the value + 0x2000, 0 not worked out yet; one store, so a
+ * second thread's first use writes the same word. */
+static s64 rsin(s64 a)
+{
+	static _Atomic u16 known[4096];
+	u32 const i = (u32)(a & 0xfff);
+	u16 const k = atomic_load_explicit(&known[i], memory_order_relaxed);
+	if (k) {
+		return (s64)k - 0x2000;
+	}
+	s64 const v = lround_d(sin((f64)i * M_PI / 2048.0) * 4096.0);
+	atomic_store_explicit(&known[i], (u16)(v + 0x2000), memory_order_relaxed);
+	return v;
+}
 
 /* the turn as drawn: between the one before and now the short way round (`turn` units a turn), floored */
 static s64 drawn_turn(obj_set const *const o, bb_rec const *const r)
@@ -653,8 +827,12 @@ static s64 drawn_turn(obj_set const *const o, bb_rec const *const r)
 	if (d < 0) {
 		d += n;
 	}
-	if ((f64)d > (f64)n / 2) {
+	if (2 * d > n) {
 		d -= n;
+	}
+	s64 mixed;
+	if (blend_mix(r->ang_prev, r->ang_prev + d, &mixed)) {
+		return bust_blend_turn(mixed, g_blend.bits, n);
 	}
 	f64 v = fmod((f64)r->ang_prev + (f64)d * w, (f64)n);
 	if (v < 0) {
@@ -675,8 +853,12 @@ static s64 drawn_angle(obj_set const *const o, bb_rec const *const r, int k)
 	if (d < 0) {
 		d += n;
 	}
-	if ((f64)d > (f64)n / 2) {
+	if (2 * d > n) {
 		d -= n;
+	}
+	s64 mixed;
+	if (blend_mix(r->ext_prev[k], r->ext_prev[k] + d, &mixed)) {
+		return bust_blend_turn(mixed, g_blend.bits, n);
 	}
 	f64 v = fmod((f64)r->ext_prev[k] + (f64)d * w, (f64)n);
 	if (v < 0) {
@@ -692,6 +874,10 @@ static s64 drawn_extent(bb_rec const *const r, int k)
 	if (!blend_w(r->p.pt, r->p.ppt, &w)) {
 		return r->ext[k];
 	}
+	s64 mixed;
+	if (blend_mix(r->ext_prev[k], r->ext[k], &mixed)) {
+		return bust_blend_floor(mixed, g_blend.bits);
+	}
 	return (s64)floor((f64)r->ext_prev[k] + (f64)(r->ext[k] - r->ext_prev[k]) * w);
 }
 
@@ -705,16 +891,16 @@ static void draw_camera_billboard(obj_set const *const o, bb_rec const *const r,
 	bust_scene const *const sc = X.s->scene;
 	bust_projected pr;
 	sc->projection.project(&sc->projection, &sc->cam.view, at, &pr, sc->projection.user);
-	s64 const t = (s64)trunc((f64)(mat_transform_point(sc->cam.view, at).z / 4.0f));
-	if (pr.behind || !(t > 0) || t - 0x60 >= 0x1000) {
+	f32 const tz = mat_transform_point(sc->cam.view, at).z / 4.0f;
+	if (pr.behind || !(tz >= 1.0f) || !(tz < 4192.0f)) {   /* the otz truncated: 0 < t and t - 0x60 < 0x1000 */
 		return;
 	}
+	s64 const t = (s32)tz;
 	s64 const k = o->ext_scale ? drawn_extent(r, 0) : r->scale;
-	s64 const hw = (s64)r->w * k * 0x20 / 5 / t, hh = (s64)r->h * k * 4 / t;
-	f64 const ox = (f64)((X.r ? bust_gfx_width(X.r) : 512) - 512) / 2;
-	f64 const ox_i = trunc(ox);
-	f32 const x0 = (f32)((f64)(f32)((f64)pr.x - (f64)hw) + ox_i), x1 = (f32)((f64)(f32)((f64)pr.x + (f64)hw) + ox_i);
-	f32 const y0 = (f32)((f64)pr.y - (f64)hh), y1 = (f32)((f64)pr.y + (f64)hh);
+	s64 const hw = scaled_over((s64)r->w * k, 0x20, 5, t), hh = scaled_over((s64)r->h * k, 4, 1, t);
+	s64 const ox_i = ((X.r ? bust_gfx_width(X.r) : 512) - 512) / 2;   /* half the extra width, truncated */
+	f32 const x0 = plus_whole(plus_whole(pr.x, -hw), ox_i), x1 = plus_whole(plus_whole(pr.x, hw), ox_i);
+	f32 const y0 = plus_whole(pr.y, -hh), y1 = plus_whole(pr.y, hh);
 	f32 const x[4] = { x0, x1, x1, x0 }, y[4] = { y0, y0, y1, y1 };
 	f32 const u[4] = { r->u, (f32)(r->u + r->w - 1), (f32)(r->u + r->w - 1), r->u }, v[4] = { r->v, r->v, (f32)(r->v + r->h - 1), (f32)(r->v + r->h - 1) };
 	u8 rgb[4][3];
@@ -746,63 +932,74 @@ static void draw_billboards(obj_set const *const o)
 		if (!r->on) {
 			continue;
 		}
-		f64 p[3];
-		set_drawn(o, &r->p, p);
-		if (o->swing) {   /* x and z on the sines of the two angles as drawn */
-			s64 const ax = drawn_angle(o, r, 0), az = drawn_angle(o, r, 1);
-			p[0] = (f64)(s16)(r->swing[0] + (s64)r->swing[2] * rsin(ax) / 4096);
-			p[2] = (f64)(s16)(r->swing[1] + (s64)r->swing[3] * rsin(az) / 4096);
+		vec3 at;
+		s64 pn[3];
+		int pbits;
+		if (!o->swing && drawn_whole(o, &r->p, pn, &pbits)) {
+			at = whole_point(o, pn, pbits);
+		} else {
+			f64 p[3];
+			set_drawn(o, &r->p, p);
+			if (o->swing) {   /* x and z on the sines of the two angles as drawn */
+				s64 const ax = drawn_angle(o, r, 0), az = drawn_angle(o, r, 1);
+				p[0] = (f64)(s16)(r->swing[0] + (s64)r->swing[2] * rsin(ax) / 4096);
+				p[2] = (f64)(s16)(r->swing[1] + (s64)r->swing[3] * rsin(az) / 4096);
+			}
+			at = set_point(o, p);
 		}
-		vec3 const at = set_point(o, p);
 		if (o->camera) {
 			draw_camera_billboard(o, r, at); continue;
 		}
-		f64 const otz = (f64)bust_scene_view_otz(X.view, at);
-		if (!otz_visible(otz)) {
+		f32 const otz = bust_scene_view_otz(X.view, at);
+		if (!otz_shown(otz)) {
 			continue;
 		}
 		bust_projected pr;
-		bust_scene_project(X.s->scene, X.view, at, &pr);
+		view_project(at, &pr);
 		if (o->error_test && pr.flag_error) {
 			continue;
 		}
-		s64 const t = (s64)otz;
-		f64 ox[4], oy[4];
+		s64 const t = (s32)otz;
+		f32 x[4], y[4];
 		if (o->turn) {
-			s64 const a = drawn_turn(o, r), c = rsin(a + 0x400), sn = rsin(a), w = r->w, h = r->h, k = r->scale;
-			s64 const x1 = (((c * w - sn * h) * k) >> 12) * 32 / 5 / t, y1 = (((sn * w + c * h) * k) >> 12) * 4 / t;
-			s64 const x2 = (((-c * w - sn * h) * k) >> 12) * 32 / 5 / t, y2 = (((-sn * w + c * h) * k) >> 12) * 4 / t;
-			ox[0] = (f64)-x1; ox[1] = (f64)-x2; ox[2] = (f64)x1; ox[3] = (f64)x2;
-			oy[0] = (f64)-y1; oy[1] = (f64)-y2; oy[2] = (f64)y1; oy[3] = (f64)y2;
+			s64 const a = drawn_turn(o, r), k = r->scale;
+			s32 const c = (s32)rsin(a + 0x400), sn = (s32)rsin(a), w = r->w, h = r->h;
+			s64 const x1 = scaled_over(((s64)(c * w - sn * h) * k) >> 12, 32, 5, t), y1 = scaled_over(((s64)(sn * w + c * h) * k) >> 12, 4, 1, t);
+			s64 const x2 = scaled_over(((s64)(-c * w - sn * h) * k) >> 12, 32, 5, t), y2 = scaled_over(((s64)(-sn * w + c * h) * k) >> 12, 4, 1, t);
+			x[0] = plus_whole(pr.x, -x1); x[1] = plus_whole(pr.x, -x2); x[2] = plus_whole(pr.x, x1); x[3] = plus_whole(pr.x, x2);
+			y[0] = plus_whole(pr.y, -y1); y[1] = plus_whole(pr.y, -y2); y[2] = plus_whole(pr.y, y1); y[3] = plus_whole(pr.y, y2);
 		} else {
-			f64 dx, dy;
 			s64 kx = r->kx, ky = r->ky;
 			if (o->ext_mx) {   /* the extents as drawn, floored, by the rule */
-				f64 w;
-				f64 a = (f64)r->ext[0], b = (f64)r->ext[1];
-				if (blend_w(r->p.pt, r->p.ppt, &w)) {
-					a = (f64)r->ext_prev[0] + (f64)(r->ext[0] - r->ext_prev[0]) * w;
-					b = (f64)r->ext_prev[1] + (f64)(r->ext[1] - r->ext_prev[1]) * w;
-				}
-				kx = (s64)floor(a) * o->ext_mx / o->ext_div;
-				ky = (s64)floor(b) * o->ext_my;
+				kx = drawn_extent(r, 0) * o->ext_mx / o->ext_div;
+				ky = drawn_extent(r, 1) * o->ext_my;
 			}
 			if (o->int_otz) {
-				dx = (f64)(kx / t); dy = (f64)(ky / t);
+				s64 const dx = kx / t, dy = ky / t;
+				x[0] = x[3] = plus_whole(pr.x, -dx); x[1] = x[2] = plus_whole(pr.x, dx);
+				if (o->bottom) {
+					y[0] = y[1] = plus_whole(pr.y, -2 * dy); y[2] = y[3] = plus_whole(pr.y, 0);
+				} else {
+					y[0] = y[1] = plus_whole(pr.y, -dy); y[2] = y[3] = plus_whole(pr.y, dy);
+				}
 			} else {
-				f64 const by = o->floor_otz ? (f64)t : otz;
-				dx = (f64)truncf((f32)((f64)kx / by)); dy = (f64)truncf((f32)((f64)ky / by));
+				/* each half size through f32 and truncated: a whole number in an f32 */
+				f32 const by = o->floor_otz ? (f32)(s32)t : otz;
+				f32 dx, dy;
+				if (kx > -0x1000000 && kx < 0x1000000 && ky > -0x1000000 && ky < 0x1000000) {
+					f32 const qx = (f32)(s32)kx / by, qy = (f32)(s32)ky / by;
+					dx = truncf(qx); dy = truncf(qy);
+				} else {
+					dx = truncf((f32)((f64)kx / (f64)by)); dy = truncf((f32)((f64)ky / (f64)by));
+				}
+				x[0] = x[3] = pr.x - dx; x[1] = x[2] = pr.x + dx;
+				if (o->bottom) {
+					f32 const up = 2.0f * dy;
+					y[0] = y[1] = pr.y - up; y[2] = y[3] = pr.y + 0.0f;
+				} else {
+					y[0] = y[1] = pr.y - dy; y[2] = y[3] = pr.y + dy;
+				}
 			}
-			ox[0] = -dx; ox[1] = dx; ox[2] = dx; ox[3] = -dx;
-			if (o->bottom) {
-				oy[0] = oy[1] = -2 * dy; oy[2] = oy[3] = 0;
-			} else {
-				oy[0] = oy[1] = -dy; oy[2] = oy[3] = dy;
-			}
-		}
-		f32 x[4], y[4];
-		for (int j = 0; j < 4; j++) {
-			x[j] = (f32)((f64)pr.x + ox[j]); y[j] = (f32)((f64)pr.y + oy[j]);
 		}
 		f32 const u[4] = { r->u, (f32)(r->u + r->w - 1), (f32)(r->u + r->w - 1), r->u }, v[4] = { r->v, r->v, (f32)(r->v + r->h - 1), (f32)(r->v + r->h - 1) };
 		u8 rgb[4][3];
@@ -1012,7 +1209,7 @@ static void draw_quads(obj_set const *const o)
 		if (o->style == QUAD_COLOUR) {   /* colour_quad's: the corners in ring order, the top edge's colour then the bottom's */
 			vec3 p[4];
 			for (int k = 0; k < 4; k++) {
-				f64 const c[3] = { r->p[k][0], r->p[k][1], r->p[k][2] }; p[k] = set_point(o, c);
+				p[k] = set_point_f32(o, r->p[k]);
 			}
 			u8 rgb[4][3];
 			if (r->tinted) {
@@ -1024,14 +1221,22 @@ static void draw_quads(obj_set const *const o)
 			continue;
 		}
 		if (o->style == QUAD_WORLD) {   /* world_quad's: the corners in ring order, clipped in the view */
-			vec3 p[4];
-			for (int k = 0; k < 4; k++) {
-				f64 const c[3] = { r->p[k][0], r->p[k][1], r->p[k][2] }; p[k] = set_point(o, c);
-			}
 			f32 const u0 = r->u0 + o->flip_du, u1 = r->u1 + o->flip_du, v0 = r->v0 + o->flip_dv, v1 = r->v1 + o->flip_dv;
 			f32 const u[4] = { u0, u1, u1, u0 }, v[4] = { v0, v0, v1, v1 };
-			bust_scene_world_quad(X.s->scene, X.r, X.view, p, u, v, o->flip_tim >= 0 ? o->flip_tim : r->tim, r->row, r->blend, r->shade,
-				o->bins >= 0 ? o->bins - OT_FACE_BASE : 0);
+			int const tim = o->flip_tim >= 0 ? o->flip_tim : r->tim, bins = o->bins >= 0 ? o->bins - OT_FACE_BASE : 0;
+			if (g_view.on) {   /* no clip in the view: the corners are projected here, each once for the quads that share it */
+				bust_projected pr[4];
+				for (int k = 0; k < 4; k++) {
+					view_project_shared(set_point_f32(o, r->p[k]), &pr[k]);
+				}
+				bust_scene_world_quad_projected(X.s->scene, X.r, pr, u, v, tim, r->row, r->blend, r->shade, bins);
+				continue;
+			}
+			vec3 p[4];
+			for (int k = 0; k < 4; k++) {
+				p[k] = set_point_f32(o, r->p[k]);
+			}
+			bust_scene_world_quad(X.s->scene, X.r, X.view, p, u, v, tim, r->row, r->blend, r->shade, bins);
 			continue;
 		}
 		if (r->faced) {   /* the view's forward axis . the face point, in doubles as the scripts took them */
@@ -1041,7 +1246,8 @@ static void draw_quads(obj_set const *const o)
 			}
 		}
 		int const nc = o->tri ? 3 : 4;
-		f64 xs[4], ys[4], oz = 0, oz3 = 0;
+		f32 xs[4], ys[4];
+		f64 oz = 0, oz3 = 0;
 		s64 ds = 0;
 		s32 d3 = 0;
 		bool ok = true;
@@ -1049,10 +1255,9 @@ static void draw_quads(obj_set const *const o)
 			if (!ok) {
 				break;
 			}
-			f64 const c[3] = { r->p[k][0], r->p[k][1], r->p[k][2] };
-			vec3 const at = set_point(o, c);
+			vec3 const at = set_point_f32(o, r->p[k]);
 			bust_projected pr;
-			bust_scene_project(X.s->scene, X.view, at, &pr);
+			view_project(at, &pr);
 			if (pr.behind || (o->error_test && pr.flag_error)) {
 				ok = false; break;
 			}
@@ -1084,12 +1289,29 @@ static void draw_quads(obj_set const *const o)
 		if (mean - o->near < 0 || mean - o->near >= 0x1000) {
 			continue;
 		}
-		f64 const nclip = xs[0] * ys[1] + xs[1] * ys[2] + xs[2] * ys[0] - xs[0] * ys[2] - xs[1] * ys[0] - xs[2] * ys[1];
-		if (o->cull && !(nclip > 0)) {
+		bool turned;   /* the first three corners' winding (NCLIP) is positive */
+		{
+			s32 xi[3], yi[3];
+			bool whole = true;   /* the corners are whole pixels within the drawing area: the sums are exact in 32 bits */
+			for (int k = 0; k < 3 && whole; k++) {
+				whole = xs[k] > -4096.0f && xs[k] < 4096.0f && ys[k] > -4096.0f && ys[k] < 4096.0f;
+				if (whole) {
+					xi[k] = (s32)xs[k]; yi[k] = (s32)ys[k];
+					whole = (f32)xi[k] == xs[k] && (f32)yi[k] == ys[k];
+				}
+			}
+			if (whole) {
+				turned = xi[0] * yi[1] + xi[1] * yi[2] + xi[2] * yi[0] - xi[0] * yi[2] - xi[1] * yi[0] - xi[2] * yi[1] > 0;
+			} else {
+				f64 const xd[3] = { xs[0], xs[1], xs[2] }, yd[3] = { ys[0], ys[1], ys[2] };
+				turned = xd[0] * yd[1] + xd[1] * yd[2] + xd[2] * yd[0] - xd[0] * yd[2] - xd[1] * yd[0] - xd[2] * yd[1] > 0;
+			}
+		}
+		if (o->cull && !turned) {
 			continue;   /* RotAverageNclip4: the faces turned away are not drawn */
 		}
 		s16 u0 = r->u0 + o->flip_du, u1 = r->u1 + o->flip_du;
-		if (r->bu0 >= 0 && !(nclip > 0)) {
+		if (r->bu0 >= 0 && !turned) {
 			u0 = r->bu0; u1 = r->bu1;
 		}
 		f32 const x4[4] = { (f32)xs[0], (f32)xs[1], (f32)xs[3], (f32)xs[2] }, y4[4] = { (f32)ys[0], (f32)ys[1], (f32)ys[3], (f32)ys[2] };
@@ -1170,66 +1392,88 @@ static void draw_lines(obj_set const *const o)
 		if (!r->on) {
 			continue;
 		}
-		f64 pa[3], pb[3];
-		set_drawn(o, &r->a, pa);
-		if (o->ray) {
+		vec3 a, b;
+		s64 an[3], bn[3];
+		int abits, bbits = 0;
+		bool whole = drawn_whole(o, &r->a, an, &abits);
+		if (whole && o->ray) {   /* the tick's offset from the end as drawn */
+			whole = r->b.wcur;
 			for (int k = 0; k < 3; k++) {
-				pb[k] = pa[k] + (r->b.cur[k] - r->a.cur[k]);   /* the tick's offset from the end as drawn */
+				bn[k] = an[k] + (s64)(r->b.icur[k] - r->a.icur[k]) * ((s64)1 << abits);
 			}
-		} else {
-			set_drawn(o, &r->b, pb);
+			bbits = abits;
+		} else if (whole) {
+			whole = drawn_whole(o, &r->b, bn, &bbits);
 		}
-		vec3 const a = set_point(o, pa), b = set_point(o, pb);
+		if (whole) {
+			a = whole_point(o, an, abits);
+			b = whole_point(o, bn, bbits);
+		} else {
+			f64 pa[3], pb[3];
+			set_drawn(o, &r->a, pa);
+			if (o->ray) {
+				for (int k = 0; k < 3; k++) {
+					pb[k] = pa[k] + (r->b.cur[k] - r->a.cur[k]);
+				}
+			} else {
+				set_drawn(o, &r->b, pb);
+			}
+			a = set_point(o, pa);
+			b = set_point(o, pb);
+		}
 		u8 rgb[4][3];
 		f32 x[4], y[4];
 		f32 const uv[4] = { 0 };
 		bust_projected ra, rb;
 		if (o->style == LINE_TAPER) {
-			f64 const otz = (f64)bust_scene_view_otz(X.view, a);
-			if (!otz_visible(otz)) {
+			f32 const otz = bust_scene_view_otz(X.view, a);
+			if (!otz_shown(otz)) {
 				continue;
 			}
-			bust_scene_project(X.s->scene, X.view, a, &ra);
-			bust_scene_project(X.s->scene, X.view, b, &rb);
-			f64 const w = (f64)(o->width / (s64)otz + 1);
-			x[0] = (f32)((f64)ra.x - w); x[1] = (f32)((f64)ra.x + w); x[2] = rb.x;
+			view_project(a, &ra);
+			view_project(b, &rb);
+			s64 const w = o->width / (s64)(s32)otz + 1;
+			x[0] = plus_whole(ra.x, -w); x[1] = plus_whole(ra.x, w); x[2] = rb.x;
 			y[0] = ra.y; y[1] = ra.y; y[2] = rb.y;
 			memcpy(rgb[0], r->ca, 3); memcpy(rgb[1], r->ca, 3); memcpy(rgb[2], r->cb, 3);
 			s32 const d = nearer_bins(ra.depth, o->bins), depth[4] = { d, d, d, d };
 			bust_scene_screen_poly(X.s->scene, X.r, 3, x, y, uv, uv, rgb, depth, -1, 0, 0, r->blend);
 			continue;
 		}
-		f64 otz;
+		f32 otz;
 		if (o->min_otz) {
-			f64 const oa = (f64)bust_scene_view_otz(X.view, a), ob = (f64)bust_scene_view_otz(X.view, b);
+			f32 const oa = bust_scene_view_otz(X.view, a), ob = bust_scene_view_otz(X.view, b);
 			otz = oa < ob ? oa : ob;
-		} else {
-			f64 const mid[3] = { ((f64)a.x + (f64)b.x) / 2, ((f64)a.y + (f64)b.y) / 2, ((f64)a.z + (f64)b.z) / 2 };
-			otz = (f64)bust_scene_view_otz(X.view, v3((f32)mid[0], (f32)mid[1], (f32)mid[2]));
+		} else {   /* the middle: each sum halved, an f32 */
+			f32 const sx = a.x + b.x, sy = a.y + b.y, sz = a.z + b.z;
+			otz = bust_scene_view_otz(X.view, v3(sx * 0.5f, sy * 0.5f, sz * 0.5f));
 		}
-		if (!otz_visible(otz)) {
+		if (!otz_shown(otz)) {
 			continue;
 		}
-		bust_scene_project(X.s->scene, X.view, a, &ra);
-		bust_scene_project(X.s->scene, X.view, b, &rb);
-		f64 nx, ny;
+		view_project(a, &ra);
+		view_project(b, &rb);
 		if (o->f32_chain) {   /* each step rounded to f32 */
-			f32 const dx = (f32)((f64)rb.x - (f64)ra.x), dy = (f32)((f64)rb.y - (f64)ra.y);
-			f32 const len = (f32)sqrt((f64)(f32)((f64)(f32)((f64)dx * dx) + (f64)(f32)((f64)dy * dy)));
+			f32 const dx = rb.x - ra.x, dy = rb.y - ra.y;
+			f32 const xx = dx * dx, yy = dy * dy;
+			f32 const sum = xx + yy;
+			f32 const len = sqrtf(sum);
 			if (!(len >= 0.5f)) {
 				continue;
 			}
-			nx = (f64)(f32)((f64)(f32)((f64)-dy / len) * 0.5);
-			ny = (f64)(f32)((f64)(f32)((f64)dx / len) * 0.5);
+			f32 const qx = -dy / len, qy = dx / len;
+			f32 const nx = qx * 0.5f, ny = qy * 0.5f;
+			x[0] = ra.x - nx; x[1] = ra.x + nx; x[2] = rb.x + nx; x[3] = rb.x - nx;
+			y[0] = ra.y - ny; y[1] = ra.y + ny; y[2] = rb.y + ny; y[3] = rb.y - ny;
 		} else {
 			f64 const dx = (f64)rb.x - (f64)ra.x, dy = (f64)rb.y - (f64)ra.y, len = sqrt(dx * dx + dy * dy);
 			if (!(len >= 0.5)) {
 				continue;
 			}
-			nx = -dy / len * 0.5; ny = dx / len * 0.5;
+			f64 const nx = -dy / len * 0.5, ny = dx / len * 0.5;
+			x[0] = (f32)(ra.x - nx); x[1] = (f32)(ra.x + nx); x[2] = (f32)(rb.x + nx); x[3] = (f32)(rb.x - nx);
+			y[0] = (f32)(ra.y - ny); y[1] = (f32)(ra.y + ny); y[2] = (f32)(rb.y + ny); y[3] = (f32)(rb.y - ny);
 		}
-		x[0] = (f32)(ra.x - nx); x[1] = (f32)(ra.x + nx); x[2] = (f32)(rb.x + nx); x[3] = (f32)(rb.x - nx);
-		y[0] = (f32)(ra.y - ny); y[1] = (f32)(ra.y + ny); y[2] = (f32)(rb.y + ny); y[3] = (f32)(rb.y - ny);
 		memcpy(rgb[0], r->ca, 3); memcpy(rgb[1], r->ca, 3); memcpy(rgb[2], r->cb, 3); memcpy(rgb[3], r->cb, 3);
 		s32 const d = nearer_bins(ra.depth, o->bins), depth[4] = { d, d, d, d };
 		bust_scene_screen_poly(X.s->scene, X.r, 4, x, y, uv, uv, rgb, depth, -1, 0, 0, r->blend);
@@ -1295,10 +1539,9 @@ static void draw_tris(obj_set const *const o)
 			if (!ok) {
 				break;
 			}
-			f64 const c[3] = { r->p[k][0], r->p[k][1], r->p[k][2] };
-			vec3 const at = set_point(o, c);
+			vec3 const at = set_point_f32(o, r->p[k]);
 			bust_projected pr;
-			bust_scene_project(X.s->scene, X.view, at, &pr);
+			view_project(at, &pr);
 			if (pr.behind || (o->error_test && pr.flag_error)) {
 				ok = false; break;
 			}
@@ -1393,7 +1636,7 @@ static void draw_flares(obj_set const *const o)
 		}
 		s64 const t = (s64)trunc(otzf);
 		bust_projected pr;
-		bust_scene_project(X.s->scene, X.view, at, &pr);
+		view_project(at, &pr);
 		s64 const ry = o->radius / t;
 		f32 const rx = (f32)((f64)ry * (f64)o->aspect);
 		f64 hx[6], hy[6];
@@ -1433,7 +1676,7 @@ static int f_cone_show(lua_State *const L)
 static void cone_project(f64 const p[3], f64 *x, f64 *const y, s32 *d)
 {
 	bust_projected pr;
-	bust_scene_project(X.s->scene, X.view, v3((f32)p[0], (f32)p[1], (f32)p[2]), &pr);
+	view_project(v3((f32)p[0], (f32)p[1], (f32)p[2]), &pr);
 	*x = pr.x; *y = pr.y; *d = pr.depth;
 }
 
@@ -1540,6 +1783,7 @@ void bust_objects_draw(int const owner, int const phase)
 		return;
 	}
 	bool prepared[OBJ_RIGS] = { 0 };
+	view_begin();
 	for (int k = 0; k < g_obj_count; k++) {
 		obj_set const *const o = &g_obj[k];
 		if (o->owner != owner || (o->late ? 2 : o->after ? 1 : 0) != phase) {

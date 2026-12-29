@@ -97,7 +97,7 @@ In a round every battle tick is a console frame: `bust_cheevos_app_tick` writes 
 | System | Client |
 |---|---|
 | Linux | the system's libcurl, loaded when the client opens (`dlopen` of `libcurl.so.4`, `BUST_LIBCURL` names another; its easy interface by the option numbers of `curl/curl.h`): nothing links against it, and a machine without it has no RetroAchievements |
-| Android | the platform's `HttpURLConnection` through the app's `BustHttp.request` (`android/java`), called over JNI from the worker's thread (attached by `SDL_GetAndroidJNIEnv`); the class is found through the activity's class loader (`util/android_jni.h`) when the client opens. The answer comes back as one byte array: the status in four bytes, most significant first, then the body |
+| Android | the platform's `HttpURLConnection` through the app's `BustHttp.request` (`ports/android/java`), called over JNI from the worker's thread (attached by `SDL_GetAndroidJNIEnv`); the class is found through the activity's class loader (`util/android_jni.h`) when the client opens. The answer comes back as one byte array: the status in four bytes, most significant first, then the body |
 | Windows | WinHTTP (`winhttp`, linked), synchronous on the worker's thread: a session a request with the system's proxy settings, the texts converted from UTF-8 to UTF-16, the request's object the URL's path with its query |
 | macOS, iOS | none yet (`bust_cheevos_http_open` returns NULL) |
 

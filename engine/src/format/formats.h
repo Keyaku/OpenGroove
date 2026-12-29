@@ -89,6 +89,22 @@ u32 vag_decode_loop(u8 const *src, u32 size, s16 *out, u32 max_samples, s32 *loo
 /* Its count and loop start alone, from the blocks' flags. */
 u32 vag_measure(u8 const *src, u32 size, s32 *loop_start);
 
+enum { VAG_BLOCK_SAMPLES = 28 };
+
+/* A clip read a sample at a time: vag_decode's samples in its order, each block decoded when the read reaches it (as the SPU
+ * plays a voice). A copy of the struct is a position to come back to (a loop's start). */
+typedef struct {
+	u8 const *src;   /* not owned */
+	u32 size;
+	u32 at;          /* the next block's offset */
+	s32 h[2];        /* the filter's two last samples */
+	s16 blk[VAG_BLOCK_SAMPLES];
+	u8 i, n;         /* the next sample of `blk`, and how many it holds */
+} vag_stream;
+void vag_stream_open(vag_stream *st, u8 const *src, u32 size);
+/* The next sample; false past the clip's last. */
+bool vag_stream_next(vag_stream *st, s16 *out);
+
 /* ── SEDT ──────────────────────────────────────────────────────────────────── */
 
 typedef struct {

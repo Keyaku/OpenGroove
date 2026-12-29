@@ -145,21 +145,26 @@ bool bust_save_read(bust_save *const s, char const *const path)
 	return true;
 }
 
+size_t bust_save_file_bytes(bust_save const *const s, u8 buf[BUST_SAVE_FILE_SIZE_CRC])
+{
+	/* The XOR word follows the payload, and the CRC-32 after it when the
+	 * payload says it has one. */
+	memcpy(buf, s->payload, BUST_SAVE_PAYLOAD_SIZE);
+	wr32(buf + BUST_SAVE_PAYLOAD_SIZE, bust_save_checksum(s));
+	if (s->payload[BUST_SAVE_FORMAT_OFFSET] != BUST_SAVE_FORMAT_CRC) {
+		return BUST_SAVE_FILE_SIZE_XOR;
+	}
+	wr32(buf + BUST_SAVE_FILE_SIZE_XOR, bust_save_crc(s));
+	return BUST_SAVE_FILE_SIZE_CRC;
+}
+
 bool bust_save_write(bust_save const *const s, char const *const path)
 {
 	if (!s || !path) {
 		return false;
 	}
-	/* The XOR word follows the payload, and the CRC-32 after it when the
-	 * payload says it has one. */
 	u8 buf[BUST_SAVE_FILE_SIZE_CRC];
-	memcpy(buf, s->payload, BUST_SAVE_PAYLOAD_SIZE);
-	wr32(buf + BUST_SAVE_PAYLOAD_SIZE, bust_save_checksum(s));
-	size_t size = BUST_SAVE_FILE_SIZE_XOR;
-	if (s->payload[BUST_SAVE_FORMAT_OFFSET] == BUST_SAVE_FORMAT_CRC) {
-		wr32(buf + BUST_SAVE_FILE_SIZE_XOR, bust_save_crc(s));
-		size = BUST_SAVE_FILE_SIZE_CRC;
-	}
+	size_t const size = bust_save_file_bytes(s, buf);
 
 	/* The write is atomic: a temporary beside the target, then a rename
 	 * over it, so an interrupted write cannot leave a half-written save. */

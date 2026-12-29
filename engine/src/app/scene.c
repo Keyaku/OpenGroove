@@ -10,9 +10,11 @@
 
 #include "../game/animmap.h"
 #include "../model/floor_tiles.h"
+#include "../model/coplanar.h"
 #include "../model/hand_swaps.h"
 #include "../model/shadow_nodes.h"
 #include "../util/pool.h"
+#include "../util/sect.h"
 #include "clip.h"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846   /* strict C11 <math.h> does not define it */
@@ -55,7 +57,7 @@ void bust_scene_free(bust_scene *const s)
 }
 
 /* matrix_blend_ortho (0x80015738): rows 1 and 2 are blended (`wa` the weight of `a`), row 0
- * is rebuilt as row1 x row2, row 2 as row0 x row1, and the three are normalised. */
+ * is rebuilt as row1 x row2, row 2 as row0 x row1, and the three are normalised. `out` may be one of the two. */
 static void rot_rows(mat4 const *m, int const r, f32 out[3]) { out[0] = m->m[r][0]; out[1] = m->m[r][1]; out[2] = m->m[r][2]; }
 
 static void cross3(f32 const a[3], f32 const b[3], f32 o[3])
@@ -73,7 +75,7 @@ static void norm3(f32 v[3])
 	}
 }
 
-static mat4 blend_rot(mat4 const *const a, mat4 const *const b, f32 const wa)
+static void blend_rot_into(mat4 *const out, mat4 const *const a, mat4 const *const b, f32 const wa)
 {
 	f32 a1[3], a2[3], b1[3], b2[3], r1[3], r2[3], n0[3], r2n[3];
 	rot_rows(a, 1, a1); rot_rows(a, 2, a2); rot_rows(b, 1, b1); rot_rows(b, 2, b2);
@@ -84,11 +86,12 @@ static mat4 blend_rot(mat4 const *const a, mat4 const *const b, f32 const wa)
 	cross3(r1, r2, n0);
 	cross3(n0, r1, r2n);
 	norm3(r1); norm3(r2n); norm3(n0);
-	mat4 m = mat_identity();
 	for (int k = 0; k < 3; k++) {
-		m.m[0][k] = n0[k]; m.m[1][k] = r1[k]; m.m[2][k] = r2n[k];
+		out->m[0][k] = n0[k]; out->m[1][k] = r1[k]; out->m[2][k] = r2n[k];
 	}
-	return m;
+	out->m[0][3] = out->m[1][3] = out->m[2][3] = 0.0f;
+	out->m[3][0] = out->m[3][1] = out->m[3][2] = 0.0f;
+	out->m[3][3] = 1.0f;
 }
 
 /* The pose rule of the validated extractor (tools/mesh/extract_char_anim.py,
@@ -474,12 +477,12 @@ static void rig_pose(bust_actor *const a, mat4 const *const R, f32 const root[3]
 		int const ms = a->rig[n].mat >= 0 && a->rig[n].mat < nn ? a->rig[n].mat : n;
 		bust_node const *const src = &m->nodes[rs];
 		if (n == 0) {
-			local[n] = mat_mul(mat_translate(root[0], root[1], root[2]), R[ms]); continue;
+			mat_trs_into(&local[n], (vec3){ root[0], root[1], root[2] }, &R[ms], (vec3){ 1.0f, 1.0f, 1.0f }); continue;
 		}
 		f32 k = src->parent < 0 || src->parent >= nn ? BUST_POSE_S5 : 1.0f;
-		mat4 const T = mat_translate((f32)src->trs.trans[1] * k, (f32)src->trs.trans[2] * k, (f32)src->trs.extra[0] * k);
-		local[n] = mat_mul(T, mat_mul(R[ms], mat_scale((f32)src->trs.scale[0] / 4096.0f, (f32)src->trs.scale[1] / 4096.0f,
-			(f32)src->trs.scale[2] / 4096.0f)));
+		vec3 const t = { (f32)src->trs.trans[1] * k, (f32)src->trs.trans[2] * k, (f32)src->trs.extra[0] * k };
+		mat_trs_into(&local[n], t, &R[ms], (vec3){ (f32)src->trs.scale[0] / 4096.0f, (f32)src->trs.scale[1] / 4096.0f,
+			(f32)src->trs.scale[2] / 4096.0f });
 	}
 	bool reached[BUST_MAX_NODES];
 	memset(reached, 0, sizeof reached);
@@ -498,7 +501,9 @@ static void rig_pose(bust_actor *const a, mat4 const *const R, f32 const root[3]
 		if (n < 0 || n >= nn) {
 			continue;
 		}
-		a->pose[n] = mat_mul(a->pose[p], local[n]);
+		mat4 world;   /* a walk that came back to its own node would have the product read what it writes */
+		mat_mul_into(&world, &a->pose[p], &local[n]);
+		a->pose[n] = world;
 		bool const first = !reached[n];
 		reached[n] = true;
 		if (top + 2 > BUST_MAX_NODES * 2) {
@@ -519,10 +524,13 @@ static void rig_pose(bust_actor *const a, mat4 const *const R, f32 const root[3]
 		}
 		bust_node const *const nd = &m->nodes[n];
 		f32 k = nd->parent < 0 || nd->parent >= nn ? BUST_POSE_S5 : 1.0f;
-		mat4 T = mat_translate((f32)nd->trs.trans[1] * k, (f32)nd->trs.trans[2] * k, (f32)nd->trs.extra[0] * k);
-		mat4 const l = mat_mul(T, mat_mul(R[n], mat_scale((f32)nd->trs.scale[0] / 4096.0f, (f32)nd->trs.scale[1] / 4096.0f,
-			(f32)nd->trs.scale[2] / 4096.0f)));
-		a->pose[n] = nd->parent >= 0 && nd->parent < nn ? mat_mul(a->pose[nd->parent], l) : l;
+		vec3 const t = { (f32)nd->trs.trans[1] * k, (f32)nd->trs.trans[2] * k, (f32)nd->trs.extra[0] * k };
+		mat4 l, world;
+		mat_trs_into(&l, t, &R[n], (vec3){ (f32)nd->trs.scale[0] / 4096.0f, (f32)nd->trs.scale[1] / 4096.0f, (f32)nd->trs.scale[2] / 4096.0f });
+		if (nd->parent >= 0 && nd->parent < nn) {
+			mat_mul_into(&world, &a->pose[nd->parent], &l);
+		}
+		a->pose[n] = nd->parent >= 0 && nd->parent < nn ? world : l;
 	}
 	for (int n = 0; n < nn; n++) {
 		a->rig_hide[n] = !reached[n];
@@ -536,25 +544,24 @@ static void pose_plain(bust_actor *const a, mat4 const *const R, f32 const *cons
 	for (int n = 0; n < a->mesh.node_count; n++) {
 		bust_node const *const nd = &a->mesh.nodes[n];
 		if (n == 0) {
-			mat4 const T0 = mat_translate(root[0], root[1], root[2]);
-			a->pose[n] = mat_mul(T0, R[n]);
+			mat_trs_into(&a->pose[n], (vec3){ root[0], root[1], root[2] }, &R[n], (vec3){ 1.0f, 1.0f, 1.0f });
 		} else {
 			f32 sx = (f32)nd->trs.scale[0] / 4096.0f;
 			f32 sy = (f32)nd->trs.scale[1] / 4096.0f;
 			f32 sz = (f32)nd->trs.scale[2] / 4096.0f;
 			f32 k = nd->parent < 0 || nd->parent >= a->mesh.node_count ? BUST_POSE_S5 : 1.0f;
-			mat4 T = mat_translate((f32)nd->trs.trans[1] * k, (f32)nd->trs.trans[2] * k, (f32)nd->trs.extra[0] * k);
+			vec3 t = { (f32)nd->trs.trans[1] * k, (f32)nd->trs.trans[2] * k, (f32)nd->trs.extra[0] * k };
 			/* a glTF clip's moving joint: its own translation and scale, between the two keys */
 			int const gid = a->node_map && n < a->node_map_count ? a->node_map[n] : -1;
 			s32 t0[3], t1[3], s0[3], s1[3];
 			if (gid >= 0 && bust_anim_node_trs(c, gid, f0, t0, s0) && bust_anim_node_trs(c, gid, f1, t1, s1)) {
 				f32 q = frac > 0.0f ? frac : 0.0f;
-				T = mat_translate((f32)t0[0] + (f32)(t1[0] - t0[0]) * q, (f32)t0[1] + (f32)(t1[1] - t0[1]) * q, (f32)t0[2] + (f32)(t1[2] - t0[2]) * q);
+				t = (vec3){ (f32)t0[0] + (f32)(t1[0] - t0[0]) * q, (f32)t0[1] + (f32)(t1[1] - t0[1]) * q, (f32)t0[2] + (f32)(t1[2] - t0[2]) * q };
 				sx = ((f32)s0[0] + (f32)(s1[0] - s0[0]) * q) / 4096.0f;
 				sy = ((f32)s0[1] + (f32)(s1[1] - s0[1]) * q) / 4096.0f;
 				sz = ((f32)s0[2] + (f32)(s1[2] - s0[2]) * q) / 4096.0f;
 			}
-			a->pose[n] = mat_mul(T, mat_mul(R[n], mat_scale(sx, sy, sz)));
+			mat_trs_into(&a->pose[n], t, &R[n], (vec3){ sx, sy, sz });
 		}
 	}
 
@@ -574,7 +581,9 @@ static void pose_plain(bust_actor *const a, mat4 const *const R, f32 const *cons
 	for (int n = 0; n < a->mesh.node_count; n++) {
 		int const parent = a->mesh.nodes[n].parent;
 		if (parent >= 0 && parent < a->mesh.node_count) {
-			a->pose[n] = mat_mul(a->pose[parent], a->pose[n]);
+			mat4 world;
+			mat_mul_into(&world, &a->pose[parent], &a->pose[n]);
+			a->pose[n] = world;
 		}
 	}
 	for (int p = 0; p < a->mesh.node_count; p++) {
@@ -627,12 +636,13 @@ void bust_actor_apply_pose(bust_actor *const a, int const clip, int f0, int f1, 
 		root[k] = ((f32)root0[k] + ((f32)root1[k] - (f32)root0[k]) * frac) * BUST_ROOT_TO_MODEL;
 	}
 
-	/* Drawn between ticks, the tick's output is the same for every draw of the tick: computed at the tick's first draw,
-	 * kept (rot_out, morph) for the others */
+	/* A crossfade frame's output is the same for every pose of it with the same keys (it blends against the frame's base):
+	 * computed at the first, kept (rot_out, morph) for the others. Drawn between ticks, those are a tick's draws; on the
+	 * ticks, the pose a pass begins with after the one its last tick ended with, and the ticks of one game frame. */
 	static mat4 R[BUST_MAX_NODES];
-	bool const tick_kept = a->blend_clock && a->draw_sub > 0.0f && a->draw_sub < 1.0f && a->tk_valid && a->rot_valid &&
-		a->tk_frame == a->blend_frame && a->tk_clip == clip && a->tk_f0 == f0 && a->tk_f1 == f1 && a->tk_frac == frac &&
-		a->tk_blend == blend;
+	f32 const dsub = a->blend_clock && a->draw_sub > 0.0f && a->draw_sub < 1.0f ? a->draw_sub : 0.0f;
+	bool const tick_kept = a->blend_clock && a->tk_valid && a->rot_valid && a->tk_frame == a->blend_frame && a->tk_clip == clip && a->tk_f0 == f0
+		&& a->tk_f1 == f1 && a->tk_frac == frac && a->tk_blend == blend;
 	bool had_out = a->tk_had_out;
 	if (!tick_kept) {
 		for (int n = 0; n < a->mesh.node_count; n++) {
@@ -652,18 +662,17 @@ void bust_actor_apply_pose(bust_actor *const a, int const clip, int f0, int f1, 
 			}
 
 			s16 e0[3], e1[3];
-			if (gid < 0 || !bust_anim_node_euler(c, gid, f0, e0) || !bust_anim_node_euler(c, gid, f1, e1)) {
+			if (gid < 0 || !bust_anim_node_eulers(c, gid, f0, f1, e0, e1)) {
 				for (int k = 0; k < 3; k++) {
 					e0[k] = e1[k] = nd->trs.euler[k];
 				}
 			}
 			a->euler[n][0] = e0[0]; a->euler[n][1] = e0[1]; a->euler[n][2] = e0[2];
-			mat4 const R0 = mat_rotate_ps1(e0[0], e0[1], e0[2]);
+			mat_rotate_ps1_into(&R[n], e0[0], e0[1], e0[2]);
 			if (frac > 0.0f) {
-				mat4 const R1 = mat_rotate_ps1(e1[0], e1[1], e1[2]);
-				R[n] = blend_rot(&R1, &R0, frac);   /* tracks_blend(f1, f0, sub): f1 weighs `sub` */
-			} else {
-				R[n] = R0;
+				mat4 R1;
+				mat_rotate_ps1_into(&R1, e1[0], e1[1], e1[2]);
+				blend_rot_into(&R[n], &R1, &R[n], frac);   /* tracks_blend(f1, f0, sub): f1 weighs `sub` */
 			}
 		}
 
@@ -689,22 +698,21 @@ void bust_actor_apply_pose(bust_actor *const a, int const clip, int f0, int f1, 
 		had_out = a->rot_valid;
 		if (bw < 1.0f && a->rot_valid) {
 			for (int n = 0; n < a->mesh.node_count; n++) {
-				R[n] = blend_rot(&R[n], &prev[n], bw);
+				blend_rot_into(&R[n], &R[n], &prev[n], bw);
 			}
 		}
-		for (int n = 0; n < a->mesh.node_count; n++) {
-			a->rot_out[n] = R[n];
-		}
+		memcpy(a->rot_out, R, (size_t)a->mesh.node_count * sizeof *R);
 
 		a->rot_valid = true;
 		a->tk_valid = a->blend_clock;
 		a->tk_frame = a->blend_frame; a->tk_clip = clip; a->tk_f0 = f0; a->tk_f1 = f1; a->tk_frac = frac; a->tk_blend = blend;
 		a->tk_had_out = had_out;
+	} else if (dsub <= 0.0f) {
+		memcpy(R, a->rot_out, (size_t)a->mesh.node_count * sizeof *R);
 	}
 	/* Drawn between ticks (scene.h draw_sub): the clip at the draw's time, crossfaded from this tick's output by
 	 * 1 - (1 - w)^sub (whole with no crossfade); the root and a glTF joint's own TRS follow that sample too. */
 	int const tick_f0 = f0;
-	f32 const dsub = a->blend_clock && a->draw_sub > 0.0f && a->draw_sub < 1.0f ? a->draw_sub : 0.0f;
 	a->dangle_w = dsub > 0.0f ? ((f32)(a->blend_tick & 1u) + dsub) * 0.5f : -1.0f;   /* the dangles' steps are on the even ticks */
 	a->draw_sub = 0.0f;
 	if (dsub > 0.0f) {
@@ -725,16 +733,20 @@ void bust_actor_apply_pose(bust_actor *const a, int const clip, int f0, int f1, 
 				gid = -1;
 			}
 			s16 e0[3], e1[3];
-			if (gid < 0 || !bust_anim_node_euler(c, gid, d0, e0) || !bust_anim_node_euler(c, gid, d1, e1)) {
+			if (gid < 0 || !bust_anim_node_eulers(c, gid, d0, d1, e0, e1)) {
 				for (int k = 0; k < 3; k++) {
 					e0[k] = e1[k] = nd->trs.euler[k];
 				}
 			}
-			mat4 T0 = mat_rotate_ps1(e0[0], e0[1], e0[2]);
+			mat_rotate_ps1_into(&R[n], e0[0], e0[1], e0[2]);
 			if (dq > 0.0f) {
-				mat4 const T1 = mat_rotate_ps1(e1[0], e1[1], e1[2]); T0 = blend_rot(&T1, &T0, dq);
+				mat4 T1;
+				mat_rotate_ps1_into(&T1, e1[0], e1[1], e1[2]);
+				blend_rot_into(&R[n], &T1, &R[n], dq);
 			}
-			R[n] = wd < 1.0f ? blend_rot(&T0, &a->rot_out[n], wd) : T0;
+			if (wd < 1.0f) {
+				blend_rot_into(&R[n], &R[n], &a->rot_out[n], wd);
+			}
 		}
 		bust_anim_root(c, d0, root0);
 		bust_anim_root(c, d1, root1);
@@ -1125,16 +1137,17 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 	/* the constant part of a mesh face's polygon, copied; the corners are written below */
 	static bust_poly const face_init = { .cull_cw = true };   /* one winding for every mesh, as the original's packer tests NCLIP's sign the same way */
 	bust_poly p = face_init;
-	p.nverts = f->nverts;
+	int const nverts = f->nverts < 4 ? f->nverts : 4;   /* the corners the polygon has room for: a face has three or four */
+	p.nverts = nverts;
 	p.double_sided = f->double_sided;
 	/* a dancer's (or a companion's) face: BUST_DEPTH_DANCERS tests it against the others; BUST_DEPTH_SCENE the stage's too */
-	p.zgroup = !c->stage || (!f->far && stage_zgroup(f->node));
+	p.zgroup = !c->stage || (!f->backmost && stage_zgroup(f->node));
 	bool const use_view = proj->to_view && proj->project_view;
 	/* a pair's decal (0x9c / 0x9e, and 0xa4 / 0xa6) one bin nearer than its underlay, which it must cover */
 	s32 const bias = f->part == 0 && !c->stage && (f->slot == 0x9c || f->slot == 0x9e || f->slot == 0xa4 || f->slot == 0xa6) ? 1 : 0;
 	bust_clip_vtx cv[4];
 	s32 face_sz[4] = { 0, 0, 0, 0 };   /* the corners' raw SZ (the OT bucket below) */
-	for (int k = 0; k < f->nverts; k++) {
+	for (int k = 0; k < nverts; k++) {
 		vec3 const lp = g_morph_off ? v3_add(f->local[k], g_morph_off[f->vert[k]]) : f->local[k];
 		if (use_view) {
 			proj->to_view(proj, &c->pose[f->vnode[k]], lp, &cv[k].p, proj->user);
@@ -1159,7 +1172,7 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 			}
 			p.x[k] = pr.x;
 			p.y[k] = pr.y;
-			p.depth[k] = f->far ? 0xfff0 : pr.depth > bias ? pr.depth - bias : 0;
+			p.depth[k] = f->backmost ? 0xfff0 : pr.depth > bias ? pr.depth - bias : 0;
 			face_sz[k] = pr.sz;
 		}
 	}
@@ -1169,7 +1182,7 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 	if (!use_view && !bust_gfx_poly_dump && (bust_gfx_culled(c->r, &p) || bust_gfx_offscreen(c->r, &p))) {
 		return;
 	}
-	for (int k = 0; k < f->nverts; k++) {
+	for (int k = 0; k < nverts; k++) {
 		if (f->textured) {
 			p.u[k] = f->u[k];
 			p.v[k] = f->v[k];
@@ -1259,7 +1272,7 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 		}
 	}
 	if (use_view) {
-		for (int k = 0; k < f->nverts; k++) {
+		for (int k = 0; k < nverts; k++) {
 			cv[k].u = p.u[k];
 			cv[k].v = p.v[k];
 			cv[k].c[0] = p.r[k];
@@ -1269,10 +1282,10 @@ static void emit_face(bust_mesh_face const *const f, void *const user)
 		}
 		depth_bias = bias;
 		s32 const keep = depth_override;
-		if (f->far) {
+		if (f->backmost) {
 			depth_override = 0xfff0;   /* a stage's floor face: the floor's layer */
 		}
-		emit_view_poly(c->r, proj, &p, cv, f->nverts, c->persp);
+		emit_view_poly(c->r, proj, &p, cv, nverts, c->persp);
 		depth_override = keep;
 		depth_bias = 0;
 	} else if (c->out) {
@@ -1418,7 +1431,9 @@ static face_list *faces_of(bust_mesh const *m, bust_face_texmap const *const tm)
  * sets of nodes). Not for a glTF mesh (its floats, blended vertices and morphs), nor one whose values do not fit the
  * corner's fields: those are projected here as ever. */
 typedef struct { s16 p[3]; u16 node; } gpu_zvert;      /* a vertex some face is bucketed on */
-typedef struct { u32 a, c; u16 node; u8 bias; } gpu_face;   /* its two bucket vertices, its node, a decal's bucket nearer */
+/* its two bucket vertices, its node, a decal's bucket nearer; the same two as the renderer's points (gpu_mesh.points_z);
+ * and for a stage's mesh a chip transforms (chip_stage_faces), whether the chip's depth orders it */
+typedef struct { u32 a, c; u16 node; u8 bias; u8 grouped; u16 pa, pc; } gpu_face;
 
 typedef struct {
 	bust_mesh const *m;
@@ -1432,6 +1447,9 @@ typedef struct {
 	gpu_face *f;
 	int zv_count, faces;
 	bool blended;      /* a face is semi-transparent: bucketed under the whole depth buffer too (gfx.c twod_last) */
+	bool points_z;     /* the renderer transforms the mesh itself and gives its points' SZ3 (gfx.h bust_gfx_mesh_points_sz):
+	                    * the faces' pa, pc name them and no bucket vertex is transformed here */
+	bool chip_stage;   /* a stage's mesh whose faces are a chip's (chip_stage_faces): gpu_face.grouped says each one's kind */
 } gpu_mesh;
 
 static gpu_mesh gpu_meshes[BUST_MESH_MAX];
@@ -1450,6 +1468,18 @@ typedef struct {
 	f32 *depth;
 } gpu_floor;
 static gpu_floor g_floor;
+
+/* A body's shadow as a layer of the renderer's (shadow_gpu): a face a piece's face, a node a piece. */
+enum { SHADOW_MESHES = 2 * BUST_MAX_PLAYERS };
+typedef struct {
+	bust_mesh const *m;   /* the body it was made for; NULL: free */
+	int handle;           /* the renderer's; 0: the shadow stays polygons */
+	int pieces, faces;
+	u32 drawn;            /* the frame that last drew it (a second draw in that frame is polygons) */
+	u32 *face;            /* every face's number, and the shadows' depth for each */
+	f32 *depth;
+} gpu_shadow;
+static gpu_shadow g_shadow[SHADOW_MESHES];
 static bust_renderer const *gpu_renderer;   /* whose meshes these are */
 static u32 gpu_generation, gpu_epoch;       /* bust_mesh_generation and the renderer's epoch they were made under */
 static bool g_gpu_mesh;                     /* this render's bust_scene.gpu_mesh */
@@ -1551,15 +1581,62 @@ static void outline_normals(bust_mesh_rec *const v, int const n)
 	bust_free(tab);
 }
 
+/* Two faces within this of each other's plane are on one plane to a depth of 16 bits a pixel, and outlines that meet by
+ * this or less along a direction only touch (model/coplanar.h), in a stage's units. */
+static f32 const CHIP_STAGE_GAP = 8.0f, CHIP_STAGE_TOUCH = 0.5f;
+
+/* A stage's faces for a chip that transforms the mesh: the `n` records' faces (`src[i]`: the list's face of record i),
+ * each said to be the depth's (gf[i].zgroup: drawn with the mesh's others, tested and writing its depth) or the sort's
+ * (drawn at its own turn, tested against the others' depth). The sort's are the semi-transparent faces and every face
+ * that lies on another's plane and over it, with the nodes at rest: a decal and the face under it, which a depth cannot
+ * order. The scene's layers give no order here: they are the REFINED depth's, and a chip's frame is a sorted one.
+ * False: no memory, the faces stay the processor's. */
+static bool chip_stage_faces(gpu_mesh *const g, bust_mesh const *const m, face_list const *const fl, int const *const src,
+	bust_mesh_gface *const gf, int const n)
+{
+	bust_coplanar_face *const cf = bust_calloc((size_t)n, sizeof *cf);
+	u8 *const mark = bust_calloc((size_t)n, 1);
+	bool const ok = cf && mark;
+	for (int i = 0; ok && i < n; i++) {
+		bust_mesh_face const *const f = &fl->faces[src[i]];
+		cf[i].n = (u8)f->nverts;
+		cf[i].two_sided = f->double_sided;
+		for (int k = 0; k < f->nverts; k++) {
+			cf[i].p[k] = mat_transform_point(m->nodes[f->vnode[k]].world, f->local[k]);
+		}
+	}
+	int blended = 0, planes = 0;
+	if (ok && bust_coplanar_mark(cf, n, CHIP_STAGE_GAP, CHIP_STAGE_TOUCH, mark)) {
+		for (int i = 0; i < n; i++) {
+			bool const blend = gf[i].blend != BUST_BLEND_OPAQUE;
+			blended += blend;
+			planes += !blend && mark[i];
+			g->f[i].grouped = !blend && !mark[i];
+			gf[i].zgroup = g->f[i].grouped != 0;
+			gf[i].chip = true;
+		}
+		g->chip_stage = true;
+		bust_log("chip stage: %d faces, %d at their own turn: %d semi-transparent, %d on another's plane", n,
+			blended + planes, blended, planes);
+	}
+	bust_free(cf);
+	bust_free(mark);
+	return g->chip_stage;
+}
+
 /* The mesh's faces as the GPU's records, in emit_faces' order (the last face first, a pair's underlay before its decal);
- * false when a value does not fit (the mesh stays on the CPU). */
-static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const *m, face_list const *const fl, bool const stage)
+ * false when a value does not fit (the mesh stays on the CPU). `shifted`: a stage's mesh whose faces are ordered some
+ * buckets farther than they are (bust_scene.stage_depth_shift): a chip's depth is a corner's own distance, so such a
+ * mesh stays the processor's, which gives each corner the shifted one. */
+static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const *m, face_list const *const fl, bool const stage, bool const shifted)
 {
 	int const n = fl->count;
 	u32 const recs = (u32)(m->size / 8 + 1);
 	bust_mesh_rec *const v = bust_calloc((size_t)(n > 0 ? n : 1), sizeof *v);
 	bust_mesh_gface *const gf = bust_calloc((size_t)(n > 0 ? n : 1), sizeof *gf);
 	s32 *const rec_zv = bust_alloc((size_t)recs * sizeof *rec_zv);   /* a vertex record's gpu_zvert, -1 none yet */
+	bool const chip_stage = stage && !shifted && bust_gfx_mesh_layers(r);
+	int *const src = chip_stage ? bust_alloc((size_t)(n > 0 ? n : 1) * sizeof *src) : NULL;   /* a record's face of the list */
 	g->zv = bust_alloc((size_t)(n > 0 ? n : 1) * 2 * sizeof *g->zv);
 	g->f = bust_alloc((size_t)(n > 0 ? n : 1) * sizeof *g->f);
 	bool ok = v && gf && rec_zv && g->zv && g->f && n > 0 && m->node_count <= BUST_MAX_NODES;
@@ -1578,7 +1655,7 @@ static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const
 			}
 			bust_mesh_face const *const f = &fl->faces[q];
 			if (f->nverts < 3 || f->nverts > 4 || f->sort_k[0] < 0 || f->sort_k[1] < 0 || f->sort_k[0] >= f->nverts
-				|| f->sort_k[1] >= f->nverts || f->far || f->node < 0 || f->node >= m->node_count) {
+				|| f->sort_k[1] >= f->nverts || f->backmost || f->node < 0 || f->node >= m->node_count) {
 				ok = false; break;
 			}
 			bool const bias = f->part == 0 && !stage && (f->slot == 0x9c || f->slot == 0x9e || f->slot == 0xa4 || f->slot == 0xa6);
@@ -1664,6 +1741,9 @@ static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const
 			}
 			gf[out].nverts = (u8)f->nverts;
 			gf[out].zgroup = !stage;
+			if (src) {
+				src[out] = q;
+			}
 			/* the two vertices the packer buckets the face on: one gpu_zvert per vertex record under a node */
 			u32 zi[2];
 			for (int e = 0; e < 2; e++) {
@@ -1682,17 +1762,33 @@ static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const
 			}
 			g->f[out].a = zi[0];
 			g->f[out].c = zi[1];
+			g->f[out].pa = (u16)f->sort_k[0];   /* the corners, until the mesh is made */
+			g->f[out].pc = (u16)f->sort_k[1];
 			g->f[out].node = (u16)f->node;
 			g->f[out].bias = bias ? 1 : 0;
+			g->f[out].grouped = 0;
 		}
 		i -= pair;
 	}
 	g->faces = out;
 	g->nodes = m->node_count;
+	g->chip_stage = false;
+	if (ok && src) {
+		(void)chip_stage_faces(g, m, fl, src, gf, out);
+	}
+	bust_free(src);
 	if (ok) {
 		outline_normals(v, out);
 	}
 	g->handle = ok ? bust_gfx_mesh_create(r, v, gf, out, g->nodes) : 0;
+	g->points_z = g->handle != 0;
+	for (int i = 0; g->points_z && i < g->faces; i++) {
+		int const pa = bust_gfx_mesh_face_point(r, g->handle, i, g->f[i].pa), pc = bust_gfx_mesh_face_point(r, g->handle, i, g->f[i].pc);
+		g->points_z = pa >= 0 && pc >= 0;
+		if (g->points_z) {
+			g->f[i].pa = (u16)pa; g->f[i].pc = (u16)pc;
+		}
+	}
 	bust_free(v);
 	bust_free(gf);
 	bust_free(rec_zv);
@@ -1711,6 +1807,10 @@ static void gpu_forget(void)
 	gpu_mesh_count = 0;
 	bust_free(g_floor.tile); bust_free(g_floor.row); bust_free(g_floor.face); bust_free(g_floor.depth);
 	memset(&g_floor, 0, sizeof g_floor);
+	for (int i = 0; i < SHADOW_MESHES; i++) {
+		bust_free(g_shadow[i].face); bust_free(g_shadow[i].depth);
+	}
+	memset(g_shadow, 0, sizeof g_shadow);
 }
 
 /* The kept meshes are this renderer's and this load's: under another renderer or back end, or once the meshes were
@@ -1728,7 +1828,7 @@ static void gpu_sync(bust_renderer *const r)
 }
 
 /* The kept mesh for this draw, made at its first; NULL when it cannot be on the GPU. */
-static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_face_texmap const *const tm)
+static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_face_texmap const *const tm, bool const shifted)
 {
 	gpu_sync(r);
 	u32 const frame = bust_gfx_frame(r);
@@ -1757,7 +1857,14 @@ static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_f
 		g->tim_uv0[i][1] = tm->tim_uv0 ? tm->tim_uv0[i][1] : 0;
 	}
 	g->drawn = frame;
-	return gpu_build(r, g, m, fl, tm->is_stage) ? g : NULL;
+	return gpu_build(r, g, m, fl, tm->is_stage, shifted) ? g : NULL;
+}
+
+/* A bucket vertex's SZ under the frame's nodes. */
+static s32 zvert_sz(gpu_mesh const *const g, bust_mesh_node const *const node, u32 const i)
+{
+	gpu_zvert const *const z = &g->zv[i];
+	return bust_projection_sz_im(node[z->node].m, v3((f32)z->p[0], (f32)z->p[1], (f32)z->p[2]));
 }
 
 /* Draws the mesh through the GPU: the frame's nodes, and each face's bucket as emit_face makes it. False when the mesh,
@@ -1774,10 +1881,10 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 	if (kind == BUST_MESH_PROJ_FLOAT && (!persp || proj->near != 192.0f)) {
 		return false;
 	}
-	if (!bust_gfx_mesh_capable(r)) {
+	if (!bust_gfx_mesh_capable(r) || (kind != BUST_MESH_PROJ_INT && bust_gfx_mesh_soft(r))) {
 		return false;
 	}
-	gpu_mesh const *const g = gpu_mesh_for(r, m, tm);
+	gpu_mesh const *const g = gpu_mesh_for(r, m, tm, tm->is_stage && stage_shift != 0);
 	if (!g) {
 		return false;
 	}
@@ -1807,6 +1914,7 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 	fr.h = proj->h > 0 ? proj->h : BUST_PROJ_H;
 	fr.x_shift = proj->x_shift;
 	fr.near = proj->near;
+	fr.deeper = tm->is_stage ? 4 * stage_shift : 0;   /* a bucket is 4 of distance on each of its two vertices */
 	fr.lit = lit;
 	fr.light_model = g_light_model;
 	if (lit) {
@@ -1849,8 +1957,17 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 	/* under the whole depth buffer the frame is not sorted (gfx.c bust_gfx_end): no bucket is needed, but for a mesh
 	 * with semi-transparent faces, painted after the opaque ones far to near (gfx.c twod_last) */
 	bool const sorted = bust_gfx_depth_mode(r) != BUST_DEPTH_BUFFER || g->blended;
+	/* a mesh the renderer transforms itself: its points' SZ3 are these, already made */
+	u16 const *const psz = sorted && kind == BUST_MESH_PROJ_INT && g->points_z ? bust_gfx_mesh_points_sz(r, g->handle) : NULL;
+	/* a mesh a chip orders itself (gfx/mesh_chip.h): the few faces that take a place have theirs worked out
+	 * where they are read */
+	u32 const *own = NULL;
+	int const owned = sorted && !psz && kind == BUST_MESH_PROJ_INT ? bust_gfx_mesh_chip(r, g->handle, &own) : -1;
+	bool const lazy = owned >= 0;
 	if (!sorted) {
 		memset(sz, 0, (size_t)g->zv_count * sizeof *sz);
+	} else if (psz || lazy) {
+		;
 	} else if (kind == BUST_MESH_PROJ_INT) {
 		for (int i = 0; i < g->zv_count; i++) {
 			gpu_zvert const *const z = &g->zv[i];
@@ -1878,7 +1995,11 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 				if (f->node != (u16)g_layer_node[k]) {
 					continue;
 				}
-				f32 const d = bucket_depth(sz[f->a], sz[f->c], stage_shift);
+				if (lazy) {
+					sz[f->a] = zvert_sz(g, node, f->a);
+					sz[f->c] = zvert_sz(g, node, f->c);
+				}
+				f32 const d = psz ? bucket_depth(psz[f->pa], psz[f->pc], stage_shift) : bucket_depth(sz[f->a], sz[f->c], stage_shift);
 				if (under[k] < 0.0f || d < under[k]) {
 					under[k] = d;
 				}
@@ -1886,19 +2007,34 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 		}
 	}
 	int n = 0;
-	for (int i = 0; i < g->faces; i++) {
-		gpu_face const *const f = &g->f[i];
-		if (node[f->node].hide) {
-			continue;
+	if (lazy) {
+		for (int k = 0; k < owned; k++) {
+			if (own[k] < (u32)g->faces && !node[g->f[own[k]].node].hide) {
+				face[n++] = own[k];
+			}
 		}
-		s32 const bucket = ((sz[f->a] + sz[f->c]) >> 3) - f->bias + (tm->is_stage ? stage_shift : 0);
-		face[n] = (u32)i;
-		depth[n] = bucket > 0 ? (f32)bucket * 4.0f * 341.0f / 4096.0f : 0.0f;
+	} else {
+		for (int i = 0; i < g->faces; i++) {
+			if (!node[g->f[i].node].hide) {
+				face[n++] = (u32)i;
+			}
+		}
+		/* a depth is worked out for the faces the frame draws: the renderer that tests them itself says which first */
+		n = bust_gfx_mesh_visible(r, g->handle, face, n);
+	}
+	for (int k = 0; k < n; k++) {
+		gpu_face const *const f = &g->f[face[k]];
+		if (lazy) {
+			sz[f->a] = zvert_sz(g, node, f->a);
+			sz[f->c] = zvert_sz(g, node, f->c);
+		}
+		s32 const zsum = psz ? psz[f->pa] + psz[f->pc] : sz[f->a] + sz[f->c];
+		s32 const bucket = (zsum >> 3) - f->bias + (tm->is_stage ? stage_shift : 0);
+		depth[k] = bucket > 0 ? (f32)bucket * 4.0f * 341.0f / 4096.0f : 0.0f;
 		if (layered && f->node < BUST_MAX_NODES && g_layer_of[f->node] >= 0 && under[g_layer_of[f->node]] >= 0.0f) {
-			depth[n] = layer_depth(depth[n], under[g_layer_of[f->node]]);
+			depth[k] = layer_depth(depth[k], under[g_layer_of[f->node]]);
 		}
-		group[n] = !tm->is_stage || stage_zgroup(f->node);
-		n++;
+		group[k] = g->chip_stage ? f->grouped : !tm->is_stage || stage_zgroup(f->node);
 	}
 	bust_gfx_mesh_faces(r, g->handle, face, depth, group, n);
 	return true;
@@ -2076,9 +2212,10 @@ static void emit_mesh(bust_renderer *const r, bust_mesh const *m, mat4 const *co
 	if (fog) {
 		node_fog(m, pose, proj, fog_ir0);
 	}
-	/* on the GPU where it can be; the pass below then runs only when the groups' boxes are wanted, to measure */
+	/* on the GPU where it can be; the pass below then runs only when the groups' boxes are wanted, to measure (the
+	 * renderer's own transform measures its faces itself) */
 	bool const on_gpu = gpu_emit(r, m, pose, tm, proj, persp, light, llm, fog ? fog_ir0 : NULL, stage_shift);
-	if (on_gpu && !g_measure_meshes) {
+	if (on_gpu && (!g_measure_meshes || bust_gfx_mesh_soft(r))) {
 		return;
 	}
 	if (on_gpu) {
@@ -2356,8 +2493,8 @@ static bool floor_tile_depth(bust_stage const *const st, mat4 const *const view,
 	int const row = k / ft->cols, line = row + (row & 1);
 	/* the GTE's raw SZ: the view-space depth, saturated to 16 bits (the projection's `depth` is SZ times the depth
 	 * scale, an ordering-table value) */
-	vec3 const tv = mat_transform_point(*view, v3((f32)(ft->x0 + (k % ft->cols) * ft->step), BUST_FLOOR_Y, (f32)(ft->z0 + line * ft->step)));
-	s32 const sz = tv.z < 0 ? 0 : tv.z > 65535.0f ? 0xffff : (s32)tv.z;
+	f32 const tz = mat_point_z(view, v3((f32)(ft->x0 + (k % ft->cols) * ft->step), BUST_FLOOR_Y, (f32)(ft->z0 + line * ft->step)));
+	s32 const sz = tz < 0 ? 0 : tz > 65535.0f ? 0xffff : (s32)tz;
 	if (!(depth_window_off ? sz > 0 : (u32)((sz >> 2) - 0x60) < 0x1000u)) {
 		return false;
 	}
@@ -2373,7 +2510,8 @@ static int const floor_ring[4] = { 1, 3, 2, 0 };
  * a frame gives the view as the one node's matrix, the tiles' colour, the palette rows that changed and each drawn
  * tile's sort depth; the per-tile depth test stays here. For the original's projection under the sorted depth alone:
  * a tile's depth is its layer's, not its distance, so under a depth buffer the tiles stay polygons. The tiles past a
- * side of the screen, which emit_floor leaves out, cover no pixel: the GPU drops them. False: the caller draws the floor. */
+ * side of the screen, which emit_floor leaves out, cover no pixel: the GPU drops them. Where every tile is in the far
+ * layer the mesh is one (gfx.h bust_mesh_gface.layer). False: the caller draws the floor. */
 static bool floor_gpu(bust_renderer *const r, bust_stage const *const st, mat4 const *const view, bust_projection const *const proj, u32 const tex,
 	u8 const rgb[3], bool const depth_window_off)
 {
@@ -2385,7 +2523,10 @@ static bool floor_gpu(bust_renderer *const r, bust_stage const *const st, mat4 c
 	if (!allowed) {
 		return false;
 	}
-	if (!g_gpu_mesh || g_measure_meshes || bust_gfx_poly_dump || proj->gpu_kind != BUST_MESH_PROJ_INT
+	/* the draw groups' boxes are measured from polygons, but where the renderer draws the floor as a layer: a chip's
+	 * meshes are not measured */
+	bool const layer = st->floor_sort < 0 && bust_gfx_mesh_layers(r);
+	if (!g_gpu_mesh || (g_measure_meshes && !layer) || bust_gfx_poly_dump || proj->gpu_kind != BUST_MESH_PROJ_INT
 		|| bust_gfx_depth_mode(r) != BUST_DEPTH_SORT || !bust_gfx_mesh_capable(r)) {
 		return false;
 	}
@@ -2426,6 +2567,7 @@ static bool floor_gpu(bust_renderer *const r, bust_stage const *const st, mat4 c
 			gf[out].texture = tex;
 			gf[out].blend = BUST_BLEND_OPAQUE;
 			gf[out].nverts = 4;
+			gf[out].layer = st->floor_sort < 0;   /* every tile in the far layer: none over another */
 			g->row[out] = c->row;
 			g->tile[out++] = (u16)k;
 		}
@@ -2841,20 +2983,45 @@ void bust_scene_colour_quad(bust_scene const *const s, bust_renderer *const r, m
 	bust_gfx_submit(r, &q);
 }
 
-void bust_scene_world_quad(bust_scene const *const s, bust_renderer *const r, mat4 const *const view, vec3 const p[4], f32 const u[4], f32 const v[4],
-	int const tim, int const row, int const blend, u8 const shade, int const bins)
+/* world_quad's polygon from its corners as projected: the stage TIM's texels, one shade, each corner's depth `bins`
+ * slots nearer. */
+static void world_quad_put(bust_scene const *const s, bust_renderer *const r, bust_projected const pr[4], f32 const u[4], f32 const v[4], int const tim,
+	int const row, int const blend, u8 const shade, int const bins)
 {
-	if (!s->stage || tim < 0 || tim >= s->stage->tim_count || !s->stage->tim_texture[tim]) {
-		return;
-	}
-	bust_projection const *const proj = &s->overlay_projection;
 	bust_poly q;
 	memset(&q, 0, sizeof q);
 	q.double_sided = true;
 	q.texture = s->stage->tim_texture[tim];
 	q.clut_row = (u32)row;
 	q.blend = blend;
+	q.nverts = 4;
+	for (int j = 0; j < 4; j++) {
+		q.x[j] = pr[j].x; q.y[j] = pr[j].y; q.depth[j] = OT_NEARER(pr[j].depth, bins);
+		q.u[j] = u[j]; q.v[j] = v[j];
+		q.r[j] = q.g[j] = q.b[j] = shade;
+	}
+	bust_gfx_submit(r, &q);
+}
+
+static bool world_quad_tim(bust_scene const *const s, int const tim)
+{
+	return s->stage && tim >= 0 && tim < s->stage->tim_count && s->stage->tim_texture[tim];
+}
+
+void bust_scene_world_quad(bust_scene const *const s, bust_renderer *const r, mat4 const *const view, vec3 const p[4], f32 const u[4], f32 const v[4],
+	int const tim, int const row, int const blend, u8 const shade, int const bins)
+{
+	if (!world_quad_tim(s, tim)) {
+		return;
+	}
+	bust_projection const *const proj = &s->overlay_projection;
 	if (proj->to_view && proj->project_view) {
+		bust_poly q;
+		memset(&q, 0, sizeof q);
+		q.double_sided = true;
+		q.texture = s->stage->tim_texture[tim];
+		q.clut_row = (u32)row;
+		q.blend = blend;
 		bust_clip_vtx cv[4];
 		for (int j = 0; j < 4; j++) {
 			proj->to_view(proj, view, p[j], &cv[j].p, proj->user);
@@ -2868,15 +3035,19 @@ void bust_scene_world_quad(bust_scene const *const s, bust_renderer *const r, ma
 		depth_bias = bias;
 		return;
 	}
-	q.nverts = 4;
+	bust_projected pr[4];
 	for (int j = 0; j < 4; j++) {
-		bust_projected pr;
-		proj->project(proj, view, p[j], &pr, proj->user);
-		q.x[j] = pr.x; q.y[j] = pr.y; q.depth[j] = OT_NEARER(pr.depth, bins);
-		q.u[j] = u[j]; q.v[j] = v[j];
-		q.r[j] = q.g[j] = q.b[j] = shade;
+		proj->project(proj, view, p[j], &pr[j], proj->user);
 	}
-	bust_gfx_submit(r, &q);
+	world_quad_put(s, r, pr, u, v, tim, row, blend, shade, bins);
+}
+
+void bust_scene_world_quad_projected(bust_scene const *const s, bust_renderer *const r, bust_projected const pr[4], f32 const u[4], f32 const v[4],
+	int const tim, int const row, int const blend, u8 const shade, int const bins)
+{
+	if (world_quad_tim(s, tim)) {
+		world_quad_put(s, r, pr, u, v, tim, row, blend, shade, bins);
+	}
 }
 
 void bust_scene_sprite(bust_scene const *const s, bust_renderer *const r, mat4 const *const view, vec3 const at, s32 const ox[4], s32 const oy[4],
@@ -2932,6 +3103,21 @@ void bust_scene_screen_poly(bust_scene const *const s, bust_renderer *const r, i
 void bust_scene_project(bust_scene const *const s, mat4 const *const view, vec3 const at, bust_projected *const out)
 {
 	s->overlay_projection.project(&s->overlay_projection, view, at, out, s->overlay_projection.user);
+}
+
+bool bust_scene_view_im(bust_scene const *const s, mat4 const *const view, s32 im[3][4])
+{
+	bust_projection const *const proj = &s->overlay_projection;
+	if (!proj->matrix || !proj->project_im || (proj->to_view && proj->project_view)) {
+		return false;
+	}
+	proj->matrix(view, im);
+	return true;
+}
+
+void bust_scene_project_im(bust_scene const *const s, s32 const im[3][4], vec3 const at, bust_projected *const out)
+{
+	s->overlay_projection.project_im(&s->overlay_projection, im, at, out);
 }
 
 f32 bust_scene_view_otz(mat4 const *const view, vec3 const at) { return mat_transform_point(*view, at).z / 4.0f; }
@@ -3019,17 +3205,10 @@ static void emit_native_shadow(bust_renderer *const r, bust_scene const *const s
 	}
 }
 
-static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, bust_actor const *const a, mat4 const P, mat4 const *const view, f32 const kx, f32 const kz)
+/* A body's shadow pieces: its type-4 nodes in stream order. Their count. */
+static int shadow_pieces(bust_mesh const *const m, int order[BUST_MAX_NODES])
 {
-	bust_mesh const *const m = &a->mesh;
-	if (m->native && m->node_count && !a->no_shadow) {
-		emit_native_shadow(r, s, a, P, view, kx, kz); return;
-	}
-	if (!m->node_count || !m->data || a->no_shadow) {
-		return;
-	}
-	/* the type-4 nodes in stream order */
-	int order[BUST_MAX_NODES], nshadow = 0;
+	int nshadow = 0;
 	for (int n = 0; n < m->node_count; n++) {
 		if (m->nodes[n].type == 4) {
 			order[nshadow++] = n;
@@ -3040,12 +3219,182 @@ static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, 
 			int const t = order[b1]; order[b1] = order[b1 - 1]; order[b1 - 1] = t;
 		}
 	}
+	return nshadow;
+}
+
+/* A piece's face record (shadow_node_draw, 0x8002dfd8): a triangle's corners are the record's bytes 1, 2, 3 (byte 0 is not
+ * one); a quad's F4 takes bytes 3, 0, 2, 1 in the GPU's order, the ring 3, 0, 1, 2; both are face-tested on bytes 1, 2, 3. */
+static int const shadow_tri_at[3] = { 1, 2, 3 }, shadow_quad_at[4] = { 3, 0, 1, 2 };
+
+/* The shadow's mesh for the renderer: every piece's faces, a piece's corners under the piece's number as their node. A
+ * quad's ring starts at byte 1, so that the corners the face is tested on are the record's first three and the cut into
+ * two triangles is the ring's own (bytes 1 and 3). */
+static bool shadow_build(bust_renderer *const r, gpu_shadow *const g, bust_mesh const *const m)
+{
+	int order[BUST_MAX_NODES];
+	int const pieces = shadow_pieces(m, order);
+	int faces = 0;
+	for (int k = 0; k < pieces; k++) {
+		u8 const *const st = m->data + m->nodes[order[k]].state_off;
+		u32 const nv = rd32(st + 0x10);
+		faces += nv == 0 || nv > 256 ? 0 : rd16(st + 0x14) + rd16(st + 0x16);
+	}
+	if (!pieces || !faces) {
+		return false;
+	}
+	bust_mesh_rec *const v = bust_calloc((size_t)faces, sizeof *v);
+	bust_mesh_gface *const gf = bust_calloc((size_t)faces, sizeof *gf);
+	g->face = bust_alloc((size_t)faces * sizeof *g->face);
+	g->depth = bust_alloc((size_t)faces * sizeof *g->depth);
+	int out = 0;
+	for (int k = 0; k < pieces && v && gf && g->face && g->depth; k++) {
+		u8 const *const st = m->data + m->nodes[order[k]].state_off;
+		u32 const nv = rd32(st + 0x10), ntri = rd16(st + 0x14), nquad = rd16(st + 0x16);
+		if (nv == 0 || nv > 256) {
+			continue;
+		}
+		u8 const *rec = st + 0x4c + 8 * nv;
+		for (u32 f = 0; f < ntri + nquad; f++, rec += 8) {
+			int const n4 = f < ntri ? 3 : 4;
+			if (rec[1] >= nv || rec[2] >= nv || rec[3] >= nv || (n4 == 4 && rec[0] >= nv)) {
+				continue;
+			}
+			bust_mesh_rec *const c = &v[out];
+			for (int q = 0; q < 4; q++) {
+				u8 const *const vp = st + 0x4c + 8 * (u32)rec[q < n4 ? (q + 1) & 3 : 3];
+				c->pos[q][0] = (s16)rd16(vp); c->pos[q][1] = (s16)rd16(vp + 2); c->pos[q][2] = (s16)rd16(vp + 4);
+				c->pos[q][3] = (s16)k;
+				c->nrm[q][3] = (s16)k;
+				c->base[q] = 0x303030u;
+			}
+			c->node = (s16)k;
+			c->nverts = (u8)n4;
+			gf[out].blend = BUST_BLEND_SUBTRACTIVE;
+			gf[out].nverts = (u8)n4;
+			gf[out].layer = true;
+			gf[out].mask = true;   /* shadow_draw brackets the pieces with SetDrawMask(1, 1): overlaps darken once */
+			g->face[out] = (u32)out;
+			g->depth[out++] = (f32)0xffe0;   /* after the floor, before everything else */
+		}
+	}
+	g->pieces = pieces;
+	g->faces = out;
+	g->handle = out ? bust_gfx_mesh_create(r, v, gf, out, pieces) : 0;
+	if (g->handle && !bust_gfx_mesh_layer(r, g->handle)) {
+		g->handle = 0;
+	}
+	bust_free(v);
+	bust_free(gf);
+	return g->handle != 0;
+}
+
+/* A body's shadow through the renderer's layers (gfx.h bust_mesh_gface.layer), where it draws them: the pieces' corners
+ * are handed over once and a frame gives each piece its body node's matrix, flattened onto the floor along the light
+ * and under the view; the face test is the renderer's. For the original's projection under the sorted depth. False: the
+ * caller draws the pieces as polygons. */
+static bool shadow_gpu(bust_renderer *const r, bust_scene const *const s, bust_actor const *const a, mat4 const *const P, mat4 const *const view,
+	f32 const kx, f32 const kz)
+{
+	static int allowed = -1;   /* BUST_GPU_SHADOW=0: the pieces stay polygons */
+	if (allowed < 0) {
+		char const *const e = getenv("BUST_GPU_SHADOW"); allowed = !(e && e[0] == '0');
+	}
+	bust_projection const *const proj = &s->projection;
+	if (!allowed || !g_gpu_mesh || bust_gfx_poly_dump || proj->gpu_kind != BUST_MESH_PROJ_INT
+		|| bust_gfx_depth_mode(r) != BUST_DEPTH_SORT || !bust_gfx_mesh_layers(r)) {
+		return false;
+	}
+	gpu_sync(r);
+	bust_mesh const *const m = &a->mesh;
+	gpu_shadow *g = NULL;
+	for (int i = 0; i < SHADOW_MESHES && !g; i++) {
+		if (g_shadow[i].m == m) {
+			g = &g_shadow[i];
+		}
+	}
+	for (int i = 0; i < SHADOW_MESHES && !g; i++) {
+		if (!g_shadow[i].m) {
+			g = &g_shadow[i];
+			g->m = m;
+			shadow_build(r, g, m);
+		}
+	}
+	u32 const frame = bust_gfx_frame(r);
+	if (!g || !g->handle || g->drawn == frame) {
+		return false;
+	}
+	g->drawn = frame;
+	/* the floor's plane along the light, then the view: x - kx y, the floor's height, z - kz y */
+	mat4 flat = mat_identity(), on_floor, seen;
+	flat.m[0][1] = -kx;
+	flat.m[1][1] = 0.0f;
+	flat.m[1][3] = BUST_FLOOR_Y;
+	flat.m[2][1] = -kz;
+	mat_mul_into(&on_floor, &flat, P);
+	mat_mul_into(&seen, view, &on_floor);
+	static bust_mesh_node node[BUST_MAX_NODES];
+	mat4 const rm = root_motion(a);
+	for (int k = 0; k < g->pieces; k++) {
+		bust_mesh_node *const o = &node[k];
+		memset(o, 0, sizeof *o);
+		int const body = k < a->shadow_count ? a->shadow_list[k] : m->node_count;
+		if (body >= m->node_count) {
+			o->hide = true;
+			continue;
+		}
+		mat4 const local = node_local(s, a, body, &rm);
+		mat4 w;
+		mat_mul_into(&w, &seen, &local);
+		proj->matrix(&w, o->m);
+	}
+	bust_mesh_frame fr;
+	memset(&fr, 0, sizeof fr);
+	fr.kind = BUST_MESH_PROJ_INT;
+	fr.h = proj->h > 0 ? proj->h : BUST_PROJ_H;
+	fr.x_shift = proj->x_shift;
+	fr.near = proj->near;
+	bust_gfx_mesh_frame(r, g->handle, &fr, node);
+	bust_gfx_mesh_faces(r, g->handle, g->face, g->depth, NULL, g->faces);
+	return true;
+}
+
+static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, bust_actor const *const a, mat4 const P, mat4 const *const view, f32 const kx, f32 const kz)
+{
+	bust_mesh const *const m = &a->mesh;
+	if (m->native && m->node_count && !a->no_shadow) {
+		emit_native_shadow(r, s, a, P, view, kx, kz); return;
+	}
+	if (!m->node_count || !m->data || a->no_shadow) {
+		return;
+	}
+	int order[BUST_MAX_NODES];
+	int const nshadow = shadow_pieces(m, order);
 	int const nlist = a->shadow_count;
 	u8 const *const list = a->shadow_list;
 	if (!nlist) {
 		return;
 	}
+	if (shadow_gpu(r, s, a, &P, view, kx, kz)) {
+		return;
+	}
 	mat4 const rm = root_motion(a);
+	/* a projection that keeps its matrix in integers is given it once, not a vertex (bust_projection.project_im) */
+	bust_projection const *const proj = &s->projection;
+	bool const kept = proj->matrix && proj->project_im;
+	s32 im[3][4];
+	if (kept) {
+		proj->matrix(view, im);
+	}
+	/* every piece's polygon but for its corners' places */
+	bust_poly p;
+	memset(&p, 0, sizeof(p));
+	p.double_sided = true;
+	p.blend = BUST_BLEND_SUBTRACTIVE;
+	p.mask = true;   /* shadow_draw brackets the pieces with SetDrawMask(1, 1): overlaps darken once */
+	for (int q = 0; q < 4; q++) {
+		p.r[q] = p.g[q] = p.b[q] = 0x30;
+		p.depth[q] = 0xffe0;   /* after the floor, before everything else */
+	}
 	for (int k = 0; k < nshadow && k < nlist; k++) {
 		bust_node const *const nd = &m->nodes[order[k]];
 		int const body = list[k];
@@ -3053,7 +3402,9 @@ static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, 
 		if (body >= m->node_count) {
 			continue;
 		}
-		mat4 const W = mat_mul(P, node_local(s, a, body, &rm));
+		mat4 const local = node_local(s, a, body, &rm);
+		mat4 W;
+		mat_mul_into(&W, &P, &local);
 		u8 const *const st = m->data + nd->state_off;
 		u32 const nv = rd32(st + 0x10);
 		u32 ntri = rd16(st + 0x14), nquad = rd16(st + 0x16);
@@ -3063,22 +3414,23 @@ static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, 
 		bust_projected pv[256];
 		for (u32 v = 0; v < nv; v++) {
 			u8 const *const vp = st + 0x4c + 8 * v;
-			vec3 wv = mat_transform_point(W, v3((f32)(s16)rd16(vp), (f32)(s16)rd16(vp + 2), (f32)(s16)rd16(vp + 4)));
+			vec3 wv = mat_point(&W, v3((f32)(s16)rd16(vp), (f32)(s16)rd16(vp + 2), (f32)(s16)rd16(vp + 4)));
 			wv.x -= kx * wv.y;
 			wv.z -= kz * wv.y;
 			wv.y = BUST_FLOOR_Y;
-			s->projection.project(&s->projection, view, wv, &pv[v], s->projection.user);
+			if (kept) {
+				proj->project_im(proj, im, wv, &pv[v]);
+			} else {
+				proj->project(proj, view, wv, &pv[v], proj->user);
+			}
 		}
 		u8 const *rec = st + 0x4c + 8 * nv;
 		for (u32 f = 0; f < ntri + nquad; f++, rec += 8) {
 			int const n4 = f < ntri ? 3 : 4;
-			/* shadow_node_draw (0x8002dfd8): a triangle's corners are the record's bytes 1, 2, 3 (byte 0 is not one); a quad's
-			 * F4 takes bytes 3, 0, 2, 1 in the GPU's order, here in ring order 3, 0, 1, 2; both face-test bytes 1, 2, 3 */
-			static int const tri_at[3] = { 1, 2, 3 }, quad_at[4] = { 3, 0, 1, 2 };
 			bust_projected const *c[4];
 			bool bad = false;
 			for (int q = 0; q < n4; q++) {
-				u32 const id = rec[n4 == 3 ? tri_at[q] : quad_at[q]];
+				u32 const id = rec[n4 == 3 ? shadow_tri_at[q] : shadow_quad_at[q]];
 				if (id >= nv) {
 					bad = true; break;
 				}
@@ -3093,16 +3445,10 @@ static void emit_body_shadow(bust_renderer *const r, bust_scene const *const s, 
 			if (!(cross_b < cross_a)) {
 				continue;
 			}
-			bust_poly p;
-			memset(&p, 0, sizeof(p));
 			p.nverts = n4;
-			p.double_sided = true;
-			p.blend = BUST_BLEND_SUBTRACTIVE;
-			p.mask = true;   /* shadow_draw brackets the pieces with SetDrawMask(1, 1): overlaps darken once */
+			p.x[3] = p.y[3] = 0.0f;
 			for (int q = 0; q < n4; q++) {
 				p.x[q] = c[q]->x; p.y[q] = c[q]->y;
-				p.r[q] = p.g[q] = p.b[q] = 0x30;
-				p.depth[q] = 0xffe0;   /* after the floor, before everything else */
 			}
 			bust_gfx_submit(r, &p);
 		}
@@ -3158,7 +3504,10 @@ static void emit_actor(bust_renderer *const r, bust_scene const *const s, bust_a
 	}
 	mat4 const rm = root_motion(a);
 	for (int n = 0; n < a->mesh.node_count; n++) {
-		pose[n] = mat_mul(view, mat_mul(P, node_local(s, a, n, &rm)));
+		mat4 const local = node_local(s, a, n, &rm);
+		mat4 world;
+		mat_mul_into(&world, &P, &local);
+		mat_mul_into(&pose[n], viewp, &world);
 	}
 	bust_mesh_blend_poses(&a->mesh, pose);
 	/* a glTF body's faces name its own images (bust_actor.gltf_tex) */
@@ -3237,7 +3586,7 @@ void bust_scene_render(bust_scene *const s, bust_renderer *const r)
 	 * depth is the farthest. */
 	/* HEAT draws its panorama once a wall tile is lit (0x801e5834). */
 	if (s->stage && s->pano_def && !s->pano_hold) {
-		emit_panorama(r, s);
+		BUST_SECT("sky", emit_panorama(r, s));
 	}
 
 	/* Stage mesh: its nodes carry their own disc-pose world matrices. */
@@ -3474,8 +3823,8 @@ void bust_scene_render(bust_scene *const s, bust_renderer *const r)
 		g_layer_node = s->layers.under;
 		g_stage_depth = dm == BUST_DEPTH_SCENE && s->projection.to_view && s->projection.project_view;
 		if (!s->debug_no_stage) {   /* the debug console's `stage off` */
-			emit_mesh(r, &s->stage->mesh, pose, &tm, &s->projection, s->persp_texture, slight, slight ? (s16 const (*)[3][3])sllm : NULL,
-				s->stage_depth_shift);
+			BUST_SECT("stage mesh", emit_mesh(r, &s->stage->mesh, pose, &tm, &s->projection, s->persp_texture, slight,
+				slight ? (s16 const (*)[3][3])sllm : NULL, s->stage_depth_shift));
 		}
 		g_layer_count = 0;
 		g_stage_depth = false;
@@ -3487,16 +3836,16 @@ void bust_scene_render(bust_scene *const s, bust_renderer *const r)
 		bust_gfx_set_group(r, BUST_GROUP_FLOOR);
 		depth_override = s->stage->floor_sort >= 0 ? -1 : 0xfff0;   /* the floor behind the shadows and everything else (STRI: sorted) */
 		/* The floor: the scene's projection; NCDS colour from light 0 (stage ctx + 0x40 / + 0x60), the base colour without it. */
-		emit_floor(r, s->stage, &view, &s->projection, s->persp_texture,
-			s->stage_light_on && s->light_enabled ? &s->stage_light : NULL, s->depth_window_off);
+		BUST_SECT("floor", emit_floor(r, s->stage, &view, &s->projection, s->persp_texture,
+			s->stage_light_on && s->light_enabled ? &s->stage_light : NULL, s->depth_window_off));
 		depth_override = -1;
 	}
 	bust_gfx_set_group(r, BUST_GROUP_STAGE);
 	if (s->stage && s->stage_draw && !s->debug_no_stage) {
-		s->stage_draw(s->stage_draw_user, r, &view);   /* the stage scripts */
+		BUST_SECT("stage scripts", s->stage_draw(s->stage_draw_user, r, &view));   /* the stage scripts */
 	}
 	if (!s->dancers_hidden) {
-		emit_shadows(r, s, &view);
+		BUST_SECT("shadows", emit_shadows(r, s, &view));
 	}
 	/* Actors, then their companions. */
 	for (int i = 0; i < (s->dancers_hidden ? 0 : s->actor_count) && i < BUST_MAX_PLAYERS; i++) {
@@ -3512,7 +3861,7 @@ void bust_scene_render(bust_scene *const s, bust_renderer *const r)
 					lit.bk[c] = (u8)(lit.bk[c] * k / 0x80);
 				}
 			}
-			emit_actor(r, s, &s->actors[i], player_placement(s, i), &lit, &view);
+			BUST_SECT("dancers", emit_actor(r, s, &s->actors[i], player_placement(s, i), &lit, &view));
 		}
 	}
 	for (int i = 0; i < (s->dancers_hidden ? 0 : s->actor_count) && i < BUST_MAX_PLAYERS; i++) {

@@ -14,6 +14,7 @@
 #include "../game/chart.h"
 #include "../game/cue.h"
 #include "../game/roster.h"
+#include "../util/sect.h"
 #include "api.h"
 #include "api_list.h"
 #include "content.h"
@@ -338,13 +339,13 @@ static int f_node_world(lua_State *const L)
 	return 1;
 }
 
-/* yaw_scale(rx, ry, rz, yaw, scale, dx, dz): RotMatrixY(yaw) then ScaleMatrix(scale / 4096) about the point r, moved by
- * (dx, 0, dz) (the overlays' cosf / sinf over 4096 a turn) */
+/* yaw_scale(rx, ry, rz, yaw, scale, dx, dz[, out]): RotMatrixY(yaw) then ScaleMatrix(scale / 4096) about the point r, moved
+ * by (dx, 0, dz) (the overlays' cosf / sinf over 4096 a turn), written into `out` when given */
 static int f_yaw_scale(lua_State *const L)
 {
 	vec3 const rest = v3((f32)luaL_checknumber(L, 1), (f32)luaL_checknumber(L, 2), (f32)luaL_checknumber(L, 3));
 	mat4 const m = bust_yaw_scale(rest, (s16)arg_i(L, 4), arg_i(L, 5), arg_i(L, 6), arg_i(L, 7));
-	push_mat(L, &m);
+	push_mat_into(L, &m, 8);
 	return 1;
 }
 
@@ -485,7 +486,7 @@ static int f_clut_copy(lua_State *const L)
 	int const dst_row = lua_isnoneornil(L, 4) ? row : (int)arg_i(L, 4);
 	u16 rgb[16];
 	if (s && dst >= 0 && dst < s->stage.tim_count && s->stage.tim_texture[dst] && dst_row >= 0 && bust_setup_stage_clut_row(s, src, row, rgb)) {
-		bust_gfx_texture_set_clut_row(s->r, s->stage.tim_texture[dst], (u32)dst_row, rgb, 16);
+		BUST_SECT("palette row", bust_gfx_texture_set_clut_row(s->r, s->stage.tim_texture[dst], (u32)dst_row, rgb, 16));
 	}
 	return 0;
 }
@@ -499,8 +500,8 @@ static int f_clut_cyclers(lua_State *const L)
 	return 0;
 }
 
-/* light(dancer): its light's back colour { r, g, b } and colour matrix (9, row-major), or nil while the lights are off;
- * set_light(dancer, bk, lcm) */
+/* light(dancer[, bk, lcm]): its light's back colour { r, g, b } and colour matrix (9, row-major), written into `bk` and
+ * `lcm` when given, or nil while the lights are off; set_light(dancer, bk, lcm) */
 static int f_light(lua_State *const L)
 {
 	bust_scene const *const sc = C.s ? C.s->scene : NULL;
@@ -508,14 +509,21 @@ static int f_light(lua_State *const L)
 	if (!sc || !sc->light_on || i < 0 || i > 1) {
 		lua_pushnil(L); return 1;
 	}
-	lua_createtable(L, 3, 0);
-	for (int k = 0; k < 3; k++) {
-		lua_pushinteger(L, sc->light[i].bk[k]); lua_rawseti(L, -2, k + 1);
+	lua_settop(L, 3);
+	if (!lua_istable(L, 2)) {
+		lua_createtable(L, 3, 0);
+		lua_replace(L, 2);
 	}
-	lua_createtable(L, 9, 0);
+	if (!lua_istable(L, 3)) {
+		lua_createtable(L, 9, 0);
+		lua_replace(L, 3);
+	}
+	for (int k = 0; k < 3; k++) {
+		lua_pushinteger(L, sc->light[i].bk[k]); lua_rawseti(L, 2, k + 1);
+	}
 	for (int r = 0; r < 3; r++) {
 		for (int c = 0; c < 3; c++) {
-			lua_pushinteger(L, sc->light[i].lcm[r][c]); lua_rawseti(L, -2, r * 3 + c + 1);
+			lua_pushinteger(L, sc->light[i].lcm[r][c]); lua_rawseti(L, 3, r * 3 + c + 1);
 		}
 	}
 	return 2;
@@ -561,12 +569,12 @@ static int f_composed_texture(lua_State *const L)
 	return 1;
 }
 
-/* rot_xyz(rx, ry, rz, scale): RotMatrix in x, y, z order x scale / 4096, no translation */
+/* rot_xyz(rx, ry, rz, scale[, out]): RotMatrix in x, y, z order x scale / 4096, no translation, written into `out` when given */
 static int f_rot_xyz(lua_State *const L)
 {
 	f32 k = (f32)arg_i(L, 4) / 4096.0f;
 	mat4 const m = mat_mul(mat_rotate_xyz((s16)arg_i(L, 1), (s16)arg_i(L, 2), (s16)arg_i(L, 3)), mat_scale(k, k, k));
-	push_mat(L, &m);
+	push_mat_into(L, &m, 5);
 	return 1;
 }
 
@@ -1526,15 +1534,18 @@ s64 bust_stage_script_eval(int const index, char const *const expr, s64 const de
 	return v;
 }
 
-static int quad_field(lua_State *const L, int const t, char const *k, int j, int const def)
+/* A quad's four values of field `k` (a table of four), 0 where there is none. */
+static void quad_fields(lua_State *const L, int const t, char const *const k, int out[4])
 {
 	lua_getfield(L, t, k);
-	int v = def;
-	if (lua_istable(L, -1)) {
-		lua_rawgeti(L, -1, j + 1); v = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+	bool const tab = lua_istable(L, -1);
+	for (int j = 0; j < 4; j++) {
+		out[j] = 0;
+		if (tab) {
+			lua_rawgeti(L, -1, j + 1); out[j] = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+		}
 	}
 	lua_pop(L, 1);
-	return v;
 }
 
 int bust_stage_pano_quads(lua_State *const L, int idx, bust_pano_quad *const out, int const max)
@@ -1553,21 +1564,33 @@ int bust_stage_pano_quads(lua_State *const L, int idx, bust_pano_quad *const out
 		bust_pano_quad *const q = &out[k];
 		memset(q, 0, sizeof *q);
 		if (lua_istable(L, t)) {
-			f64 bxf[4];
+			/* a scroll drawn between ticks may be fractional (the same fraction at every corner); a whole corner (an
+			 * integer: its floor is itself, its fraction 0) goes through no double */
+			lua_getfield(L, t, "bx");
+			bool const bx_tab = lua_istable(L, -1);
 			for (int j = 0; j < 4; j++) {
-				lua_getfield(L, t, "bx");   /* a scroll drawn between ticks may be fractional (the same fraction at every corner) */
-				bxf[j] = 0.0;
-				if (lua_istable(L, -1)) {
-					lua_rawgeti(L, -1, j + 1); bxf[j] = lua_tonumber(L, -1); lua_pop(L, 1);
+				if (!bx_tab) {
+					continue;
+				}
+				lua_rawgeti(L, -1, j + 1);
+				if (lua_isinteger(L, -1)) {
+					q->bx[j] = (s16)lua_tointeger(L, -1);
+				} else {
+					f64 const bxf = lua_tonumber(L, -1);
+					q->bx[j] = (s16)floor(bxf);
+					if (j == 0) {
+						q->bx_frac = (f32)(bxf - floor(bxf));
+					}
 				}
 				lua_pop(L, 1);
-				q->bx[j] = (s16)floor(bxf[j]);
-				if (j == 0) {
-					q->bx_frac = (f32)(bxf[0] - floor(bxf[0]));
-				}
-				q->by[j] = (s16)quad_field(L, t, "by", j, 0);
-				q->u[j] = (u8)quad_field(L, t, "u", j, 0);
-				q->v[j] = (u8)quad_field(L, t, "v", j, 0);
+			}
+			lua_pop(L, 1);
+			int by[4], u[4], v[4];
+			quad_fields(L, t, "by", by);
+			quad_fields(L, t, "u", u);
+			quad_fields(L, t, "v", v);
+			for (int j = 0; j < 4; j++) {
+				q->by[j] = (s16)by[j]; q->u[j] = (u8)u[j]; q->v[j] = (u8)v[j];
 			}
 			q->tex = (int)(s64)bust_lua_int_field(L, t, "tex", 0);
 			q->clut_row = (int)(s64)bust_lua_int_field(L, t, "row", 0);
@@ -1604,11 +1627,15 @@ static struct {
 
 /* pano(layer, key, list): this instance's quads for band layer `layer` and half key `key` (scripts/stages/horizon/quads.lua
  * has the format), kept until written again; a quad with `scroll = d` is moved along the band by the drawn time's
- * (tick + sub) / d mod 0x100 (on the ticks, the whole quotient & 0xff) */
+ * (tick + sub) / d mod 0x100 (on the ticks, the whole quotient & 0xff). Without a list (nil) the one written before is
+ * written again: the same quads at this tick, none of its tables read. */
 static int f_pano(lua_State *const L)
 {
 	int const layer = (int)arg_i(L, 1), key = (int)arg_i(L, 2);
-	luaL_checktype(L, 3, LUA_TTABLE);
+	bool const again = lua_isnoneornil(L, 3);
+	if (!again) {
+		luaL_checktype(L, 3, LUA_TTABLE);
+	}
 	if (C.inst < 0) {
 		return 0;
 	}
@@ -1618,7 +1645,7 @@ static int f_pano(lua_State *const L)
 	}
 	u32 const tick = C.s && C.s->battle ? C.s->battle->clock.tick : 0;
 	if (e == g_pano_count) {
-		if (g_pano_count == PANO_LISTS) {
+		if (again || g_pano_count == PANO_LISTS) {
 			return 0;
 		}
 		g_pano_count++;
@@ -1630,6 +1657,9 @@ static int f_pano(lua_State *const L)
 	memcpy(g_pano[e].prev, g_pano[e].q, (size_t)g_pano[e].n * sizeof g_pano[e].q[0]);
 	g_pano[e].ppt = g_pano[e].pt;
 	g_pano[e].pt = tick;
+	if (again) {
+		return 0;
+	}
 	g_pano[e].n = bust_stage_pano_quads(L, 3, g_pano[e].q, BUST_PANO_MAX_QUADS);
 	for (int k = 0; k < g_pano[e].n; k++) {
 		lua_rawgeti(L, 3, k + 1);

@@ -14,8 +14,7 @@ local M = {}
 local DEBRIS = 64
 
 local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function sin12(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local sin12 = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function trunc12(v) return idiv(v, 4096) end
 local function rand(self) return self.rng:next() end
 local function rnd_mod(self, n) return rand(self) % n end                -- f_801e3290
@@ -37,7 +36,10 @@ function M.setup(self, rest)
 	self.rng = bust.math.shared_rng() or bust.math.rng(1)   -- the game's one rand()
 	self.mode, self.snd, self.progress, self.snd_timer, self.light3 = 0, 0, 0, 0, false
 	self.debris, self.prop, self.orbit = {}, {}, {}
-	for k = 0, DEBRIS - 1 do self.debris[k] = { alive = false } end
+	-- the debris' records are made once and reused
+	for k = 0, DEBRIS - 1 do
+		self.debris[k] = { alive = false, fresh = false, type = 0, size = 0xc0, idx = 0, angle = 0, rot = 0, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
 	for i = 0, #p.props - 1 do
 		local r = rest[i + 1]
 		self.prop[i] = { alive = true, state = 0, node = p.props[i + 1], timer = i << 2, ang = { 0, 0, 0 }, angvel = { 0, 0, 0 },
@@ -55,45 +57,50 @@ end
 
 -- f_801e22f0: one streak (type 0) or strip (type 1)
 local function spawn(self, type)
+	local debris = self.debris
 	for k = 0, DEBRIS - 1 do
-		if not self.debris[k].alive then
-			local d = { alive = true, fresh = true, type = type, size = 0xc0, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+		local d = debris[k]
+		if not d.alive then
+			local pos, vel = d.pos, d.vel
+			d.alive, d.fresh, d.type, d.size = true, true, type, 0xc0
 			d.idx = rnd_mod(self, 3)
 			d.angle = s16(rnd_mod(self, 0xfff))
 			d.rot = (rand(self) & 1) ~= 0 and 0x30 or -0x30
 			if type == 0 then
-				d.pos[1] = (rnd_sym(self, 0x200) + 0x1c00) * 0x1000
-				d.pos[2] = rnd_mod(self, 0x1800) * 0x1000
-				d.pos[3] = rnd_sym(self, 0x2400) * 0x1000
-				d.vel[1] = (-0xa0 - rnd_mod(self, 0x10)) * 0x1000
-				d.vel[2] = (-0x40 - rnd_mod(self, 2)) * 0x1000
+				pos[1] = (rnd_sym(self, 0x200) + 0x1c00) * 0x1000
+				pos[2] = rnd_mod(self, 0x1800) * 0x1000
+				pos[3] = rnd_sym(self, 0x2400) * 0x1000
+				vel[1] = (-0xa0 - rnd_mod(self, 0x10)) * 0x1000
+				vel[2] = (-0x40 - rnd_mod(self, 2)) * 0x1000
 			else
-				d.pos[1] = (rnd_sym(self, 0x200) + 0x1600) * 0x1000
-				d.pos[2] = rnd_mod(self, 0x1800) * 0x1000
-				d.pos[3] = rnd_sym(self, 0x2400) * 0x1000
-				d.vel[1] = (-0x10 - rnd_mod(self, 2)) * 0x1000
-				d.vel[2] = (-0x10 - rnd_mod(self, 2)) * 0x1000
+				pos[1] = (rnd_sym(self, 0x200) + 0x1600) * 0x1000
+				pos[2] = rnd_mod(self, 0x1800) * 0x1000
+				pos[3] = rnd_sym(self, 0x2400) * 0x1000
+				vel[1] = (-0x10 - rnd_mod(self, 2)) * 0x1000
+				vel[2] = (-0x10 - rnd_mod(self, 2)) * 0x1000
 			end
-			d.vel[3] = rnd_sym(self, 2) * 0x1000
-			self.debris[k] = d
+			vel[3] = rnd_sym(self, 2) * 0x1000
 			return
 		end
 	end
 end
 
--- f_801e247c's motion: dt passes of the wind
+-- f_801e247c's motion: dt passes of the wind. It runs for every live record, up to 64 a frame, so the angle's s16 cast is
+-- written in place, not called (bust.math.s16): the 16 bits under a moved sign.
 local function step_debris(self, dt)
+	local debris = self.debris
 	for k = 0, DEBRIS - 1 do
-		local d = self.debris[k]
+		local d = debris[k]
 		if d.alive then
+			local pos, vel = d.pos, d.vel
+			local x, y, z, vx, vy, vz, angle, rot = pos[1], pos[2], pos[3], vel[1], vel[2], vel[3], d.angle, d.rot
 			for _ = 1, dt do
-				local vz = d.vel[3]
-				d.pos[1], d.pos[2], d.pos[3] = d.pos[1] + d.vel[1], d.pos[2] + d.vel[2], d.pos[3] + vz
-				d.vel[1], d.vel[2] = d.vel[1] - 0x1000, d.vel[2] - 0x100
-				d.angle = s16(d.angle + d.rot)
-				d.vel[3] = vz - 0x400
-				if d.pos[1] < -0x1600000 or d.pos[2] < 0 then d.alive = false break end
+				x, y, z = x + vx, y + vy, z + vz
+				vx, vy, vz = vx - 0x1000, vy - 0x100, vz - 0x400
+				angle = ((angle + rot + 0x8000) & 0xffff) - 0x8000
+				if x < -0x1600000 or y < 0 then d.alive = false break end
 			end
+			pos[1], pos[2], pos[3], vel[1], vel[2], vel[3], d.angle = x, y, z, vx, vy, vz, angle
 		end
 	end
 end
@@ -196,9 +203,10 @@ local function pose(self)
 	for i = 0, #self.params.props - 1 do
 		local p = self.prop[i]
 		if p.alive then
-			bust.mesh.set(p.node, trunc12(p.pos[1]), trunc12(p.pos[2]), trunc12(p.pos[3]), s16(trunc12(p.ang[1])), s16(trunc12(p.ang[2])),
-				s16(trunc12(p.ang[3])))
-			hidden[p.node] = nil
+			local pos, ang = p.pos, p.ang
+			bust.mesh.set(p.node, idiv(pos[1], 4096), idiv(pos[2], 4096), idiv(pos[3], 4096), s16(idiv(ang[1], 4096)), s16(idiv(ang[2], 4096)),
+				s16(idiv(ang[3], 4096)))
+			hidden[p.node] = false
 		else
 			bust.mesh.hide(p.node)
 			hidden[p.node] = true
@@ -231,36 +239,41 @@ function M.init(self, ctx)
 end
 
 -- the debris' records: a streak's line or a strip's billboard, moved each game frame (placed anew at its first)
+local UNIT = 1 / 0x1000   -- a 20.12 word as a float of units: the same value as the division, a multiplication
 local function show(self)
-	if not self.streaks then return end
-	local st = self.params.strips
+	local streaks, strips = self.streaks, self.strips
+	if not streaks then return end
+	local st, debris, shown, scene = self.params.strips, self.debris, self.shown, bust.scene
 	for k = 0, DEBRIS - 1 do
-		local d, i = self.debris[k], k + 1
-		local was = self.shown[k]
+		local d, i = debris[k], k + 1
+		local was = shown[k]
 		if was and (not d.alive or was ~= d.type) then
-			if was == 0 then bust.scene.line_off(self.streaks, i) else bust.scene.billboard_off(self.strips, i) end
-			self.shown[k] = nil
+			if was == 0 then scene.line_off(streaks, i) else scene.billboard_off(strips, i) end
+			shown[k] = false
 		end
 		if d.alive then
-			local x, y, z = d.pos[1] / 0x1000, d.pos[2] / 0x1000, d.pos[3] / 0x1000
+			local pos, vel, fresh = d.pos, d.vel, d.fresh
 			if d.type == 0 then
-				local ox, oy, oz = idiv(d.vel[1], 0x1000), idiv(d.vel[2], 0x1000), idiv(d.vel[3], 0x1000)
-				if d.fresh then
-					local ax, ay, az = idiv(d.pos[1], 0x1000), idiv(d.pos[2], 0x1000), idiv(d.pos[3], 0x1000)
-					bust.scene.line(self.streaks, i, ax, ay, az, ax + ox, ay + oy, az + oz, "quarter", 0xc0, 0xc0, 0xc0)
+				-- the speed's whole units, truncated as idiv does: in place, a streak a record a frame
+				local vx, vy, vz = vel[1], vel[2], vel[3]
+				local ox, oy, oz = vx >= 0 and vx >> 12 or -(-vx >> 12), vy >= 0 and vy >> 12 or -(-vy >> 12), vz >= 0 and vz >> 12 or -(-vz >> 12)
+				if fresh then
+					local ax, ay, az = idiv(pos[1], 0x1000), idiv(pos[2], 0x1000), idiv(pos[3], 0x1000)
+					scene.line(streaks, i, ax, ay, az, ax + ox, ay + oy, az + oz, "quarter", 0xc0, 0xc0, 0xc0)
 				else
-					bust.scene.line_at(self.streaks, i, x, y, z, x + ox, y + oy, z + oz)
+					local x, y, z = pos[1] * UNIT, pos[2] * UNIT, pos[3] * UNIT
+					scene.line_at(streaks, i, x, y, z, x + ox, y + oy, z + oz)
 				end
-			elseif d.fresh then
+			elseif fresh then
 				local t = st.cells[(d.idx % 3) + 1]
-				bust.scene.billboard(self.strips, i, idiv(d.pos[1], 0x1000), idiv(d.pos[2], 0x1000), idiv(d.pos[3], 0x1000), t[1], t[2], t[3], t[4], d.size,
+				scene.billboard(strips, i, idiv(pos[1], 0x1000), idiv(pos[2], 0x1000), idiv(pos[3], 0x1000), t[1], t[2], t[3], t[4], d.size,
 					0, st.tim, 0, "opaque")
-				bust.scene.billboard_turn(self.strips, i, d.angle)
+				scene.billboard_turn(strips, i, d.angle)
 			else
-				bust.scene.billboard_at(self.strips, i, x, y, z, d.angle)
+				scene.billboard_at(strips, i, pos[1] * UNIT, pos[2] * UNIT, pos[3] * UNIT, d.angle)
 			end
-			d.fresh = nil
-			self.shown[k] = d.type
+			d.fresh = false
+			shown[k] = d.type
 		end
 	end
 end

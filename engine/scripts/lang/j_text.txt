@@ -49,6 +49,7 @@ Windowed, borderless or fullscreen.=ウィンドウ、ボーダーレス、フ�
 The window's size.=ウィンドウの大きさ。
 The shape of your display, so the picture is not stretched.=画面の形。映像が引き伸ばされないように。
 Frames drawn a second: 30 for a slow machine, UNLIMITED for all it can, without VSync. The game's speed stays the original's.=1秒に描く枚数：遅いマシンは30、無制限は最大で（VSyncなし）。ゲームの速さはオリジナルのまま。
+Frames drawn a second. At the system's CPU clock a round is drawn 30 times a second; the menus keep this rate.=1秒に描く枚数。システムのCPUクロックでは、ラウンドは1秒に30枚で描かれます。メニューはこの設定のまま。
 Wait for the display's refresh: no tearing, a little more latency.=画面の更新を待ちます：ちらつきなし、少し遅延が増えます。
 The PlayStation's colour dither under 15-bit colour. Off: smoother, more banding.=15ビット色でのPlayStationのディザ。オフ：滑らかだが縞が出ます。
 The resolution the 3D scene is drawn at. AUTO 1440 (phones): up to 1440 lines, at most twice the screen's.=3Dシーンを描く解像度。自動 1440（スマートフォン）：最大1440ライン、画面の2倍まで。
@@ -60,6 +61,7 @@ ORIGINAL: the PlayStation's integer positions, which wobble. Higher: steadier sh
 ORIGINAL: the PlayStation's warping textures. Corrected: textures that stay in perspective.=オリジナル：PlayStationのゆがむテクスチャ。補正：遠近感の正しいテクスチャ。
 SORTED: the original's order. REFINED: the same, with each dancer's own parts overlapping right.=ソート：オリジナルの順番。改良：同じだが、各ダンサーの体の部分が正しく重なります。
 15-bit colour as on the PlayStation, or full colour.=PlayStationと同じ15ビット色か、フルカラー。
+15-bit colour as on the PlayStation, full colour, or 16-bit: less work for a slower graphics chip, some banding.=PlayStationと同じ15ビット色、フルカラー、または16ビット：遅いグラフィックチップの負担が減り、少し縞が出ます。
 The lighting of the dancers and the stage: the original's, SOFT (rounder, lit past the edge), or none.=ダンサーとステージの光：オリジナル、ソフト（丸く、縁の先まで光る）、またはなし。
 The original's fade to black with distance.=距離による黒へのフェード（オリジナル）。
 Whose button pictures the menus and prompts show. AUTO follows the pad in hand, or the keys.=メニューとボタン表示のボタン画像の種類。自動は手にしたパッドかキーに合わせます。

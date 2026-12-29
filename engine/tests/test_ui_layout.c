@@ -13,7 +13,8 @@
  *  - the tree (bust_ui_link): a walk from the root reaches every node once, each child names its parent, only plates and
  *    groups have children, a row's nodes are under its group, and bust_ui_find finds what a scan of the nodes finds;
  *  - a styled row drawn from its kept drawing is the one its function draws (script/ui_style.h bust_style_set_check), in all
- *    of the above and with the styled lists scrolling in a low frame; the legend pulses while a sound plays. */
+ *    of the above and with the styled lists scrolling in a low frame; the legend pulses while a sound plays;
+ *  - nothing of a screen is under the box of the saves' mark (app/save_mark.h), which shows over any of them. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 #include "../src/app/packs_page.h"
 #include "../src/app/pad_icons.h"
 #include "../src/app/page_values.h"
+#include "../src/app/save_mark.h"
 #include "../src/app/shaders.h"
 #include "../src/app/translate.h"
 #include "../src/app/ui_probe.h"
@@ -105,8 +107,28 @@ static bool targeted(int const n, int const x, int const y)
 	return false;
 }
 
+static bool boxes_meet(s16 const *const a, s16 const *const b)
+{
+	return (a[0] > b[0] ? a[0] : b[0]) < (a[2] < b[2] ? a[2] : b[2]) && (a[1] > b[1] ? a[1] : b[1]) < (a[3] < b[3] ? a[3] : b[3]);
+}
+
+/* The saves' mark (app/save_mark.h) shows over any screen: nothing of the screen's own is under its box. */
+static void check_save_mark(char const *const where, int const w, int const n)
+{
+	bust_lay_frame const f = bust_lay_frame_make(w, 0, 256);
+	int const x1 = bust_lay_x("notice.save", 0, &f), y0 = bust_lay_y("notice.save", 1, &f);
+	s16 const box[4] = { (s16)(x1 - BUST_SAVE_MARK_W), (s16)y0, (s16)x1, (s16)(y0 + BUST_SAVE_MARK_H) };
+	for (int i = 0; i < n; i++) {
+		bust_ui_node const *const p = &g_node[i];
+		bool const drawn = p->kind == BUST_UI_TEXT || p->kind == BUST_UI_PLATE || p->kind == BUST_UI_ICON || p->kind == BUST_UI_MARK;
+		CHECK(!drawn || !has_ink(i) || !boxes_meet(g_ink[i], box), "%s: %s %s is under the saves' mark (%d..%d, %d..%d)", where, p->role, p->text,
+			g_ink[i][0], g_ink[i][2], g_ink[i][1], g_ink[i][3]);
+	}
+}
+
 static void check_plates(char const *const where, int const w, int const n)
 {
+	check_save_mark(where, w, n);
 	int const margin = bust_layv("bar.button")[0];
 	for (int i = 0; i < n; i++) {
 		bust_ui_node const *const p = &g_node[i];
@@ -420,11 +442,6 @@ static void check_title(char const *const where, int const w, int const n, char 
 }
 
 /* Whether two boxes (x0 y0 x1 y1) share a pixel. */
-static bool boxes_meet(s16 const *const a, s16 const *const b)
-{
-	return (a[0] > b[0] ? a[0] : b[0]) < (a[2] < b[2] ? a[2] : b[2]) && (a[1] > b[1] ? a[1] : b[1]) < (a[3] < b[3] ? a[3] : b[3]);
-}
-
 /* The SHADERS page's BENCHMARK screen (app/shader_test.h) at each stage, at each width and language: every line whole (its
  * row's lines, wrapped, joined with a space are the line's text), no text over another or over the progress bar's target,
  * nothing past the frame, the numbers written as numbers; the plates' and the fonts' checks as for a page. */
@@ -803,8 +820,10 @@ int main(int const argc, char **const argv)
 #endif
 	/* a pass draws each page at its widths side by side; the first pass's two are compared */
 	/* a pass draws each page at its widths side by side and compares them: 480, where GAME's style starts, with 683, past the
-	 * list's widest; 342 is the plain lists' narrowest, 575 a phone's */
-	static struct { int w[2]; bool touch; } const size[] = { { { 342, 0 }, false }, { { 575, 0 }, true }, { { 480, 683 }, false } };
+	 * list's widest; 342 is the plain lists' narrowest, 575 a phone's; 512 and 678 are a 480 x 272 screen's under 4:3 and
+	 * filled, with the rows of a machine of one graphics set (settings.h bust_settings_set_fixed_set) */
+	static struct { int w[2]; bool touch, fixed; } const size[] = { { { 342, 0 }, false, false }, { { 575, 0 }, true, false },
+		{ { 480, 683 }, false, false }, { { 512, 678 }, false, true } };
 	static char const *const lang = "EFGIS";
 	bust_settings *const s = bust_settings_create();
 	bust_mods m;
@@ -829,6 +848,8 @@ int main(int const argc, char **const argv)
 			bust_fe_art_load(&art[v], a, r[v]);
 		}
 		use_input(s, size[z].touch);
+		bust_settings_set_fixed_set(s, size[z].fixed);
+		bust_settings_set_clock(s, size[z].fixed ? 222 : 0, size[z].fixed ? 333 : 0);   /* under the round's clock: FRAME RATE's longer help */
 		for (int l = 0; l < 5; l++) {
 			use_lang(l);
 			for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
@@ -848,7 +869,7 @@ int main(int const argc, char **const argv)
 						} else {
 							setenv("BUST_PACKS_FOLDER", "", 1);   /* none, whatever the data directory holds */
 						}
-						bust_packs_page_set_system(variant != 2, variant != 2, variant == 2, variant == 1);
+						bust_packs_page_set_system(variant != 2, variant != 2, variant == 2, variant == 1, true);
 					} else if (variant) {
 						bust_shaders_choose(effect);
 					}
@@ -890,7 +911,7 @@ int main(int const argc, char **const argv)
 						bust_cheevos_page_bind_client(NULL, BUST_CHEEVOS_APP_OFF);
 					} else if (packs) {
 						bust_packs_page_set_folder(NULL);
-						bust_packs_page_set_system(true, true, false, true);
+						bust_packs_page_set_system(true, true, false, true, true);
 						setenv("BUST_PACKS_FOLDER", "", 1);   /* none, whatever the data directory holds */
 					} else if (variant) {
 						bust_shaders_choose_off(BUST_SHADER_SCENE);
@@ -903,6 +924,8 @@ int main(int const argc, char **const argv)
 			bust_gfx_destroy(r[v]);
 		}
 	}
+	bust_settings_set_fixed_set(s, false);   /* the screens below are a desktop's */
+	bust_settings_set_clock(s, 0, 0);
 	use_lang(0);
 	drawn += scrolled(a, &m, &rec);
 	drawn += pulsing(a, &m, &rec);

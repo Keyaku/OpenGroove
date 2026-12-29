@@ -2379,7 +2379,7 @@ static void battle_tick_body(bust_battle_state *const b)
 		if (b->fin_state) {
 			switch (b->fin_state) {
 			case 1:   /* DS_FINALE_OPEN: song 0xe; the app scales the volume by 155/127 */
-				b->song_request = 0xe;
+				b->song_request = BUST_BATTLE_FINALE_SONG;
 				bust_ambience_fall(&b->amb, 0x32, 0x14);
 				b->music_ended = false;
 				b->fin_clock = 0;

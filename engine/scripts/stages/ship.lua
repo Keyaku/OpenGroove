@@ -10,9 +10,8 @@ local s16, u8, idiv, asr = bust.math.s16, bust.math.u8, bust.math.idiv, bust.mat
 
 local M = {}
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
 local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function rcos(a) return rsin(a + 0x400) end
 
 local function next_rand(self)
@@ -25,18 +24,19 @@ function M.init(self, ctx)
 	self.state, self.t, self.phase, self.speed, self.rot, self.shake, self.pend, self.pend_flag = 0, 0, 0, 0x1000, 0, 0, 0, 0   -- setup: speed 0x1000 (0x801e3444)
 	self.scale, self.rng, self.beam, self.seen2, self.dx, self.dz, self.tdx, self.tdy = 0x1000, 1, 0, false, 0, 0, 0, 0
 	self.shared = bust.math.shared_rng()
+	-- the records are made once and reused: a burst of 128 in one frame makes no table
 	self.part = {}
-	for k = 0, 127 do self.part[k] = { alive = false } end
+	for k = 0, 127 do self.part[k] = { alive = false, fresh = false, flag = 0, x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0 } end
 	local w = bust.mesh.node_world(0)
 	self.on = w ~= nil
 	if not self.on then return end
-	self.rest = { bust.math.transform(w, 0, 0, 0) }
+	self.rest, self.ship, self.mat = { bust.math.transform(w, 0, 0, 0) }, { 0, 0, 0 }, {}   -- mat: the root's matrix, written a frame
 	M.make_sets(self, ctx)
 end
 
 -- the root's matrix: RotMatrixY then the scale about the rest point, with the shake
 function M.matrix(self)
-	return bust.math.yaw_scale(self.rest[1], self.rest[2], self.rest[3], self.rot, self.scale, self.dx, self.dz)
+	return bust.math.yaw_scale(self.rest[1], self.rest[2], self.rest[3], self.rot, self.scale, self.dx, self.dz, self.mat)
 end
 
 function M.step(self, tier, dt, ticks)
@@ -99,25 +99,31 @@ function M.step(self, tier, dt, ticks)
 end
 
 function M.bursts(self, ship, dt)
-	while self.pend > 0 do
-		local k = 0
-		while k < 128 and self.part[k].alive do k = k + 1 end
-		if k == 128 then self.pend = 0 break end
+	local part = self.part
+	if self.pend > 0 then
 		local h = self.scale * 800
 		if h < 0 then h = h + 0xfff end
-		local p = { alive = true, fresh = true, flag = self.pend_flag, x = s16(ship[1]), y = s16(ship[2] + s16(asr(h, 12))), z = s16(ship[3]) }
-		p.vx = s16(asr(next_rand(self) - 0x3fff, 8))
-		p.vy = s16(-(next_rand(self) >> 11))
-		p.vz = s16(asr(next_rand(self) - 0x3fff, 7))
-		self.part[k] = p
-		self.pend = self.pend - 1
+		local x, y, z, flag = s16(ship[1]), s16(ship[2] + s16(asr(h, 12))), s16(ship[3]), self.pend_flag
+		-- each takes the first free record: the search goes on from the one before's
+		local k = 0
+		while self.pend > 0 do
+			while k < 128 and part[k].alive do k = k + 1 end
+			if k == 128 then self.pend = 0 break end
+			local p = part[k]
+			p.alive, p.fresh, p.flag, p.x, p.y, p.z = true, true, flag, x, y, z
+			p.vx = s16(asr(next_rand(self) - 0x3fff, 8))
+			p.vy = s16(-(next_rand(self) >> 11))
+			p.vz = s16(asr(next_rand(self) - 0x3fff, 7))
+			self.pend = self.pend - 1
+		end
 	end
 	for k = 0, 127 do
-		local p = self.part[k]
+		local p = part[k]
 		if p.alive then
-			p.vy = s16(p.vy - 4 * dt)
-			p.x, p.z, p.y = s16(p.x + p.vx * dt), s16(p.z + p.vz * dt), s16(p.y + p.vy * dt)
-			if p.y < 0 then p.alive = false end
+			local vy = s16(p.vy - 4 * dt)
+			local y = s16(p.y + vy * dt)
+			p.vy, p.x, p.z, p.y = vy, s16(p.x + p.vx * dt), s16(p.z + p.vz * dt), y
+			if y < 0 then p.alive = false end
 		end
 	end
 end
@@ -192,7 +198,7 @@ local function show_sparks(self)
 		local p = self.part[k]
 		if p.alive then
 			if p.fresh then
-				p.fresh = nil
+				p.fresh = false
 				bust.scene.billboard(set, k + 1, p.x, p.y, p.z, 0, 0, 0, 0, 0, 0, -1, 0, "opaque")
 				bust.scene.billboard_size(set, k + 1, 0x1999, 0x1000)
 				local c = p.flag ~= 0 and GOLD or GREY
@@ -214,7 +220,8 @@ function M.frame(self, ctx, dt)
 	local m = M.matrix(self)
 	bust.scene.rig_yaw_scale(self.rig, self.rot, self.scale, self.dx, self.dz)
 	local x, y, z = bust.math.transform(m, self.rest[1], self.rest[2], self.rest[3])
-	local ship = { trunc(x), trunc(y), trunc(z) }
+	local ship = self.ship
+	ship[1], ship[2], ship[3] = trunc(x), trunc(y), trunc(z)
 	M.bursts(self, ship, dt)
 	bust.mesh.subtree(0, m)
 	if self.broken and self.params.broken_node then bust.mesh.hide(self.params.broken_node) end
@@ -244,16 +251,24 @@ function M.beam_len(self)
 	return n > 0x78 and 0x78 or n
 end
 
--- the tractor line's 16 points from the ship to the far end (none under the beams)
+-- the tractor line's 16 points from the ship to the far end (none under the beams), in a list kept between frames
 function M.tractor_points(self, ship)
 	if self.beam ~= 0 then return nil end
-	local a = { s16(ship[1]), s16(ship[2] + idiv(self.scale, 4)), s16(ship[3]) }
-	local b = { s16(a[1] + self.tdx), s16(a[2] + self.tdy), s16(a[3] + 16000) }
-	local pt = { [0] = a }
+	local pt = self.pt
+	if not pt then
+		pt = {}
+		for n = 0, 15 do pt[n] = { 0, 0, 0 } end
+		self.pt = pt
+	end
+	local a = pt[0]
+	local ax, ay, az = s16(ship[1]), s16(ship[2] + idiv(self.scale, 4)), s16(ship[3])
+	local bx, by, bz = s16(ax + self.tdx), s16(ay + self.tdy), s16(az + 16000)
+	a[1], a[2], a[3] = ax, ay, az
 	for n = 0, 14 do
-		local q = {}
-		for k = 1, 3 do q[k] = s16(idiv(a[k] * (15 - n), 16) + idiv(b[k] * (n + 1), 16)) end
-		pt[n + 1] = q
+		local q, wa, wb = pt[n + 1], 15 - n, n + 1
+		q[1] = s16(idiv(ax * wa, 16) + idiv(bx * wb, 16))
+		q[2] = s16(idiv(ay * wa, 16) + idiv(by * wb, 16))
+		q[3] = s16(idiv(az * wa, 16) + idiv(bz * wb, 16))
 	end
 	return pt
 end

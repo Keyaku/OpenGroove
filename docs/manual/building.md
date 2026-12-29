@@ -93,8 +93,8 @@ A release build is `make RELEASE=1` with the version written to `engine/VERSION`
 | Linux Flatpak | single-file `.flatpak` bundle | `flatpak-builder` from `packaging/flatpak/io.github.Keyaku.OpenGroove.yml`, on the freedesktop runtime whose SDK carries SDL3 and the Vulkan headers. The fonts are pinned sources, so the build needs no network. |
 | Windows x86-64 | `.zip` with `SDL3.dll` | MSYS2 MinGW with SDL's own MinGW package. The program carries its icon and version resource (`packaging/windows/opengroove.rc`, compiled with `windres`), and the MinGW threads runtime is linked in statically, so `SDL3.dll` is the only library beside the executable. |
 | macOS arm64 and x86-64 | `.zip` holding `OpenGroove.app` | The Makefile against SDL3's release framework (`LDFLAGS='-Wl,-rpath,@executable_path/../Frameworks'`); `.github/scripts/macos_app.sh` assembles the bundle with `scripts/` and `fonts/` in `Contents/Resources`. The bundle is signed ad hoc only. |
-| Android | `.apk` | `android/build.sh` ("Android and iOS" below). |
-| iOS arm64 | `.ipa` | `ios/build.sh`. |
+| Android | `.apk` | `ports/android/build.sh` ("Android and iOS" below). |
+| iOS arm64 | `.ipa` | `ports/ios/build.sh`. |
 
 The program locates its files from its own directory, whatever path or launcher started it: `../scripts` and `fonts/` beside the executable, or `../Resources/scripts` and `../Resources/fonts` in a macOS bundle. No package contains game data. [DISTRIBUTION.md](../../.claude/docs/engine/DISTRIBUTION.md) describes the packages, the Flatpak's permissions and the Steam use in full.
 
@@ -116,7 +116,7 @@ For macOS with [zig](https://ziglang.org) as the compiler, which carries the mac
 
 Both ports are built from the same sources with their own scripts, which drive the platform tools directly (no Gradle, no Xcode).
 
-- **Android:** `android/build.sh` writes `build/android/bust_a_groove.apk`. It needs the Android SDK (build-tools 35 or later and CMake) and an NDK, a JDK, `curl` and `zip`; it fetches SDL3's source and the Jetpack WindowManager libraries once, each checked against a SHA-256. `ABIS="arm64-v8a armeabi-v7a x86 x86_64"` builds all four ABIs; the default is `arm64-v8a`. The minimum is Android 5.0 with OpenGL ES 3.0.
-- **iOS:** `ios/build.sh` writes `build/ios/OpenGroove.ipa` on Linux with LLVM (`clang`, `ld64.lld`), CMake and Ninja. It fetches an iPhoneOS SDK and SDL3's source once unless `IOS_SDK` names an SDK. The package is ad-hoc signed. The minimum is iOS 11 with OpenGL ES 3.0.
+- **Android:** `ports/android/build.sh` writes `build/android/bust_a_groove.apk`. It needs the Android SDK (build-tools 35 or later and CMake) and an NDK, a JDK, `curl` and `zip`; it fetches SDL3's source and the Jetpack WindowManager libraries once, each checked against a SHA-256. `ABIS="arm64-v8a armeabi-v7a x86 x86_64"` builds all four ABIs; the default is `arm64-v8a`. The minimum is Android 5.0 with OpenGL ES 3.0.
+- **iOS:** `ports/ios/build.sh` writes `build/ios/OpenGroove.ipa` on Linux with LLVM (`clang`, `ld64.lld`), CMake and Ninja. It fetches an iPhoneOS SDK and SDL3's source once unless `IOS_SDK` names an SDK. The package is ad-hoc signed. The minimum is iOS 11 with OpenGL ES 3.0.
 
 Neither package holds game data. [platforms.md](platforms.md) covers installing, the game data and the runtime paths on each; [ANDROID.md](../../.claude/docs/engine/ANDROID.md) and [IOS.md](../../.claude/docs/engine/IOS.md) are the full records.

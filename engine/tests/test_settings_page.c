@@ -954,6 +954,42 @@ int main(void)
 		bust_settings_destroy(g);
 	}
 
+	{   /* COLOUR DEPTH: 16-BIT is offered under Vulkan alone, where the help box names it; a stored 16-BIT reads 24-BIT under
+		 * another renderer and stays in the settings */
+		bust_settings *const g = bust_settings_create();
+		bust_rebind rb;
+		bust_rebind_default(&rb);
+		bust_option_ctx const gc = { g, g, NULL, &rb, NULL };
+		bust_option_page pg;
+		char text[512];
+		static int const kinds[3] = { BUST_RENDERER_SOFTWARE, BUST_RENDERER_GL, BUST_RENDERER_VULKAN };
+		for (int k = 0; k < 3; k++) {
+			bool const vulkan = kinds[k] == BUST_RENDERER_VULKAN;
+			bust_settings_set_renderer(g, kinds[k]);
+			if (bust_settings_renderer(g) != kinds[k]) {
+				continue;   /* a build without it */
+			}
+			bust_settings_set_colour_depth(g, BUST_COLOUR_24);
+			bool seen[BUST_COLOUR_COUNT] = { false };
+			for (int n = 0; n < 6; n++) {
+				bust_option_step(&gc, BUST_SETTING_ROW_PS1_COLOUR, 1);
+				seen[bust_settings_colour_depth(g)] = true;
+			}
+			CHECK(seen[BUST_COLOUR_24] && seen[BUST_COLOUR_PS1] && seen[BUST_COLOUR_16] == vulkan, "COLOUR DEPTH: 24-BIT and 15-BIT are offered, 16-BIT %s (renderer %d)",
+				vulkan ? "too" : "not", kinds[k]);
+			bust_settings_set_colour_depth(g, BUST_COLOUR_16);
+			bust_option_text(&gc, BUST_SETTING_ROW_PS1_COLOUR, -1, text, sizeof text);
+			CHECK(bust_option_get(&gc, BUST_SETTING_ROW_PS1_COLOUR) == (vulkan ? BUST_COLOUR_16 : BUST_COLOUR_24) && bust_settings_colour_depth(g) == BUST_COLOUR_16,
+				"COLOUR DEPTH: a stored 16-BIT reads %s (renderer %d): %s", vulkan ? "16-BIT" : "24-BIT", kinds[k], text);
+			open_page(&pg, "system", g);
+			at_row(&pg, BUST_SETTING_ROW_PS1_COLOUR);
+			char const *const key = pg.rows[pg.cursor].help[0] ? pg.rows[pg.cursor].help : pg.rows[pg.cursor].label;
+			CHECK(bust_script_help("system", key, text, (int)sizeof text) && (strstr(text, "16-bit") != NULL) == vulkan, "COLOUR DEPTH's help box (renderer %d): %s", kinds[k], text);
+			bust_option_page_abandon(&pg);
+		}
+		bust_settings_destroy(g);
+	}
+
 	{   /* GRAPHICS TYPE offers CUSTOM and PS1 (CUSTOM) only where a row a graphics type sets is listed: a desktop, not a phone,
 		 * whose GRAPHICS rows are the renderer alone and its screen's multiples */
 		for (int phone = 0; phone < 2; phone++) {
@@ -1031,6 +1067,42 @@ int main(void)
 		cn = entries(c, "controls", &ce);
 		CHECK(HAS(BUST_SETTING_ROW_FACE_SQUARE), "a controller connected: its rows");
 		#undef HAS
+		bust_settings_destroy(c);
+	}
+
+	/* A machine of one graphics set: of the picture's rows RENDER ASPECT, DITHERING and FRAME RATE alone; no window's,
+	 * no BACKGROUND, no keyboard's without one; no heading left without rows */
+	{
+		bust_settings *const c = bust_settings_create();
+		entry const *ce = NULL;
+		bust_settings_set_has_input(c, false, true);
+		bust_settings_set_fixed_set(c, true);
+		int cn = entries(c, "system", &ce);
+		for (int row = BUST_SETTING_ROW_PRESET; row <= BUST_SETTING_ROW_FONT_SMOOTH; row++) {
+			bool const want = row == BUST_SETTING_ROW_ASPECT || row == BUST_SETTING_ROW_DITHER || row == BUST_SETTING_ROW_FRAME_RATE;
+			CHECK(has_row(ce, cn, row) == want, "a fixed set: row %d %s", row, want ? "listed" : "not listed");
+		}
+		CHECK(!has_row(ce, cn, BUST_SETTING_ROW_BG_ACTIVE) && !has_row(ce, cn, BUST_SETTING_ROW_BG_MUTE) && has_row(ce, cn, BUST_SETTING_ROW_LANGUAGE)
+			&& has_row(ce, cn, BUST_SETTING_ROW_HUD), "a fixed set: no BACKGROUND rows, the rest of SYSTEM there");
+		for (int i = 0; i < cn; i++) {
+			CHECK(!(ce[i].row < 0 && (i + 1 == cn || ce[i + 1].row < 0)), "a fixed set: no heading without rows (%d)", i);
+		}
+		cn = entries(c, "controls", &ce);
+		CHECK(!has_row(ce, cn, BUST_SETTING_ROW_KEY_CONFIRM) && has_row(ce, cn, BUST_SETTING_ROW_FACE_SQUARE), "a fixed set: the controller's rows, no keyboard's");
+		/* the processor's clock is the system's: no row; under the round's clock FRAME RATE's help says a round is drawn at 30 */
+		bust_display_mode const m = { 480, 272, 60 };
+		bust_settings_set_display_modes(c, &m, 1, 480, 272);
+		bust_option_ctx const oc = { .s = c, .live = c };
+		bust_settings_set_clock(c, 333, 266);
+		CHECK(!bust_option_limit(&oc, BUST_SETTING_ROW_FRAME_RATE), "FRAME RATE's own help at a clock that holds a round's rate");
+		bust_settings_set_clock(c, 222, 266);
+		char const *const lr = bust_option_limit(&oc, BUST_SETTING_ROW_FRAME_RATE);
+		CHECK(bust_settings_round_hz(c) == BUST_ROUND_HZ_SLOW && lr && !strcmp(lr, "FRAME RATE, SLOW ROUND"), "under it a round at 30, and the row's help says so (%s)", lr ? lr : "-");
+		cn = entries(c, "system", &ce);
+		for (int i = 0; i < cn; i++) {
+			char const *const name = ce[i].row < 0 ? NULL : bust_option_name(ce[i].row);
+			CHECK(!name || !strstr(name, "clock"), "no row of the clock (%d)", i);
+		}
 		bust_settings_destroy(c);
 	}
 

@@ -14,12 +14,16 @@
  *
  * Under Vulkan the scene's depth is drawn the tested faces first (gpu_draw.c order_scene): the same frames are drawn
  * that way and in the painter's order, with the meshes on the GPU and on the CPU, and must be the same pixels.
+ *
+ * The fixed-function pipeline's own transform of the meshes (gfx/mesh_soft.h) is checked the same way under its
+ * reference driver, in the modes it takes (the original's projection, the painter's sort): every pixel the CPU pass's.
  *   build/test_test_gpu_mesh <disc tree>   (skips without one, and each back end where it does not start) */
 #include <SDL3/SDL.h>
 
 #include "../src/app/battle_setup.h"
 #include "../src/game/chart.h"
 #include "../src/game/roster.h"
+#include "../src/gfx/ff.h"
 #include "../src/gfx/gfx_gl.h"
 #include "../src/script/content.h"
 #include "testutil.h"
@@ -170,14 +174,93 @@ static void order_check(bust_battle_setup *s, bust_scene *scn, bust_renderer *r,
 			tick, gpu ? "GPU" : "CPU", lines ? ", outlines" : "", differ, moving);
 		CHECK(differ <= 2 * moving, "%s %s tick %d: the scene's depth drawn the tested faces first is the painter's picture (meshes on the %s%s: %zu pixels differ)",
 			back, stage, tick, gpu ? "GPU" : "CPU", lines ? ", outlines" : "", differ);
+		if (k == 0) {
+			/* the untextured faces by the pipelines that read no texel (gfx_vk.c PIPE_FLAT) against the palette pipelines:
+			 * the solid ones' at once, a blend's made behind the draws that ask for it (waited for here) */
+			static u32 read[W * H];
+			g->f.order_scene_on = true;
+			g->f.plain_on = false;
+			draw(s, scn, r, b, true, read, NULL);
+			g->f.plain_on = true;
+			draw(s, scn, r, b, true, again, NULL);
+			bust_vk_warm_wait(bust_gfx_vk(r));
+			draw(s, scn, r, b, true, again, NULL);
+			size_t unread = 0;
+			for (size_t i = 0; i < (size_t)W * H; i++) {
+				unread += (again[i] & 0xffffff) != (read[i] & 0xffffff);
+			}
+			printf("  %s %s tick %d: the untextured faces without a texel read against the palette pipelines: %zu pixels differ\n", back, stage, tick, unread);
+			CHECK(unread <= 2 * moving, "%s %s tick %d: the untextured faces drawn without a texel read are the palette pipelines' picture (%zu pixels differ)",
+				back, stage, tick, unread);
+		}
 	}
 	bust_gfx_set_outline(r, NULL, rgb, false);
 	g->f.order_scene_on = was;
 }
+
+/* The store under a round (gfx_vk.c PIPE_STORE, off on a GPU that is not weak: turned on here): through `ticks` more of
+ * the round, each frame drawn with it against the same frame drawn from the atlas (no polygon or face asks the store:
+ * f.inside_on, the faces placed again by a new layout), the meshes' faces among the stored polygons, the stage's texel and
+ * palette animation writing under the views. Two frames with the store come first, the second one's faces placed by
+ * what the store itself said had changed; one more follows the atlas's, so the next tick's writes meet faces of the store. */
+static void store_check(bust_battle_setup *s, bust_scene *scn, bust_renderer *r, bust_battle_state *b, char const *const back, char const *const stage, int const ticks,
+	bool const rows)
+{
+	bust_vk *const vk = bust_gfx_vk(r);
+	if (!vk) {
+		return;
+	}
+	static u32 first[W * H], again[W * H], atlas[W * H];
+	bust_gpu *const g = bust_vk_base(vk);
+	bust_vk_set_store(vk, true);
+	size_t moving = 0, differ = 0, worst = 0;
+	u32 draws = 0, resolved = 0, from_store = 0, rects = 0;
+	int with = 0, w = 0, h = 0, views = 0, most = 0;
+	long used = 0, lost = 0;
+	for (int t = 0; t < ticks; t++) {
+		bust_battle_tick(b);
+		bust_setup_pose_dancers(s, b);
+		bust_setup_step_camera(s, 1);
+		if (rows) {   /* the floor's tiles under the next palette row and back, as a stage's script blinks them */
+			s->stage.floor_row = t / 40 % 2;
+		}
+		(void)bust_vk_take_stored(vk, &draws, &resolved);
+		draw(s, scn, r, b, true, first, NULL);
+		draw(s, scn, r, b, true, again, NULL);
+		bust_vk_warm_wait(vk);
+		bust_vk_take_stored(vk, &draws, &resolved);
+		from_store += draws;
+		rects += resolved;
+		with += draws != 0;
+		if (bust_vk_store_info(vk, &w, &h, &used, &lost, &views) && views > most) {
+			most = views;
+		}
+		g->f.inside_on = false;
+		g->atlas.layout++;
+		draw(s, scn, r, b, true, atlas, NULL);
+		g->f.inside_on = true;
+		g->atlas.layout++;
+		size_t m = 0, d = 0;
+		for (size_t i = 0; i < (size_t)W * H; i++) {
+			m += (first[i] & 0xffffff) != (again[i] & 0xffffff);
+			d += (again[i] & 0xffffff) != (atlas[i] & 0xffffff);
+		}
+		moving += m;
+		differ += d;
+		worst = d > 2 * m && d > worst ? d : worst;
+		draw(s, scn, r, b, true, first, NULL);
+	}
+	printf("  %s %s, the store through %d ticks: %zu pixels differ from the atlas's frames (%zu the stage's own); %d views in %ld texels of %d x %d, "
+		"%u draws from it in %d of the ticks, %u rectangles resolved\n", back, stage, ticks, differ, moving, most, used, w, h, from_store, with, rects);
+	CHECK(worst == 0, "%s %s: a frame drawn from the store is the atlas's (%zu pixels differ in one)", back, stage, worst);
+	CHECK(with > ticks / 2 && most > 8, "%s %s: the round's polygons are drawn from the store (in %d of %d ticks, %d views)", back, stage, with, ticks, most);
+	bust_vk_set_store(vk, false);
+}
 #endif
 
-/* A round on `stage` drawn through the renderer's back end: each mode at two moments, the CPU's mesh pass against the GPU's. */
-static void round_check(bust_assets *const as, bust_renderer *r, char const *const back, char const *const stage, char const *const dancer)
+/* A round on `stage` drawn through the renderer's back end: each mode at two moments, the CPU's mesh pass against the GPU's.
+ * `store`: the store's check alone, in the mode that draws the floor as a mesh (its faces change their palette rows). */
+static void round_check(bust_assets *const as, bust_renderer *r, char const *const back, char const *const stage, char const *const dancer, bool const store)
 {
 	static bust_battle_state b;
 	static bust_battle_setup s;
@@ -200,6 +283,13 @@ static void round_check(bust_assets *const as, bust_renderer *r, char const *con
 		}
 		for (size_t k = 0; k < sizeof modes / sizeof modes[0]; k++) {
 			mode const *const m = &modes[k];
+			if (store && (m->enhanced || m->depth != BUST_DEPTH_SORT || m->light || t != 700)) {
+				continue;   /* the floor is a mesh under the integer projection and the painter's order (scene.c floor_gpu) */
+			}
+			bool const soft = bust_gfx_mesh_soft(r);
+			if (soft && (m->enhanced || m->depth != BUST_DEPTH_SORT)) {
+				continue;   /* the pipeline's transform is the original's, its order the painter's */
+			}
 			bust_projection_destroy(&scn.projection);
 			bust_projection_destroy(&scn.overlay_projection);
 			scn.projection = m->enhanced ? bust_projection_enhanced() : bust_projection_original();
@@ -212,6 +302,12 @@ static void round_check(bust_assets *const as, bust_renderer *r, char const *con
 			bust_gfx_set_ps1_colour(r, m->ps1);
 			bust_gfx_set_depth_mode(r, m->depth);
 			int faces = 0, none = 0;
+#ifdef BUST_VULKAN
+			if (store) {
+				store_check(&s, &scn, r, &b, back, stage, 240, true);
+				continue;
+			}
+#endif
 			draw(&s, &scn, r, &b, false, cpu, NULL);   /* once more, so both compared frames follow a frame of this mode */
 			draw(&s, &scn, r, &b, false, cpu, &none);
 			draw(&s, &scn, r, &b, true, gpu, &faces);
@@ -243,7 +339,15 @@ static void round_check(bust_assets *const as, bust_renderer *r, char const *con
 			CHECK(lit > (size_t)W * H / 8, "%s %s %s: the frame is drawn (%zu pixels lit)", back, stage, m->name, lit);
 			/* a mode that is the same picture: no pixel a visible step apart; a GPU whose interpolation rounds a Gouraud
 			 * shade's tie the other way (Mesa's software GL) may put a few one step off */
-			if (m->exact == 0) {
+			if (soft) {
+				bust_ff_counts const n = bust_ff_stats(bust_gfx_ff(r));
+				printf("    the pipeline's frame: %d polygons in %d runs of %d vertices, %d of them two runs\n", n.polys, n.runs, n.vertices, n.split);
+				size_t differ = 0;
+				for (size_t i = 0; i < (size_t)W * H; i++) {
+					differ += (cpu[i] & 0xffffff) != (gpu[i] & 0xffffff);
+				}
+				CHECK(differ == 0, "%s %s tick %d, %s: the pipeline's meshes are the CPU pass's pixels (%zu differ)", back, stage, t, m->name, differ);
+			} else if (m->exact == 0) {
 				CHECK(d12 == 0 && d1 <= (size_t)W * H / 2000, "%s %s tick %d, %s: %zu pixels differ, %zu by more than 12", back, stage, t, m->name, d1, d12);
 			} else {
 				CHECK(d1 <= (size_t)m->exact, "%s %s tick %d, %s: %zu pixels differ (at most %d)", back, stage, t, m->name, d1, m->exact);
@@ -254,6 +358,9 @@ static void round_check(bust_assets *const as, bust_renderer *r, char const *con
 #ifdef BUST_VULKAN
 			if (m->depth == BUST_DEPTH_SCENE) {
 				order_check(&s, &scn, r, &b, back, stage, t);
+				if (t == 700) {
+					store_check(&s, &scn, r, &b, back, stage, 150, false);
+				}
 			}
 #endif
 		}
@@ -271,7 +378,11 @@ static void rounds(bust_assets *const as, bust_renderer *const r, char const *co
 		printf("  %s: no GPU meshes on this back end, skipped\n", back); return;
 	}
 	for (size_t k = 0; k < sizeof stage / sizeof stage[0]; k++) {
-		round_check(as, r, back, stage[k], dancer[k]);
+		round_check(as, r, back, stage[k], dancer[k], false);
+	}
+	if (bust_gfx_vk(r)) {   /* the floors whose tiles change their palette rows */
+		round_check(as, r, back, "HIRO", "HIRO", true);
+		round_check(as, r, back, "PINK", "PINK", true);
 	}
 }
 
@@ -283,6 +394,18 @@ int main(int const argc, char **const argv)
 	bust_assets *const as = bust_assets_open(argv[1]);
 	if (!as || !bust_content_ensure_default(as)) {
 		printf("test_gpu_mesh: no content, skipped\n"); return 0;
+	}
+
+	/* a chip that draws one kind of texel a run, one that tells them apart, and one that holds a frame's corners and has
+	 * the faces' states made ready */
+	for (int kinds = 0; kinds < 3; kinds++) {
+		bust_renderer *const r = bust_gfx_create(W, H);
+		if (r && (kinds == 2 ? bust_gfx_ff_reference_held(r, false) : bust_gfx_ff_reference(r, kinds != 0))) {
+			rounds(as, r, kinds == 2 ? "pipeline, held corners" : kinds ? "pipeline, texel kinds" : "pipeline");
+		} else {
+			CHECK(false, "the pipeline's reference driver starts");
+		}
+		bust_gfx_destroy(r);
 	}
 
 	if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {

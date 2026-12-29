@@ -19,7 +19,7 @@ enum {
 static atomic_flag lock = ATOMIC_FLAG_INIT;
 static int state = -1;                /* -1 unread, 0 off, 1 on */
 static double bytes_per_us, request_us;
-static u64 cached[CACHED_MAX];        /* hash(name) ^ block, open addressing; 0 empty */
+static u64 *cached;                   /* CACHED_MAX of them once the switch is on: hash(name) ^ block, open addressing; 0 empty */
 
 static u64 key_of(char const *name)
 {
@@ -68,7 +68,8 @@ void bust_slow_io(char const *const name, u64 const offset, u64 const n)
 		char const *const c = e ? strchr(e, ',') : NULL;
 		bytes_per_us = mbps > 0 ? mbps : 0.0;   /* 1 MB/s = 1 byte a microsecond */
 		request_us = c ? atof(c + 1) * 1000.0 : 0.0;
-		state = mbps > 0 ? 1 : 0;
+		cached = mbps > 0 ? bust_calloc(CACHED_MAX, sizeof *cached) : NULL;
+		state = cached ? 1 : 0;
 		if (state) {
 			bust_infof("slow io: %.1f MB/s, %.1f ms a request\n", mbps, request_us / 1000.0);
 		}
@@ -77,9 +78,7 @@ void bust_slow_io(char const *const name, u64 const offset, u64 const n)
 		return;
 	}
 	u64 k = key_of(name), uncached = 0;
-	while (atomic_flag_test_and_set(&lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&lock);
 	for (u64 b = offset >> BLOCK_SHIFT; b <= (offset + n - 1) >> BLOCK_SHIFT; b++) {
 		if (!touch(k ^ (b * 0x9e3779b97f4a7c15uLL))) {
 			uncached += (u64)1 << BLOCK_SHIFT;

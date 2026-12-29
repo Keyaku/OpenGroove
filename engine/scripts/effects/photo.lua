@@ -108,8 +108,9 @@ end
 -- pixels, rotated and scaled (x twice), on top of everything. Written after the hooks that change them (.claude/docs/engine/
 -- CONTENT.md "Retained objects").
 local ART = {}   -- the effect texture's origin by side, from the event's art (not the state: the look-ahead copies that)
+local NO_ART = { tex_u = 0, tex_v = 0 }
 local function show(self)
-	local art = ART[self.side] or { tex_u = 0, tex_v = 0 }
+	local art = ART[self.side] or NO_ART
 	for i = 1, 3 do
 		local f = self.flash[i]
 		if not f.on then bust.draw.quad_off(self.set, i)

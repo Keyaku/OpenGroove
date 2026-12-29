@@ -6,9 +6,13 @@
 #include <string.h>
 
 #include "crypto.h"
+/* BUST_NO_UPNP (util/machine.h): a build without miniupnpc, for a system whose library lacks what it needs: PCP and
+ * NAT-PMP alone */
+#ifndef BUST_NO_UPNP
 #include "miniupnpc.h"
 #include "upnpcommands.h"
 #include "upnperrors.h"
+#endif
 
 #ifdef _WIN32
 #include <iphlpapi.h>
@@ -183,6 +187,7 @@ bool bust_portmap_ask(bust_portmap *const pm, bust_addr const *const gateway, u1
 	return true;
 }
 
+#ifndef BUST_NO_UPNP
 /* The gateway asked straight for its UPnP description (SSDP's unicast search): its address, false when it does not answer. */
 static bool upnp_straight(char const *const gateway, char *const url, size_t const size)
 {
@@ -274,26 +279,39 @@ static bool upnp(bust_portmap *const pm, char const *const gateway, u16 const po
 	FreeUPNPUrls(&urls);
 	return r == UPNPCOMMAND_SUCCESS;
 }
+#endif
 
 bool bust_portmap_add(bust_portmap *const pm, u16 const port, int const lease_s, char *const why, size_t const why_size)
 {
 	char gateway[48] = "";
 	bust_addr gw;
+#ifdef BUST_NO_UPNP
+	snprintf(why, why_size, "no router answered (PCP, NAT-PMP)");   /* unless the ask below says more */
+#endif
 	char const *const only = getenv("BUST_PORTMAP");   /* "upnp" (tests): a router that speaks all three answers the first alone */
 	if (bust_net_gateway(gateway, sizeof(gateway)) && bust_addr_parse(gateway, GATEWAY_PORT, &gw) && !(only && !strcmp(only, "upnp"))
 		&& bust_portmap_ask(pm, &gw, port, lease_s, why, why_size)) {
 		return true;
 	}
+#ifndef BUST_NO_UPNP
 	return upnp(pm, gateway, port, lease_s, why, why_size);
+#else
+	return false;
+#endif
 }
 
 void bust_portmap_remove(bust_portmap *const pm)
 {
+#ifndef BUST_NO_UPNP
 	if (pm->way == BUST_PORTMAP_UPNP) {
 		char ext[8];
 		snprintf(ext, sizeof(ext), "%u", (unsigned)pm->ext);
 		UPNP_DeletePortMapping(pm->control, pm->service, ext, "UDP", NULL);
-	} else if (pm->way != BUST_PORTMAP_NONE) {
+		memset(pm, 0, sizeof(*pm));
+		return;
+	}
+#endif
+	if (pm->way != BUST_PORTMAP_NONE) {
 		bust_sock const s = bust_sock_udp(AF_INET, 0);
 		if (s != BUST_SOCK_NONE) {
 			u8 q[PCP_LEN], a[1100];

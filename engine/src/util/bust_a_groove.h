@@ -2,10 +2,13 @@
 #ifndef BUST_A_GROOVE_H
 #define BUST_A_GROOVE_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+
+#include "machine.h"
 
 typedef uint8_t  u8;
 typedef uint16_t u16;
@@ -38,6 +41,12 @@ void bust_log(char const *fmt, ...);   /* an information line (a newline added) 
 /* Every log line from now on also to PATH (truncated; NULL stops): a run started without a terminal (a launcher, Steam, a
  * phone) leaves its log there for a player to share. Every build writes it; at most 1 MB a run. */
 void bust_log_to_file(char const *path);
+
+/* A lock of a few statements between threads: an atomic flag, taken at once when free. A taker that finds it held sleeps
+ * a millisecond between tries and never spins: where the threads share one processor by priority alone (a handheld's
+ * kernel), a waiter above the holder would spin for ever, the holder never running to release it. */
+void bust_flag_lock(atomic_flag *f);
+static inline void bust_flag_unlock(atomic_flag *const f) { atomic_flag_clear(f); }
 /* Whether a log file is open (a platform opened its own before the desktop's default). */
 bool bust_log_has_file(void);
 

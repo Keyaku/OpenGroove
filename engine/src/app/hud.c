@@ -301,6 +301,21 @@ bool bust_hud_face_dimmed(bust_renderer *const r, int const side, int const x, i
 	return face(r, side, x, y, w, h, nib, flash ? BUST_HUD_DIM_FLASH : BUST_HUD_DIM_SHADE, true);
 }
 
+void bust_hud_warm_faces(bust_renderer *const r)
+{
+	int const glyph_h = bust_lay_i("hud_art.glyph", 1);   /* a prompt's step (hud_art.c bust_hud_art_prompt_row) */
+	for (int side = 0; side < 2; side++) {
+		bust_icons_scheme const *const sc = g_side[side].set ? &g_side[side].sc : bust_padicons_scheme();
+		if (sc->kind != BUST_ICONS_PAD || sc->text) {
+			continue;   /* the disc's own symbols, or caps drawn as text: no picture */
+		}
+		for (int k = 0; k < 4; k++) {
+			bust_padicons_warm(r, sc->layout, g_side[side].btn[k], true, glyph_h);
+			bust_padicons_warm(r, sc->layout, g_side[side].btn[k], true, ATTACK_SIZE);
+		}
+	}
+}
+
 void bust_hud_attack_button(bust_renderer *const r, bust_battle_state const *const b, int const p, int const edge, int const y, int const h)
 {
 	int const nib = bust_battle_code_face(b, p, BUST_CODE_ATTACK);

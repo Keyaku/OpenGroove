@@ -530,21 +530,46 @@ static u32 pic_texture(bust_renderer *const r, pic_t *const p, int k)
 	return p->tex[k];
 }
 
-int bust_padicons_draw(bust_renderer *const r, int const layout, int const btn, bool const symbol, int const x, int const y, int const h, u16 const depth, int const shade, bool const draw)
+/* A layout's picture of a button (`symbol`: its face symbol alone), read and decoded at its first asking; NULL without one. */
+static pic_t *icon_pic(int const layout, int const btn, bool const symbol)
 {
 	load();
-	if (layout < 0 || layout >= g.layouts || btn < 0 || btn >= BUST_BTN_COUNT || h <= 0) {
-		return 0;
-	}
-	if (symbol && btn >= 4) {
-		return 0;
+	if (layout < 0 || layout >= g.layouts || btn < 0 || btn >= BUST_BTN_COUNT || (symbol && btn >= 4)) {
+		return NULL;
 	}
 	int const pi = symbol ? g.layout[layout].sym[btn] : g.layout[layout].pic[btn];
 	if (pi < 0) {
-		return 0;
+		return NULL;
 	}
 	pic_t *const p = &g.pic[pi];
-	if (!pic_decode(p)) {
+	return pic_decode(p) ? p : NULL;
+}
+
+/* The picture's texture for an icon h units tall as r draws it, and its level: the smallest level at least as tall as
+ * the icon's pixels where it is drawn (the flat layer's at the output's resolution, gfx.h). */
+static u32 icon_texture(bust_renderer *const r, pic_t *const p, int const h, int *const level)
+{
+	if (r != g.owner) {   /* another renderer: the textures were the old one's */
+		for (int i = 0; i < g.pics; i++) {
+			memset(g.pic[i].tex, 0, sizeof g.pic[i].tex);
+		}
+		g.owner = r;
+	}
+	f32 ux, uy;
+	bust_gfx_unit_pixels(r, &ux, &uy);
+	int const px = (int)((f32)h * uy);
+	int k = 0;
+	while (k + 1 < LEVELS && p->rgba[k + 1] && p->h[k + 1] >= px) {
+		k++;
+	}
+	*level = k;
+	return pic_texture(r, p, k);
+}
+
+int bust_padicons_draw(bust_renderer *const r, int const layout, int const btn, bool const symbol, int const x, int const y, int const h, u16 const depth, int const shade, bool const draw)
+{
+	pic_t *const p = h > 0 ? icon_pic(layout, btn, symbol) : NULL;
+	if (!p) {
 		return 0;
 	}
 	int w = h * p->w[0] * 3 / (2 * p->h[0]);   /* a console line is 1.5 units wide (a drawn disc is 16 x 11) */
@@ -554,22 +579,8 @@ int bust_padicons_draw(bust_renderer *const r, int const layout, int const btn, 
 	if (!draw || !r) {
 		return w;
 	}
-	if (r != g.owner) {   /* another renderer: the textures were the old one's */
-		for (int i = 0; i < g.pics; i++) {
-			memset(g.pic[i].tex, 0, sizeof g.pic[i].tex);
-		}
-		g.owner = r;
-	}
-	/* the smallest level at least as tall as the icon's pixels where it is drawn (the flat layer's at the output's
-	 * resolution, gfx.h) */
-	f32 ux, uy;
-	bust_gfx_unit_pixels(r, &ux, &uy);
-	int const px = (int)((f32)h * uy);
 	int k = 0;
-	while (k + 1 < LEVELS && p->rgba[k + 1] && p->h[k + 1] >= px) {
-		k++;
-	}
-	u32 const tex = pic_texture(r, p, k);
+	u32 const tex = icon_texture(r, p, h, &k);
 	if (!tex) {
 		return w;
 	}
@@ -579,4 +590,13 @@ int bust_padicons_draw(bust_renderer *const r, int const layout, int const btn, 
 	bust_poly_flat(&q, (u8)shade, (u8)shade, (u8)shade, depth);
 	bust_gfx_submit(r, &q);
 	return w;
+}
+
+void bust_padicons_warm(bust_renderer *const r, int const layout, int const btn, bool const symbol, int const h)
+{
+	pic_t *const p = r && h > 0 ? icon_pic(layout, btn, symbol) : NULL;
+	if (p) {
+		int k = 0;
+		icon_texture(r, p, h, &k);
+	}
 }

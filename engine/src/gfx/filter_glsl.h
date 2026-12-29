@@ -9,9 +9,7 @@
 	"uint up_index(vec2 t)\n" \
 	"{\n" \
 	"	vec2 size = vTexF.zw;\n" \
-	"	t -= size * floor(t * vPalF.xy);\n" \
-	"	t -= size * step(size, t);\n" \
-	"	t += size * (1.0 - step(0.0, t));\n" \
+	"	t -= size * floor((t + 0.5) * vPalF.xy);   // main's wrap\n" \
 	"	return texelFetch(uIndex, ivec2(t + vTexF.xy), 0).r;\n" \
 	"}\n" \
 	"vec4 up_entry(uint i) { return texelFetch(uPal, ivec2(int(i), int(vPalF.z)), 0); }\n" \

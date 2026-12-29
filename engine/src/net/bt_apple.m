@@ -6,7 +6,7 @@
  * answers nearby), connects, reads PSM and opens the channel; a channel that does not open (or a PSM of 0: a Windows host,
  * an older Android) makes the two characteristics the stream (the GATT stream: TX's notifications in, RX's writes without
  * response out). The channel's streams, scheduled on the main run loop (SDL pumps it), or the characteristics' callbacks
- * feed a pipe (bust_stream_pipe). Built only with BUST_APPLE_BT (ios/CMakeLists.txt's option), which needs Info.plist's
+ * feed a pipe (bust_stream_pipe). Built only with BUST_APPLE_BT (ports/ios/CMakeLists.txt's option), which needs Info.plist's
  * NSBluetoothAlwaysUsageDescription. .claude/docs/engine/NETPLAY.md "Bluetooth".
  */
 #include "bt.h"

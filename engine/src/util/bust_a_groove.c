@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -25,6 +26,18 @@
 
 #include "slow_io.h"
 
+void bust_flag_lock(atomic_flag *const f)
+{
+	while (atomic_flag_test_and_set(f)) {
+#ifdef _WIN32
+		Sleep(1);
+#else
+		struct timespec const ts = { 0, 1000000 };
+		nanosleep(&ts, NULL);
+#endif
+	}
+}
+
 /* the kept lines: a ring, the line being written (its end not yet printed) and a lock for the threads that log */
 static struct {
 	char line[BUST_LOG_LINES][BUST_LOG_LINE];
@@ -39,9 +52,7 @@ static struct {
 /* text into the open line; each newline finishes a line into the ring */
 static void log_keep(int const level, char const *text)
 {
-	while (atomic_flag_test_and_set(&g_log.lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&g_log.lock);
 	if (*text && level > g_log.open_level) {
 		g_log.open_level = level;
 	}
@@ -143,9 +154,7 @@ u32 bust_log_count(void) { return g_log.count; }
 bool bust_log_get(u32 const n, char *const out, size_t const size, int *const level)
 {
 	bool ok = false;
-	while (atomic_flag_test_and_set(&g_log.lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&g_log.lock);
 	if (n < g_log.count && g_log.count - n <= BUST_LOG_LINES) {
 		snprintf(out, size, "%s", g_log.line[n % BUST_LOG_LINES]);
 		if (level) {

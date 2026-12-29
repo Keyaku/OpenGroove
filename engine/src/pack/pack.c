@@ -94,9 +94,7 @@ static void fetched(bust_pack const *const p, int const i)
 	if (!mp->used) {
 		return;
 	}
-	while (atomic_flag_test_and_set(&mp->log_lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&mp->log_lock);
 	if (!mp->used[i]) {
 		mp->used[i] = 1;
 		FILE *const f = fopen(mp->log, "a");
@@ -128,9 +126,7 @@ static size_t file_read_at(void *const user, u64 const offset, void *const buf, 
 		got += (size_t)r;
 	}
 #else
-	while (atomic_flag_test_and_set(&fi->lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&fi->lock);
 	if (seek64(fi->f, offset, SEEK_SET) == 0) {
 		got = fread(buf, 1, n, fi->f);
 	}
@@ -344,9 +340,7 @@ u8 *bust_pack_get(bust_pack const *const p, char const *const name, size_t *cons
 	fetched(p, i);
 	bust_pack *const mp = (bust_pack *)p;   /* the read-ahead store is the reader's own state */
 	u8 *got = NULL;
-	while (atomic_flag_test_and_set(&mp->pre_lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&mp->pre_lock);
 	for (int k = 0; k < mp->pre_count; k++) {
 		if (mp->pre[k].index == i) {
 			got = mp->pre[k].data;
@@ -421,9 +415,7 @@ int bust_pack_prefetch(bust_pack const *p, char const *const prefix)
 			continue;
 		}
 		bool have = false;
-		while (atomic_flag_test_and_set(&mp->pre_lock)) {
-			/* wait for the lock */
-		}
+		bust_flag_lock(&mp->pre_lock);
 		for (int k = 0; k < mp->pre_count && !have; k++) {
 			have = mp->pre[k].index == (int)i;
 		}
@@ -437,9 +429,7 @@ int bust_pack_prefetch(bust_pack const *p, char const *const prefix)
 		if (!d) {
 			continue;
 		}
-		while (atomic_flag_test_and_set(&mp->pre_lock)) {
-			/* wait for the lock */
-		}
+		bust_flag_lock(&mp->pre_lock);
 		if (mp->pre_count < PREFETCH_MAX) {
 			mp->pre[mp->pre_count].index = (int)i; mp->pre[mp->pre_count].data = d; mp->pre[mp->pre_count].size = sz; mp->pre_count++; d = NULL;
 		}
@@ -456,9 +446,7 @@ void bust_pack_prefetch_drop(bust_pack const *const p)
 		return;
 	}
 	bust_pack *const mp = (bust_pack *)p;
-	while (atomic_flag_test_and_set(&mp->pre_lock)) {
-		/* wait for the lock */
-	}
+	bust_flag_lock(&mp->pre_lock);
 	for (int k = 0; k < mp->pre_count; k++) {
 		bust_free(mp->pre[k].data);
 	}

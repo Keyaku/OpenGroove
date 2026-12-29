@@ -2,7 +2,7 @@
  *
  * The engine carries no HTTPS client: each system's own is used. Linux loads the system's libcurl when the first request
  * is made (`libcurl.so.4`; none installed: no client, and the feature stays off); Android calls its own HttpURLConnection
- * through the app's BustHttp class (android/java); Windows uses WinHTTP; Apple's systems have none yet.
+ * through the app's BustHttp class (ports/android/java); Windows uses WinHTTP; Apple's systems have none yet.
  * A request is copied and queued to a worker; its answer is taken on the caller's thread and handed to bust_cheevos_answer.
  */
 #ifndef BUST_CHEEVOS_HTTP_H

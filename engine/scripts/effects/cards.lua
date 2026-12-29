@@ -162,8 +162,9 @@ local function card_quad(self, n, c, art, abr, row)
 	bust.draw.quad_back(self.set, n, bu, bu + 0x1f, bv, bv + 0x3f)
 end
 
+local NO_ART = { tex_u = 0, tex_v = 0 }
 local function show(self)
-	local art = ART[self.side] or { tex_u = 0, tex_v = 0 }
+	local art = ART[self.side] or NO_ART
 	for slot = 0, 1 do
 		for k = 1, 3 do
 			local c = self.hands[slot + 1].card[k]

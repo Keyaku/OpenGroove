@@ -24,11 +24,8 @@
 
 #include "../gfx/gfx.h"
 #include "../util/bust_a_groove.h"
+#include "../util/gte.h"
 #include "../util/math.h"
-
-/* The GTE's perspective divide: min(0x1ffff, H * 0x10000 / SZ3) as the hardware's
- * UNR Newton-Raphson computes it (0x1ffff when H >= 2 * SZ3). */
-s32 bust_gte_div(u32 h, u32 sz3);
 
 /* One projected vertex. */
 typedef struct {

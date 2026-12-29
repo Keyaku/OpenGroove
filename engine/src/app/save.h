@@ -135,6 +135,8 @@ bool bust_save_read(bust_save *s, char const *path);
  * is BUST_SAVE_FORMAT_CRC. The write is atomic: a temporary beside the target,
  * flushed to the disk, then renamed over it. */
 bool bust_save_write(bust_save const *s, char const *path);
+/* The file's bytes as bust_save_write writes them, into buf; their count. */
+size_t bust_save_file_bytes(bust_save const *s, u8 buf[BUST_SAVE_FILE_SIZE_CRC]);
 
 /* The save's path: under the player's config directory. */
 char const *bust_save_default_path(void);

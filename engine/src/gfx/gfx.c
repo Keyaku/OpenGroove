@@ -29,7 +29,11 @@
 #include "../format/formats.h"
 #include "../util/jobs.h"
 #include "../util/pool.h"
+#include "../util/sect.h"
+#include "ff.h"
 #include "gfx_gl.h"
+#include "mesh_chip.h"
+#include "mesh_soft.h"
 #include "upscale.h"
 #ifdef BUST_VULKAN
 #include "gfx_vk.h"
@@ -56,6 +60,17 @@ typedef struct {
 	int y0, y1;                /* the rows it can cover (a bound): a band outside skips it */
 	u8 scene;                  /* submitted under bust_gfx_set_scene: the 3D scene's part (gfx.h bust_gfx_part), else 0 */
 } gfx_entry;
+
+enum { FF_MATS_BITS = 9, FF_MATS = 1 << FF_MATS_BITS };   /* the places of the pipeline's ready materials (ff_material) */
+
+/* What the reference driver holds as a chip that keeps a frame's corners (a driver with `keep_direct`, `run_kept` and
+ * `material`): the corners in the direct form, on the rasteriser's steps of the frame, and the states made ready. */
+struct ff_ref_held {
+	bust_ff_dvtx *v;
+	int count, cap, asked;
+	bust_ff_places places;
+	bust_ff_state mat[BUST_FF_MATERIALS];
+};
 
 struct bust_renderer {
 	u32 *fb;            /* the colour buffer, 0xAARRGGBB */
@@ -92,6 +107,10 @@ struct bust_renderer {
 	int gl_rect_n;
 	int group;                /* bust_gfx_set_group */
 	bust_gfx_measure meas[BUST_GROUP_COUNT], meas_last[BUST_GROUP_COUNT];
+	/* the part of a group's sums (bust_gfx_measure.sx, .sy) made of whole coordinates, added as integers: the original's
+	 * projection gives nothing else, and a processor without double-precision arithmetic adds them at no cost. The frame's
+	 * end adds them to the doubles' (both sums are exact, so the total is the one the doubles alone gave) */
+	s64 meas_whole[BUST_GROUP_COUNT][2];
 	gfx_entry *ents_sorted;   /* the gather's target, swapped with ents (gather_entries: the software path's alone) */
 	u32 sorted_cap;           /* ents_sorted's entries (0 until a gather; grown to ent_cap there) */
 	u32 *sort_keys;           /* sort_entries' work: two key/index arrays of ent_cap pairs each */
@@ -103,14 +122,27 @@ struct bust_renderer {
 	u32 mesh_epoch;
 	u32 frame_serial;         /* bust_gfx_frame */
 	int mesh_drawn;           /* bust_gfx_mesh_drawn */
+	int mesh_skipped;         /* bust_gfx_mesh_skipped */
+	bool mesh_skip_off;       /* bust_gfx_set_mesh_skip */
+	bool chip_drawn;          /* the frame has faces of a mesh the chip transforms (mesh_chip.h) */
 	bool measure_only;        /* bust_gfx_set_measure_only */
+	bool unmeasured;          /* bust_gfx_set_measuring: off */
 	bust_gl *gl;        /* the GL back end, or NULL for software */
 	bust_gpu *gpu;      /* the GPU back end's frame and textures, whichever is attached (gpu_set), or NULL */
+	bust_ff *ff;        /* the fixed-function pipeline (ff.h), which then takes the polygons the rasteriser would draw; or NULL */
+	u32 ff_mat_key[FF_MATS];    /* the mesh faces' materials the layer has ready (ff_material): each one's word, */
+	s16 ff_mat_slot[FF_MATS];   /* its number there, */
+	u32 ff_mat_epoch;           /* and the layer's count they stand under */
+	int ff_mat_count;
+	bool ff_reference;  /* its driver is the reference one below: the runs are rasterised into the frame here */
+	struct ff_ref_held *ff_held;   /* what the reference driver holds as a chip that keeps a frame's corners; or NULL */
+	int ff_shaded;      /* while the reference driver draws a run: 1 its triangles are not shaded ones, 2 they are (0: by the polygon) */
 #ifdef BUST_VULKAN
 	bust_vk *vk;        /* the Vulkan back end, or NULL */
 #endif
 	bust_pool *pool;    /* the software draw's threads, made at its first frame */
 	bool ps1_colour;    /* 15-bit colour and the dither */
+	bool frame16;       /* the frame asked for in 16 bits (bust_gfx_set_frame16) */
 	bool no_dither;     /* the dither switched off (a zeroed renderer dithers) */
 	int upscale;        /* TEXTURE UPSCALING: the scene's textures' scale under a GPU back end (bust_gfx_set_upscale; 0 or 1 none) */
 	int upscale_method; /* TEXTURE UPSCALING's method: upscale.h's (bust_gfx_set_upscale_method) */
@@ -163,16 +195,31 @@ struct bust_renderer {
 };
 
 #define MESH_REF 0x80000000u
+/* With MESH_REF: the opaque faces of a mesh the chip transforms, as one item (the mesh's number in the pool). */
+#define MESH_CHIP 0x40000000u
 
 /* The GPU meshes: every mesh's faces in one array of records, mirrored by the back end for its vertex shader, and the
  * frame's nodes and meshes as the back ends' uniform blocks take them. */
 typedef bust_mesh_pface pool_face;
 
-typedef struct { int face0, faces, node0, nodes; bool hull; /* this frame its faces are also an outline's hull */ } pool_mesh;
+typedef struct {
+	int face0, faces, node0, nodes;
+	bool hull;          /* this frame its faces are also an outline's hull */
+	bust_msoft *soft;   /* under the fixed-function pipeline: its faces transformed here (mesh_soft.h) */
+	bust_mchip *chip;   /* its faces transformed by the chip (mesh_chip.h); `soft` lights it */
+	bool layer;         /* with `chip`: a layer (gfx.h bust_mesh_gface.layer), one item of the frame */
+} pool_mesh;
 
 typedef struct mesh_pool {
 	bust_mesh_rec *v;
 	pool_face *f;
+	/* under the fixed-function pipeline, a face the frame draws: where its corners are kept (ff.h bust_ff_keep; -1: they
+	 * are not), and whether the console dithers it */
+	int *kept_at;
+	u8 *kept_shaded;
+	/* and each face's material in one word, for the sorted walk (ff_key; FF_KEY_NONE: it has none that fits a word) */
+	u32 *ff_key;
+	int visible_mesh, visible_n;   /* the mesh whose list bust_gfx_mesh_visible left tested, and its length (0: none) */
 	int faces, face_cap;
 	pool_mesh m[BUST_MESH_MAX];
 	int meshes, nodes;
@@ -189,10 +236,15 @@ typedef struct mesh_pool {
 	s32 node_l[BUST_MESH_NODES_MAX][3][4];
 	s32 mesh_i[BUST_MESH_MAX][4][4];
 	f32 mesh_f[BUST_MESH_MAX][3][4];
+	u32 *hand_face;     /* a chip's mesh: the frame's faces handed back to the processor (mesh_chip.h), and their depths */
+	f32 *hand_depth;
+	int hand_cap;
 } mesh_pool;
 
 /* A GPU back end draws the frame (GL or Vulkan): no software rasterisation, the entries sorted without the gather. */
 static bool gpu(bust_renderer const *const r) { return r->gpu != NULL; }
+/* The fixed-function pipeline over a chip: the frame is the driver's, none is drawn here. */
+static bool ff_chip(bust_renderer const *const r) { return r->ff && !r->ff_reference; }
 
 /* ── small helpers ─────────────────────────────────────────────────────────── */
 
@@ -446,7 +498,8 @@ bool bust_gfx_gpu_weak(bust_renderer *const r)
 		if (r->gl) {
 			name = bust_gl_driver(r->gl);
 		}
-		r->weak = 1 + (e && *e ? *e != '0' : bust_gpu_name_weak(name));
+		/* one the lite pipeline draws too: its views are the textures' own texels */
+		r->weak = 1 + (e && *e ? *e != '0' : bust_gpu_name_weak(name) || (r->gl && bust_gl_is_lite(r->gl)));
 	}
 	return r->weak == 2;
 }
@@ -531,9 +584,12 @@ static int tex_method_for(bust_renderer const *const r, bust_texture const *cons
 }
 
 /* The scale TEXTURE UPSCALING gives t (1: as it is): the setting's for the scene's indexed textures; under ADAPTIVE a
- * dancer's no more than upscale_dancers. */
+ * dancer's no more than upscale_dancers. None under OpenGL's lite pipeline (gfx_gl.h bust_gl_is_lite). */
 static int tex_scale_for(bust_renderer const *const r, bust_texture const *const t)
 {
+	if (r->gl && bust_gl_is_lite(r->gl)) {   /* the lite pipeline resolves a texture's own texels: no plane is scaled for it */
+		return 1;
+	}
 	if (t->scene == BUST_SCENE_TEXT) {   /* the lettering: its own scale, the output's */
 		return t->direct || r->upscale_text <= 1 ? 1 : r->upscale_text;
 	}
@@ -740,6 +796,9 @@ u32 bust_gfx_upload_texture(bust_renderer *const r, bust_texture *const t)
 	r->tex[slot - 1].id = slot;
 	memset(t, 0, sizeof(*t));   /* the renderer owns the buffers now */
 	tex_scale(r, slot);
+	if (r->ff) {
+		bust_ff_texture(r->ff, slot, &r->tex[slot - 1]);
+	}
 	if (r->gl) {
 		bust_gl_texture(r->gl, slot, &r->tex[slot - 1]);
 	}
@@ -856,6 +915,9 @@ bool bust_gfx_texture_revert(bust_renderer *const r, u32 const id)
 	}
 	orig_free(r, id);
 	lut_drop(r, id);
+	if (r->ff) {
+		bust_ff_texture(r->ff, id, t);
+	}
 	if (!plane) {
 		tex_send_palette(r, id); return true;
 	}
@@ -1302,6 +1364,9 @@ void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
 	bust_texture *const t = &r->tex[id - 1];
 	orig_free(r, id);
 	lut_drop(r, id);
+	if (r->ff) {
+		bust_ff_texture(r->ff, id, NULL);
+	}
 	if (r->gl) {
 		bust_gl_texture(r->gl, id, NULL);
 	}
@@ -1419,6 +1484,9 @@ bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const
 	}
 	int ux = dx, uy = dy, uw = w, uh = h;
 	tex_written(r, id, &ux, &uy, &uw, &uh);
+	if (r->ff) {
+		bust_ff_texels(r->ff, id, t, ux, uy, uw, uh);
+	}
 	if (r->gl) {
 		gl_rect_mark(r, id, ux, uy, uw, uh);
 	}
@@ -1444,6 +1512,9 @@ bool bust_gfx_texture_write_block(bust_renderer *const r, u32 const id, int cons
 	}
 	int ux = dx, uy = dy, uw = w, uh = h;
 	tex_written(r, id, &ux, &uy, &uw, &uh);
+	if (r->ff) {
+		bust_ff_texels(r->ff, id, t, ux, uy, uw, uh);
+	}
 	if (r->gl) {
 		gl_rect_mark(r, id, ux, uy, uw, uh);
 	}
@@ -1486,6 +1557,9 @@ bool bust_gfx_texture_set_clut_row(bust_renderer *const r, u32 const id, u32 row
 	lut_drop(r, id);
 	for (u32 i = 0; i < count; i++) {
 		t->clut[(size_t)row * 256 + i] = rgb555[i];
+	}
+	if (r->ff) {
+		bust_ff_palette(r->ff, id, t, row);
 	}
 	tex_send_palette(r, id);
 	return true;
@@ -1574,6 +1648,9 @@ void bust_gfx_set_depth_mode(bust_renderer *const r, bust_depth_mode mode)
 	if (mode == BUST_DEPTH_SCENE && !gpu(r)) {
 		mode = BUST_DEPTH_DANCERS;   /* the rasteriser's depth is a unit a 12 of distance */
 	}
+	if (r->ff) {
+		mode = BUST_DEPTH_SORT;   /* the fixed-function pipeline paints in the sort's order */
+	}
 	if (r->depth_mode == mode) {
 		return;
 	}
@@ -1600,6 +1677,15 @@ void bust_gfx_set_ps1_colour(bust_renderer *const r, bool const on)
 		bust_gl_set_ps1_colour(r->gl, on);
 	}
 	VK_CALL(bust_vk_set_ps1_colour(r->vk, on));
+}
+
+void bust_gfx_set_frame16(bust_renderer *const r, bool const on)
+{
+	if (!r) {
+		return;
+	}
+	r->frame16 = on;
+	VK_CALL(bust_vk_set_frame16(r->vk, on));
 }
 
 void bust_gfx_set_dither(bust_renderer *const r, bool const on)
@@ -1729,6 +1815,16 @@ int bust_gfx_upscale_cap(bust_renderer const *const r)
 
 bool bust_gfx_ps1_colour(bust_renderer const *const r) { return r && r->ps1_colour; }
 
+bool bust_gfx_frame16(bust_renderer const *const r)
+{
+#ifdef BUST_VULKAN
+	return r && r->vk && bust_vk_frame16(r->vk);
+#else
+	(void)r;
+	return false;
+#endif
+}
+
 void bust_gfx_destroy(bust_renderer *r)
 {
 	if (!r) {
@@ -1758,7 +1854,19 @@ void bust_gfx_destroy(bust_renderer *r)
 	bust_free(r->item_ref);
 	VK_CALL(bust_vk_mesh_records(r->vk, NULL, 0, 0, 0));
 	if (r->mp) {
-		bust_free(r->mp->v); bust_free(r->mp->f); bust_free(r->mp);
+		for (int i = 0; i < r->mp->meshes; i++) {
+			bust_mchip_destroy(r->ff, r->mp->m[i].chip);
+			bust_msoft_destroy(r->mp->m[i].soft);
+		}
+		bust_free(r->mp->v); bust_free(r->mp->f); bust_free(r->mp->kept_at); bust_free(r->mp->kept_shaded); bust_free(r->mp->ff_key);
+		bust_free(r->mp->hand_face); bust_free(r->mp->hand_depth); bust_free(r->mp);
+	}
+	if (r->ff_reference) {
+		bust_ff_destroy(r->ff);
+	}
+	if (r->ff_held) {
+		bust_free(r->ff_held->v);
+		bust_free(r->ff_held);
 	}
 	bust_free(r->zbuf);
 	bust_free(r->mask);
@@ -1784,6 +1892,8 @@ void bust_gfx_begin(bust_renderer *r, u32 const clear_color)
 		return;
 	}
 	memset(r->meas, 0, sizeof r->meas);
+	memset(r->meas_whole, 0, sizeof r->meas_whole);
+	r->mesh_skipped = 0;
 	r->clip_y0 = r->clip_y1 = 0;
 	r->clip_x0 = r->clip_x1 = 0;
 	r->group = BUST_GROUP_NONE;
@@ -1816,6 +1926,14 @@ void bust_gfx_begin(bust_renderer *r, u32 const clear_color)
 		return;
 	}
 #endif
+	if (r->ff) {
+		bust_ff_begin(r->ff, &(bust_ff_frame){ .w = r->width, .h = r->height, .clear = clear_color, .console = r->ps1_colour,
+			.dither = r->ps1_colour && !r->no_dither });
+		if (!r->ff_reference) {   /* the chip's own frame: none is kept here */
+			r->frame_used = false;
+			return;
+		}
+	}
 	size_t const n = (size_t)r->width * r->height;
 	if (r->frame_used) {
 		/* the frame that just ended, for the polys that show it */
@@ -1872,6 +1990,9 @@ u32 const *bust_gfx_pixels(bust_renderer *r)
 	flat_bake(r);
 	if (r->gl) {
 		bust_gl_read(r->gl, r->fb);
+	}
+	if (ff_chip(r)) {
+		bust_ff_read(r->ff, r->fb);   /* the chip's frame, read back */
 	}
 #ifdef BUST_VULKAN
 	if (r->vk) {
@@ -1952,6 +2073,9 @@ static void gpu_set(bust_renderer *const r)
 	r->gpu = r->gl ? bust_gl_base(r->gl) : NULL;
 	VK_CALL(r->gpu = bust_vk_base(r->vk));
 	r->weak = 0;   /* another back end: asked again */
+	if (r->gpu && r->ff) {
+		bust_gfx_attach_ff(r, NULL);   /* the rasteriser's alone */
+	}
 	upscale_filter(r);
 	for (u32 id = 1; r->gpu && id <= r->tex_count; id++) {   /* a texture uploaded before this back end, or under one of another kind */
 		bust_texture *const t = &r->tex[id - 1];
@@ -1959,6 +2083,13 @@ static void gpu_set(bust_renderer *const r)
 			tex_scale(r, id);
 		}
 	}
+}
+
+/* A texture as held here, for the lite pipeline's views (bust_gl_set_texels_source). */
+static bust_texture const *gl_texels_of(void *const user, u32 const id)
+{
+	bust_renderer const *const r = user;
+	return id && id <= r->tex_count && r->tex[id - 1].w ? &r->tex[id - 1] : NULL;
 }
 
 void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)
@@ -1974,6 +2105,7 @@ void bust_gfx_attach_gl(bust_renderer *const r, bust_gl *const gl)
 		return;
 	}
 	tex_planes(r);
+	bust_gl_set_texels_source(gl, gl_texels_of, r);
 	bust_gl_set_ps1_colour(gl, r->ps1_colour);
 	bust_gl_set_dither(gl, !r->no_dither);
 	bust_gl_resize(gl, r->width, r->height);
@@ -2024,7 +2156,9 @@ void bust_gfx_attach_vk(bust_renderer *const r, bust_vk *const vk)
 		return;
 	}
 	tex_planes(r);
+	bust_vk_set_store(vk, bust_gfx_gpu_weak(r));
 	bust_vk_set_ps1_colour(vk, r->ps1_colour);
+	bust_vk_set_frame16(vk, r->frame16);
 	bust_vk_set_dither(vk, !r->no_dither);
 	bust_vk_resize(vk, r->width, r->height);
 	r->gpu->f.depth_buffer = back_depth(r->depth_mode);
@@ -2128,6 +2262,19 @@ void bust_gfx_draw_rect(bust_renderer *r, int x, int y, int w, int h, u32 color)
 	}
 	if (gpu(r)) {
 		bust_gpu_frame_rect(&r->gpu->f, x, y, w, h, color);
+		return;
+	}
+	if (ff_chip(r)) {
+		/* the chip's frame: a flat rectangle among its runs, under the frame's polygons before its end, over them after */
+		bust_poly p;
+		memset(&p, 0, sizeof p);
+		p.nverts = 4;
+		f32 const x0 = (f32)x, y0 = (f32)y, x1 = (f32)(x + w), y1 = (f32)(y + h);
+		p.x[0] = x0; p.y[0] = y0; p.x[1] = x1; p.y[1] = y0; p.x[2] = x1; p.y[2] = y1; p.x[3] = x0; p.y[3] = y1;
+		for (int k = 0; k < 4; k++) {
+			p.r[k] = (u8)(color >> 16); p.g[k] = (u8)(color >> 8); p.b[k] = (u8)color;
+		}
+		bust_ff_poly(r->ff, &p, NULL);
 		return;
 	}
 	if (r->ps1_colour) {
@@ -2670,7 +2817,7 @@ static void raster_tri(bust_renderer *const r, bust_poly const *const p, bust_te
 		Y[k] = (s64)floorf(v[k].y * (f32)GFX_SUB + 0.5f);
 	}
 
-	bool const shaded = bust_poly_shaded(p);
+	bool const shaded = r->ff_shaded ? r->ff_shaded == 2 : bust_poly_shaded(p);
 	s64 area = edge_fn(X[0], Y[0], X[1], Y[1], X[2], Y[2]);
 	if (area == 0) {
 		return;
@@ -2774,6 +2921,13 @@ void bust_gfx_set_group(bust_renderer *const r, int group)
 	r->group = group;
 }
 
+void bust_gfx_set_measuring(bust_renderer *const r, bool const on)
+{
+	if (r) {
+		r->unmeasured = !on;
+	}
+}
+
 void bust_gfx_set_measure_only(bust_renderer *const r, bool const on)
 {
 	if (r) {
@@ -2849,6 +3003,36 @@ bool bust_gfx_offscreen(bust_renderer const *const r, bust_poly const *const p)
 	return maxx < 0.0f || maxy < top || minx > (f32)bust_gfx_width(r) || miny > top + (f32)bust_gfx_height(r);
 }
 
+/* Whether a polygon of three or four corners is a back face: the sign of its area by the shoelace, summed in doubles
+ * (there the products of two floats are exact), against its winding. The sum is first made in single precision, with the
+ * sum of its terms' sizes: each product is off by at most 2^-24 of itself and the seven additions by as much each, so a
+ * sum larger than 2^-20 of the sizes (and than 2^-100, clear of the smallest floats' own steps) has the exact sum's
+ * sign. Only a sum under that, a face seen nearly edge on, goes through the doubles, which a processor without
+ * double-precision arithmetic (the PSP's) computes in software. */
+static bool back_face(f32 const *const cx, f32 const *const cy, int const n, bool const cull_cw)
+{
+	f32 sum = 0.0f, sizes = 0.0f;
+	for (int i = 0; i < n; i++) {
+		int const j = i + 1 < n ? i + 1 : 0;
+		f32 const a = cx[i] * cy[j], b = cx[j] * cy[i];
+		sum += a - b;
+		sizes += fabsf(a) + fabsf(b);
+	}
+	if (fabsf(sum) > sizes * 0x1p-20f + 0x1p-100f) {
+		return cull_cw ? sum < 0.0f : sum > 0.0f;
+	}
+	f64 area = 0;
+	area += (f64)cx[0] * cy[1] - (f64)cx[1] * cy[0];
+	area += (f64)cx[1] * cy[2] - (f64)cx[2] * cy[1];
+	if (n == 3) {
+		area += (f64)cx[2] * cy[0] - (f64)cx[0] * cy[2];
+	} else {
+		area += (f64)cx[2] * cy[3] - (f64)cx[3] * cy[2];
+		area += (f64)cx[3] * cy[0] - (f64)cx[0] * cy[3];
+	}
+	return cull_cw ? area <= 0 : area >= 0;
+}
+
 bool bust_gfx_culled(bust_renderer const *const r, bust_poly const *const p)
 {
 	/* the shoelace on the corners scaled as the entry's are in bust_gfx_submit (the same float operations); row 0 is the
@@ -2868,16 +3052,7 @@ bool bust_gfx_culled(bust_renderer const *const r, bust_poly const *const p)
 			cx[i] = p->x[i]; cy[i] = p->y[i];
 		}
 	}
-	f64 area = 0;
-	area += (f64)cx[0] * cy[1] - (f64)cx[1] * cy[0];
-	area += (f64)cx[1] * cy[2] - (f64)cx[2] * cy[1];
-	if (n == 3) {
-		area += (f64)cx[2] * cy[0] - (f64)cx[0] * cy[2];
-	} else {
-		area += (f64)cx[2] * cy[3] - (f64)cx[3] * cy[2];
-		area += (f64)cx[3] * cy[0] - (f64)cx[0] * cy[3];
-	}
-	return p->cull_cw ? area <= 0 : area >= 0;
+	return back_face(cx, cy, n, p->cull_cw);
 }
 
 static void submit(bust_renderer *r, bust_poly const *p, bool tested);
@@ -2911,10 +3086,9 @@ static bool items_reserve(bust_renderer *const r, u32 n)
 	return true;
 }
 
-/* A sort depth's key (a larger key is nearer), as an integer in the float's order. */
-static inline u32 key_bits_of(f64 const depth)
+/* A sort key (0x10000 less the sort depth: a larger key is nearer) as an integer in the float's order. */
+static inline u32 key_bits_of(f32 const key)
 {
-	f32 const key = (f32)(0x10000 - depth);
 	u32 bits;
 	memcpy(&bits, &key, sizeof bits);
 	return bits & 0x80000000u ? ~bits : bits | 0x80000000u;
@@ -3095,7 +3269,7 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 		return;
 	}
 	/* the draw group's box (gfx.h bust_gfx_measured): the polygons the frame draws */
-	if (r->group >= 0) {
+	if (r->group >= 0 && !r->unmeasured) {
 		bust_gfx_measure *const m = &r->meas[r->group];
 		for (int i = 0; i < p->nverts; i++) {
 			if (!m->count && !i) {
@@ -3113,8 +3287,14 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 			if (p->y[i] > m->y1) {
 				m->y1 = p->y[i];
 			}
-			m->sx += p->x[i];
-			m->sy += p->y[i];
+			f32 const x = p->x[i], y = p->y[i];
+			if (x > -1e6f && x < 1e6f && y > -1e6f && y < 1e6f && x == (f32)(s32)x && y == (f32)(s32)y) {
+				r->meas_whole[r->group][0] += (s32)x;
+				r->meas_whole[r->group][1] += (s32)y;
+			} else {
+				m->sx += x;
+				m->sy += y;
+			}
 		}
 		m->count += p->nverts;
 	}
@@ -3171,17 +3351,22 @@ static void submit(bust_renderer *const r, bust_poly const *p, bool const tested
 	 * depths, shifted right by 3, and the hardware walks the buckets from
 	 * the far end to the near one. The same numbers inverted give the
 	 * same order. */
-	f64 avg;
+	/* in single precision, to the float the doubles gave: a mean of depths is an integer a double holds exactly, so its
+	 * key was rounded once, at the float, as the integer's conversion rounds it; and a difference of two floats made
+	 * in doubles (53 bits, past twice a float's 24 and two more) and then cut to a float is the float difference */
+	f32 key;
 	if (p->sort_set) {
-		avg = (f64)p->sort_depth;
+		key = 65536.0f - p->sort_depth;
 	} else {
 		s64 sum = 0;
 		for (int i = 0; i < p->nverts; i++) {
 			sum += p->depth[i];
 		}
-		avg = (f64)(sum / p->nverts);
+		/* a sum within 32 bits (any the console's depths make) is divided in 32: a 32-bit processor divides 64 in software */
+		bool const narrow = sum > -0x40000000 && sum < 0x40000000;
+		key = narrow ? (f32)(0x10000 - (s32)sum / p->nverts) : (f32)(0x10000 - sum / p->nverts);
 	}
-	r->key_bits[r->item_count] = key_bits_of(avg);
+	r->key_bits[r->item_count] = key_bits_of(key);
 	r->item_ref[r->item_count++] = r->ent_count++;
 }
 
@@ -3369,12 +3554,32 @@ bool bust_gfx_mesh_capable(bust_renderer const *const r)
 		return bust_vk_mesh_capable(r->vk);
 	}
 #endif
-	return false;
+	return bust_gfx_mesh_soft(r);
+}
+
+bool bust_gfx_mesh_soft(bust_renderer const *const r)
+{
+	/* BUST_FF_MESH=0: the pipeline's meshes stay the scene's polygons (a comparison's other side) */
+	static int off = -1;
+	if (off < 0) {
+		char const *const e = getenv("BUST_FF_MESH");
+		off = e && *e == '0';
+	}
+	return r && r->ff && !off;
 }
 
 u32 bust_gfx_mesh_epoch(bust_renderer const *const r) { return r ? r->mesh_epoch : 0; }
 u32 bust_gfx_frame(bust_renderer const *const r) { return r ? r->frame_serial : 0; }
 int bust_gfx_mesh_drawn(bust_renderer const *const r) { return r ? r->mesh_drawn : 0; }
+
+void bust_gfx_set_mesh_skip(bust_renderer *const r, bool const on)
+{
+	if (r) {
+		r->mesh_skip_off = !on;
+	}
+}
+
+int bust_gfx_mesh_skipped(bust_renderer const *const r) { return r ? r->mesh_skipped : 0; }
 
 void bust_gfx_mesh_reset(bust_renderer *r)
 {
@@ -3385,6 +3590,12 @@ void bust_gfx_mesh_reset(bust_renderer *r)
 	VK_CALL(bust_vk_mesh_records(r->vk, NULL, 0, 0, 0));   /* it holds pointers into the pool until its frame's end */
 	if (!r->mp) {
 		return;
+	}
+	for (int i = 0; i < r->mp->meshes; i++) {
+		bust_mchip_destroy(r->ff, r->mp->m[i].chip);
+		r->mp->m[i].chip = NULL;
+		bust_msoft_destroy(r->mp->m[i].soft);
+		r->mp->m[i].soft = NULL;
 	}
 	r->mp->faces = r->mp->meshes = r->mp->nodes = 0;
 	r->mp->dirty0 = r->mp->dirty1 = 0;
@@ -3401,15 +3612,40 @@ void bust_gfx_mesh_reset(bust_renderer *r)
 
 static u32 mesh_layout(bust_renderer const *r) { return gpu(r) ? r->gpu->atlas.layout : 0; }
 
+/* A mesh face's material under the fixed-function pipeline in one word: the texture's id, the palette row, the blend,
+ * whether the frame dithers it (set when its corners are made) and, apart from the material, whether it is a quad. The
+ * faces that follow each other in the frame's order with one material are one run (bust_gfx_end). */
+enum {
+	FF_KEY_ROW = 16, FF_KEY_BLEND = 27,
+	FF_KEY_SHADED = 0x40000000u, FF_KEY_QUAD = 0x80000000u,
+	FF_KEY_MATERIAL = 0x7fffffffu,
+	FF_KEY_NONE = 0xffffffffu   /* no blend is 7: the texture or the row is past its bits */
+};
+
+static u32 ff_key(pool_face const *const pf)
+{
+	u32 const row = pf->row < 0 ? 0u : (u32)pf->row;
+	if (pf->texture >= 0x10000u || row >= 0x800u || pf->blend >= 7) {
+		return FF_KEY_NONE;
+	}
+	return pf->texture | row << FF_KEY_ROW | (u32)pf->blend << FF_KEY_BLEND | (pf->nverts == 4 ? FF_KEY_QUAD : 0);
+}
+
 /* The faces [f0, f1): each one's texture as the back end addresses it now, written into its record. A face whose
  * record changed is marked for the upload. */
 static void mesh_place(bust_renderer *r, int const f0, int const f1)
 {
 	mesh_pool *const mp = r->mp;
+	if (r->ff) {   /* the pipeline's driver addresses a texture by its id: no place to write, the material's word alone */
+		for (int i = f0; i < f1; i++) {
+			mp->ff_key[i] = ff_key(&mp->f[i]);
+		}
+		return;
+	}
 	for (int i = f0; i < f1; i++) {
 		pool_face *pf = &mp->f[i];
 		u16 tex[4] = { 0, 0, 0, 0 }, pal[4] = { 0, 0, 0, 0 };
-		pf->dead = !gpu(r) || !bust_gpu_frame_mesh_place(&r->gpu->f, bust_gpu_tex_of(r->gpu, pf->texture), pf, tex, pal);
+		pf->dead = !gpu(r) || !bust_gpu_frame_mesh_place(&r->gpu->f, bust_gpu_tex_of(r->gpu, pf->texture), pf, mp->v[i].uv, mp->v[i].row, tex, pal);
 		pal[3] = 1;   /* the 3D scene's (a shader effect's shade stage applies) */
 		bust_mesh_rec *const v = &mp->v[i];
 		if (!memcmp(v->tex, tex, sizeof tex) && !memcmp(v->pal, pal, sizeof pal)) {
@@ -3428,6 +3664,70 @@ static void mesh_place(bust_renderer *r, int const f0, int const f1)
 			}
 		}
 	}
+}
+
+/* Whether the meshes a chip can order go to one that transforms them itself (mesh_chip.h): under the fixed-function
+ * pipeline, where its driver can (ff.h). Those are the meshes whose faces are all tested for the depth (the dancers',
+ * the companions'), the layers (a floor, a shadow) and a stage's (bust_mesh_gface.chip). */
+static bool chip_meshes(bust_renderer const *const r)
+{
+	return r->ff && bust_ff_mesh_capable(r->ff);
+}
+
+bool bust_gfx_mesh_layers(bust_renderer const *const r) { return r && chip_meshes(r); }
+
+bool bust_gfx_mesh_layer(bust_renderer const *const r, int const mesh)
+{
+	return r && r->mp && mesh >= 1 && mesh <= r->mp->meshes && r->mp->m[mesh - 1].chip && r->mp->m[mesh - 1].layer;
+}
+
+static bust_mchip_face chip_face_of(pool_face const *const pf)
+{
+	return (bust_mchip_face){ pf->texture, (s16)(pf->texture ? pf->row : 0), pf->blend, pf->zgroup, pf->mask };
+}
+
+/* The mesh just made as the chip's own (records `o`, their tables `soft`), or NULL: not asked for, or it cannot be.
+ * `*layer`: it is one. */
+static bust_mchip *chip_mesh(bust_renderer *const r, bust_mesh_rec const *const o, bust_mesh_gface const *const faces, int const nfaces,
+	bust_msoft const *const soft, bool *const layer)
+{
+	bool tested = chip_meshes(r), layered = tested;
+	for (int i = 0; i < nfaces; i++) {
+		tested = tested && (faces[i].zgroup || faces[i].chip);
+		layered = layered && faces[i].layer && !faces[i].zgroup;
+	}
+	*layer = layered;
+	if (!tested && !layered) {
+		return NULL;
+	}
+	bust_mchip_face *const cf = bust_alloc((size_t)nfaces * sizeof *cf);
+	if (!cf) {
+		return NULL;
+	}
+	for (int i = 0; i < nfaces; i++) {
+		cf[i] = (bust_mchip_face){ faces[i].texture, (s16)(faces[i].texture ? o[i].row : 0), faces[i].blend, faces[i].zgroup, layered && faces[i].mask };
+	}
+	bust_mchip *const c = bust_mchip_create(r->ff, soft, o, cf, nfaces);
+	bust_free(cf);
+	if (c && nfaces > 0 && faces[0].chip) {
+		(void)bust_mchip_hand_back(c, r->ff, o);   /* without it the chip draws what it can of every face */
+	}
+	return c;
+}
+
+static bust_texture const *chip_texture(void *const ctx, u32 const id)
+{
+	return bust_gfx_texture(ctx, id);
+}
+
+/* The depth a chip tests a polygon at (ff.h bust_ff_depth) from its key in the frame's order (key_bits_of: 0x10000 less
+ * the sort depth, a unit of which is 4096 / 341 of distance). */
+static f32 chip_depth_of(u32 const bits)
+{
+	u32 const raw = bits & 0x80000000u ? bits & 0x7fffffffu : ~bits;
+	f32 key;
+	memcpy(&key, &raw, sizeof key);
+	return bust_ff_depth((65536.0f - key) * (4096.0f / 341.0f));
 }
 
 int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, bust_mesh_gface const *const faces, int const nfaces, int const nodes)
@@ -3465,6 +3765,23 @@ int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, b
 		if (!nv || !nf) {
 			return 0;
 		}
+		if (r->ff) {
+			int *const na = bust_realloc(mp->kept_at, (size_t)cap * sizeof *na);
+			if (na) {
+				mp->kept_at = na;
+			}
+			u8 *const ns = bust_realloc(mp->kept_shaded, (size_t)cap);
+			if (ns) {
+				mp->kept_shaded = ns;
+			}
+			u32 *const nk = bust_realloc(mp->ff_key, (size_t)cap * sizeof *nk);
+			if (nk) {
+				mp->ff_key = nk;
+			}
+			if (!na || !ns || !nk) {
+				return 0;
+			}
+		}
 		mp->face_cap = cap;
 	}
 	pool_mesh *const m = &mp->m[mp->meshes];
@@ -3478,6 +3795,8 @@ int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, b
 		pool_face *const pf = &mp->f[m->face0 + i];
 		memset(pf, 0, sizeof *pf);
 		pf->texture = faces[i].texture;
+		pf->mesh = (u8)mp->meshes;
+		pf->row = v[i].row;
 		pf->texels_ver = 0;
 		pf->blend = faces[i].blend;
 		pf->nverts = faces[i].nverts == 3 ? 3 : 4;
@@ -3491,8 +3810,26 @@ int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, b
 		}
 		c->node = (s16)(c->node + m->node0);
 		c->nverts = pf->nverts;
+		if (!pf->texture) {   /* the neutral texel is read where its corners name it (gpu_draw.h BUST_GPU_INSIDE) */
+			memset(c->uv, 0, sizeof c->uv);
+		}
 		memset(c->pad, 0, sizeof c->pad);
 		memset(c->tex, 0xff, sizeof c->tex);   /* no place yet: mesh_place writes and marks it */
+	}
+	m->soft = NULL;
+	m->chip = NULL;
+	m->layer = false;
+	if (r->ff) {
+		m->soft = bust_msoft_create(o, faces, nfaces, m->node0, nodes);
+		if (!m->soft) {
+			return 0;
+		}
+		bool layer = false;
+		m->chip = chip_mesh(r, o, faces, nfaces, m->soft, &layer);
+		m->layer = m->chip && layer;
+		for (int i = 0; i < nfaces && m->layer; i++) {
+			mp->f[m->face0 + i].mask = faces[i].mask;
+		}
 	}
 	mp->faces += nfaces;
 	mp->nodes += nodes;
@@ -3552,6 +3889,23 @@ void bust_gfx_mesh_frame(bust_renderer *const r, int const mesh, bust_mesh_frame
 	mf[2][0] = r->outline_rgb[0]; mf[2][1] = r->outline_rgb[1]; mf[2][2] = r->outline_rgb[2];
 	mf[2][3] = ow;
 	mp->m[mesh - 1].hull = ow > 0.0f;
+	if (m->soft) {
+		bust_msoft_frame sf = { .node_m = (s32 const (*)[3][4])mp->node_m, .node_l = (s32 const (*)[3][4])mp->node_l, .lit = f->lit,
+			.light_model = f->light_model, .h = f->h, .x_shift = f->x_shift,
+			.colour = (u32)f->colour[0] | (u32)f->colour[1] << 8 | (u32)f->colour[2] << 16,
+			.sx = r->viewed ? r->vsx : 1.0f, .sy = r->viewed ? r->vsy : 1.0f, .y0 = r->viewed ? (f32)r->view_y0 : 0.0f,
+			.depths = chip_meshes(r), .deeper = f->deeper,
+			.right = bust_gfx_width(r), .top = r->view_y0, .bottom = r->view_y0 + bust_gfx_height(r), .skip = !r->mesh_skip_off };
+		memcpy(sf.lcm, f->lcm, sizeof sf.lcm);
+		memcpy(sf.bk, f->bk, sizeof sf.bk);
+		mp->visible_mesh = 0;
+		if (m->chip) {
+			bust_mchip_frame(m->chip, r->ff, m->soft, &mp->v[m->face0], &sf);
+			return;
+		}
+		bust_msoft_begin(m->soft, &sf);
+		r->mesh_skipped += bust_msoft_skipped(m->soft);
+	}
 }
 
 void bust_gfx_set_outline(bust_renderer *const r, f32 const *const width, f32 const *const rgb, bool const marks)
@@ -3587,6 +3941,11 @@ void bust_gfx_mesh_rows(bust_renderer *const r, int const mesh, s16 const *const
 			continue;
 		}
 		mp->v[fi].row = row[i];
+		mp->f[fi].row = row[i];
+		if (m->chip) {
+			bust_mchip_face const cf = chip_face_of(&mp->f[fi]);
+			bust_mchip_face_set(m->chip, i, &cf);
+		}
 		mp->f[fi].texels_ver = 0;   /* the row's texels are others */
 		mp->texels_seen = 0;
 		if (mp->dirty1 <= mp->dirty0) {
@@ -3599,21 +3958,228 @@ void bust_gfx_mesh_rows(bust_renderer *const r, int const mesh, s16 const *const
 				mp->dirty1 = fi + 1;
 			}
 		}
+		mesh_place(r, fi, fi + 1);   /* the store's view is the row's (gpu_draw.h bust_gpu_store) */
 	}
+}
+
+/* The faces of `face` the frame draws of a mesh transformed here (bust_msoft_drawn), their places in `face` in kept[]; the
+ * draw group's box takes them. Their count. */
+static int soft_drawn(bust_renderer *const r, pool_mesh const *const m, u32 const *const face, int const n, u32 *const kept)
+{
+	bust_gfx_measure *const gm = r->group >= 0 && !r->unmeasured ? &r->meas[r->group] : NULL;
+	bust_msoft_box box = { 0 };
+	int const drawn = bust_msoft_drawn(m->soft, face, n, kept, gm ? &box : NULL);
+	if (gm && box.corners) {
+		f32 const x0 = (f32)box.x0, x1 = (f32)box.x1, y0 = (f32)box.y0, y1 = (f32)box.y1;
+		gm->x0 = !gm->count || x0 < gm->x0 ? x0 : gm->x0; gm->x1 = !gm->count || x1 > gm->x1 ? x1 : gm->x1;
+		gm->y0 = !gm->count || y0 < gm->y0 ? y0 : gm->y0; gm->y1 = !gm->count || y1 > gm->y1 ? y1 : gm->y1;
+		r->meas_whole[r->group][0] += box.sum_x;
+		r->meas_whole[r->group][1] += box.sum_y;
+		gm->count += box.corners;
+	}
+	return drawn;
+}
+
+int bust_gfx_mesh_chip(bust_renderer const *const r, int const mesh, u32 const **const own)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !r->mp->m[mesh - 1].chip) {
+		return -1;
+	}
+	return bust_mchip_own(r->mp->m[mesh - 1].chip, own);
+}
+
+u16 const *bust_gfx_mesh_points_sz(bust_renderer const *const r, int const mesh)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !r->mp->m[mesh - 1].soft || r->mp->m[mesh - 1].chip) {
+		return NULL;
+	}
+	return bust_msoft_sz(r->mp->m[mesh - 1].soft);
+}
+
+int bust_gfx_mesh_face_point(bust_renderer const *const r, int const mesh, int const face, int const corner)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !r->mp->m[mesh - 1].soft) {
+		return -1;
+	}
+	return bust_msoft_face_point(r->mp->m[mesh - 1].soft, face, corner);
+}
+
+int bust_gfx_mesh_visible(bust_renderer *const r, int const mesh, u32 *const face, int const n)
+{
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !face || n <= 0 || r->screen || r->flat_on) {
+		return n;
+	}
+	mesh_pool *const mp = r->mp;
+	pool_mesh const *const m = &mp->m[mesh - 1];
+	if (m->chip) {   /* the chip orders the others itself: the faces drawn at their own turn alone take a place */
+		int own = 0;
+		for (int k = 0; k < n; k++) {
+			if (face[k] < (u32)m->faces && bust_mchip_face_own(m->chip, (int)face[k])) {
+				face[own++] = face[k];
+			}
+		}
+		return own;
+	}
+	if (!m->soft || !items_reserve(r, (u32)n)) {
+		return n;
+	}
+	u32 *const kept = &r->item_ref[r->item_count];   /* the room the faces' items take next */
+	int const drawn = soft_drawn(r, m, face, n, kept);
+	for (int k = 0; k < drawn; k++) {   /* kept[k] is never under k */
+		face[k] = face[kept[k]];
+	}
+	mp->visible_mesh = mesh;
+	mp->visible_n = drawn;
+	return drawn;
+}
+
+/* Room for `n` handed-back faces. */
+static bool hand_room(mesh_pool *const mp, int const n)
+{
+	if (n <= mp->hand_cap) {
+		return true;
+	}
+	int const cap = n + 64;
+	u32 *const face = bust_realloc(mp->hand_face, (size_t)cap * sizeof *face);
+	if (face) {
+		mp->hand_face = face;
+	}
+	f32 *const depth = bust_realloc(mp->hand_depth, (size_t)cap * sizeof *depth);
+	if (depth) {
+		mp->hand_depth = depth;
+	}
+	if (!face || !depth) {
+		return false;
+	}
+	mp->hand_cap = cap;
+	return true;
+}
+
+/* The faces of a mesh the processor transforms as the frame's items: `face`, `depth` and `zgroup` as
+ * bust_gfx_mesh_faces takes them, `tested` when the list is the one bust_gfx_mesh_visible left; the items' keys and
+ * references go to `kb` and `ir` (room for n, `ir` read as scratch first). Returns the items made. */
+static u32 soft_items(bust_renderer *const r, pool_mesh const *const m, u32 const *const face, f32 const *const depth, u8 const *const zgroup,
+	int const n, bool const tested, u32 *const kb, u32 *const ir)
+{
+	mesh_pool *const mp = r->mp;
+	u32 k = 0;
+	/* The faces the frame draws alone take a place in its order: a back face, one past the console's size or one
+	 * wholly outside the picture goes no further, as a polygon of the scene's pass (bust_gfx_submit). The draw
+	 * group's box takes the drawn ones' corners. */
+	u32 const drawn = tested ? (u32)n : (u32)soft_drawn(r, m, face, n, ir);
+	if (r->measure_only) {
+		return 0;
+	}
+	/* the drawn faces' corners, made now and kept by the pipeline: the sorted walk names them */
+	bool const dithers = r->ps1_colour && !r->no_dither;
+	int *const at = &mp->kept_at[m->face0];
+	int base = -1;
+	f32 sx, sy;
+	if (drawn && bust_msoft_whole(m->soft, &sx, &sy)) {
+		/* in the driver's own memory where it gives it, else through the layer's */
+		bust_ff_direct direct;
+		base = bust_ff_keep_direct(r->ff, (int)drawn * 4, sx, sy, &direct);
+		bust_ff_wvtx *const room = base < 0 ? bust_ff_keep_room(r->ff, (int)drawn * 4) : NULL;
+		if (base >= 0) {
+			bust_ff_keep_direct_end(r->ff, bust_msoft_corners_direct(m->soft, face, tested ? NULL : ir, (int)drawn, &direct, at,
+				&mp->kept_shaded[m->face0], dithers));
+		} else if (room) {
+			base = bust_ff_keep(r->ff, bust_msoft_corners(m->soft, face, tested ? NULL : ir, (int)drawn, room, at, &mp->kept_shaded[m->face0]), sx, sy);
+		}
+	}
+	for (; k < drawn; k++) {   /* a face's place in `face` becomes its item: k never passes the place read */
+		u32 const i = tested ? k : ir[k], fi = (u32)m->face0 + face[i];
+		mp->kept_at[fi] = base < 0 ? -1 : base + mp->kept_at[fi];
+		if (dithers && base >= 0 && mp->ff_key[fi] != FF_KEY_NONE) {
+			mp->ff_key[fi] = (mp->ff_key[fi] & ~FF_KEY_SHADED) | (mp->kept_shaded[fi] ? FF_KEY_SHADED : 0);
+		}
+		if (zgroup) {
+			mp->f[fi].zgroup = zgroup[i] != 0;
+		}
+		kb[k] = key_bits_of(65536.0f - depth[i]);
+		ir[k] = MESH_REF | fi;
+	}
+	return k;
 }
 
 void bust_gfx_mesh_faces(bust_renderer *r, int const mesh, u32 const *const face, f32 const *const depth, u8 const *const zgroup, int const n)
 {
-	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !face || !depth || n <= 0 || r->screen || r->flat_on) {
+	if (!r || !r->mp || mesh < 1 || mesh > r->mp->meshes || !face || !depth || r->screen || r->flat_on) {
 		return;
 	}
 	mesh_pool *const mp = r->mp;
 	pool_mesh const *const m = &mp->m[mesh - 1];
-	if (!items_reserve(r, (u32)n)) {
+	bool const tested = mp->visible_mesh == mesh && mp->visible_n == n;   /* the list bust_gfx_mesh_visible left */
+	mp->visible_mesh = 0;
+	if (n < 0 || (n == 0 && !m->chip) || !items_reserve(r, (u32)n + 1)) {
 		return;
 	}
 	u32 *kb = &r->key_bits[r->item_count], *ir = &r->item_ref[r->item_count];
 	u32 k = 0;
+	if (m->chip) {
+		/* The chip tests and orders the mesh's opaque faces itself: they are one item, at the turn of a depth none of them
+		 * is past (no farther than a mesh's faces go: the layers given a depth of their own stay behind); a face drawn at
+		 * its own turn (a semi-transparent one: the only kind bust_gfx_mesh_visible left) is an item as any face. */
+		if (r->measure_only) {
+			return;
+		}
+		if (m->layer) {   /* a layer: its faces of the frame one item, at the first one's depth */
+			if (n > 0) {
+				bust_mchip_layer(m->chip, face, n);
+				kb[0] = key_bits_of(65536.0f - depth[0]);
+				ir[0] = MESH_REF | MESH_CHIP | (u32)(mesh - 1);
+				r->item_count++;
+				mp->used = true;
+				r->chip_drawn = true;
+			}
+			return;
+		}
+		int handed = 0;
+		for (int i = 0; i < n; i++) {
+			if (face[i] >= (u32)m->faces) {
+				continue;
+			}
+			u32 const fi = (u32)m->face0 + face[i];
+			if (zgroup && mp->f[fi].zgroup != (zgroup[i] != 0)) {
+				mp->f[fi].zgroup = zgroup[i] != 0;
+				bust_mchip_face const cf = chip_face_of(&mp->f[fi]);
+				bust_mchip_face_set(m->chip, (int)face[i], &cf);
+			}
+			if (bust_mchip_face_handed(m->chip, (int)face[i])) {
+				if (hand_room(mp, handed + 1)) {
+					mp->hand_face[handed] = face[i];
+					mp->hand_depth[handed++] = depth[i];
+				}
+			} else if (bust_mchip_face_own(m->chip, (int)face[i])) {
+				kb[k] = key_bits_of(65536.0f - depth[i]);
+				ir[k++] = MESH_REF | fi;
+			}
+		}
+		if (handed) {
+			/* the faces handed back (mesh_chip.h bust_mchip_hand_back): the processor's polygons, as a mesh of its own makes them */
+			bust_msoft_some(m->soft, mp->hand_face, handed);
+			k += soft_items(r, m, mp->hand_face, mp->hand_depth, NULL, handed, false, kb + k, ir + k);
+		}
+		if (bust_mchip_grouped(m->chip)) {
+			f32 const far = bust_mchip_far(m->chip) * (341.0f / 4096.0f);
+			kb[k] = key_bits_of(65536.0f - (far > 5461.0f ? 5461.0f : far));
+			ir[k++] = MESH_REF | MESH_CHIP | (u32)(mesh - 1);
+		}
+		r->item_count += k;
+		if (k) {
+			mp->used = true;
+			r->chip_drawn = true;
+		}
+		return;
+	}
+	if (m->soft) {
+		k = soft_items(r, m, face, depth, zgroup, n, tested, kb, ir);
+		r->item_count += k;
+		if (k) {
+			mp->used = true;
+		}
+		return;
+	}
 	for (int i = 0; i < n; i++) {
 		if (face[i] >= (u32)m->faces) {
 			continue;
@@ -3623,7 +4189,7 @@ void bust_gfx_mesh_faces(bust_renderer *r, int const mesh, u32 const *const face
 			pf->zgroup = zgroup[i] != 0;
 		}
 		pf->hull = m->hull && pf->zgroup && pf->blend == BUST_BLEND_OPAQUE && (mp->v[(u32)m->face0 + face[i]].flags & BUST_MVTX_HULL);
-		kb[k] = key_bits_of((f64)depth[i]);
+		kb[k] = key_bits_of(65536.0f - depth[i]);
 		ir[k++] = MESH_REF | ((u32)m->face0 + face[i]);
 	}
 	r->item_count += k;
@@ -3731,6 +4297,362 @@ static void draw_band(void *const ctx, int const band)
 	}
 }
 
+/* ── the fixed-function pipeline ───────────────────────────────────────────── */
+
+/* The mesh faces of one material that follow each other in the frame's order, their corners kept by the layer
+ * (bust_ff_keep): gathered, they go to it in one call. */
+enum { FF_BATCH = 256 };
+typedef struct {
+	bust_ff_state s;
+	bust_texture const *t;
+	f32 sx, sy;
+	u32 mesh;       /* the faces' mesh: a mesh's corners are kept under its own scale */
+	bool dithers;   /* the frame dithers its shaded faces: they are told from the others */
+	int n;
+	int at[FF_BATCH];
+	u8 nverts[FF_BATCH];
+} ff_batch;
+
+static void ff_batch_flush(bust_renderer *const r, ff_batch *const b)
+{
+	if (b->n) {
+		bust_ff_faces_kept(r->ff, &b->s, b->at, b->nverts, b->n, b->t, b->sx, b->sy);
+		b->n = 0;
+	}
+}
+
+/* The mesh faces of one material that follow each other in the order and whose corners the driver holds: a face is its
+ * word (ff_key) and its corners' place, of any mesh. */
+typedef struct {
+	u32 material;   /* the faces' word under the frame's mask; FF_KEY_NONE: none gathered */
+	u32 mask;       /* FF_KEY_MATERIAL, without the dither's bit in a frame that does not dither */
+	int slot;       /* the material's ready state (ff_material), or -1 */
+	int n, corners;
+	int at[FF_BATCH];
+	u8 nverts[FF_BATCH];
+} ff_held;
+
+static bust_ff_state ff_material_state(u32 const m)
+{
+	return (bust_ff_state){ m & 0xffffu, (m >> FF_KEY_ROW) & 0x7ffu, (u8)((m >> FF_KEY_BLEND) & 7u), 0, (m & FF_KEY_SHADED) != 0, false };
+}
+
+static void ff_mats_reset(bust_renderer *const r)
+{
+	memset(r->ff_mat_key, 0xff, sizeof r->ff_mat_key);
+	r->ff_mat_count = 0;
+	r->ff_mat_epoch = bust_ff_materials(r->ff);
+}
+
+/* The ready state of a material's word (bust_ff_material), or -1: found by the word while the layer's numbers stand, made
+ * ready the first time. */
+static int ff_material(bust_renderer *const r, u32 const material)
+{
+	if (r->ff_mat_epoch != bust_ff_materials(r->ff)) {
+		ff_mats_reset(r);
+	}
+	u32 h = (material * 0x9e3779b1u) >> (32 - FF_MATS_BITS);
+	for (u32 k; (k = r->ff_mat_key[h]) != FF_KEY_NONE; h = (h + 1) & (FF_MATS - 1)) {
+		if (k == material) {
+			return r->ff_mat_slot[h];
+		}
+	}
+	u32 const texture = material & 0xffffu;
+	bust_texture const *const tex = texture ? bust_gfx_texture(r, texture) : NULL;
+	int slot = -1;
+	if (!texture || tex) {
+		bust_ff_state const s = ff_material_state(material);
+		slot = bust_ff_material(r->ff, &s, tex);
+	}
+	if (r->ff_mat_epoch != bust_ff_materials(r->ff)) {   /* the texture was brought back: the numbers before it are gone */
+		ff_mats_reset(r);
+		h = (material * 0x9e3779b1u) >> (32 - FF_MATS_BITS);
+	}
+	if (r->ff_mat_count < FF_MATS / 2) {
+		while (r->ff_mat_key[h] != FF_KEY_NONE) {
+			h = (h + 1) & (FF_MATS - 1);
+		}
+		r->ff_mat_key[h] = material;
+		r->ff_mat_slot[h] = (s16)slot;
+		r->ff_mat_count++;
+	}
+	return slot;
+}
+
+static void ff_held_flush(bust_renderer *const r, ff_held *const h)
+{
+	if (!h->n) {
+		return;
+	}
+	if (h->slot >= 0) {
+		bust_ff_faces_material(r->ff, h->slot, h->at, h->nverts, h->n, h->corners);
+		r->mesh_drawn += (u32)h->n;
+	} else {
+		u32 const texture = h->material & 0xffffu;
+		bust_texture const *const tex = texture ? bust_gfx_texture(r, texture) : NULL;
+		if (!texture || tex) {
+			bust_ff_state const s = ff_material_state(h->material);
+			bust_ff_faces_held(r->ff, &s, h->at, h->nverts, h->n, h->corners, tex);
+			r->mesh_drawn += (u32)h->n;
+		}
+	}
+	h->n = h->corners = 0;
+}
+
+/* A mesh's face to the layer, as its turn comes in the frame's order: named by its kept corners, into the batch of its
+ * material; a face whose corners are not kept, with its corners from the mesh's own transform. */
+static void ff_mesh_face(bust_renderer *const r, u32 const fi, ff_batch *const b)
+{
+	mesh_pool const *const mp = r->mp;
+	pool_face const *const pf = &mp->f[fi];
+	u32 const row = pf->row < 0 ? 0u : (u32)pf->row;
+	int const at = mp->kept_at[fi];
+	bool const shaded = at >= 0 && b->dithers && mp->kept_shaded[fi] != 0;
+	if (b->n && (at < 0 || b->n == FF_BATCH || pf->texture != b->s.texture || row != b->s.row || pf->blend != b->s.blend || shaded != b->s.shaded
+		|| (u32)pf->mesh != b->mesh)) {
+		ff_batch_flush(r, b);
+	}
+	if (b->n) {   /* another of the batch's material */
+		b->at[b->n] = at;
+		b->nverts[b->n++] = pf->nverts;
+		r->mesh_drawn++;
+		return;
+	}
+	bust_texture const *tex = NULL;
+	if (pf->texture) {
+		tex = bust_gfx_texture(r, pf->texture);
+		if (!tex) {
+			return;
+		}
+	}
+	r->mesh_drawn++;
+	pool_mesh const *const m = &mp->m[pf->mesh];
+	bust_ff_state s = { pf->texture, row, pf->blend, 0, shaded, false };
+	f32 sx, sy;
+	bool const whole = bust_msoft_whole(m->soft, &sx, &sy);
+	if (at >= 0) {
+		b->s = s; b->t = tex; b->sx = sx; b->sy = sy; b->mesh = (u32)pf->mesh;
+		b->at[0] = at; b->nverts[0] = pf->nverts;
+		b->n = 1;
+		return;
+	}
+	bool dithered = false;
+	if (whole) {
+		bust_ff_wvtx w[4];
+		int const n = bust_msoft_face_whole(m->soft, (int)fi - m->face0, w, &dithered);
+		s.shaded = dithered;
+		bust_ff_face_whole(r->ff, &s, w, n, tex, sx, sy);
+		return;
+	}
+	bust_ff_vtx v[4];
+	int const n = bust_msoft_face(m->soft, (int)fi - m->face0, v, &dithered);
+	s.shaded = dithered;
+	bust_ff_face(r->ff, &s, v, n, tex);
+}
+
+/* The reference driver: a run drawn by the rasteriser into the renderer's own frame, as a chip would be asked to (the
+ * tests' check of the layer: the pixels are the software path's). A run of one kind of texel is drawn with the other
+ * kind's made transparent: a palette row's entries, or a copy of a direct plane. */
+static void ff_ref_run(void *const self, bust_ff_state const *const s, bust_ff_vtx const *v, int const count, u8 const *const nverts, int const faces)
+{
+	(void)count;
+	bust_renderer *const r = self;
+	bust_texture const *tex = NULL;
+	if (s->texture == BUST_GFX_FRAME_TEXTURE) {
+		if (!r->frame.w) {
+			return;
+		}
+		tex = &r->frame;
+	} else if (s->texture) {
+		tex = bust_gfx_texture(r, s->texture);
+		if (!tex) {
+			return;
+		}
+	}
+	u32 const *lut = tex_lut(r, tex);
+	bust_poly p;
+	memset(&p, 0, sizeof p);
+	p.nverts = 3;
+	p.texture = s->texture;
+	p.clut_row = s->row;
+	p.blend = (bust_blend)s->blend;
+	p.mask = s->mask;
+	u32 one[256];
+	bust_texture cut;
+	u8 *plane = NULL;
+	if (tex && s->texels != (BUST_FF_CLEAR | BUST_FF_SET)) {
+		bool const set = s->texels == BUST_FF_SET;
+		if (lut) {
+			if (s->row >= tex->clut_count) {
+				return;
+			}
+			for (int i = 0; i < 256; i++) {
+				u32 const c = lut[(size_t)s->row * 256 + i];
+				one[i] = c && ((c >> 24) & 1) == (u32)set ? c : 0;
+			}
+			lut = one;
+			p.clut_row = 0;
+		} else if (tex->rgba) {
+			size_t const n = (size_t)tex->w * tex->h;
+			plane = bust_alloc(n * 4);
+			if (!plane) {
+				return;
+			}
+			memcpy(plane, tex->rgba, n * 4);
+			for (size_t i = 0; i < n; i++) {
+				u8 *const a = &plane[i * 4 + 3];
+				if (*a && (*a == 254) != set) {
+					*a = 0;
+				}
+			}
+			cut = *tex;
+			cut.rgba = plane;
+			tex = &cut;
+		}
+	}
+	r->ff_shaded = s->shaded ? 2 : 1;
+	for (int i = 0; i < faces; v += nverts[i], i++) {
+		for (int t = 0; t + 2 < nverts[i]; t++) {   /* a quad: 0 1 2, then 0 2 3 */
+			int const corner[3] = { 0, t + 1, t + 2 };
+			for (int k = 0; k < 3; k++) {
+				bust_ff_vtx const *const c = &v[corner[k]];
+				p.x[k] = c->x; p.y[k] = c->y; p.u[k] = c->u; p.v[k] = c->v;
+				p.r[k] = c->r; p.g[k] = c->g; p.b[k] = c->b;
+			}
+			raster_tri(r, &p, tex, lut, 0, 1, 2, 0, r->height - 1);
+		}
+	}
+	r->ff_shaded = 0;
+	bust_free(plane);
+}
+
+void bust_gfx_attach_ff(bust_renderer *const r, bust_ff *const ff)
+{
+	if (!r) {
+		return;
+	}
+	if (r->ff != ff) {
+		bust_gfx_mesh_reset(r);   /* the meshes were the other pipeline's: a chip's are in its driver's memory */
+	}
+	if (r->ff_reference) {
+		bust_ff_destroy(r->ff);
+		r->ff_reference = false;
+	}
+	r->ff = ff;
+	r->ff_mat_epoch = 0;   /* no pipeline's: the states made ready under the last one are not this one's */
+	if (!ff) {
+		return;
+	}
+	r->flat_w = r->flat_h = 0;   /* the 2D parts are the frame's own under it, as the PS1 types draw them */
+	bust_gfx_set_depth_mode(r, BUST_DEPTH_SORT);
+	for (u32 i = 0; i < r->tex_count; i++) {
+		if (r->tex[i].w) {
+			bust_ff_texture(ff, i + 1, &r->tex[i]);
+		}
+	}
+}
+
+/* The reference driver as a chip that holds a frame's corners (struct ff_ref_held): a run of held faces is drawn from them
+ * as ff_ref_run draws one, under the state given or one made ready. */
+static void ff_ref_begin(void *const self, bust_ff_frame const *const f)
+{
+	(void)f;
+	((bust_renderer *)self)->ff_held->count = 0;
+}
+
+static int ff_ref_keep_direct(void *const self, int const count, f32 const wx, f32 const wy, bust_ff_direct *const out)
+{
+	struct ff_ref_held *const h = ((bust_renderer *)self)->ff_held;
+	if (count <= 0) {
+		return -1;
+	}
+	if (h->count + count > h->cap) {
+		int const cap = (h->count + count) * 2;
+		bust_ff_dvtx *const nv = bust_realloc(h->v, (size_t)cap * sizeof *nv);
+		if (!nv) {
+			return -1;
+		}
+		h->v = nv;
+		h->cap = cap;
+	}
+	bust_ff_places_for(&h->places, wx, wy, (f32)BUST_FF_SUB, (f32)BUST_FF_SUB, 0, 0);
+	int const at = h->count;
+	*out = (bust_ff_direct){ .v = &h->v[at], .places = &h->places, .textured_less = false };
+	h->asked = count;
+	h->count += count;
+	return at;
+}
+
+static void ff_ref_keep_trim(void *const self, int const used)
+{
+	struct ff_ref_held *const h = ((bust_renderer *)self)->ff_held;
+	if (used >= 0 && used <= h->asked) {
+		h->count -= h->asked - used;
+	}
+	h->asked = 0;
+}
+
+static void ff_ref_run_kept(void *const self, bust_ff_state const *const s, int const *const at, u8 const *const nverts, int const faces)
+{
+	struct ff_ref_held const *const h = ((bust_renderer *)self)->ff_held;
+	for (int i = 0; i < faces; i++) {
+		bust_ff_vtx v[4];
+		for (int c = 0; c < nverts[i]; c++) {
+			bust_ff_dvtx const *const d = &h->v[at[i] + c];
+			v[c] = (bust_ff_vtx){ d->x, d->y, (f32)d->u, (f32)d->v, (u8)(d->colour & 0xff), (u8)((d->colour >> 8) & 0xff), (u8)((d->colour >> 16) & 0xff), 0, 0.0f };
+		}
+		ff_ref_run(self, s, v, nverts[i], &nverts[i], 1);
+	}
+}
+
+static bool ff_ref_material(void *const self, int const slot, bust_ff_state const *const s)
+{
+	if (slot < 0 || slot >= BUST_FF_MATERIALS) {
+		return false;
+	}
+	((bust_renderer *)self)->ff_held->mat[slot] = *s;
+	return true;
+}
+
+static void ff_ref_run_material(void *const self, int const slot, int const *const at, u8 const *const nverts, int const faces)
+{
+	ff_ref_run_kept(self, &((bust_renderer *)self)->ff_held->mat[slot], at, nverts, faces);
+}
+
+static bust_ff *ff_reference(bust_renderer *const r, bool const texel_kinds, bool const held)
+{
+	if (!r || gpu(r)) {
+		return NULL;
+	}
+	bust_ff_driver d = { .self = r, .caps = { .texel_kinds = texel_kinds }, .run = ff_ref_run };
+	if (held) {
+		if (!r->ff_held) {
+			r->ff_held = bust_calloc(1, sizeof *r->ff_held);
+		}
+		if (!r->ff_held) {
+			return NULL;
+		}
+		d.begin = ff_ref_begin;
+		d.keep_direct = ff_ref_keep_direct;
+		d.keep_trim = ff_ref_keep_trim;
+		d.run_kept = ff_ref_run_kept;
+		d.material = ff_ref_material;
+		d.run_material = ff_ref_run_material;
+	}
+	bust_ff *const ff = bust_ff_create(&d);
+	if (!ff) {
+		return NULL;
+	}
+	bust_gfx_attach_ff(r, ff);
+	r->ff_reference = true;
+	return ff;
+}
+
+bust_ff *bust_gfx_ff_reference(bust_renderer *const r, bool const texel_kinds) { return ff_reference(r, texel_kinds, false); }
+bust_ff *bust_gfx_ff_reference_held(bust_renderer *const r, bool const texel_kinds) { return ff_reference(r, texel_kinds, true); }
+
+bust_ff *bust_gfx_ff(bust_renderer const *const r) { return r ? r->ff : NULL; }
+
 static void draw_software(bust_renderer *r)
 {
 	/* BUST_RASTER_THREADS=N: the threads, the caller included (1 = none). Otherwise one per BUST_RASTER_PIXELS_PER_THREAD
@@ -3780,8 +4702,9 @@ void bust_gfx_set_flat_layer(bust_renderer *const r, int const w, int const h)
 	if (!r) {
 		return;
 	}
-	r->flat_w = w > 0 && h > 0 ? w : 0;
-	r->flat_h = w > 0 && h > 0 ? h : 0;
+	bool const on = w > 0 && h > 0 && !r->ff;   /* under the fixed-function pipeline the 2D parts are the frame's own */
+	r->flat_w = on ? w : 0;
+	r->flat_h = on ? h : 0;
 }
 
 bool bust_gfx_flat_layer(bust_renderer const *const r) { return r && r->flat_w > 0; }
@@ -4151,6 +5074,10 @@ void bust_gfx_end(bust_renderer *const r)
 		return;
 	}
 	memcpy(r->meas_last, r->meas, sizeof r->meas_last);
+	for (int g = 0; g < BUST_GROUP_COUNT; g++) {
+		r->meas_last[g].sx += (f64)r->meas_whole[g][0];
+		r->meas_last[g].sy += (f64)r->meas_whole[g][1];
+	}
 	up_frame(r);
 	gl_rects_flush(r);   /* the frame's block copies, before any read back, give-up or draw */
 	{   /* the frame's projection for a shader effect's post stage, then none until the next scene gives it again */
@@ -4175,6 +5102,9 @@ void bust_gfx_end(bust_renderer *const r)
 	if (r->item_count == 0) {
 		flat_flush(r);
 		r->ended = true;
+		if (r->ff) {
+			bust_ff_end(r->ff);
+		}
 		if (r->gl) {
 			bust_gl_end(r->gl);
 		}
@@ -4188,15 +5118,24 @@ void bust_gfx_end(bust_renderer *const r)
 	 * skipped. */
 	u32 const *order = NULL;
 	bool const sorted = gpu(r) ? r->depth_mode != BUST_DEPTH_BUFFER : (!r->zbuf || r->depth_mode == BUST_DEPTH_DANCERS);
+	bool const gathered = !gpu(r) && !r->ff;   /* the rasteriser's bands walk the entries in turn; the pipeline takes them as they come */
 	if (sorted) {
-		order = sort_entries(r, !gpu(r));
+		BUST_SECT("sort", order = sort_entries(r, gathered));
 	} else {
-		order = twod_last(r, !gpu(r));
+		order = twod_last(r, gathered);
 	}
 
 	/* A run of mesh faces goes to the back end in one call (it draws them from the meshes' own vertices): the numbers of
 	 * the ones that follow each other in the order, handed over when a polygon comes between or the run is full. */
 	mesh_pool const *const mp = r->mp;
+	ff_batch batch;
+	ff_held held;
+	held.n = held.corners = 0;
+	held.slot = -1;
+	held.material = FF_KEY_NONE;
+	held.mask = r->ps1_colour && !r->no_dither ? FF_KEY_MATERIAL : FF_KEY_MATERIAL & ~FF_KEY_SHADED;
+	batch.n = 0;
+	batch.dithers = r->ps1_colour && !r->no_dither;
 	u32 run[256];
 	int run_n = 0;
 #define RUN_FLUSH() do { \
@@ -4210,6 +5149,46 @@ void bust_gfx_end(bust_renderer *const r)
 		u32 const ref = r->item_ref[order ? order[i] : i];
 		if (ref & MESH_REF) {
 			u32 const fi = ref & ~MESH_REF;
+			if (r->ff && r->chip_drawn) {   /* a mesh the chip transforms: its opaque faces, or one face at its turn */
+				pool_mesh const *const cm = ref & MESH_CHIP ? &mp->m[ref & 0xffffu] : &mp->m[mp->f[fi].mesh];
+				/* a face handed back this frame is the processor's: its kept corners, below */
+				if (cm->chip && ((ref & MESH_CHIP) || !bust_mchip_face_handed(cm->chip, (int)fi - cm->face0))) {
+					ff_held_flush(r, &held);
+					held.material = FF_KEY_NONE;
+					ff_batch_flush(r, &batch);
+					if (ref & MESH_CHIP) {
+						bust_mchip_draw(cm->chip, r->ff, chip_texture, r);
+						r->mesh_drawn += (u32)cm->faces;
+					} else {
+						bust_mchip_draw_face(cm->chip, r->ff, (int)fi - cm->face0, chip_texture, r);
+						r->mesh_drawn++;
+					}
+					continue;
+				}
+			}
+			if (r->ff) {
+				/* a face the driver holds the corners of: its word and its place are all the walk reads */
+				u32 const key = mp->ff_key[fi];
+				int const at = mp->kept_at[fi];
+				if (key != FF_KEY_NONE && at >= 0 && !(at & BUST_FF_KEEP_OWN)) {
+					u32 const material = key & held.mask;
+					if (material != held.material || held.n == FF_BATCH) {
+						ff_held_flush(r, &held);
+						ff_batch_flush(r, &batch);
+						held.material = material;
+						held.slot = ff_material(r, material);
+					}
+					int const nverts = key & FF_KEY_QUAD ? 4 : 3;
+					held.at[held.n] = at;
+					held.nverts[held.n++] = (u8)nverts;
+					held.corners += nverts;
+					continue;
+				}
+				ff_held_flush(r, &held);
+				held.material = FF_KEY_NONE;
+				ff_mesh_face(r, fi, &batch);
+				continue;
+			}
 			if (mp->f[fi].dead) {
 				continue;
 			}
@@ -4221,6 +5200,10 @@ void bust_gfx_end(bust_renderer *const r)
 		}
 		if (run_n) {
 			RUN_FLUSH();
+		}
+		if (r->ff) {   /* before the polygon's texture is asked for: one brought back takes the ready materials with it */
+			ff_held_flush(r, &held);
+			held.material = FF_KEY_NONE;
 		}
 #if defined(__GNUC__)
 		/* the sorted walk jumps through the entries: the one a few ahead is fetched while this one is drawn */
@@ -4266,7 +5249,7 @@ void bust_gfx_end(bust_renderer *const r)
 					fb[3] = v1;
 				}
 			}
-			if (!gpu(r)) {
+			if (!gpu(r) && !ff_chip(r)) {
 				if (!r->frame.w) {
 					continue;
 				}
@@ -4281,6 +5264,14 @@ void bust_gfx_end(bust_renderer *const r)
 		if (gpu(r)) {
 			r->gpu->f.poly_scene = e->scene;
 			bust_gpu_poly(r->gpu, p);
+			continue;
+		}
+		if (r->ff) {
+			ff_batch_flush(r, &batch);
+			if (r->chip_drawn) {
+				bust_ff_set_depth(r->ff, chip_depth_of(r->key_bits[order ? order[i] : i]));
+			}
+			bust_ff_poly(r->ff, p, tex);
 			continue;
 		}
 		e->draw = true;
@@ -4304,6 +5295,14 @@ void bust_gfx_end(bust_renderer *const r)
 	if (run_n) {
 		RUN_FLUSH();
 	}
+	if (r->ff) {
+		ff_held_flush(r, &held);
+		ff_batch_flush(r, &batch);
+		if (r->chip_drawn) {
+			bust_ff_set_depth(r->ff, 0.0f);
+			r->chip_drawn = false;
+		}
+	}
 #undef RUN_FLUSH
 	if (!sorted && r->flat_frame) {
 		/* a depth buffer leaves the frame unsorted; the layer has none and is painted in the sort's order */
@@ -4319,13 +5318,16 @@ void bust_gfx_end(bust_renderer *const r)
 			}
 		}
 	}
-	if (!gpu(r)) {
+	if (!gpu(r) && !r->ff) {
 		draw_software(r);
 	}
 	r->ent_count = 0;
 	r->item_count = 0;
 	flat_flush(r);
 	r->ended = true;
+	if (r->ff) {
+		bust_ff_end(r->ff);
+	}
 	if (r->gl) {
 		bust_gl_end(r->gl);
 	}

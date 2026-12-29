@@ -79,8 +79,9 @@ typedef struct {
 	u16 edit_keys[BUST_EDIT_KEYS_MAX];
 	int edit_key_count;
 	bool console_key;   /* the key under Esc pressed this read (by its place, not its symbol): the debug console */
-	/* The controllers' logical buttons now and at the previous frame, per pad. */
-	u32 ctrl_held[4], ctrl_prev[4];
+	/* The controllers' logical buttons now and at the previous frame, per pad; ctrl_polled: as last read from the pads
+	 * (ctrl_held has a button tapped between two reads too). */
+	u32 ctrl_held[4], ctrl_prev[4], ctrl_polled[4];
 	/* The audio device: the mixer's stream, and the device opened for it apart (Android's low-latency one; 0: the stream's own) */
 	void *audio;
 	u32 audio_dev;
@@ -118,6 +119,7 @@ typedef struct {
 	int render_rate;
 	double cb_music_pos;   /* the music's position after the last audio callback (-1: none), and when (SDL ticks, ns) */
 	u64 cb_ns;
+	double device_period;    /* two of the device's periods in seconds (bust_platform_output_latency), -1 not asked yet */
 	double device_latency;   /* Android: the device's latency measured at the last callback (s), -1 not known */
 	double last_latency;   /* Android: the last one measured on this stream (seconds; the log's) */
 	int xruns;             /* Android: the stream's underruns so far, as AAudio counts them */
@@ -128,6 +130,8 @@ typedef struct {
 	/* Lock the draw rate to the game's own 50 Hz. */
 	int lock_to_game_rate;
 	bool frame_late;          /* bust_platform_wait_frame found the last frame's deadline already past: the machine, not the rate, paces the draws */
+	bool blank_paced;         /* the passes wait on the screen's blanks elsewhere (a chip's driver: app/chip.c bust_chip_pace): bust_platform_wait_frame keeps no deadline */
+	bool blank_slept;         /* and the pass before waited for one: the other threads had their time, and bust_platform_wait_frame gives none */
 	/* The controllers. They are opened once, when the window opens, and
 	 * the hot-plug events keep the list current: nothing polls. */
 	bust_pads pads;
@@ -255,6 +259,11 @@ void bust_platform_present_sized(bust_platform *p, u32 const *pixels, int w, int
  * `present_gl` scales the renderer's frame into the window and swaps. */
 bool bust_platform_open_gl(bust_platform *p, char const *title, int w, int h);
 void *bust_platform_gl_getproc(char const *name);
+/* The same with no video of SDL's at all: a graphics chip's own driver draws and shows the frames (gfx/ff.h, the machine's chip).
+ * `present_bare` does a present's other work (the events, the picture's place in the driver's output of ow x oh pixels:
+ * pic_x to pic_h; SDL's window there has a size of its own, not the screen's) and leaves the showing to the driver. */
+bool bust_platform_open_bare(bust_platform *p, char const *title, int w, int h);
+void bust_platform_present_bare(bust_platform *p, int ow, int oh);
 /* Rebuilds the window for the other renderer (an OpenGL 3.3 core context when `gl`, else an SDL renderer and a streaming
  * texture of the framebuffer's size) at the window's current size, keeping the audio and the controllers. The window
  * comes back windowed: bust_platform_set_window puts its kind back. False (and no window) when it cannot be made. */
@@ -350,6 +359,9 @@ bool bust_platform_input_pending(bust_platform const *p);
 void bust_platform_drop_motion(bust_platform const *p);
 /* The frame clock starts over from now: no catch-up frames for a time the loop was frozen (the background freeze). */
 void bust_platform_reset_clock(void);
+/* When the screen's last blank came (bust_platform_micros; 0 none): a loop paced by the blanks (bust_platform.blank_paced)
+ * tells it after each one it waited for, and bust_platform_wait_frame reads the game's clock there. */
+void bust_platform_blank_at(u64 us);
 void bust_platform_close(bust_platform *p);
 
 /* Sets the framebuffer's size (the frames presented from now on), how the picture is fitted into the window, and the
@@ -410,6 +422,9 @@ bool bust_platform_present_gl_external(bust_platform *p, struct bust_gl *gl);
 /* A phone or tablet build: 0 none (a desktop), 1 Android, 2 iOS (app/settings.h BUST_OS_*). One window, the system's
  * own way out (Home). */
 int bust_platform_mobile(void);
+/* A device with no disc window (app/disc_setup.h) and no dialogs to pick a disc in: a phone, a PSP. The packs' folders
+ * are looked through at the start instead (app/packs.h). */
+bool bust_platform_packs_only(void);
 /* Sends the app behind the others, as a root activity's Back does on Android (it keeps running and comes back where it
  * was); nothing elsewhere. */
 void bust_platform_send_to_back(bust_platform const *p);
@@ -435,6 +450,10 @@ double bust_platform_input_latency(bust_platform const *p);
  * ambience on slots 0x15 / 0x16 (hard left / hard right). A clip on the same slot is cut first. */
 void bust_platform_play_voice(bust_platform *p, int slot, s16 const *pcm, u32 frames, u32 rate,
 	s32 loop_start, int vol_l, int vol_r);
+/* The same voice on a mono clip as the disc stores it: `size` bytes of SPU-ADPCM blocks holding `frames` samples, copied
+ * and decoded by the mixer as they play (app/mixer.h bust_mixer_play_vag), so starting the clip decodes nothing. */
+void bust_platform_play_vag(bust_platform *p, int slot, u8 const *vag, u32 size, u32 frames, u32 rate,
+	s32 loop_start, int vol_l, int vol_r);
 /* Sets the levels of the voice playing on `slot` (fn_800353b0). */
 void bust_platform_set_slot_volume(bust_platform *p, int slot, int vol_l, int vol_r);
 /* Cuts the voice on `slot`. */
@@ -453,6 +472,10 @@ void bust_platform_play(bust_platform *p, s16 const *pcm, u32 frames, u32 rate,
  * (BUST_MIXER_SLOT_MOVIE for a movie's sound, cut by stop_slot when the movie stops). */
 void bust_platform_play_stereo(bust_platform *p, int slot, s16 const *pcm, u32 frames, u32 rate,
 	int volume);
+/* A stream of stereo frames at `rate` on `slot`, read by the audio thread as it plays (app/mixer.h
+ * bust_mixer_play_stream): a movie's sound, of which nothing is decoded ahead. `read` and `user` must stay good until
+ * the slot is stopped (bust_platform_stop_slot returns with no call of `read` in flight). */
+void bust_platform_play_stream(bust_platform *p, int slot, bust_mixer_stream_fn read, void *user, u32 rate, int volume);
 
 /* The same on a voice slot: a clip already playing on `slot` is cut first (the
  * original's sfx_play_slot, e.g. slot 0x17, the announcer). */

@@ -108,6 +108,9 @@ typedef struct {
 
 void bust_attack_init(bust_attack *a, int dancer, int side);
 
+/* What the attack's first event would otherwise make in mid-round (its art's table for the script), made now. */
+void bust_attack_warm(bust_attack const *a, bust_attack_art const *art);
+
 
 /* char_event_b: the clip's type-0x10 event `arg` with `timer` ticks of the clip left. `own` / `other` are the dancers'
  * positions (CharStruct + 0x36f4), `other_scale` the other dancer's CH_FX_INTENSITY, `body` the attacker's nodes, `other_body`

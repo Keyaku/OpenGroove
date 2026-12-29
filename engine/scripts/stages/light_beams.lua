@@ -17,8 +17,7 @@ local M = {}
 
 local RADIUS, HEIGHT, TURN = 8000, -6000, 8
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function rcos(a) return rsin(a + 0x400) end
 
 -- SquareRoot0 (0x8004a5e0), as an integer square root
@@ -30,7 +29,7 @@ local function isqrt(v)
 	return r
 end
 
-local function mid(a, b) return { idiv(a[1] + b[1], 2), idiv(a[2] + b[2], 2), idiv(a[3] + b[3], 2) } end
+local function mid(a, b, o) o[1], o[2], o[3] = idiv(a[1] + b[1], 2), idiv(a[2] + b[2], 2), idiv(a[3] + b[3], 2) end
 
 function M.init(self, ctx)
 	local p = self.params
@@ -47,8 +46,11 @@ function M.init(self, ctx)
 		end
 		self.beams[b + 1] = beam
 	end
-	self.quads, self.floors, self.lit = {}, {}, {}
+	-- kept between frames: the light's place, and each beam's centre (its points do not move) and rows
+	self.quads, self.floors, self.lit, self.place, self.centre, self.rows = {}, {}, {}, {}, {}, {}
 	for b = 1, #self.beams do
+		local beam = self.beams[b]
+		self.centre[b] = { idiv(beam[1][1] + beam[2][1] + beam[3][1], 3), idiv(beam[1][2] + beam[2][2] + beam[3][2], 3), idiv(beam[1][3] + beam[2][3] + beam[3][3], 3) }
 		self.quads[b] = bust.scene.quads(12, { near = 0x120, cull = true, bins = 0x120 })
 		self.floors[b] = bust.scene.quads(1, { tri = true, near = 0x180, less = 0xa, bins = 0x18a })
 	end
@@ -70,9 +72,11 @@ function M.frame(self, ctx, dt)
 	M.show(self)
 end
 
--- the light's place
-function M.light(self)
-	return { idiv(rcos(self.angle) * RADIUS, 0x1000), HEIGHT, idiv(rsin(self.angle) * RADIUS, 0x1000) }
+-- the light's place, written into `out` when given
+function M.light(self, out)
+	out = out or {}
+	out[1], out[2], out[3] = idiv(rcos(self.angle) * RADIUS, 0x1000), HEIGHT, idiv(rsin(self.angle) * RADIUS, 0x1000)
+	return out
 end
 
 -- a beam's light level (0..0x1000): the cosine in x / z between its centre and the direction away from the light, from
@@ -88,18 +92,19 @@ function M.level(c, L)
 	return cs > 0 and cs or 0
 end
 
--- a beam's five rows of three points: the points, a quarter, a half and three quarters of the way, and the floor
-function M.rows(beam, L)
-	local floor = {}
-	for k = 1, 3 do
-		local p = beam[k]
-		floor[k] = { p[1] + idiv(L[1] * p[2], -L[2]), 0, p[3] + idiv(L[3] * p[2], -L[2]) }
+-- a beam's five rows of three points: the points, a quarter, a half and three quarters of the way, and the floor; written
+-- into `r` (the rows of a call before) when given
+function M.rows(beam, L, r)
+	if not r then
+		r = { beam }
+		for s = 2, 5 do r[s] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } } end
 	end
-	local r = { beam, {}, {}, {}, floor }
 	for k = 1, 3 do
-		r[3][k] = mid(beam[k], floor[k])
-		r[2][k] = mid(beam[k], r[3][k])
-		r[4][k] = mid(r[3][k], floor[k])
+		local p, f, half = beam[k], r[5][k], r[3][k]
+		f[1], f[2], f[3] = p[1] + idiv(L[1] * p[2], -L[2]), 0, p[3] + idiv(L[3] * p[2], -L[2])
+		mid(p, f, half)
+		mid(p, half, r[2][k])
+		mid(half, f, r[4][k])
 	end
 	return r
 end
@@ -108,7 +113,7 @@ local function scaled(c, lvl) return c < 0 and 0 or idiv(c * lvl, 0x1000) end
 
 -- a row's colour: the fade less s fifths of it, times the beam's level
 local function row_colour(f, s, lvl)
-	return { scaled(f[1] - idiv(s * f[1], 5), lvl), scaled(f[2] - idiv(s * f[2], 5), lvl), scaled(f[3] - idiv(s * f[3], 5), lvl) }
+	return scaled(f[1] - idiv(s * f[1], 5), lvl), scaled(f[2] - idiv(s * f[2], 5), lvl), scaled(f[3] - idiv(s * f[3], 5), lvl)
 end
 
 -- each beam lit (its level over 0) by rows of three additive gouraud quads from the points to the floor, a fifth dimmer a
@@ -116,35 +121,39 @@ end
 -- third of the colour; the view's facing test (its forward axis . the beam's centre >= 0) in the draw
 function M.show(self)
 	if not self.quads then return end
-	local L = M.light(self)
+	local L, fade, lit, scene = M.light(self, self.place), self.fade, self.lit, bust.scene
 	for b, beam in ipairs(self.beams) do
-		local q, fl = self.quads[b], self.floors[b]
-		local c = { idiv(beam[1][1] + beam[2][1] + beam[3][1], 3), idiv(beam[1][2] + beam[2][2] + beam[3][2], 3), idiv(beam[1][3] + beam[2][3] + beam[3][3], 3) }
+		local q, fl, c = self.quads[b], self.floors[b], self.centre[b]
 		local lvl = self.on and M.level(c, L) or 0
 		if lvl > 0 then
-			local r = M.rows(beam, L)
-			local n = 0
+			local r = M.rows(beam, L, self.rows[b])
+			self.rows[b] = r
+			local was, n = lit[b], 0
+			local ar, ag, ab = row_colour(fade, 0, lvl)
 			for s = 0, 3 do
-				local ca, cb = row_colour(self.fade, s, lvl), row_colour(self.fade, s + 1, lvl)
+				local br, bg, bb = row_colour(fade, s + 1, lvl)
+				local top, bottom = r[s + 1], r[s + 2]
 				for k = 1, 3 do
 					local k2 = k % 3 + 1
 					n = n + 1
-					if self.lit[b] then bust.scene.quad_at(q, n, r[s + 1][k], r[s + 1][k2], r[s + 2][k], r[s + 2][k2])
-					else bust.scene.quad(q, n, r[s + 1][k], r[s + 1][k2], r[s + 2][k], r[s + 2][k2], 0, 0, 0, 0, -1, 0, 0, "additive") end
-					bust.scene.quad_colours(q, n, ca[1], ca[2], ca[3], cb[1], cb[2], cb[3])
-					bust.scene.quad_face(q, n, c[1], c[2], c[3])
+					if was then scene.quad_at(q, n, top[k], top[k2], bottom[k], bottom[k2])
+					else scene.quad(q, n, top[k], top[k2], bottom[k], bottom[k2], 0, 0, 0, 0, -1, 0, 0, "additive") end
+					scene.quad_colours(q, n, ar, ag, ab, br, bg, bb)
+					scene.quad_face(q, n, c[1], c[2], c[3])
 				end
+				ar, ag, ab = br, bg, bb
 			end
-			local f = { scaled(idiv(self.fade[1], 3), lvl), scaled(idiv(self.fade[2], 3), lvl), scaled(idiv(self.fade[3], 3), lvl) }
-			if self.lit[b] then bust.scene.quad_at(fl, 1, r[5][1], r[5][2], r[5][3], r[5][3])
-			else bust.scene.quad(fl, 1, r[5][1], r[5][2], r[5][3], r[5][3], 0, 0, 0, 0, -1, 0, 0, "additive") end
-			bust.scene.quad_colours(fl, 1, f[1], f[2], f[3], f[1], f[2], f[3])
-			bust.scene.quad_face(fl, 1, c[1], c[2], c[3])
-			self.lit[b] = true
-		else
-			self.lit[b] = false
-			for n = 1, 12 do bust.scene.quad_off(q, n) end
-			bust.scene.quad_off(fl, 1)
+			local fr, fg, fb = scaled(idiv(fade[1], 3), lvl), scaled(idiv(fade[2], 3), lvl), scaled(idiv(fade[3], 3), lvl)
+			local floor = r[5]
+			if was then scene.quad_at(fl, 1, floor[1], floor[2], floor[3], floor[3])
+			else scene.quad(fl, 1, floor[1], floor[2], floor[3], floor[3], 0, 0, 0, 0, -1, 0, 0, "additive") end
+			scene.quad_colours(fl, 1, fr, fg, fb, fr, fg, fb)
+			scene.quad_face(fl, 1, c[1], c[2], c[3])
+			lit[b] = true
+		elseif lit[b] ~= false then   -- its quads are taken off once, as it goes dark (and at the first frame)
+			lit[b] = false
+			for n = 1, 12 do scene.quad_off(q, n) end
+			scene.quad_off(fl, 1)
 		end
 	end
 end

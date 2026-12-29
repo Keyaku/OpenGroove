@@ -127,20 +127,20 @@ static vlc_entry const vlc_codes[] = {
 	{ 0x001f, 16, 27,  1 },
 };
 
-enum { VLC_BITS = 16 };
-
 typedef struct {
 	u8 len;      /* 0 = not a code */
 	u8 run;
 	u8 level;
 } vlc_slot;
 
-static vlc_slot vlc_lookup[1 << VLC_BITS];
+/* The lookup by the stream's next 16 bits. A code of 8 bits or fewer is told by the first 8 (`vlc_short`); the longer
+ * ones (10 to 16 bits) all begin with six zeros, and are told by the 10 bits after them (`vlc_long`). Every value that
+ * starts with a code maps to it. */
+enum { VLC_SHORT_BITS = 8, VLC_LONG_BITS = 10 };
+static vlc_slot vlc_short[1 << VLC_SHORT_BITS], vlc_long[1 << VLC_LONG_BITS];
 static u8 vlc_of[64][64];   /* a (run, level)'s entry in vlc_codes plus one; 0: the escape */
 static bool vlc_ready;
 
-/* The lookup is indexed by the next 16 bits of the stream: every 16-bit value
- * that starts with a code maps to it. */
 static void vlc_init(void)
 {
 	if (vlc_ready) {
@@ -150,22 +150,30 @@ static void vlc_init(void)
 	for (size_t i = 0; i < sizeof(vlc_codes) / sizeof(vlc_codes[0]); i++) {
 		vlc_entry const *const e = &vlc_codes[i];
 		vlc_of[e->run][e->level] = (u8)(i + 1);
-		u32 const first = (u32)e->code << (VLC_BITS - e->len);
-		u32 const count = 1u << (VLC_BITS - e->len);
-		for (u32 k = 0; k < count; k++) {
-			vlc_slot *const s = &vlc_lookup[first + k];
-			s->len = e->len;
-			s->run = e->run;
-			s->level = e->level;
+		bool const is_short = e->len <= VLC_SHORT_BITS;
+		int const spare = (is_short ? VLC_SHORT_BITS : 16) - e->len;   /* the bits after the code in the table's index */
+		vlc_slot *const table = is_short ? vlc_short : vlc_long;
+		u32 const first = (u32)e->code << spare;
+		for (u32 k = 0; k < 1u << spare; k++) {
+			vlc_slot *const slot = &table[first + k];
+			slot->len = e->len;
+			slot->run = e->run;
+			slot->level = e->level;
 		}
 	}
 	vlc_ready = true;
 }
 
+/* The slot of the code the 16 bits `next` start with. */
+static inline vlc_slot const *vlc_at(u32 const next)
+{
+	return next >> VLC_LONG_BITS ? &vlc_short[next >> (16 - VLC_SHORT_BITS)] : &vlc_long[next];
+}
+
 int bust_mdec_ac_read(u32 const next, int *const run, int *const level)
 {
 	vlc_init();
-	vlc_slot const *const s = &vlc_lookup[next & 0xffff];
+	vlc_slot const *const s = vlc_at(next & 0xffff);
 	*run = s->run;
 	*level = s->level;
 	return s->len;
@@ -184,13 +192,6 @@ int bust_mdec_ac_code(int const run, int const level, u32 *const code)
 
 /* The zig-zag scan: the k-th coefficient of a block's code stream goes to
  * this raster position (row * 8 + column). */
-static u8 const zigzag[64] = {
-	 0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
-	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
-	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
-	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
-};
-
 /* The quantisation matrix the console's games load (the MPEG-1 default intra
  * matrix), in raster order. */
 static u8 const quant[64] = {
@@ -234,13 +235,22 @@ static u32 word_at(bits const *const b, size_t const index)
 	return (u32)b->d[o] | ((u32)b->d[o + 1] << 8);
 }
 
-/* The next 16 bits, without taking them. */
-static u32 peek16(bits const *const b)
+/* The next 32 bits, without taking them (zeros past the stream's end). */
+static inline u32 peek32(bits const *const b)
 {
 	size_t const w = b->pos >> 4;
-	u32 const window = (word_at(b, w) << 16) | word_at(b, w + 1);
-	return (window << (b->pos & 15)) >> 16 & 0xffff;
+	unsigned const shift = b->pos & 15;
+	u32 w0, w1, w2;
+	if (w * 2 + 6 <= b->size) {
+		u8 const *const p = b->d + w * 2;
+		w0 = rd16(p); w1 = rd16(p + 2); w2 = rd16(p + 4);
+	} else {
+		w0 = word_at(b, w); w1 = word_at(b, w + 1); w2 = word_at(b, w + 2);
+	}
+	return (w0 << 16 | w1) << shift | w2 >> (16 - shift);
 }
+
+static u32 peek16(bits const *const b) { return peek32(b) >> 16; }
 
 static u32 take(bits *const b, int n)
 {
@@ -249,8 +259,6 @@ static u32 take(bits *const b, int n)
 	return v;
 }
 
-static bool exhausted(bits const *b) { return b->pos > b->size * 8; }
-
 /* ── arithmetic helpers: portable shifts of negative values ────────────────── */
 
 static s64 shr_floor(s64 const v, int n)
@@ -258,11 +266,9 @@ static s64 shr_floor(s64 const v, int n)
 	return v >= 0 ? v >> n : ~(~v >> n);
 }
 
-/* v / 2^n rounded to nearest, halves up: the floor of v / 2^n, plus the bit
- * just below it. */
-static s64 shr_round(s64 const v, int n)
+static s32 shr_floor32(s32 const v, int n)
 {
-	return shr_floor(v, n) + (shr_floor(v, n - 1) & 1);
+	return v >= 0 ? v >> n : ~(~v >> n);
 }
 
 /* ── one block ─────────────────────────────────────────────────────────────── */
@@ -287,9 +293,31 @@ static int dc_size(bits *b, bool const chroma)
 	return -1;
 }
 
+/* A frame's own tables: by a coefficient's place k in the stream's order, its scale (the matrix's entry times the frame's
+ * quantiser scale). */
+typedef struct {
+	s32 scale[64];
+} frame_scale;
+
+/* By k: the coefficient's place in the block, and the bits it sets in a block's mask (below). */
+static u8 const zigzag_place[64] = {
+	 0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
+	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
+	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
+};
+enum { MASK_AC = 0x100, MASK_COLUMNS = 16 };
+static u32 place_mask[64];
+
 /* Decodes a block's codes into `coef` (raster order, dequantised). `pred` is NULL for version 2 (a plain 10-bit DC), else
- * the block's component's running DC (version 3). */
-static bust_mdec_status read_block(bits *b, int qscale, s32 coef[64], s32 *pred, bool const chroma)
+ * the block's component's running DC (version 3). `mask`: a bit for each row of `coef` that holds a coefficient, MASK_AC
+ * when any but the DC is set, and from bit MASK_COLUMNS a bit for each column that holds one; `magnitude`: the
+ * coefficients' magnitudes summed.
+ *
+ * The codes are read through a window of the stream's next bits, the first in its top bit: `have` of them, zeros under
+ * them, the stream's next unread word at `next`. Words go in under the window's bits until it holds more than 16, so a
+ * code and its sign (17 bits at most) are whole in it; the place in the stream is next * 16 - have. */
+static bust_mdec_status read_block(bits *b, frame_scale const *const fs, s32 coef[64], s32 *pred, bool const chroma, u32 *const mask, u32 *const magnitude)
 {
 	memset(coef, 0, 64 * sizeof(s32));
 	s32 dc;
@@ -314,69 +342,239 @@ static bust_mdec_status read_block(bits *b, int qscale, s32 coef[64], s32 *pred,
 		dc = *pred * 4;
 	}
 	coef[0] = dc * (s32)quant[0];
+	u32 sum = (u32)(coef[0] < 0 ? -coef[0] : coef[0]), set = place_mask[0] & ~(u32)MASK_AC;
 
+	u8 const *const d = b->d;
+	size_t const words = b->size / 2, end = b->size * 8;
+	size_t next = (b->pos >> 4) + 2;
+	u32 win = (word_at(b, next - 2) << 16 | word_at(b, next - 1)) << (b->pos & 15);
+	int have = 32 - (int)(b->pos & 15);
 	int k = 0;   /* the position of the last coefficient set */
 	for (;;) {
-		if (exhausted(b)) {
+		if (next * 16 - (size_t)have > end) {
 			return BUST_MDEC_TRUNCATED;
 		}
-		u32 const next = peek16(b);
-		if ((next >> 14) == 0x2) {           /* 10: end of block */
-			b->pos += 2;
+		while (have <= 16) {   /* twice when the window is empty */
+			win |= (next < words ? (u32)rd16(d + next * 2) : 0) << (16 - have);
+			have += 16;
+			next++;
+		}
+		if ((win >> 30) == 0x2) {           /* 10: end of block */
+			b->pos = next * 16 - (size_t)(have - 2);
+			*mask = set;
+			*magnitude = sum;
 			return BUST_MDEC_OK;
 		}
 		int run, level;
-		if ((next >> 10) == 0x1) {           /* 000001: escape */
-			b->pos += 6;
-			run = (int)take(b, 6);
-			level = (s32)take(b, 10);
+		if ((win >> 26) == 0x1) {           /* 000001: escape, a 6-bit run and a 10-bit level after it */
+			win <<= 6;
+			have -= 6;
+			if (have <= 16) {
+				win |= (next < words ? (u32)rd16(d + next * 2) : 0) << (16 - have);
+				have += 16;
+				next++;
+			}
+			run = (int)(win >> 26);
+			level = (int)(win >> 16 & 1023);
 			if (level >= 512) {
 				level -= 1024;
 			}
+			win <<= 16;
+			have -= 16;
 		} else {
-			vlc_slot const *const s = &vlc_lookup[next];
-			if (!s->len) {
+			vlc_slot const *const slot = vlc_at(win >> 16);
+			int const len = slot->len;
+			if (!len) {
 				return BUST_MDEC_BAD_CODE;
 			}
-			b->pos += s->len;
-			run = s->run;
-			level = s->level;
-			if (take(b, 1)) {
-				level = -level;
-			}
+			run = slot->run;
+			level = win >> (31 - len) & 1 ? -(int)slot->level : (int)slot->level;   /* the sign's bit follows the code */
+			win <<= len + 1;
+			have -= len + 1;
 		}
 		k += run + 1;
 		if (k > 63) {
 			return BUST_MDEC_BAD_RUN;
 		}
 		if (level != 0) {
-			s32 const v = level * (s32)quant[zigzag[k]] * qscale + 4;
-			coef[zigzag[k]] = (s32)shr_floor(v, 3);
+			s32 const v = shr_floor32(level * fs->scale[k] + 4, 3);
+			coef[zigzag_place[k]] = v;
+			set |= place_mask[k];
+			sum += (u32)(v < 0 ? -v : v);
 		}
 	}
 }
 
-/* The two-pass integer IDCT: out[x + y*8] from coef[x + i*8] (column x). */
-static void idct(s32 const coef[64], s32 out[64])
+/* A row of the first pass: out[x * 8] = the sum over the row's eight coefficients v[k] of v[k] times the matrix's row k
+ * at x, for a block whose first sums fit 32 bits. The matrix's rows mirror about their middle: an even row's entry at
+ * 7 - x is its entry at x, an odd row's is minus its entry at x, less one (its negative entries are one further from
+ * zero). So the even rows' sum and the odd rows' give the first four x, and their difference less the odd values' own
+ * sum the other four: half the products, and every sum exact. */
+static void row_sums(s32 const *const cosine, s32 const v[8], s32 *const out)
 {
-	s64 temp[64];
-	for (int x = 0; x < 8; x++) {
-		for (int y = 0; y < 8; y++) {
+	s32 const v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3], v4 = v[4], v5 = v[5], v6 = v[6], v7 = v[7];
+	s64 const ones = (s64)v1 + v3 + v5 + v7;
+	for (int x = 0; x < 4; x++) {
+		s32 const *const c = cosine + x;   /* the matrix's column at x: c[k * 8] is row k's entry */
+		s64 const even = (s64)c[0] * v0 + (s64)c[16] * v2 + (s64)c[32] * v4 + (s64)c[48] * v6;
+		s64 const odd = (s64)c[8] * v1 + (s64)c[24] * v3 + (s64)c[40] * v5 + (s64)c[56] * v7;
+		out[x * 8] = (s32)(even + odd);
+		out[(7 - x) * 8] = (s32)(even - odd - ones);
+	}
+}
+
+/* The same for a row whose coefficients are its first four alone, and its first two. */
+static void row_sums4(s32 const *const cosine, s32 const v[8], s32 *const out)
+{
+	s32 const v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3];
+	s64 const ones = (s64)v1 + v3;
+	for (int x = 0; x < 4; x++) {
+		s32 const *const c = cosine + x;
+		s64 const even = (s64)c[0] * v0 + (s64)c[16] * v2;
+		s64 const odd = (s64)c[8] * v1 + (s64)c[24] * v3;
+		out[x * 8] = (s32)(even + odd);
+		out[(7 - x) * 8] = (s32)(even - odd - ones);
+	}
+}
+
+static void row_sums2(s32 const *const cosine, s32 const v[8], s32 *const out)
+{
+	s32 const v0 = v[0], v1 = v[1];
+	for (int x = 0; x < 4; x++) {
+		s32 const *const c = cosine + x;
+		s64 const even = (s64)c[0] * v0, odd = (s64)c[8] * v1;
+		out[x * 8] = (s32)(even + odd);
+		out[(7 - x) * 8] = (s32)(even - odd - v1);
+	}
+}
+
+/* The rounding of a sum to its 32 bits above the binary point, halves up: 2^31 added, then the floor. */
+#define ROUND_BIAS ((s64)1 << 31)
+
+/* A column of the second pass: out[y * 8] = the sum over the column's eight first sums v[i] of v[i] times the matrix's
+ * row i at y, rounded and cut to a sample's range. Each sum is written out, a product after the other, the rounding's
+ * half in it: a processor with a multiply-and-add instruction keeps the whole sum in its accumulator, which takes
+ * fewer instructions than half the products with their sums put together afterwards. */
+static void column_samples(s32 const *const cosine, s32 const v[8], s32 *const out)
+{
+	s32 const v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3], v4 = v[4], v5 = v[5], v6 = v[6], v7 = v[7];
+	for (int y = 0; y < 8; y++) {
+		s32 const *const c = cosine + y;
+		s64 const sum = (s64)c[0] * v0 + (s64)c[8] * v1 + (s64)c[16] * v2 + (s64)c[24] * v3 + (s64)c[32] * v4 + (s64)c[40] * v5
+			+ (s64)c[48] * v6 + (s64)c[56] * v7 + ROUND_BIAS;
+		out[y * 8] = clampi((s32)shr_floor(sum, 32), -128, 127);
+	}
+}
+
+/* The same for a column whose first sums are zero from the fifth row on, and from the third. */
+static void column_samples4(s32 const *const cosine, s32 const v[8], s32 *const out)
+{
+	s32 const v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3];
+	for (int y = 0; y < 8; y++) {
+		s32 const *const c = cosine + y;
+		s64 const sum = (s64)c[0] * v0 + (s64)c[8] * v1 + (s64)c[16] * v2 + (s64)c[24] * v3 + ROUND_BIAS;
+		out[y * 8] = clampi((s32)shr_floor(sum, 32), -128, 127);
+	}
+}
+
+static void column_samples2(s32 const *const cosine, s32 const v[8], s32 *const out)
+{
+	s32 const v0 = v[0], v1 = v[1];
+	for (int y = 0; y < 8; y++) {
+		s32 const *const c = cosine + y;
+		s64 const sum = (s64)c[0] * v0 + (s64)c[8] * v1 + ROUND_BIAS;
+		out[y * 8] = clampi((s32)shr_floor(sum, 32), -128, 127);
+	}
+}
+
+/* The matrix as the two passes read it: through a pointer the compiler cannot follow. Where it knows the entries, a
+ * compiler for a 32-bit processor writes the passes' 64-bit products and sums as runs of shifts and adds of two words
+ * (psp-gcc at -O3: 8,800 instructions run a block, 2,700 through the pointer), where the processor's multiply and its
+ * multiply-and-add make each product in one. */
+static s32 const *volatile matrix_at = cosine;
+
+/* A block whose coefficients' magnitudes sum to this or less has first sums of 32 bits: the matrix's largest entry is
+ * 32139. */
+enum { NARROW_MAX = 0x7fffffff / 32139 };
+
+/* A block with first sums past 32 bits (levels near the largest at a high quantiser scale): the definition's two
+ * passes as they stand, in 64 bits. */
+static void idct_wide(s32 const coef[64], s32 out[64])
+{
+	s64 temp[64];   /* [x * 8 + i]: row i's sum at x */
+	for (int i = 0; i < 8; i++) {
+		for (int x = 0; x < 8; x++) {
 			s64 sum = 0;
-			for (int i = 0; i < 8; i++) {
-				sum += (s64)coef[x + i * 8] * cosine[y + i * 8];
+			for (int k = 0; k < 8; k++) {
+				sum += (s64)coef[k + i * 8] * cosine[x + k * 8];
 			}
-			temp[x + y * 8] = sum;
+			temp[x * 8 + i] = sum;
 		}
 	}
 	for (int x = 0; x < 8; x++) {
 		for (int y = 0; y < 8; y++) {
-			s64 sum = 0;
+			s64 sum = ROUND_BIAS;
 			for (int i = 0; i < 8; i++) {
-				sum += (s64)cosine[x + i * 8] * temp[i + y * 8];
+				sum += temp[x * 8 + i] * cosine[y + i * 8];
 			}
-			out[x + y * 8] = clampi((s32)shr_round(sum, 32), -128, 127);
+			out[x + y * 8] = clampi((s32)shr_floor(sum, 32), -128, 127);
 		}
+	}
+}
+
+/* The two-pass integer IDCT: out[x + y*8] from coef[k + i*8] (row i, column k). The definition sums the whole matrix
+ * twice, 1024 products of 64 bits a block. The same sums are made here a row of coefficients at a time (`row_sums`),
+ * leaving out the rows that hold no coefficient and the columns past the last that holds one (`mask`, read_block's: a
+ * block's coefficients gather in its first rows and columns), and then a column of those sums at a time
+ * (`column_samples`, over the rows down to the last that holds one), with products of 32 bits by 32: the first pass's sums
+ * fit 32 bits unless the block's coefficients are large (`magnitude`, their magnitudes summed). Every sum is exact, in
+ * any order, so the results are the definition's. */
+static void idct(s32 const coef[64], u32 const mask, u32 const magnitude, s32 out[64])
+{
+	if (!(mask & MASK_AC)) {
+		/* the DC alone: the first basis function is one value, so the block is */
+		s32 const v = clampi((s32)shr_floor((s64)coef[0] * cosine[0] * cosine[0] + ROUND_BIAS, 32), -128, 127);
+		for (int i = 0; i < 64; i++) {
+			out[i] = v;
+		}
+		return;
+	}
+	if (magnitude > NARROW_MAX) {
+		idct_wide(coef, out);
+		return;
+	}
+	s32 const *const matrix = matrix_at;
+	int const n = mask & 0xf0u ? 8 : mask & 0x0cu ? 4 : 2;   /* the rows from n on hold no coefficient */
+	u32 const columns = mask >> MASK_COLUMNS;
+	int const wide = columns & 0xf0u ? 8 : columns & 0x0cu ? 4 : 2;   /* and the columns from `wide` on */
+	s32 narrow[64];   /* [x * 8 + i]: row i's sum at x */
+	for (int i = 0; i < n; i++) {
+		if (!(mask >> i & 1)) {
+			for (int x = 0; x < 8; x++) {
+				narrow[x * 8 + i] = 0;
+			}
+		} else if (wide == 2) {
+			row_sums2(matrix, coef + i * 8, narrow + i);
+		} else if (wide == 4) {
+			row_sums4(matrix, coef + i * 8, narrow + i);
+		} else {
+			row_sums(matrix, coef + i * 8, narrow + i);
+		}
+	}
+	if (n == 2) {
+		for (int x = 0; x < 8; x++) {
+			column_samples2(matrix, narrow + x * 8, out + x);
+		}
+		return;
+	}
+	if (n == 4) {
+		for (int x = 0; x < 8; x++) {
+			column_samples4(matrix, narrow + x * 8, out + x);
+		}
+		return;
+	}
+	for (int x = 0; x < 8; x++) {
+		column_samples(matrix, narrow + x * 8, out + x);
 	}
 }
 
@@ -390,33 +588,128 @@ enum {
 	K_1_772 = 116224,
 };
 
-static u32 rgb_pixel(s32 const y, s32 const cb, s32 const cr)
+/* v / 2^16 rounded to nearest, halves up. A chroma sample is -128..127, so its products with the constants fit 32
+ * bits. */
+static s32 round16(s32 const v)
 {
-	s32 const yy = y + 128;
-	s32 const r = yy + (s32)shr_round((s64)K_1_402 * cr, 16);
-	s32 const g = yy + (s32)shr_round(-(s64)K_0_3437 * cb - (s64)K_0_7143 * cr, 16);
-	s32 const bl = yy + (s32)shr_round((s64)K_1_772 * cb, 16);
-	return 0xff000000u | ((u32)clampi(r, 0, 255) << 16)
-		| ((u32)clampi(g, 0, 255) << 8) | (u32)clampi(bl, 0, 255);
+	s32 const w = v + 32768;
+	return w >= 0 ? w >> 16 : ~(~w >> 16);
 }
 
-bust_mdec_status bust_mdec_decode(u8 const *const data, size_t const size, int const width, int const height,
-	u32 *const out)
+/* The frame's decoder is made once for each kind of target (the two entries below), so a pixel's kind is not asked. */
+#if defined(__GNUC__)
+#define MDEC_INLINE inline __attribute__((always_inline))
+#else
+#define MDEC_INLINE inline
+#endif
+
+/* Where a picture goes: 0xffRRGGBB words, or the bytes R, G, B, 255 (a texture's plane); one of the two. */
+typedef struct {
+	u32 *argb;
+	u8 *rgba;
+} target;
+
+static MDEC_INLINE void put(target const *const o, size_t const at, u32 const r, u32 const g, u32 const b)
 {
-	if (width <= 0 || height <= 0 || !data || !out) {
-		return BUST_MDEC_BAD_HEADER;
+	if (o->argb) {
+		o->argb[at] = 0xff000000u | r << 16 | g << 8 | b;
+		return;
 	}
-	memset(out, 0, (size_t)width * (size_t)height * sizeof(u32));
-	for (size_t i = 0; i < (size_t)width * (size_t)height; i++) {
-		out[i] = 0xff000000u;
+	u8 *const p = o->rgba + at * 4;
+	p[0] = (u8)r; p[1] = (u8)g; p[2] = (u8)b; p[3] = 255;
+}
+
+/* The macroblocks from (mx, my) on, in the stream's order (column by column), black. */
+static void black_from(target const *const out, int const width, int const height, int mx, int my)
+{
+	int const mbw = (width + 15) / 16, mbh = (height + 15) / 16;
+	for (; mx < mbw; mx++) {
+		for (; my < mbh; my++) {
+			for (int py = 0; py < 16 && my * 16 + py < height; py++) {
+				size_t const row = (size_t)(my * 16 + py) * (size_t)width;
+				for (int px = 0; px < 16 && mx * 16 + px < width; px++) {
+					put(out, row + (size_t)(mx * 16 + px), 0, 0, 0);
+				}
+			}
+		}
+		my = 0;
+	}
+}
+
+/* The colour step's terms by a chroma sample's value + 128: red's and blue's whole (the luma's 128 in them), green's two
+ * products unrounded, the rounding's half, the 128 and a 256 that keeps the sum above zero in the red's sample's. */
+enum { GREEN_LIFT = 256 };
+static s16 red_of[256], blue_of[256];
+static s32 green_cb[256], green_cr[256];
+static bool colour_ready;
+
+/* The colour step's tables and the block reader's masks. */
+static void tables_init(void)
+{
+	if (colour_ready) {
+		return;
+	}
+	/* only ever the same values written: two threads' first calls at once do no harm */
+	for (int i = 0; i < 256; i++) {
+		s32 const c = i - 128;
+		red_of[i] = (s16)(round16(K_1_402 * c) + 128);
+		blue_of[i] = (s16)(round16(K_1_772 * c) + 128);
+		green_cb[i] = -K_0_3437 * c;
+		green_cr[i] = -K_0_7143 * c + 32768 + ((128 + GREEN_LIFT) << 16);
+	}
+	for (int k = 0; k < 64; k++) {
+		place_mask[k] = 1u << (zigzag_place[k] >> 3) | (u32)MASK_AC | 1u << (MASK_COLUMNS + (zigzag_place[k] & 7));
+	}
+	colour_ready = true;
+}
+
+/* A macroblock's pixels from its six blocks (0 = Cr, 1 = Cb, 2..5 = the four Y): the chroma terms once a chroma
+ * sample, which four pixels share, the luma's 128 in them. */
+static MDEC_INLINE void macroblock_pixels(s32 blk[6][64], target const *const out, int const width, int const height, int const mx, int const my)
+{
+	s32 red[64], green[64], blue[64];
+	for (int i = 0; i < 64; i++) {
+		s32 const cr = blk[0][i] + 128, cb = blk[1][i] + 128;
+		red[i] = red_of[cr];
+		green[i] = (s32)((u32)(green_cb[cb] + green_cr[cr]) >> 16) - GREEN_LIFT;
+		blue[i] = blue_of[cb];
+	}
+	int const cols = width - mx * 16 < 16 ? width - mx * 16 : 16, lines = height - my * 16 < 16 ? height - my * 16 : 16;
+	for (int py = 0; py < lines; py++) {
+		size_t const row = (size_t)(my * 16 + py) * (size_t)width + (size_t)mx * 16;
+		int const chroma = (py >> 1) * 8;
+		for (int half = 0; half < 2; half++) {   /* the left Y block's row, then the right one's */
+			s32 const *const yrow = blk[2 + (py >> 3) * 2 + half] + (py & 7) * 8;
+			int const n = cols - half * 8 < 8 ? cols - half * 8 : 8;
+			for (int k = 0; k < n; k++) {
+				s32 const yy = yrow[k];
+				int const c = chroma + half * 4 + (k >> 1);
+				put(out, row + (size_t)(half * 8 + k), (u32)clampi(yy + red[c], 0, 255), (u32)clampi(yy + green[c], 0, 255),
+					(u32)clampi(yy + blue[c], 0, 255));
+			}
+		}
+	}
+}
+
+/* One frame into `out`. */
+static MDEC_INLINE bust_mdec_status decode(u8 const *const data, size_t const size, int const width, int const height, target const *const out)
+{
+	if (width <= 0 || height <= 0 || !data || (!out->argb && !out->rgba)) {
+		return BUST_MDEC_BAD_HEADER;
 	}
 	int version = size >= 8 ? (int)rd16(data + 6) : 0;
 	if (size < 8 || rd16(data + 2) != 0x3800 || (version != 2 && version != 3)) {
+		black_from(out, width, height, 0, 0);
 		return BUST_MDEC_BAD_HEADER;
 	}
 	s32 pred[3] = { 0, 0, 0 };   /* version 3's running DC: Cr, Cb, Y */
 	int qscale = (int)rd16(data + 4);
 	vlc_init();
+	tables_init();
+	frame_scale fs;
+	for (int k = 0; k < 64; k++) {
+		fs.scale[k] = (s32)quant[zigzag_place[k]] * qscale;
+	}
 
 	bits b = { data + 8, size - 8, 0 };
 	int const mbw = (width + 15) / 16, mbh = (height + 15) / 16;
@@ -425,33 +718,30 @@ bust_mdec_status bust_mdec_decode(u8 const *const data, size_t const size, int c
 			s32 blk[6][64], coef[64];
 			for (int n = 0; n < 6; n++) {
 				int comp = n < 2 ? n : 2;   /* blocks: Cr, Cb, then the four Y */
-				bust_mdec_status st = read_block(&b, qscale, coef, version == 3 ? &pred[comp] : NULL, n < 2);
+				u32 mask = 0, magnitude = 0;
+				bust_mdec_status st = read_block(&b, &fs, coef, version == 3 ? &pred[comp] : NULL, n < 2, &mask, &magnitude);
 				if (st != BUST_MDEC_OK) {
+					black_from(out, width, height, mx, my);
 					return st;
 				}
-				idct(coef, blk[n]);
+				idct(coef, mask, magnitude, blk[n]);
 			}
-			/* blk: 0 = Cr, 1 = Cb, 2..5 = the four Y blocks. */
-			for (int py = 0; py < 16; py++) {
-				int const dy = my * 16 + py;
-				if (dy >= height) {
-					break;
-				}
-				for (int px = 0; px < 16; px++) {
-					int const dx = mx * 16 + px;
-					if (dx >= width) {
-						break;
-					}
-					int const yb = 2 + (py >> 3) * 2 + (px >> 3);
-					s32 const y = blk[yb][(py & 7) * 8 + (px & 7)];
-					s32 const cb = blk[1][(py >> 1) * 8 + (px >> 1)];
-					s32 const cr = blk[0][(py >> 1) * 8 + (px >> 1)];
-					out[(size_t)dy * (size_t)width + (size_t)dx] = rgb_pixel(y, cb, cr);
-				}
-			}
+			macroblock_pixels(blk, out, width, height, mx, my);
 		}
 	}
 	return BUST_MDEC_OK;
+}
+
+bust_mdec_status bust_mdec_decode(u8 const *const data, size_t const size, int const width, int const height, u32 *const out)
+{
+	target const to = { .argb = out };
+	return decode(data, size, width, height, &to);
+}
+
+bust_mdec_status bust_mdec_decode_rgba(u8 const *const data, size_t const size, int const width, int const height, u8 *const rgba)
+{
+	target const to = { .rgba = rgba };
+	return decode(data, size, width, height, &to);
 }
 
 char const *bust_mdec_status_name(bust_mdec_status const s)

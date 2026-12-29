@@ -378,12 +378,14 @@ void main()
 	// the polygons' vertex shader's (scene.vert): the texture's place and size, its size's reciprocal, the palette row's
 	// line, the alphas drawn in this pass
 	// and TEXTURE UPSCALING's scale, as scene.vert reads it
-	uint scale = aPal.z == 1u ? ((aTex.z >> 13u) & 3u) + 1u : 1u;
+	// (mode 3: its texels read from the store, the place its view's origin with the bias added)
+	bool held = aPal.z == 1u || aPal.z == 3u;
+	uint scale = held ? ((aTex.z >> 13u) & 3u) + 1u : 1u;
 	// its plane has a filter (scene.frag FILTER): twice its scale, and 16 more where the filter is CONTOUR's (the height's top bit)
 	float filtered = aPal.z == 1u && aTex.z >= 0x8000u ? 2.0 * float(scale) + (aTex.w >= 0x8000u ? 16.0 : 0.0) : 0.0;
-	uvec2 size = (aPal.z == 1u ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;
+	uvec2 size = (held ? aTex.zw & uvec2(0x1fffu, 0x7fffu) : aTex.zw) * scale;
 	vUV *= float(scale);
-	vTexF = vec4(vec2(aTex.xy), vec2(size));
+	vTexF = vec4(vec2(aTex.xy) - (aPal.z == 3u ? 4096.0 : 0.0), vec2(size));
 	vPalF = vec4(1.0 / vec2(max(size, uvec2(1u))), float(int(aPal.x) + aNode.y), (shaded ? 1.0 : 0.0) + filtered);
 	vKill = uPass == 2 ? vec2(191.5 / 255.0, 2.0) : vec2(0.25, uPass == 1 ? 0.75 : 2.0);
 	// the scene's part (gfx.h bust_gfx_part): the mesh's, from its frame (bust_gfx_mesh_frame), on a face of the scene's

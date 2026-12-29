@@ -29,11 +29,11 @@
 	BUST_API(FX, math, rotate_xyz, rotate_xyz, "(rx, ry, rz, x, y, z, scale)", "as rotate, through Rx * Ry * Rz (the EXE's 0x8004bbb0)") \
 	BUST_API(FX, math, shared_rng, shared_rng, "()", "the game's one rand() stream, nil without a battle") \
 	BUST_API(STG, math, rotate_f, rotate_f, "(rx, ry, rz, x, y, z)", "(x, y, z) through RotMatrix (the engine's float rotation), not rounded") \
-	BUST_API(STG, math, yaw_scale, yaw_scale, "(rx, ry, rz, yaw, scale, dx, dz)", "RotMatrixY(yaw) then ScaleMatrix(scale / 4096) about the point r, moved by (dx, 0, dz) (the overlays' cosf /") \
+	BUST_API(STG, math, yaw_scale, yaw_scale, "(rx, ry, rz, yaw, scale, dx, dz[, out])", "RotMatrixY(yaw) then ScaleMatrix(scale / 4096) about the point r, moved by (dx, 0, dz) (the overlays' cosf /") \
 	BUST_API(STG, math, mat_mul, mat_mul, "(a, b[, out])", "the product of two matrices, written into out when given (no table made)") \
 	BUST_API(STG, math, mat_inv, mat_inv, "(m)", "the inverse of an affine matrix") \
 	BUST_API(STG, math, transform, transform, "(m, x, y, z)", "the point through the matrix (f32)") \
-	BUST_API(STG, math, rot_xyz, rot_xyz, "(rx, ry, rz, scale)", "RotMatrix in x, y, z order x scale / 4096, no translation") \
+	BUST_API(STG, math, rot_xyz, rot_xyz, "(rx, ry, rz, scale[, out])", "RotMatrix in x, y, z order x scale / 4096, no translation, written into out when given (no table made)") \
 	BUST_API(STG, mesh, node_count, node_count, "()", "the stage mesh's nodes (0 before it loads)") \
 	BUST_API(STG, mesh, hinge, hinge, "(node, rx, ry, rz[, parent])", "the node turned about its hinge, under the parent's pose when given") \
 	BUST_API(STG, mesh, node_vertices, node_vertices, "(node)", "a type-3 (data) node's vertices { { x, y, z, pad }, ... }, or nil") \
@@ -65,7 +65,7 @@
 	BUST_API(STG, light, column, light_column, "(light, column, r, g, b)", "a column (1..3) of a light's colour matrix: a dancer's (1, 2), or the stage's light 0 (0") \
 	BUST_API(STG, light, on, lights_on, "()", "whether the stage's light animation runs (the lights are on)") \
 	BUST_API(STG, light, turn_y, lights_turn_y, "(d)", "every light's eulers turn about y by d while light 1's euler blend is idle (call before the lights' frame)") \
-	BUST_API(STG, light, get, light, "(dancer)", "its light's back colour { r, g, b } and colour matrix (9, row-major), or nil while the lights are off") \
+	BUST_API(STG, light, get, light, "(dancer[, bk, lcm])", "its light's back colour { r, g, b } and colour matrix (9, row-major), written into bk and lcm when given, or nil while the lights are off") \
 	BUST_API(STG, light, set, set_light, "(dancer, bk, lcm)", "a dancer's light: back colour { r, g, b } and colour matrix (9, row-major)") \
 	BUST_API(STG, light, prop, light_prop, "(on)", "the light set's prop retarget word (bust_light_anim_prop), while the lights run") \
 	BUST_API(STG, vram, move_image, move_image, "(tim, sx, sy, w, h, dx, dy[, src_tim])", "the original's MoveImage onto a stage TIM's image from its own or src_tim's (one depth): VRAM halfwords from each image's origin") \

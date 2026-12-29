@@ -10,10 +10,11 @@ pixels that differ between the sides outside both sides' noise count. Each run's
 the report says where a run's round parts from B's first run's (a build whose catch-up after a stall skips ticks plays
 another round on a loaded machine: fewer --jobs then).
 
-	tools/dev/ab_compare.py --a OLD_BIN:OLD.bustpak --b NEW_BIN:NEW.bustpak --out DIR [--stages HEAT,FRIE,...]
+	tools/dev/ab_compare.py --a OLD_BIN:OLD.bustpak[:OLD_SCRIPTS] --b NEW_BIN:NEW.bustpak --out DIR [--stages HEAT,FRIE,...]
 		[--ticks 250,750,...] [--preset 0|3 ...] [--runs 2] [--jobs 6] [--retries 2] [--speed N|max] [--speed-a ..] [--speed-b ..]
 
-A side is BIN:DATA, DATA a .bustpak or a disc tree. --preset takes the graphics presets to run (0 the PS1 look, 3
+A side is BIN:DATA[:SCRIPTS], DATA a .bustpak or a disc tree, SCRIPTS the engine's scripts directory that side reads
+(BUST_ENGINE_SCRIPTS; without it both sides read this tree's engine/scripts, so a change to a script needs it). --preset takes the graphics presets to run (0 the PS1 look, 3
 ENHANCED; both by default). The report (also DIR/report.txt): per stage, preset and tick, the noise of each side, the
 pixels A and B differ by outside it, the largest channel difference and the largest regions (x0, y0, x1, y1, pixels).
 --speed runs both sides' rounds at the console's speed between the shots (back at 1 before each; a build without the
@@ -40,14 +41,15 @@ STAGES = "HEAT FRIE STRI HAM KERY SYOW HIRO PINK GAS KITY KAPO ROBO".split()
 
 
 def side(arg):
-	binary, _, data = arg.partition(":")
+	binary, _, rest = arg.partition(":")
+	data, _, scripts = rest.partition(":")
 	if not (binary and data):
-		raise argparse.ArgumentTypeError("a side is BIN:DATA")
-	return os.path.abspath(binary), os.path.abspath(data)
+		raise argparse.ArgumentTypeError("a side is BIN:DATA[:SCRIPTS]")
+	return os.path.abspath(binary), os.path.abspath(data), os.path.abspath(scripts) if scripts else ""
 
 
 def run_one(job):
-	(name, binary, data, speed), stage, preset, k, ticks, out, timeout = job
+	(name, binary, data, scripts, speed), stage, preset, k, ticks, out, timeout = job
 	shots = os.path.join(out, f"{name}{k}", f"p{preset}", stage)
 	os.makedirs(shots, exist_ok=True)
 	with tempfile.TemporaryDirectory(prefix="ab_") as tmp:
@@ -61,6 +63,8 @@ def run_one(job):
 			BUST_STRICT_DATA="1", BUST_AB_DIR=shots, BUST_AB_TICKS=",".join(map(str, ticks)), BUST_TRACE=os.path.join(tmp, "trace.tsv"))
 		if speed and speed != "1":
 			env["BUST_AB_SPEED"] = speed
+		if scripts:
+			env["BUST_ENGINE_SCRIPTS"] = scripts
 		data_arg = ["--pack", data] if data.endswith(".bustpak") else ["--disc", data]
 		cmd = [binary, *data_arg, "--settings", settings, "--battle", "--single", "--stage", stage, "--autoplay", "best",
 			"--auto", SCRIPT]
@@ -161,7 +165,7 @@ def main():
 			print(f"ran again {name}{k} p{pr} {st}: round {'same' if parted(rnd, rounds.get(('b', st, pr, 0), {})) is None else 'parts'}",
 				file=sys.stderr, flush=True)
 
-	lines = [f"A {o.a[0]} on {o.a[1]}, speed {sides[0][3] or 1}", f"B {o.b[0]} on {o.b[1]}, speed {sides[1][3] or 1}",
+	lines = [f"A {o.a[0]} on {o.a[1]}, speed {sides[0][4] or 1}", f"B {o.b[0]} on {o.b[1]}, speed {sides[1][4] or 1}",
 		f"runs per side {o.runs}", ""]
 	lines.append("stage preset: the round each run played against B's first run (a run that parts plays another round from that tick: its")
 	lines.append("pictures after it differ for that reason alone)")

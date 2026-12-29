@@ -10,8 +10,9 @@
 #include "udp_link.h"
 
 /* getifaddrs: every POSIX system the engine runs on, Android from API 24 (the APK starts at 21: the probes there go to the
- * limited broadcast and the loopback alone, the address shown is the default route's) */
-#if !defined(_WIN32) && (!defined(__ANDROID__) || __ANDROID_API__ >= 24)
+ * limited broadcast and the loopback alone, the address shown is the default route's); none where the links have no
+ * sockets */
+#if !defined(_WIN32) && !BUST_NET_NONE && (!defined(__ANDROID__) || __ANDROID_API__ >= 24)
 #define HAVE_IFADDRS 1
 #include <ifaddrs.h>
 #include <net/if.h>

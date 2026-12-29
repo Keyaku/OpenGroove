@@ -120,4 +120,90 @@ void bust_light_ncd_sqr(s16 const llm[3][3], bust_light const *l, s32 nx, s32 ny
  * wrapped one. No channel of the result is under bust_light_ncd_sqr's. */
 void bust_light_ncd_soft(s16 const llm[3][3], bust_light const *l, s32 nx, s32 ny, s32 nz, int sqr, u8 const base[3], u8 out[3]);
 
+/* The two models on a colour in one word, r | g << 8 | b << 16 (the array forms above are these): for a loop over a
+ * mesh's records. `narrow`: the channels' sums in 32 bits, for a light bust_light_narrow passed. */
+
+/* A light's term before the squarings: the low 32 bits of its row's products with the normal, >> 12. */
+static inline s32 bust_light_dot(s16 const row[3], s32 const nx, s32 const ny, s32 const nz)
+{
+	return (s32)(u32)((s64)row[0] * nx + (s64)row[1] * ny + (s64)row[2] * nz) >> 12;
+}
+
+static inline s32 bust_light_ir(s32 const v)
+{
+	return v < 0 ? 0 : v > 0x7fff ? 0x7fff : v;
+}
+
+/* True when a channel's sum stays within 32 bits under this light: the sizes of its three products (a term is 0..0x7fff)
+ * and of the back colour sum under 2^31, so the kernels' `narrow` form makes the same numbers (a 32-bit processor makes
+ * a 64-bit sum in several instructions a product). */
+static inline bool bust_light_narrow(bust_light const *const l)
+{
+	for (int j = 0; j < 3; j++) {
+		u32 most = (u32)l->bk[j] << 16;
+		for (int k = 0; k < 3; k++) {
+			most += (u32)(l->lcm[j][k] < 0 ? -l->lcm[j][k] : l->lcm[j][k]) * 0x7fffu;
+		}
+		if (most > 0x7fffffffu) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* CDP's channel j: the back colour and the colour matrix's row on the three terms, then the base's byte. */
+static inline u32 bust_light_channel(bust_light const *const l, int const j, s32 const t0, s32 const t1, s32 const t2, u32 const rgb, bool const narrow)
+{
+	s32 t12;
+	if (narrow) {
+		t12 = (l->lcm[j][0] * t0 + l->lcm[j][1] * t1 + l->lcm[j][2] * t2 + ((s32)l->bk[j] << 16)) >> 12;
+	} else {
+		t12 = (s32)(((s64)l->lcm[j][0] * t0 + (s64)l->lcm[j][1] * t1 + (s64)l->lcm[j][2] * t2 + ((s64)l->bk[j] << 16)) >> 12);
+	}
+	u32 const c = (u32)bust_light_ir(t12);
+	u32 const v = (((rgb >> (8 * j)) & 0xff) * c) >> 12;
+	return (v > 255 ? 255 : v) << (8 * j);
+}
+
+static inline u32 bust_light_sqr_rgb(s16 const llm[3][3], bust_light const *const l, s32 const nx, s32 const ny, s32 const nz, int const sqr, u32 const rgb,
+	bool const narrow)
+{
+	s32 i0 = bust_light_ir(bust_light_dot(llm[0], nx, ny, nz)), i1 = bust_light_ir(bust_light_dot(llm[1], nx, ny, nz)),
+		i2 = bust_light_ir(bust_light_dot(llm[2], nx, ny, nz));
+	for (int k = 0; k < sqr; k++) {
+		i0 = bust_light_ir((i0 * i0) >> 12); i1 = bust_light_ir((i1 * i1) >> 12); i2 = bust_light_ir((i2 * i2) >> 12);
+	}
+	return bust_light_channel(l, 0, i0, i1, i2, rgb, narrow) | bust_light_channel(l, 1, i0, i1, i2, rgb, narrow) | bust_light_channel(l, 2, i0, i1, i2, rgb, narrow);
+}
+
+static inline u32 bust_light_soft_rgb(s16 const llm[3][3], bust_light const *const l, s32 const nx, s32 const ny, s32 const nz, int const sqr, u32 const rgb,
+	bool const narrow)
+{
+	s32 ir[3], io[3];   /* each light's term: wrapped, and the original's */
+	for (int i = 0; i < 3; i++) {
+		/* the wrap up to a term of 1.0, the original's term past it (a normal longer than 1.0: the shiny records'
+		 * highlights), so a term is never under the original's */
+		s32 const dot = bust_light_dot(llm[i], nx, ny, nz);
+		s32 const d = dot < -0x1000 ? -0x1000 : dot > 0x7fff ? 0x7fff : dot;
+		s32 const h = ((d > 0x1000 ? 0x1000 : d) + 0x1000) >> 1;   /* 0 facing away .. 1.0 facing the light */
+		s32 const w = (h * h) >> 12;
+		ir[i] = w > d ? w : d;
+		io[i] = d < 0 ? 0 : d;
+	}
+	for (int k = 0; k < sqr; k++) {
+		for (int i = 0; i < 3; i++) {
+			ir[i] = bust_light_ir((ir[i] * ir[i]) >> 12);
+			io[i] = bust_light_ir((io[i] * io[i]) >> 12);
+		}
+	}
+	u32 out = 0;
+	for (int j = 0; j < 3; j++) {
+		/* a light that takes colour away (a negative entry of the colour matrix: KAPO's stage) keeps the original's term:
+		 * wrapped, it would darken past the original's own edge. So no channel is under the original's. */
+		s16 const *const row = l->lcm[j];
+		out |= bust_light_channel(l, j, row[0] > 0 ? ir[0] : io[0], row[1] > 0 ? ir[1] : io[1], row[2] > 0 ? ir[2] : io[2], rgb, narrow);
+	}
+	return out;
+}
+
 #endif

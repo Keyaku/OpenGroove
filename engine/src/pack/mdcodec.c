@@ -566,7 +566,7 @@ bool bust_mdc_encode_frame(bust_mdc *c, u8 const *const frame, size_t const size
 	return !c->bad;
 }
 
-u8 *bust_mdc_encode_end(bust_mdc *c, size_t *const size)
+u8 *bust_mdc_encode_part(bust_mdc *c, size_t *const size)
 {
 	if (!c || c->decoding) {
 		return NULL;
@@ -581,8 +581,21 @@ u8 *bust_mdc_encode_end(bust_mdc *c, size_t *const size)
 	*size = c->n;
 	c->out = NULL;
 	c->n = c->cap = 0;
-	c->bad = true;
+	/* the range coder starts over; the model and the frame before stay */
+	c->range = 0xffffffffu;
+	c->low = 0;
+	c->cache = 0;
+	c->pending = 1;
 	return o ? o : bust_alloc(1);
+}
+
+u8 *bust_mdc_encode_end(bust_mdc *c, size_t *const size)
+{
+	u8 *const o = bust_mdc_encode_part(c, size);
+	if (o) {
+		c->bad = true;
+	}
+	return o;
 }
 
 void bust_mdc_decode_begin(bust_mdc *c, u8 const *const data, size_t const size)

@@ -2,7 +2,8 @@
  *
  * The arithmetic without a disc: SOFT (bust_light_ncd_soft) is the original's NCDS facing a light and facing away, and
  * keeps a quarter of the light on a corner side-on to it, where the original has none; a normal longer than 1.0 and a
- * light that takes colour away are lit as the original lights them. With a disc tree: a battle frame
+ * light that takes colour away are lit as the original lights them; both models' colour sums in 32 bits
+ * (bust_light_narrow) are the 64-bit ones. With a disc tree: a battle frame
  * rendered under each model by the software renderer: SOFT is brighter than ORIGINAL, OFF changes more than SOFT, and each model's frame is the same on a second render. */
 #include "../src/app/battle_setup.h"
 #include "../src/game/chart.h"
@@ -81,6 +82,45 @@ int main(int const argc, char **const argv)
 			}
 		}
 		CHECK(!under, "with a dark light SOFT is never under the original (%d terms)", under);
+	}
+	{   /* a light whose channels' sums stay within 32 bits: the narrow sums are the wide ones, under both models */
+		u32 seed = 2024;
+		int passed = 0, bad = 0;
+		for (int t = 0; t < 4000; t++) {
+			bust_light l;
+			memset(&l, 0, sizeof l);
+			s16 llm[3][3];
+			for (int i = 0; i < 3; i++) {
+				for (int j = 0; j < 3; j++) {
+					seed = seed * 1664525u + 1013904223u;
+					l.lcm[i][j] = (s16)(t % 4 == 3 ? (s32)((seed >> 8) % 65536u) - 32768 : (s32)((seed >> 8) % 16385u) - 8192);
+					seed = seed * 1664525u + 1013904223u;
+					llm[i][j] = (s16)((s32)((seed >> 8) % 8193u) - 4096);
+				}
+				seed = seed * 1664525u + 1013904223u;
+				l.bk[i] = (u8)(seed >> 8);
+			}
+			if (!bust_light_narrow(&l)) {
+				continue;
+			}
+			passed++;
+			for (int k = 0; k < 40; k++) {
+				s32 n[3];
+				for (int c = 0; c < 3; c++) {
+					seed = seed * 1664525u + 1013904223u;
+					n[c] = (s32)((seed >> 8) % 16385u) - 8192;   /* past 1.0 too: the shiny records' normals */
+				}
+				seed = seed * 1664525u + 1013904223u;
+				u32 const rgb = (seed >> 8) & 0xffffffu;
+				int const sqr = k % 4;
+				if (bust_light_sqr_rgb(llm, &l, n[0], n[1], n[2], sqr, rgb, true) != bust_light_sqr_rgb(llm, &l, n[0], n[1], n[2], sqr, rgb, false)
+					|| bust_light_soft_rgb(llm, &l, n[0], n[1], n[2], sqr, rgb, true) != bust_light_soft_rgb(llm, &l, n[0], n[1], n[2], sqr, rgb, false)) {
+					bad++;
+				}
+			}
+		}
+		CHECK(passed > 2000 && passed < 4000, "lights whose sums stay within 32 bits, and others (%d of 4000)", passed);
+		CHECK(bad == 0, "%d colours whose 32-bit sums are not the 64-bit ones", bad);
 	}
 	if (argc < 2 || !argv[1][0]) {
 		printf("no disc tree: the arithmetic alone\n%s\n", failures ? "FAILURES" : "OK"); return failures ? 1 : 0;

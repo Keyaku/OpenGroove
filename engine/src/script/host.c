@@ -9,9 +9,11 @@
 #include "../app/battle_setup.h"
 #include "../game/chart.h"
 #include "../game/roster.h"
+#include "../util/sect.h"
 #include "content.h"
 #include "script.h"
 #include "script_prof.h"
+#include "table_copy.h"
 
 static char const INSTANCES[] = "bust_host_instances";   /* registry: lightuserdata(key) -> { module, self, name } */
 static char const *const CTX[BUST_HOST_KINDS] = { "bust_host_ctx_stage", "bust_host_ctx_effect" };   /* registry: each kind's ctx */
@@ -41,6 +43,14 @@ lua_State *bust_host_state(void)
 {
 	bust_script *const s = bust_content_runtime();
 	return s ? bust_script_state(s) : NULL;
+}
+
+void bust_host_collect(void)
+{
+	lua_State *const L = bust_host_state();
+	if (L) {
+		lua_gc(L, LUA_GCCOLLECT, 0);
+	}
 }
 
 /* The registry's instance table on the stack's top, made when missing. */
@@ -96,46 +106,103 @@ void bust_host_sub(lua_State *const L, char const *k, int const n)
 	lua_setfield(L, -3, k);
 }
 
-/* The round's fields of a ctx (on the stack's top), from the bound round (zero or nil outside one). */
-static void round_fields(lua_State *const L, int tier)
+/* What a ctx's round fields are made from, as round_fields reads them from the bound round. */
+typedef struct {
+	bool round, setup;
+	s64 tier, tick, gate, beat, section, section_beat, score[2], human, ids[2];
+	char const *section_name;
+	f32 camera[7];
+	bool practice, small;
+	s32 dancer[2][3];
+	char const *code[2];
+	bool costume_b[2];
+} round_values;
+
+static void round_read(round_values *const v, int tier)
 {
 	bust_battle_setup const *const s = g_s;
 	bust_battle_state const *const b = g_b;
+	memset(v, 0, sizeof *v);   /* the padding too: two of them are compared whole */
 	if (tier < 0) {
 		tier = s && s->scene ? s->scene->tier : 0;   /* a caller without its own: the scene's */
 	}
-	bust_host_set_i(L, "tier", tier);
-	bust_host_set_i(L, "tick", b ? b->clock.tick : 0);
-	bust_host_set_i(L, "gate", b ? b->ctx.gate : 0);
-	bust_host_set_i(L, "beat", b ? b->ctx.beat_counter : 0);   /* the song's beat count (0x80068498) */
-	bust_host_set_i(L, "dt", 2);   /* a game frame's ticks */
-	bust_host_set_i(L, "turn", b ? (int)((b->ctx.gate >> 2) & 3) : 0);   /* the chart's turn (the gate's bits 2-3): 0 free, 1 / 2 a player's */
-	{   /* the chart's section (.claude/docs/engine/CHARTS.md): its place in bust.stage.chart().sections, its name, the beat within it */
-		int const sec = b ? bust_chart_stream_section(&b->stream, b->chart) : 0;
-		bust_host_set_i(L, "section", sec + 1);
-		lua_pushstring(L, b ? bust_chart_section_name(b->chart, sec) : ""); lua_setfield(L, -2, "section_name");
-		bust_host_set_i(L, "section_beat", b ? bust_chart_stream_section_beat(&b->stream, b->chart) : 0);
+	v->round = b != NULL;
+	v->setup = s != NULL;
+	v->tier = tier;
+	v->section_name = "";
+	if (b) {
+		/* the chart's section (.claude/docs/engine/CHARTS.md): its place in bust.stage.chart().sections, its name, the beat within it */
+		int const sec = bust_chart_stream_section(&b->stream, b->chart);
+		v->tick = b->clock.tick;
+		v->gate = b->ctx.gate;
+		v->beat = b->ctx.beat_counter;   /* the song's beat count (0x80068498) */
+		v->section = sec + 1;
+		v->section_name = bust_chart_section_name(b->chart, sec);
+		v->section_beat = bust_chart_stream_section_beat(&b->stream, b->chart);
+		v->human = b->human;
+		v->practice = b->practice;
+		v->small = bust_stage_world_div(b->stage) > 1;
+		for (int i = 0; i < 2; i++) {
+			v->score[i] = b->ctx.score[i];   /* the scores (0x80068798) */
+			v->ids[i] = b->practice && i == 1 - b->human ? -1 : b->ctx.moveset[i];   /* the absent one -1 (practice: 0x80097a84/85 = 0xff) */
+		}
 	}
-	if (b) {   /* the scores (0x80068798) */
+	if (s) {
+		bust_camera_placement const *const pc = &s->placement;   /* as the director or the stage's path placed it (before a script's) */
+		f32 const cv[7] = { pc->eye.x, pc->eye.y, pc->eye.z, pc->target.x, pc->target.y, pc->target.z, pc->roll };
+		memcpy(v->camera, cv, sizeof v->camera);
+		for (int i = 0; i < 2; i++) {
+			vec3 const *const at = &s->scene->dancer_pos[i];   /* as the scene placed them */
+			int const id = s->dancer_id[i];
+			v->dancer[i][0] = (s32)at->x; v->dancer[i][1] = (s32)at->y; v->dancer[i][2] = (s32)at->z;
+			v->code[i] = id >= 0 && id < BUST_ROSTER_MAX ? bust_roster_codes[id] : "";
+			v->costume_b[i] = s->costume[i] != 0;
+		}
+	}
+}
+
+/* The values each kind's ctx holds, in the Lua state they were written in: a tick's hooks are given the same ones, and
+ * each field is a store into a table, so they are written only when one differs (a hook's own `fields` are written at
+ * every call). A section's name and a code are compared as the strings' places: a chart's and the roster's own. */
+static struct { lua_State const *L; round_values v; } g_ctx_holds[BUST_HOST_KINDS];
+
+/* The round's fields of a ctx (on the stack's top), from the bound round (zero or nil outside one). */
+static void round_fields(lua_State *const L, int const kind, int const tier)
+{
+	round_values v;
+	round_read(&v, tier);
+	if (g_ctx_holds[kind].L == L && !memcmp(&g_ctx_holds[kind].v, &v, sizeof v)) {
+		return;
+	}
+	g_ctx_holds[kind].L = L;
+	memcpy(&g_ctx_holds[kind].v, &v, sizeof v);   /* its padding with it: the comparison is of the bytes */
+	bust_host_set_i(L, "tier", v.tier);
+	bust_host_set_i(L, "tick", v.tick);
+	bust_host_set_i(L, "gate", v.gate);
+	bust_host_set_i(L, "beat", v.beat);
+	bust_host_set_i(L, "dt", 2);   /* a game frame's ticks */
+	bust_host_set_i(L, "turn", (v.gate >> 2) & 3);   /* the chart's turn (the gate's bits 2-3): 0 free, 1 / 2 a player's */
+	bust_host_set_i(L, "section", v.round ? v.section : 1);
+	lua_pushstring(L, v.section_name); lua_setfield(L, -2, "section_name");
+	bust_host_set_i(L, "section_beat", v.section_beat);
+	if (v.round) {
 		bust_host_sub(L, "scores", 2);
 		for (int i = 0; i < 2; i++) {
-			lua_pushinteger(L, b->ctx.score[i]); lua_rawseti(L, -2, i + 1);
+			lua_pushinteger(L, (lua_Integer)v.score[i]); lua_rawseti(L, -2, i + 1);
 		}
 		lua_pop(L, 1);
-		lua_pushinteger(L, b->human); lua_setfield(L, -2, "human");
+		lua_pushinteger(L, (lua_Integer)v.human); lua_setfield(L, -2, "human");
 	}
-	if (s) {   /* the camera as the director or the stage's path placed it (before a script's) */
+	if (v.setup) {
 		bust_host_sub(L, "camera", 7);
-		bust_camera_placement const *const pc = &s->placement;
-		f32 const cv[7] = { pc->eye.x, pc->eye.y, pc->eye.z, pc->target.x, pc->target.y, pc->target.z, pc->roll };
 		for (int i = 0; i < 7; i++) {
-			lua_pushnumber(L, cv[i]); lua_rawseti(L, -2, i + 1);
+			lua_pushnumber(L, v.camera[i]); lua_rawseti(L, -2, i + 1);
 		}
 		lua_pop(L, 1);
 	}
-	lua_pushboolean(L, b && b->practice); lua_setfield(L, -2, "practice");
-	lua_pushboolean(L, b && bust_stage_world_div(b->stage) > 1); lua_setfield(L, -2, "small");
-	if (s) {   /* the dancers' positions as the scene placed them */
+	lua_pushboolean(L, v.practice); lua_setfield(L, -2, "practice");
+	lua_pushboolean(L, v.small); lua_setfield(L, -2, "small");
+	if (v.setup) {
 		bust_host_sub(L, "dancers", 2);
 		for (int i = 0; i < 2; i++) {
 			if (lua_rawgeti(L, -1, i + 1) != LUA_TTABLE) {
@@ -144,23 +211,20 @@ static void round_fields(lua_State *const L, int tier)
 				lua_pushvalue(L, -1);
 				lua_rawseti(L, -3, i + 1);
 			}
-			vec3 const *const v = &s->scene->dancer_pos[i];
-			lua_pushinteger(L, (s32)v->x); lua_rawseti(L, -2, 1);
-			lua_pushinteger(L, (s32)v->y); lua_rawseti(L, -2, 2);
-			lua_pushinteger(L, (s32)v->z); lua_rawseti(L, -2, 3);
+			for (int k = 0; k < 3; k++) {
+				lua_pushinteger(L, v.dancer[i][k]); lua_rawseti(L, -2, k + 1);
+			}
 			lua_pop(L, 1);
 		}
 		lua_pop(L, 1);
 		bust_host_sub(L, "codes", 2);   /* the dancers' codes and costumes ("A", "B") */
 		for (int i = 0; i < 2; i++) {
-			int const id = s->dancer_id[i];
-			lua_pushstring(L, id >= 0 && id < BUST_ROSTER_MAX ? bust_roster_codes[id] : "");
-			lua_rawseti(L, -2, i + 1);
+			lua_pushstring(L, v.code[i]); lua_rawseti(L, -2, i + 1);
 		}
 		lua_pop(L, 1);
 		bust_host_sub(L, "costumes", 2);
 		for (int i = 0; i < 2; i++) {
-			lua_pushstring(L, s->costume[i] ? "B" : "A"); lua_rawseti(L, -2, i + 1);
+			lua_pushstring(L, v.costume_b[i] ? "B" : "A"); lua_rawseti(L, -2, i + 1);
 		}
 		lua_pop(L, 1);
 	} else {
@@ -168,10 +232,10 @@ static void round_fields(lua_State *const L, int tier)
 		lua_pushnil(L); lua_setfield(L, -2, "codes");
 		lua_pushnil(L); lua_setfield(L, -2, "costumes");
 	}
-	if (b) {   /* the dancers' ids, the absent one -1 (practice: 0x80097a84/85 = 0xff) */
+	if (v.round) {
 		bust_host_sub(L, "ids", 2);
 		for (int i = 0; i < 2; i++) {
-			lua_pushinteger(L, b->practice && i == 1 - b->human ? -1 : b->ctx.moveset[i]); lua_rawseti(L, -2, i + 1);
+			lua_pushinteger(L, (lua_Integer)v.ids[i]); lua_rawseti(L, -2, i + 1);
 		}
 		lua_pop(L, 1);
 	} else {
@@ -187,8 +251,9 @@ void bust_host_push_ctx(lua_State *const L, bust_host_how const *const how)
 		lua_createtable(L, 0, 24);
 		lua_pushvalue(L, -1);
 		lua_setfield(L, LUA_REGISTRYINDEX, CTX[kind]);
+		g_ctx_holds[kind].L = NULL;   /* a new table holds nothing */
 	}
-	round_fields(L, how ? how->tier : 0);
+	round_fields(L, kind, how ? how->tier : 0);
 	if (how && how->fields) {
 		how->fields(L, how->user);
 	}
@@ -211,7 +276,7 @@ bool bust_host_call(void const *const key, char const *const fn, int const nargs
 		lua_settop(L, base); return false;
 	}
 	lua_rawgeti(L, e, 2);
-	bust_host_push_ctx(L, how);
+	BUST_SECT("hook ctx", bust_host_push_ctx(L, how));
 	for (int k = 0; k < nargs; k++) {
 		lua_pushvalue(L, base + 1 + k);
 	}
@@ -219,7 +284,8 @@ bool bust_host_call(void const *const key, char const *const fn, int const nargs
 	if (how && how->bind) {
 		how->bind(how->user, true);   /* the call changes its own sets */
 	}
-	int const st = lua_pcall(L, 2 + nargs, nres, 0);
+	int st;
+	BUST_SECT("hook lua", st = lua_pcall(L, 2 + nargs, nres, 0));
 	if (how && how->bind) {
 		how->bind(how->user, false);
 	}
@@ -290,35 +356,10 @@ void bust_host_free(void const *const key)
 	lua_pop(L, 1);
 }
 
-/* Pushes a deep copy of the value at `idx`: tables copied (their keys and values, a table met twice copied once: `seen` maps
- * the originals to their copies), anything else as it is (functions and userdata shared). */
-static void deep_copy(lua_State *const L, int idx, int const seen)
-{
-	idx = lua_absindex(L, idx);
-	if (!lua_istable(L, idx)) {
-		lua_pushvalue(L, idx); return;
-	}
-	lua_pushvalue(L, idx);
-	if (lua_rawget(L, seen) == LUA_TTABLE) {
-		return;
-	}
-	lua_pop(L, 1);
-	lua_newtable(L);
-	int const out = lua_gettop(L);
-	lua_pushvalue(L, idx);
-	lua_pushvalue(L, out);
-	lua_rawset(L, seen);
-	if (lua_getmetatable(L, idx)) {
-		lua_setmetatable(L, out);
-	}
-	lua_pushnil(L);
-	while (lua_next(L, idx)) {
-		deep_copy(L, -2, seen);   /* the key */
-		deep_copy(L, -2, seen);   /* the value */
-		lua_rawset(L, out);
-		lua_pop(L, 1);
-	}
-}
+/* An instance copied over the copy it was before: the copy's entry keeps, beside its three fields, the map of its last
+ * copy (each source table to its image) and a spare, which bust_table_copy fills and reads (table_copy.h): a copy made
+ * again every game frame (an attack's look ahead) builds no table once it has its own. */
+enum { ENTRY_MAP = 4, ENTRY_SPARE = 5 };
 
 bool bust_host_copy(void const *const dst, void const *const src)
 {
@@ -331,20 +372,42 @@ bool bust_host_copy(void const *const dst, void const *const src)
 		bust_host_free(dst); return false;
 	}
 	int const entry = lua_gettop(L);
-	lua_newtable(L);
-	int const seen = lua_gettop(L);
-	lua_createtable(L, 3, 0);
-	lua_rawgeti(L, entry, 1);
-	lua_rawseti(L, -2, 1);
-	lua_rawgeti(L, entry, 2);
-	deep_copy(L, -1, seen);
-	lua_remove(L, -2);
-	lua_rawseti(L, -2, 2);
-	lua_rawgeti(L, entry, 3);
-	lua_rawseti(L, -2, 3);
 	push_instances(L);
-	lua_insert(L, -2);
-	lua_rawsetp(L, -2, dst);
+	if (lua_rawgetp(L, -1, dst) != LUA_TTABLE) {
+		lua_pop(L, 1);
+		lua_createtable(L, ENTRY_SPARE, 0);
+		lua_pushvalue(L, -1);
+		lua_rawsetp(L, -3, dst);
+	}
+	int const out = lua_gettop(L);
+	lua_rawgeti(L, entry, 1);
+	lua_rawseti(L, out, 1);
+	lua_rawgeti(L, entry, 3);
+	lua_rawseti(L, out, 3);
+	for (int i = ENTRY_MAP; i <= ENTRY_SPARE; i++) {
+		if (lua_rawgeti(L, out, i) != LUA_TTABLE) {
+			lua_pop(L, 1);
+			lua_newtable(L);
+			lua_pushvalue(L, -1);
+			lua_rawseti(L, out, i);
+		}
+	}
+	int const map = out + 1, spare = out + 2;
+	bool ok = true;
+	if (lua_rawgeti(L, entry, 2) == LUA_TTABLE) {
+		ok = bust_table_copy(L, -1, map, spare, NULL);
+	}
+	if (!ok) {
+		lua_settop(L, top);
+		bust_host_free(dst);
+		return false;
+	}
+	lua_rawseti(L, out, 2);
+	bust_table_wipe(L, map);   /* the copy before's: nothing of a source it no longer has is held */
+	lua_pushvalue(L, spare);
+	lua_rawseti(L, out, ENTRY_MAP);
+	lua_pushvalue(L, map);
+	lua_rawseti(L, out, ENTRY_SPARE);
 	lua_settop(L, top);
 	return true;
 }

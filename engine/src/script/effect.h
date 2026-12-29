@@ -32,6 +32,10 @@ void bust_effect_free(bust_attack *a);
  * for drawing between ticks steps the copy, the effect itself untouched). */
 void bust_effect_copy(bust_attack *dst, bust_attack const *src);
 
+/* The art's table made now and kept (the events' and the hand commands' ctx.art): a round's start makes it, not the
+ * attack's first event in mid-round. */
+void bust_effect_warm_art(bust_attack_art const *art);
+
 int bust_effect_event(bust_attack *a, bust_attack_art const *art, int arg, s32 timer, s32 const own[3], s32 const other[3],
 	s32 other_scale, bool small, bust_attack_body const *body, bust_attack_body const *target, bust_rng *rng);
 void bust_effect_frame(bust_attack *a, s32 dt, bust_rng *rng, bool small, bust_attack_body const *body,

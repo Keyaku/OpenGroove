@@ -21,6 +21,8 @@ typedef struct {
 	bool direct;        /* true: 16bpp direct colour plane */
 	u8  *index;         /* 4/8bpp index plane, w*h bytes (NULL when direct) */
 	u8  *rgba;          /* 16bpp direct plane, w*h*4 bytes (NULL when indexed) */
+	bool plain;         /* a direct plane whose every texel is drawn with its STP bit clear (alpha 255: a movie's picture), said
+	                     * by who made it: the plane is not read to find that out */
 	u32 clut_count;     /* number of CLUT rows */
 	u16 *clut;          /* clut_count * 256 RGB555 entries */
 	u8 scene;           /* BUST_SCENE_*: what draws it (0: the 2D layer's other art); TEXTURE UPSCALING scales by it */

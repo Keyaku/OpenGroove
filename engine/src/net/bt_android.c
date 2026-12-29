@@ -1,5 +1,5 @@
 /* bt_android.c — Bluetooth for netplay on Android: the platform's LE and classic APIs through JNI
- * (android/java/.../BustNet.java).
+ * (ports/android/java/.../BustNet.java).
  *
  * The Java side owns the advertiser, the GATT server and client, the sockets and their threads; this side calls its static
  * methods from the game's thread and makes a connection a stream link through a pipe (the bytes drained from its buffer,

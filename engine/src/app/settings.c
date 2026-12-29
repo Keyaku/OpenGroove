@@ -73,6 +73,8 @@ struct bust_settings {
 	bool has_keyboard, has_pad;   /* the platform's: a keyboard, a controller connected now */
 	int mobile;                   /* the platform's: 0 a desktop, BUST_OS_ANDROID or BUST_OS_IOS */
 	bool weak_gpu;                /* bust_settings_set_weak_gpu */
+	bool fixed_set;               /* bust_settings_set_fixed_set */
+	int clock_now, clock_round_full;   /* bust_settings_set_clock */
 	int mobile_renderer;          /* a mobile build's RENDERER, apart from the presets': 0 its default, else BUST_RENDERER_GL or _VULKAN */
 	int external_count;           /* the platform's: the external display's modes (DISPLAY OUT), 0 without one */
 	bool desktop_mode;            /* the platform's: a mobile device's desktop-like window (free-form, split, DeX, a PC-type device) */
@@ -699,7 +701,7 @@ void bust_settings_window_size(bust_settings const *s, int *w, int *h)
 	if (!s) {
 		return;
 	}
-	bust_resolution r = bust_settings_window_type(s) == BUST_WINDOW_TYPE_BORDERLESS ? s->desktop : s->window;
+	bust_resolution r = bust_settings_window_type(s) == BUST_WINDOW_TYPE_BORDERLESS || s->fixed_set ? s->desktop : s->window;
 	if (s->mobile && s->output == BUST_OUTPUT_PRESENTATION) {   /* OUTPUT RESOLUTION when the display offers it, else its own size */
 		r = s->desktop;
 		for (int i = 0; i < s->mode_count; i++) {
@@ -2102,21 +2104,21 @@ void bust_settings_set_renderer(bust_settings *const s, int kind)
 	recompute_framebuffer(s);   /* the software cap (bust_settings_drawn_render_scale) */
 }
 
-int bust_settings_ps1_colour(bust_settings const *const s) { return s ? s->display.ps1_colour : 0; }
+int bust_settings_colour_depth(bust_settings const *const s) { return s ? s->display.ps1_colour : BUST_COLOUR_24; }
 
-void bust_settings_set_ps1_colour(bust_settings *const s, int on)
+void bust_settings_set_colour_depth(bust_settings *const s, int const depth)
 {
-	if (!s) {
+	if (!s || depth < 0 || depth >= BUST_COLOUR_COUNT || depth == s->display.ps1_colour) {
 		return;
 	}
-	on = on ? 1 : 0;
-	if (on == s->display.ps1_colour) {
-		return;
-	}
-	s->display.ps1_colour = on;
+	s->display.ps1_colour = depth;
 	leave_preset(s);
 	changed(s, BUST_SETTING_NONE);
 }
+
+int bust_settings_ps1_colour(bust_settings const *const s) { return s && s->display.ps1_colour == BUST_COLOUR_PS1; }
+
+void bust_settings_set_ps1_colour(bust_settings *const s, int const on) { bust_settings_set_colour_depth(s, on ? BUST_COLOUR_PS1 : BUST_COLOUR_24); }
 
 int bust_settings_aspect(bust_settings const *const s) { return s ? s->display.aspect : 0; }
 
@@ -2251,6 +2253,14 @@ bool bust_settings_ps1_look(bust_settings const *const s)
 	return s && (s->display.preset == BUST_PRESET_ORIGINAL || s->display.preset == BUST_PRESET_PS1_CUSTOM);
 }
 
+static bool console_pace_at(bust_settings const *const s, int const hz)
+{
+	return bust_settings_ps1_look(s) && !(s->fixed_set && (hz == BUST_RENDER_RATE_MAX || hz >= BUST_CONSOLE_PACE_UNDER));
+}
+
+bool bust_settings_console_pace(bust_settings const *const s) { return console_pace_at(s, bust_settings_round_hz(s)); }
+bool bust_settings_console_pace_menus(bust_settings const *const s) { return console_pace_at(s, bust_settings_render_hz(s)); }
+
 static bool named_preset(int const p) { return p == BUST_PRESET_ORIGINAL || p == BUST_PRESET_PERFORMANCE || p == BUST_PRESET_ENHANCED; }
 
 /* ENHANCED's renderer (settings.h bust_settings_set_enhanced_renderer). */
@@ -2308,7 +2318,7 @@ static void apply_values(bust_settings *const s, preset_values const *const v)
 	bust_settings_set_render_scale(s, v->render_scale);
 	bust_settings_set_present_mode(s, v->present_mode);
 	bust_settings_set_filter(s, v->filter);
-	bust_settings_set_ps1_colour(s, v->ps1_colour);
+	bust_settings_set_colour_depth(s, v->ps1_colour);
 	bust_settings_set_aspect(s, v->aspect);
 	bust_settings_set_projection(s, v->projection);
 	bust_settings_set_depth(s, v->depth);
@@ -2342,6 +2352,62 @@ static void store_values(bust_settings *s, preset_values const *v)
 	s->display.renderer = v->renderer;
 }
 
+/* The one graphics set's values (settings.h bust_settings_set_fixed_set): PS1 (ORIGINAL)'s on the engine's own rasteriser,
+ * with the aspect the player has, held as PS1 (CUSTOM), the type an aspect's change stays in; no upscaled texel or letter.
+ * DITHERING is left as it stands. */
+static void fixed_values(bust_settings *const s)
+{
+	preset_values v = presets[BUST_PRESET_ORIGINAL];
+	v.aspect = s->display.aspect;
+	v.renderer = BUST_RENDERER_SOFTWARE;
+	store_values(s, &v);
+	s->display.preset = BUST_PRESET_PS1_CUSTOM;
+	s->display.tex_upscale = BUST_TEX_UPSCALE_OFF;
+	s->display.font_smooth = BUST_FONT_SMOOTH_OFF;
+	s->display.vsync = 1;
+}
+
+void bust_settings_set_fixed_set(bust_settings *const s, bool const on)
+{
+	if (!s || on == s->fixed_set) {
+		return;
+	}
+	s->fixed_set = on;
+	if (on) {
+		fixed_values(s);
+	}
+	recompute_framebuffer(s);
+	changed(s, BUST_SETTING_NONE);
+}
+
+bool bust_settings_fixed_set(bust_settings const *const s) { return s && s->fixed_set; }
+
+void bust_settings_set_clock(bust_settings *const s, int const mhz, int const round_full)
+{
+	if (!s || (mhz == s->clock_now && round_full == s->clock_round_full)) {
+		return;
+	}
+	s->clock_now = mhz > 0 ? mhz : 0;
+	s->clock_round_full = round_full;
+	changed(s, BUST_SETTING_NONE);
+}
+
+int bust_settings_clock(bust_settings const *const s) { return s ? s->clock_now : 0; }
+
+bool bust_settings_round_slowed(bust_settings const *const s)
+{
+	if (!s || s->clock_now == 0 || s->clock_now >= s->clock_round_full) {
+		return false;
+	}
+	int const hz = bust_settings_render_hz(s);
+	return hz == BUST_RENDER_RATE_MAX || hz > BUST_ROUND_HZ_SLOW;
+}
+
+int bust_settings_round_hz(bust_settings const *const s)
+{
+	return bust_settings_round_slowed(s) ? BUST_ROUND_HZ_SLOW : bust_settings_render_hz(s);
+}
+
 /* A PS1 type: the console's look, ORIGINAL or CUSTOM. */
 static bool ps1_preset(int const preset) { return preset == BUST_PRESET_ORIGINAL || preset == BUST_PRESET_PS1_CUSTOM; }
 
@@ -2353,7 +2419,7 @@ void bust_settings_set_preset(bust_settings *s, int const preset)
 	if (!s || preset < 0 || preset >= BUST_PRESET_COUNT) {
 		return;
 	}
-	if (preset == s->display.preset) {
+	if (preset == s->display.preset || s->fixed_set) {
 		return;
 	}
 
@@ -2586,7 +2652,7 @@ static struct {
 	FIELD("renderer_mobile", mobile_renderer, BUST_RENDERER_GL, BUST_RENDERER_VULKAN, FIELD_IGNORE, FIELD_NOT_ZERO),
 	FIELD("render_hz", display.render_rate, 0, 1000, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("lock_rate", display.lock_rate, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
-	FIELD("ps1_colour", display.ps1_colour, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
+	FIELD("ps1_colour", display.ps1_colour, 0, BUST_COLOUR_COUNT - 1, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("dither", display.dither, 0, 1, FIELD_SWITCH, FIELD_ALWAYS),
 	FIELD("tex_upscale", display.tex_upscale, 0, BUST_TEX_UPSCALE_MAX, FIELD_IGNORE, FIELD_ALWAYS),
 	FIELD("font_smooth", display.font_smooth, 0, BUST_FONT_SMOOTH_OFF, FIELD_IGNORE, FIELD_ALWAYS),
@@ -2639,6 +2705,10 @@ bust_settings *bust_settings_defaults(bust_settings const *const like)
 		d->display.tex_upscale = d->display.preset == BUST_PRESET_CUSTOM ? BUST_TEX_UPSCALE_OFF : type_upscale(d->display.preset);
 		if (bust_settings_mobile(like)) {
 			d->mobile_renderer = fresh->mobile_renderer;
+		}
+		if (d->fixed_set) {   /* the one set again; its DITHERING a fresh file's */
+			fixed_values(d);
+			d->display.dither = fresh->display.dither;
 		}
 	}
 	bust_settings_destroy(fresh);
@@ -2727,6 +2797,25 @@ u64 bust_settings_fingerprint(bust_settings const *const s, int projection, int 
 	bust_sink_init(&o, NULL);
 	settings_emit(&c, &o);
 	return o.hash;
+}
+
+u8 *bust_settings_file_bytes(bust_settings const *const s, int const projection, int const preset, size_t *const size)
+{
+	if (!s) {
+		return NULL;
+	}
+	bust_settings c = *s;
+	if (projection >= 0) {
+		c.display.projection = projection; c.display.preset = preset;
+	}
+	bust_sink o;
+	bust_sink_init_mem(&o);
+	settings_emit(&c, &o);
+	if (!o.ok) {
+		bust_free(o.mem); return NULL;
+	}
+	*size = o.len;
+	return o.mem;
 }
 
 bool bust_settings_save_with_projection(bust_settings const *const s, char const *const path, int projection, int preset)
@@ -2885,6 +2974,9 @@ bool bust_settings_load(bust_settings *const s, char const *const path)
 	}
 	if (bust_display_aspect_of(s->window.width, s->window.height) >= 0) {
 		s->display_aspect = bust_display_aspect_of(s->window.width, s->window.height);
+	}
+	if (s->fixed_set) {
+		fixed_values(s);
 	}
 	s->resolution.width = s->resolution.height = 0;
 	recompute_framebuffer(s);

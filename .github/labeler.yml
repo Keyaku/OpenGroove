@@ -116,14 +116,14 @@
 "platform: android":
   - changed-files:
       - any-glob-to-any-file:
-          - engine/android/**
+          - engine/ports/android/**
           - engine/src/platform/android.*
           - .claude/docs/engine/ANDROID.*
 
 "platform: ios":
   - changed-files:
       - any-glob-to-any-file:
-          - engine/ios/**
+          - engine/ports/ios/**
           - engine/src/platform/ios.*
           - .claude/docs/engine/IOS.*
 

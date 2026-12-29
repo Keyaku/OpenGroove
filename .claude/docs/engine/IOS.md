@@ -5,14 +5,14 @@ The engine as an iOS app (`.ipa`), built on Linux with no Mac and no Xcode. The 
 ## Requirements
 
 - LLVM: `clang`, `ld64.lld`, `llvm-ar`, `llvm-ranlib`; `cmake`, `ninja`, `curl`, `zip`.
-- An iPhoneOS SDK: `IOS_SDK=<dir>.sdk`, else `ios/build.sh` fetches theos's `iPhoneOS16.5.sdk` (a redistribution of Apple's headers and `.tbd` stubs; github.com/theos/sdks) into `build/ios-deps/sdk/` once.
+- An iPhoneOS SDK: `IOS_SDK=<dir>.sdk`, else `ports/ios/build.sh` fetches theos's `iPhoneOS16.5.sdk` (a redistribution of Apple's headers and `.tbd` stubs; github.com/theos/sdks) into `build/ios-deps/sdk/` once.
 - SDL3's source tree, fetched once into `build/ios-deps/SDL3-<version>/` (`SDL_VERSION`, default 3.4.18).
 - Device: iOS 11.0 (SDL3's oldest) or later (`IOS_MIN`), arm64, OpenGL ES 3.0 (A7 and later).
 
 ## Use
 
 ```
-ios/build.sh                                       # build/ios/OpenGroove.ipa
+ports/ios/build.sh                                       # build/ios/OpenGroove.ipa
 build/bustpack pack --disc "<dump>.cue" --out game.bustpak   # the game data (~290 MB), the user's own disc
 ```
 
@@ -22,11 +22,11 @@ The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sid
 
 | Path | What |
 |------|------|
-| `ios/build.sh` | the build: SDK and SDL fetch, CMake + Ninja with `toolchain.cmake`, the bundle by hand (`Payload/OpenGroove.app`: executable, `Info.plist`, `PkgInfo`, `scripts/`, icons), zipped as `build/ios/OpenGroove.ipa` |
-| `ios/toolchain.cmake` | `CMAKE_SYSTEM_NAME iOS`, arm64, clang with `--target=arm64-apple-ios<IOS_MIN>`, `CMAKE_LINKER_TYPE LLD`, `CMAKE_OSX_SYSROOT=$IOS_SDK` |
-| `ios/CMakeLists.txt` | the executable `OpenGroove` (all of `src/`, plus `availability.m`), Lua, SDL3's static library (`SDL_VULKAN` with `BUST_IOS_VULKAN`: "Vulkan (MoltenVK)"); defines `BUST_GLES` and `BUST_CONSOLE_SOCKET` (the control socket, `debugd.c`'s socket part only); links with `-adhoc_codesign -dead_strip` |
-| `ios/availability.m` | `__isPlatformVersionAtLeast` / `__isOSVersionAtLeast`, which `@available` in SDL's Objective-C calls: Apple's clang takes them from compiler-rt's `libclang_rt.ios.a`, which a Linux LLVM does not ship; here they come from `NSProcessInfo.operatingSystemVersion` |
-| `ios/Info.plist.in` | bundle id `io.opengroove.engine`, landscape and portrait (`CONTROLLERS.md` "The layout editor"), status bar hidden, `UILaunchScreen` (full screen, no storyboard), `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` (the Documents folder in the Files app), `UIApplicationSupportsIndirectInputEvents` (pointer input), `GCSupportedGameControllers` ExtendedGamepad, `NSBluetoothAlwaysUsageDescription` (SDL's HIDAPI over CoreBluetooth) |
+| `ports/ios/build.sh` | the build: SDK and SDL fetch, CMake + Ninja with `toolchain.cmake`, the bundle by hand (`Payload/OpenGroove.app`: executable, `Info.plist`, `PkgInfo`, `scripts/`, icons), zipped as `build/ios/OpenGroove.ipa` |
+| `ports/ios/toolchain.cmake` | `CMAKE_SYSTEM_NAME iOS`, arm64, clang with `--target=arm64-apple-ios<IOS_MIN>`, `CMAKE_LINKER_TYPE LLD`, `CMAKE_OSX_SYSROOT=$IOS_SDK` |
+| `ports/ios/CMakeLists.txt` | the executable `OpenGroove` (all of `src/`, plus `availability.m`), Lua, SDL3's static library (`SDL_VULKAN` with `BUST_IOS_VULKAN`: "Vulkan (MoltenVK)"); defines `BUST_GLES` and `BUST_CONSOLE_SOCKET` (the control socket, `debugd.c`'s socket part only); links with `-adhoc_codesign -dead_strip` |
+| `ports/ios/availability.m` | `__isPlatformVersionAtLeast` / `__isOSVersionAtLeast`, which `@available` in SDL's Objective-C calls: Apple's clang takes them from compiler-rt's `libclang_rt.ios.a`, which a Linux LLVM does not ship; here they come from `NSProcessInfo.operatingSystemVersion` |
+| `ports/ios/Info.plist.in` | bundle id `io.opengroove.engine`, landscape and portrait (`CONTROLLERS.md` "The layout editor"), status bar hidden, `UILaunchScreen` (full screen, no storyboard), `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` (the Documents folder in the Files app), `UIApplicationSupportsIndirectInputEvents` (pointer input), `GCSupportedGameControllers` ExtendedGamepad, `NSBluetoothAlwaysUsageDescription` (SDL's HIDAPI over CoreBluetooth) |
 | `src/platform/ios.c` | `SDL_main`: the storage set-up, then the engine's `main` (renamed `bust_engine_main` in `app/main.c`) on the main thread |
 
 ## Runtime paths (`src/platform/ios.c`)
@@ -38,7 +38,7 @@ The `.ipa` is ad-hoc signed. It installs through TrollStore (permanent) or a sid
 | `BUST_PACKS_DIR`, `BUST_PACKS_EXTRA` | `Documents/packs` (made at the start, so the Files app shows it) and `Documents`: the packs' folders (`DISTRIBUTION.md` "The packs' folders"). The start-up names no pack: the game plays the one remembered, else the one the scan picks among `*.bustpak`, `*.obb` and `game.pack` there. GAME DATA's table chooses another; iOS starts no program, so the game remembers the pack and closes (`SETTINGS.md` "GAME DATA"). Inferred: this path is built for iOS and checked on the desktop's tests only, not run on a device |
 | `BUST_SCRIPTS` | `Library/Application Support/scripts` (the content: from the pack, else extracted from the disc on the first run) |
 | `BUST_ENGINE_SCRIPTS` | `<bundle>/scripts`, read in place (`SDL_GetBasePath()`) |
-| stderr / stdout | development build: `Documents/log.txt` / `stdout.txt` (visible in Files); `RELEASE=1 ios/build.sh` (`BUST_RELEASE`: no debug tools): the engine's messages alone in `Documents/log.txt` (`bust_log_to_file`, at most 1 MB a run), stderr and stdout on the device's console |
+| stderr / stdout | development build: `Documents/log.txt` / `stdout.txt` (visible in Files); `RELEASE=1 ports/ios/build.sh` (`BUST_RELEASE`: no debug tools): the engine's messages alone in `Documents/log.txt` (`bust_log_to_file`, at most 1 MB a run), stderr and stdout on the device's console |
 | working directory | `Documents/` |
 
 Variables already set are not overridden. Debug environment: `Documents/env.txt` holds `KEY=VALUE` lines (`#` comments) that override the environment, as on Android (`BUST_AUTO`, `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_BATTLE`, `BUST_RENDERER`, `BUST_CONSOLE`, ...). The app takes no command line, so `env.txt` is how it is configured.
@@ -51,7 +51,8 @@ SDL hints set by the port: not `SDL_HINT_JOYSTICK_HIDAPI_STEAM` (set elsewhere: 
 
 ## Platform differences in the C code
 
-- `src/platform/sdl.c`: under `TARGET_OS_IPHONE` (`BUST_MOBILE`, shared with Android) every window is `SDL_WINDOW_FULLSCREEN` (the window settings do not apply; the output is DEVICE) and also `SDL_WINDOW_HIGH_PIXEL_DENSITY`, so the drawable is the screen's pixels and not its points; `picture_rect`'s `px_ratio` maps the events' points. There is no `SDL_StartTextInput` (it would raise the on-screen keyboard).
+- `ports/ios/src/ios_machine.h`: iOS's answers to the general code's questions (`src/util/machine.h`, `ARCHITECTURE.md` "A machine's port"), named by the build as `BUST_MACHINE_H`: a phone (`BUST_MACHINE_PHONE` 2), one window, a keyboard on the screen, packs only, a main of its own. Apple's own interface (UIKit's framebuffer, the app's container, the background rule) is called under `TARGET_OS_IPHONE`.
+- `src/platform/sdl.c`: a machine of one window (`BUST_MACHINE_ONE_WINDOW`, as Android), so every window is `SDL_WINDOW_FULLSCREEN` (the window settings do not apply; the output is DEVICE), and under `TARGET_OS_IPHONE` also `SDL_WINDOW_HIGH_PIXEL_DENSITY`, so the drawable is the screen's pixels and not its points; `picture_rect`'s `px_ratio` maps the events' points. There is no `SDL_StartTextInput` (it would raise the on-screen keyboard).
 - GL framebuffer: a UIKit view's GL target is a framebuffer object of its own, not 0. `bust_platform_present_gl` reads `SDL_PROP_WINDOW_UIKIT_OPENGL_FRAMEBUFFER_NUMBER` and hands it to `bust_gl_set_window_framebuffer` (`gfx_gl.c`), which `bust_gl_present` binds (0 everywhere else).
 - GL present: SDL's `swapBuffers` (`SDL_uikitopenglview.m`) presents the renderbuffer bound at the swap, and `gfx_gl.c` `make_target` leaves its depth renderbuffer bound, so `bust_gl_present` binds the view's colour renderbuffer (`SDL_PROP_WINDOW_UIKIT_OPENGL_RENDERBUFFER_NUMBER`) after its draw. Without it the screen stays black.
 - GL invalidation: Apple's OpenGL ES 3.0 on Metal raises `GL_INVALID_ENUM` for `glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, { GL_DEPTH_STENCIL_ATTACHMENT })` (the ES 3.0 spec allows it, and desktop Mesa accepts it). The depth and stencil attachments are named separately.
@@ -72,6 +73,6 @@ A battle draws about 50 frames a second on an A-series phone under both OpenGL E
 
 ## Vulkan (MoltenVK)
 
-A build carries the Vulkan renderer (`ios/build.sh`, `VULKAN=1` by default; `VULKAN=0` leaves it out) through MoltenVK, the Khronos Group's Vulkan on Metal (Apache 2.0), the engine's one third-party library on iOS beside SDL3 and Lua: its release for iOS (`MOLTENVK_VERSION`, 1.4.2) is fetched into `build/ios-deps` once and checked against its SHA-256, its headers build the engine's back end (`BUST_IOS_VULKAN` in `ios/CMakeLists.txt`: `BUST_VULKAN`, SDL's `SDL_VULKAN`), and its framework goes into the bundle with its licence (`Frameworks/MoltenVK.framework`, 4.8 MB). `platform/sdl.c` `vulkan_library` names it to SDL before a Vulkan window is made. The back end is `gfx_vk.c` unchanged (`VULKAN.md`): MoltenVK 1.4.2 offers the Vulkan 1.3 the back end asks for, dynamic rendering, the dynamic depth and stencil state and the fragment's demotion included.
+A build carries the Vulkan renderer (`ports/ios/build.sh`, `VULKAN=1` by default; `VULKAN=0` leaves it out) through MoltenVK, the Khronos Group's Vulkan on Metal (Apache 2.0), the engine's one third-party library on iOS beside SDL3 and Lua: its release for iOS (`MOLTENVK_VERSION`, 1.4.2) is fetched into `build/ios-deps` once and checked against its SHA-256, its headers build the engine's back end (`BUST_IOS_VULKAN` in `ports/ios/CMakeLists.txt`: `BUST_VULKAN`, SDL's `SDL_VULKAN`), and its framework goes into the bundle with its licence (`Frameworks/MoltenVK.framework`, 4.8 MB). `platform/sdl.c` `vulkan_library` names it to SDL before a Vulkan window is made. The back end is `gfx_vk.c` unchanged (`VULKAN.md`): MoltenVK 1.4.2 offers the Vulkan 1.3 the back end asks for, dynamic rendering, the dynamic depth and stencil state and the fragment's demotion included.
 
 SYSTEM > RENDERER lists OPENGL and VULKAN; OpenGL is the default on iOS (`bust_settings_renderer`: Android's is Vulkan), since Vulkan through MoltenVK takes about a third more memory (graphics memory most of it). MoltenVK 1.4.2 needs iOS 15: on an older iOS, or in a bundle without the framework, Vulkan does not start and the run goes on with OpenGL, as anywhere. MoltenVK reports one warning (`bufferDeviceAddress`, which the back end does not use).

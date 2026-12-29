@@ -11,53 +11,66 @@ local function rnd_signed(n) local r = n ~= 0 and rand() or 0; return r ~= 0 and
 local function rnd(n) local r = n ~= 0 and rand() or 0; return r ~= 0 and imod(r, n) or 0 end
 local function div0(a, b) return b ~= 0 and idiv(a, b) or 0 end
 
+-- the records are made once with every field and written in place (.claude/docs/engine/RESOURCES.md item 7)
 function M.init(self)
 	self.ball, self.ball_drawn, self.ring, self.spark = {}, {}, {}, {}
-	for i = 1, BALLS do self.ball[i] = { on = false }; self.ball_drawn[i] = { on = false } end
-	for i = 1, RINGS do self.ring[i] = { on = false } end
-	for i = 1, SPARKS do self.spark[i] = { on = false } end
+	for i = 1, BALLS do
+		self.ball[i] = { on = false, phase = 0, t = 0, left = 0, frame = 0, low = false, flip = false, bright = 0, w = 0, h = 0, w_to = 0, h_to = 0,
+			ease = 0, pos = { 0, 0, 0 }, target = { 0, 0, 0 }, intensity = 0 }
+		self.ball_drawn[i] = { on = false, phase = 0, frame = 0, low = false, flip = false, bright = 0, w = 0, h = 0, pos = { 0, 0, 0 } }
+	end
+	for i = 1, RINGS do
+		self.ring[i] = { on = false, age = 0, intensity = 0, bright = 0, rise = 0, v_ext = 0, radius = 0, height = 0, x = 0, z = 0 }
+	end
+	for i = 1, SPARKS do
+		self.spark[i] = { on = false, state = 0, frame = 0, bright = 0, v_ext = 0, size = 0, mirror = false, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
 	self.balls, self.rings, self.flames = bust.draw.sprites(BALLS), bust.draw.quads(RINGS * 8, { bias = -500 }), bust.draw.sprites(SPARKS, { mx = 3, dx = 4 })
-	self.inner, self.outer = {}, {}
+	self.inner, self.outer = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }   -- a ring's 8 corners, x and z
 end
 
 -- the first free fireball
 function M.event(self, ctx, arg, timer, ev)
 	local own, other = ev.own, ev.other
 	for i = 1, BALLS do
-		if not self.ball[i].on then
+		local b = self.ball[i]
+		if not b.on then
 			local ground = ctx.target and ctx.target.beam_ground
-			self.ball[i] = { on = true, phase = 0, t = timer, left = idiv(timer, 4), frame = 0, low = false, flip = false,
-				bright = 0x80000, w = 1, h = 1, w_to = 500, h_to = 600, ease = 15,
-				pos = { s16(own[1]), ctx.small and s16(own[2] - 0x80) or 0, s16(own[3]) },
-				target = { s16(other[1]), (ctx.small and not ground) and s16(other[2]) or 0, s16(other[3]) },
-				intensity = ev.other_scale }
+			b.on, b.phase, b.t, b.left, b.frame, b.low, b.flip = true, 0, timer, idiv(timer, 4), 0, false, false
+			b.bright, b.w, b.h, b.w_to, b.h_to, b.ease = 0x80000, 1, 1, 500, 600, 15
+			local pos, target = b.pos, b.target
+			pos[1], pos[2], pos[3] = s16(own[1]), ctx.small and s16(own[2] - 0x80) or 0, s16(own[3])
+			target[1], target[2], target[3] = s16(other[1]), (ctx.small and not ground) and s16(other[2]) or 0, s16(other[3])
+			b.intensity = ev.other_scale
 			return self.params.cue
 		end
 	end
 	return nil
 end
 
--- a flame at `pos` (20.12) going `vel`, two steps ahead
-local function spark(s, pos, vel)
+-- a flame at its `pos` (20.12) going its `vel`, two steps ahead
+local function spark(s)
 	s.on, s.state, s.frame, s.bright, s.v_ext, s.size = true, 0, 0, 0x80, 0x72, 0x78
 	s.mirror = (rand() & 1) ~= 0
-	s.pos, s.vel = pos, vel
-	for _ = 1, 2 do for k = 1, 3 do s.pos[k] = s.pos[k] + s.vel[k] end end
+	local pos, vel = s.pos, s.vel
+	for _ = 1, 2 do for k = 1, 3 do pos[k] = pos[k] + vel[k] end end
 end
 
 -- the landing: a ring of fire and 24 flames around the target
 local function land(self, b)
 	for i = 1, RINGS do
-		if not self.ring[i].on then
-			self.ring[i] = { on = true, age = 0, intensity = b.intensity, bright = 0x80, rise = b.intensity * 2, v_ext = 0x1f,
-				radius = b.intensity * 4 + 100, height = 0, x = b.target[1], z = b.target[3] }
+		local r = self.ring[i]
+		if not r.on then
+			r.on, r.age, r.intensity, r.bright, r.rise, r.v_ext = true, 0, b.intensity, 0x80, b.intensity * 2, 0x1f
+			r.radius, r.height, r.x, r.z = b.intensity * 4 + 100, 0, b.target[1], b.target[3]
 			break
 		end
 	end
 	local made = 0
 	for i = 1, SPARKS do
-		if not self.spark[i].on then
-			local pos, vel = {}, {}
+		local s = self.spark[i]
+		if not s.on then
+			local pos, vel = s.pos, s.vel
 			pos[1] = (b.target[1] + rnd_signed(0x200)) * 0x1000
 			made = made + 1
 			pos[2] = b.target[2] + 100   -- not shifted to 20.12 like x and z: the flames start at the floor
@@ -65,7 +78,7 @@ local function land(self, b)
 			vel[1] = rnd_signed(0x1000) * 0x18
 			vel[2] = rnd(0x1000) * 0x30
 			vel[3] = rnd_signed(0x1000) * 0x18
-			spark(self.spark[i], pos, vel)
+			spark(s)
 			if made > 0x17 then break end
 		end
 	end
@@ -105,7 +118,8 @@ local function ball_frame(self, b, dt)
 		b.pos[2] = s16(b.pos[2] + dt * 300)
 		if b.left < 1 then
 			b.w_to, b.w, b.h_to, b.h, b.flip = 300, 300, 900, 900, false
-			b.pos = { b.target[1], s16(b.target[2] + idiv(b.t, 8) * 400), b.target[3] }
+			local pos, target = b.pos, b.target
+			pos[1], pos[2], pos[3] = target[1], s16(target[2] + idiv(b.t, 8) * 400), target[3]
 			b.phase = 4
 		end
 	elseif ph == 4 then
@@ -161,15 +175,18 @@ local function spark_frame(s, dt)
 	end
 end
 
-local function copy_ball(b)
-	if not b.on then return { on = false } end
-	return { on = true, phase = b.phase, frame = b.frame, low = b.low, flip = b.flip, bright = b.bright, w = b.w, h = b.h,
-		pos = { b.pos[1], b.pos[2], b.pos[3] } }
+-- ball `b` as it stands, kept in `d` for the draw
+local function keep_ball(d, b)
+	d.on = b.on
+	if not b.on then return end
+	d.phase, d.frame, d.low, d.flip, d.bright, d.w, d.h = b.phase, b.frame, b.low, b.flip, b.bright, b.w, b.h
+	local dp, bp = d.pos, b.pos
+	dp[1], dp[2], dp[3] = bp[1], bp[2], bp[3]
 end
 
 function M.frame(self, ctx, dt)
 	for i = 1, BALLS do
-		self.ball_drawn[i] = copy_ball(self.ball[i])   -- the fireball draws before it moves
+		keep_ball(self.ball_drawn[i], self.ball[i])   -- the fireball draws before it moves
 		if self.ball[i].on then ball_frame(self, self.ball[i], dt) end
 	end
 	for i = 1, RINGS do if self.ring[i].on then ring_frame(self.ring[i], dt) end end
@@ -230,10 +247,11 @@ end
 
 local event, frame = M.event, M.frame
 function M.event(self, ctx, ...)
-	if ctx.art then
+	local art = ctx.art
+	if art and not (ART[self.side] and ART[self.side].of == art) then   -- an art's table is one table for the round
 		local uv = {}
-		for k, e in ipairs(ctx.art.uv) do uv[k] = { e[1], e[2] } end
-		ART[self.side] = { tex_u = ctx.art.tex_u, tex_v = ctx.art.tex_v, uv = uv }
+		for k, e in ipairs(art.uv) do uv[k] = { e[1], e[2] } end
+		ART[self.side] = { of = art, tex_u = art.tex_u, tex_v = art.tex_v, uv = uv }
 	end
 	local r = event(self, ctx, ...)
 	show(self, ctx)

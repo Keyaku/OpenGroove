@@ -85,17 +85,19 @@ static bool copy_pack(FILE *in, long long size, char const *const tmp)
 	if (!out) {
 		fail("import.cannot_write"); return false;
 	}
-	static char buf[1 << 20];
+	enum { BLOCK = 1 << 20 };
+	char *const buf = bust_alloc(BLOCK);
 	long long copied = 0;
 	size_t n;
 	atomic_store(&g.total, (int)(size >> 20));
-	while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+	while (buf && (n = fread(buf, 1, BLOCK, in)) > 0) {
 		if (fwrite(buf, 1, n, out) != n) {
-			fclose(out); remove(tmp); fail("import.cannot_write"); return false;
+			bust_free(buf); fclose(out); remove(tmp); fail("import.cannot_write"); return false;
 		}
 		copied += (long long)n;
 		atomic_store(&g.done, (int)(copied >> 20));
 	}
+	bust_free(buf);
 	if (fclose(out) != 0 || copied != size) {
 		remove(tmp); fail("import.cannot_write"); return false;
 	}

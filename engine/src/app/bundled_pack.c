@@ -56,11 +56,12 @@ bool bust_bundled_pack_copy(char const *src, char const *const dest, void (*prog
 	if (!out) {
 		SDL_CloseIO(in); return false;
 	}
-	static u8 buf[1 << 20];
+	enum { BLOCK = 1 << 20 };
+	u8 *const buf = bust_alloc(BLOCK);
 	Sint64 copied = 0;
 	size_t got;
-	bool ok = true;
-	while ((got = SDL_ReadIO(in, buf, sizeof buf)) > 0) {
+	bool ok = buf != NULL;
+	while (ok && (got = SDL_ReadIO(in, buf, BLOCK)) > 0) {
 		if (fwrite(buf, 1, got, out) != got) {
 			ok = false; break;
 		}
@@ -69,6 +70,7 @@ bool bust_bundled_pack_copy(char const *src, char const *const dest, void (*prog
 			progress(user, (int)(copied >> 20), (int)(size >> 20));
 		}
 	}
+	bust_free(buf);
 	SDL_CloseIO(in);
 	if (fclose(out) != 0 || copied != size) {
 		ok = false;

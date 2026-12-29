@@ -186,7 +186,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 	char page[32] = "", tab[32] = "";
 	char const *png_path = NULL;
 	int w = 512, h = 256, cursor = -1, lang = 0, bench = 0, ask = -1;
-	bool touch = false, phone = false;
+	bool touch = false, phone = false, fixed = false;
 	for (int i = 0; i < argc; i++) {
 		if ((!strcmp(argv[i], "--disc") || !strcmp(argv[i], "--pack")) && i + 1 < argc) {
 			i++;   /* main's */
@@ -198,6 +198,8 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 			touch = true;
 		} else if (!strcmp(argv[i], "--phone")) {
 			phone = touch = true;
+		} else if (!strcmp(argv[i], "--fixed-set")) {
+			fixed = true;
 		} else if (!strcmp(argv[i], "--cursor") && i + 1 < argc) {
 			cursor = atoi(argv[++i]);
 		} else if (!strcmp(argv[i], "--ask") && i + 1 < argc) {
@@ -216,7 +218,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 		}
 	}
 	if (!page[0] || w < 64 || h < 64 || w > 4096 || h > 4096) {
-		fprintf(stderr, "--ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--cursor N] [--ask N] [--lang E|F|G|I|S] [--png FILE] [--bench N]\n");
+		fprintf(stderr, "--ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--fixed-set] [--cursor N] [--ask N] [--lang E|F|G|I|S] [--png FILE] [--bench N]\n");
 		return 2;
 	}
 	if (!a || !bust_content_ensure_default(a)) {
@@ -229,6 +231,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 	if (phone) {
 		bust_settings_set_device(s, BUST_OS_ANDROID, false);
 	}
+	bust_settings_set_fixed_set(s, fixed);
 	bust_settings_set_has_touch(s, touch);
 	bust_padicons_set_hand(false, NULL, touch);
 	bust_icons_scheme const sc = bust_padicons_resolve_now(s);

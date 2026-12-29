@@ -121,20 +121,20 @@ function M.step(self, dt)
 	end
 end
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-
 -- the arms at the tick and the pieces as they stand
 local function pose(self, tick)
 	local p = self.params
 	-- the arms: RotMatrix(rest) then RotMatrixX(angle), angle (sin((ticks & 0x7f) * 0x20) - offset) / 8, about each node's origin
 	if p.arms and bust.mesh.node_count() > p.arms_min_nodes then
-		local sv = lround(math.sin(((tick & 0x7f) * 0x20) * math.pi / 2048.0) * 4096.0)
+		local sv = sin((tick & 0x7f) * 0x20)
 		for _, a in ipairs(p.arms) do bust.mesh.hinge(a[1], idiv(sv - a[2], 8), 0, 0) end
 	end
 	if not self.on then return end
 	-- each piece: its translation, RotMatrix (z only) and scale (0x600 the rest 0.375) over its linear part
-	for i, n in ipairs(self.nodes) do
-		bust.mesh.set(n, { t = self.t[i], rot = { 0, 0, self.ez[i] }, scale = self.scale[i], scale_div = 0x600 })
+	local nodes, ts, ez, scales = self.nodes, self.t, self.ez, self.scale
+	for i = 1, #nodes do
+		local t, sc = ts[i], scales[i]
+		bust.mesh.set(nodes[i], t[1], t[2], t[3], 0, 0, ez[i], sc[1], sc[2], sc[3], 0x600)
 	end
 end
 

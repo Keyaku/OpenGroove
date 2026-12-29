@@ -968,7 +968,7 @@ static void run_logged(bust_console *const c, char const *const line, char const
 		log_line(c, shown);
 	}
 	bust_console_exec(c, line, out, out_size);
-	for (char const *p = out; *p;) {
+	for (char *p = out; *p;) {
 		char *const nl = strchr(p, '\n');
 		if (nl) {
 			*nl = 0;

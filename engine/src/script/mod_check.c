@@ -613,66 +613,81 @@ static void check_lua(check *const c)
 			note(c, BUST_LOG_ERROR, "%s", lua_tostring(L, -1));
 		}
 		lua_settop(L, 0);
+		enum { TEXT_MAX = 1 << 20 };   /* of a script, read for its names */
 		FILE *const f = fopen(path, "rb");
-		if (f) {
-			static char text[1 << 20];
-			size_t const n = fread(text, 1, sizeof text, f);
-			fclose(f);
+		char *const text = f ? bust_alloc(TEXT_MAX) : NULL;
+		if (text) {
+			size_t const n = fread(text, 1, TEXT_MAX, f);
 			check_api_names(c, c->file[i], text, n);
+		}
+		bust_free(text);
+		if (f) {
+			fclose(f);
 		}
 	}
 	lua_close(L);
 }
 
-bool bust_mod_check(char const *const dir, char const *const engine_scripts, bust_mod_report *const out, bust_mod_say const say, void *const user)
+/* The check of `c`'s mod (its directory, the report and the listener set). */
+static bool check_mod(check *const c, bust_mod_report *const out)
 {
-	static check c;   /* large; the check is not re-entered */
-	memset(&c, 0, sizeof c);
-	memset(out, 0, sizeof *out);
-	c.dir = dir; c.engine = engine_scripts; c.rep = out; c.say = say; c.user = user;
+	char const *const dir = c->dir;
 	char path[1400], err[300] = "";
 	snprintf(path, sizeof path, "%.1000s/mod.bdat", dir);
 	bdat *const m = bdat_load(path, err, sizeof err);
 	if (!m) {
-		note(&c, BUST_LOG_ERROR, "%s", err[0] ? err : "no mod.bdat: not a mod"); return false;
+		note(c, BUST_LOG_ERROR, "%s", err[0] ? err : "no mod.bdat: not a mod"); return false;
 	}
 	int const sec = bdat_section(m, "mod");
 	if (sec < 0 || !bdat_text(m, sec, "name", out->name, sizeof out->name)) {
-		note(&c, BUST_LOG_WARNING, "mod.bdat: no [mod] name: the directory's name is used");
+		note(c, BUST_LOG_WARNING, "mod.bdat: no [mod] name: the directory's name is used");
 	}
 	char v[160];
 	if (sec < 0 || !bdat_text(m, sec, "author", v, sizeof v)) {
-		note(&c, BUST_LOG_WARNING, "mod.bdat: no author");
+		note(c, BUST_LOG_WARNING, "mod.bdat: no author");
 	}
 	if (sec < 0 || !bdat_text(m, sec, "license", v, sizeof v)) {
-		note(&c, BUST_LOG_WARNING, "mod.bdat: no license: say under which terms the mod is shared");
+		note(c, BUST_LOG_WARNING, "mod.bdat: no license: say under which terms the mod is shared");
 	}
 	int const credits = bdat_section(m, "credits");
 	if (credits < 0 || !bdat_rows(m, credits)) {
-		note(&c, BUST_LOG_WARNING, "mod.bdat: no [credits: what who license] rows: name the author of each work in the mod");
+		note(c, BUST_LOG_WARNING, "mod.bdat: no [credits: what who license] rows: name the author of each work in the mod");
 	}
 	bdat_free(m);
 
-	walk(&c, "");
-	out->files = c.count;
-	if (c.count == FILES_MAX) {
-		note(&c, BUST_LOG_WARNING, "more than %d files: the rest are not checked", FILES_MAX);
+	walk(c, "");
+	out->files = c->count;
+	if (c->count == FILES_MAX) {
+		note(c, BUST_LOG_WARNING, "more than %d files: the rest are not checked", FILES_MAX);
 	}
-	for (int i = 0; i < c.count; i++) {
-		classify(&c, i);
+	for (int i = 0; i < c->count; i++) {
+		classify(c, i);
 	}
-	check_roster(&c);
-	check_stages(&c);
-	check_lua(&c);
-	for (int i = 0; i < c.count; i++) {
-		if (!c.used[i]) {
+	check_roster(c);
+	check_stages(c);
+	check_lua(c);
+	for (int i = 0; i < c->count; i++) {
+		if (!c->used[i]) {
 			out->other++;
-			note(&c, BUST_LOG_INFO, "%s: at no path the engine reads and named by none of the mod's files (carried, not used)", c.file[i]);
+			note(c, BUST_LOG_INFO, "%s: at no path the engine reads and named by none of the mod's files (carried, not used)", c->file[i]);
 		}
 	}
-	note(&c, BUST_LOG_INFO, "%s: %d files: %d stages, %d dancers, %d data files, %d scripts, %d textures, %d unused; %d errors, %d warnings",
+	note(c, BUST_LOG_INFO, "%s: %d files: %d stages, %d dancers, %d data files, %d scripts, %d textures, %d unused; %d errors, %d warnings",
 		out->name[0] ? out->name : "(unnamed)", out->files, out->stages, out->dancers, out->data, out->scripts, out->textures, out->other, out->errors, out->warnings);
 	return true;
+}
+
+bool bust_mod_check(char const *const dir, char const *const engine_scripts, bust_mod_report *const out, bust_mod_say const say, void *const user)
+{
+	memset(out, 0, sizeof *out);
+	check *const c = bust_calloc(1, sizeof *c);   /* large (the mod's files' list): the check's alone */
+	if (!c) {
+		return false;
+	}
+	c->dir = dir; c->engine = engine_scripts; c->rep = out; c->say = say; c->user = user;
+	bool const ok = check_mod(c, out);
+	bust_free(c);
+	return ok;
 }
 
 /* ── packing and installing ───────────────────────────────────────────────── */

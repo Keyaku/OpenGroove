@@ -3,6 +3,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,15 +63,7 @@ mat4 mat_identity(void)
 mat4 mat_mul(mat4 const a, mat4 const b)
 {
 	mat4 r;
-	for (int i = 0; i < 4; i++) {
-		for (int j = 0; j < 4; j++) {
-			f32 s = 0;
-			for (int k = 0; k < 4; k++) {
-				s += a.m[i][k] * b.m[k][j];
-			}
-			r.m[i][j] = s;
-		}
-	}
+	mat_mul_into(&r, &a, &b);
 	return r;
 }
 
@@ -88,40 +81,78 @@ mat4 mat_scale(f32 x, f32 y, f32 const z)
 	return m;
 }
 
+mat4 mat_trs(vec3 const t, mat4 const *const r, vec3 const s)
+{
+	mat4 m;
+	mat_trs_into(&m, t, r, s);
+	return m;
+}
+
+/* The sine and cosine of an angle of 4096 to a turn, as sinf and cosf give them for it. A pose asks for the same angles
+ * tick after tick, twelve a node, and a C library may work them out in doubles (newlib's sinf does), which a processor
+ * without double arithmetic runs in software: each angle within two turns of zero is worked out once and kept, the
+ * float's bits + 1 in a word (0: not yet), so any thread reads a whole value. */
+enum { TRIG_HALF = 8192 };
+static _Atomic u32 trig_sin[TRIG_HALF * 2], trig_cos[TRIG_HALF * 2];
+
+static inline void trig4096(s16 const a, f32 *const s, f32 *const c)
+{
+	f32 const x = (f32)a * (2.0f * (f32)M_PI / 4096.0f);
+	if (a < -TRIG_HALF || a >= TRIG_HALF) {
+		*s = sinf(x); *c = cosf(x);
+		return;
+	}
+	u32 const i = (u32)(a + TRIG_HALF);
+	u32 sb = atomic_load_explicit(&trig_sin[i], memory_order_relaxed), cb = atomic_load_explicit(&trig_cos[i], memory_order_relaxed);
+	if (!sb || !cb) {
+		f32 const sv = sinf(x), cv = cosf(x);
+		memcpy(&sb, &sv, sizeof sb); memcpy(&cb, &cv, sizeof cb);
+		sb++; cb++;
+		atomic_store_explicit(&trig_sin[i], sb, memory_order_relaxed);
+		atomic_store_explicit(&trig_cos[i], cb, memory_order_relaxed);
+	}
+	sb--; cb--;
+	memcpy(s, &sb, sizeof sb); memcpy(c, &cb, sizeof cb);
+}
+
 /* Reproduces the engine's RotMatrix (fcn.8001dfac): M = Rz * Ry * Rx,
  * angles in 4096-per-revolution units. The engine stores the result as
  * s16 elements scaled by 4096 in the matrix, i.e. unit length == 4096.
  * Here the matrix is unit-normalised (scale 1.0) for float math; callers
  * that need the raw 4096-scaled form use bust_rot_matrix_raw. */
-mat4 mat_rotate_ps1(s16 rx, s16 const ry, s16 const rz)
+void mat_rotate_ps1_into(mat4 *const m, s16 const rx, s16 const ry, s16 const rz)
 {
-	f32 const ax = (f32)rx * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const ay = (f32)ry * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const az = (f32)rz * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const cx = cosf(ax), sx = sinf(ax);
-	f32 const cy = cosf(ay), sy = sinf(ay);
-	f32 const cz = cosf(az), sz = sinf(az);
-	mat4 m = mat_identity();
-	m.m[0][0] = cz * cy;
-	m.m[0][1] = cz * sy * sx - sz * cx;
-	m.m[0][2] = cz * sy * cx + sz * sx;
-	m.m[1][0] = sz * cy;
-	m.m[1][1] = sz * sy * sx + cz * cx;
-	m.m[1][2] = sz * sy * cx - cz * sx;
-	m.m[2][0] = -sy;
-	m.m[2][1] = cy * sx;
-	m.m[2][2] = cy * cx;
+	f32 cx, sx, cy, sy, cz, sz;
+	trig4096(rx, &sx, &cx);
+	trig4096(ry, &sy, &cy);
+	trig4096(rz, &sz, &cz);
+	m->m[0][0] = cz * cy;
+	m->m[0][1] = cz * sy * sx - sz * cx;
+	m->m[0][2] = cz * sy * cx + sz * sx;
+	m->m[1][0] = sz * cy;
+	m->m[1][1] = sz * sy * sx + cz * cx;
+	m->m[1][2] = sz * sy * cx - cz * sx;
+	m->m[2][0] = -sy;
+	m->m[2][1] = cy * sx;
+	m->m[2][2] = cy * cx;
+	m->m[0][3] = m->m[1][3] = m->m[2][3] = 0.0f;
+	m->m[3][0] = m->m[3][1] = m->m[3][2] = 0.0f;
+	m->m[3][3] = 1.0f;
+}
+
+mat4 mat_rotate_ps1(s16 const rx, s16 const ry, s16 const rz)
+{
+	mat4 m;
+	mat_rotate_ps1_into(&m, rx, ry, rz);
 	return m;
 }
 
 mat4 mat_rotate_xyz(s16 rx, s16 ry, s16 const rz)
 {
-	f32 const ax = (f32)rx * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const ay = (f32)ry * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const az = (f32)rz * (2.0f * (f32)M_PI / 4096.0f);
-	f32 const cx = cosf(ax), sx = sinf(ax);
-	f32 const cy = cosf(ay), sy = sinf(ay);
-	f32 const cz = cosf(az), sz = sinf(az);
+	f32 cx, sx, cy, sy, cz, sz;
+	trig4096(rx, &sx, &cx);
+	trig4096(ry, &sy, &cy);
+	trig4096(rz, &sz, &cz);
 	mat4 m = mat_identity();
 	m.m[0][0] = cy * cz;
 	m.m[0][1] = -cy * sz;
@@ -137,9 +168,7 @@ mat4 mat_rotate_xyz(s16 rx, s16 ry, s16 const rz)
 
 vec3 mat_transform_point(mat4 const m, vec3 const p)
 {
-	return v3(m.m[0][0] * p.x + m.m[0][1] * p.y + m.m[0][2] * p.z + m.m[0][3],
-		m.m[1][0] * p.x + m.m[1][1] * p.y + m.m[1][2] * p.z + m.m[1][3],
-		m.m[2][0] * p.x + m.m[2][1] * p.y + m.m[2][2] * p.z + m.m[2][3]);
+	return mat_point(&m, p);
 }
 
 vec3 mat_transform_dir(mat4 const m, vec3 const p)

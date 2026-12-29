@@ -75,7 +75,7 @@ static void *worker_main(void *const arg)
 }
 
 /* The logical processors: GetSystemInfo on Windows, the hw.logicalcpu sysctl on macOS (strict POSIX hides
- * _SC_NPROCESSORS_ONLN there), sysconf elsewhere. */
+ * _SC_NPROCESSORS_ONLN there), sysconf elsewhere; a PSP has one. */
 int bust_pool_processors(void)
 {
 #if defined(_WIN32)
@@ -86,6 +86,8 @@ int bust_pool_processors(void)
 	int c = 0;
 	size_t len = sizeof c;
 	long n = sysctlbyname("hw.logicalcpu", &c, &len, NULL, 0) == 0 ? c : 1;
+#elif BUST_MACHINE_PROCESSORS
+	long const n = BUST_MACHINE_PROCESSORS;
 #else
 	long const n = sysconf(_SC_NPROCESSORS_ONLN);
 #endif

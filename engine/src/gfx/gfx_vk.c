@@ -114,6 +114,8 @@ typedef struct {
 	bust_gpu_tex at;   /* its size, mode and place in the atlas; first (bust_gpu_tex_of) */
 	vk_image index, pal, direct;   /* its own images (none in the atlas) */
 	VkDescriptorSet set;           /* its own images' set (direct, or indexed out of the atlas) */
+	u32 *pal_hash;                 /* each palette row's entries as last sent, hashed (store_palette); pal_hashed of them */
+	int pal_hashed;
 } vk_tex;
 
 /* A shader effect's buffer (bust_vk_effect.buffers): its pass, and its two images, the one last drawn (front) and the
@@ -231,7 +233,7 @@ struct bust_vk {
 	VkDescriptorPool dpool;
 	VkPipelineLayout layout;
 	VkShaderModule vs, fs;
-	VkPipeline pipes[2][2][6];   /* [direct][ps1][blend: 0 opaque 1 add 2 sub 3 quarter 4 unused 5 avg] */
+	VkPipeline pipes[5][2][6];   /* [texture: 0 palette, 1 direct, PIPE_FLAT none, PIPE_INSIDE palette unwrapped, PIPE_STORE the store's][ps1][blend: 0 opaque 1 add 2 sub 3 quarter 4 PIPE_SOLID 5 avg] */
 	VkPipeline spipes[4][6];     /* the screen layer's: [kind: 0 indexed 1 direct 2 filtered 3 lettering][blend], the swapchain's format, no depth */
 	VkFormat spipes_format;
 	/* the shader effects (bust_vk_set_effect, bust_vk_set_screen_effect): a scene shader's shade stage is the scene
@@ -242,7 +244,7 @@ struct bust_vk {
 	 * (NULL: the back end's own); fx_gen counts the scene shaders set, for what a thread made with one's modules */
 	VkShaderModule fx_vs, fx_mesh_vs, fx_hull_vs;
 	u32 fx_gen;
-	VkPipeline fxpipes[2][2][6];
+	VkPipeline fxpipes[5][2][6];
 	VkPipeline post_pipe, screen_pipe;
 	VkPipeline post_turn_pipe;   /* the post stage drawn turned (fx_turn.vert), for a swapchain on its side */
 	VkFormat fxp_format;
@@ -254,6 +256,10 @@ struct bust_vk {
 	f32 fx_view[4];                   /* bust_vk_set_fx_view */
 	int fx_params, sfx_params;
 	u32 stat_draws, stat_vertices;   /* since the last bust_vk_take_stats */
+	u32 stat_unwrapped;              /* the draws by a pipeline that does not wrap the texel, since the last bust_vk_take_unwrapped */
+	bool for_unwrapped;              /* pipeline_for's last answer is such a pipeline */
+	u32 stat_stored, stat_resolved;  /* the draws by a pipeline that reads the store, and the rectangles resolved into it, since the last bust_vk_take_stored */
+	bool for_stored;
 	VkSampler lsampler;          /* linear, for the stages' fx_src */
 	VkDescriptorSet color_set[2];/* the frame as a stage's source: nearest, linear */
 	vk_image out;                /* the picture composed at the window's resolution, a screen shader's source */
@@ -283,7 +289,7 @@ struct bust_vk {
 	VkDescriptorSetLayout mesh_set_layout;
 	VkDescriptorSet mesh_set;
 	vk_buffer mbuf, mubo[3];
-	VkPipeline mpipes[2][2][6], mfxpipes[2][2][6];   /* as pipes and fxpipes */
+	VkPipeline mpipes[5][2][6], mfxpipes[5][2][6];   /* as pipes and fxpipes */
 	vk_buffer obuf;              /* morder for the GPU (binding 1 of the meshes' pipelines) */
 	bust_mesh_rec const *mesh_v; /* faces waiting for the copy: [mesh_first, mesh_first + mesh_count) of mesh_total */
 	int mesh_first, mesh_count, mesh_total;
@@ -291,6 +297,16 @@ struct bust_vk {
 
 	vk_image atlas_index, atlas_pal, dummy_u8, dummy_rgba;
 	VkDescriptorSet atlas_set;
+	/* the store (gpu_draw.h bust_gpu_store): its image, the atlas set's direct texture; store.frag and its pipeline */
+	vk_image store;
+	VkShaderModule store_fs;
+	VkPipeline store_pipe;
+	VkDescriptorSet store_src_set;
+	/* the image a larger one replaced (store_step) and the atlas set that names it, kept while the frames that read them
+	 * are drawn: freed at the start of the STORE_OLD_FRAMES-th frame after (store_old_free) */
+	vk_image store_old;
+	VkDescriptorSet store_old_set;
+	int store_old_frames;
 	/* the meshes' pipelines made during a round's load (warm_work): by blend, the thread's until it is joined */
 	struct bust_vk_fx_built const *fx_built;   /* an effect's builds made ahead, while it is being set from them */
 	pthread_t warm_thread;
@@ -300,6 +316,22 @@ struct bust_vk {
 	/* and a scene shader's (mfxpipes) and the hull's, made with the modules of the scene shader of the begin (`warm_gen`) */
 	VkPipeline warm_fx[6], warm_hull;
 	bool warm_fx_need[6], warm_hull_need;
+	/* and the untextured faces' solid one (PIPE_FLAT), the back end's own and a scene shader's */
+	VkPipeline warm_flat, warm_fx_flat;
+	bool warm_flat_need, warm_fx_flat_need;
+	/* and the polygons' (pipes, fxpipes), by texture kind and blend */
+	VkPipeline warm_poly[5][6], warm_fx_poly[5][6];
+	bool warm_poly_need[5][6], warm_fx_poly_need[5][6];
+	/* a pipeline made behind the draws (late_work: one of the meshes' for untextured faces under a blend, or an unwrapped
+	 * one): its thread, its slot (the texture kind, the polygons' or the meshes', the colour mode, the blend, a scene
+	 * shader's or not, of which generation) and the pipeline once made */
+	pthread_t late_thread;
+	bool late_on, late_fx, late_mesh;
+	bool late_off;   /* BUST_VK_LATE=0: such a pipeline is made at its first draw (the tests': a frame's pipelines are then the same each run) */
+	int late_tex, late_ps1, late_blend;
+	u32 late_gen;
+	VkPipeline late_pipe;
+	atomic_bool late_finished;
 	u32 warm_gen;
 	VkPipeline warm[6];
 	atomic_bool warm_stop, warm_finished;
@@ -327,6 +359,8 @@ struct bust_vk {
 	VkSurfaceKHR surface;
 	VkSwapchainKHR swapchain;
 	VkFormat swap_format;
+	VkFormat target_format;   /* the colour target's, and the scene pipelines': RGBA8, or R5G6B5 (target_want) */
+	bool frame16, frame16_ok; /* the frame asked for in 16 bits (bust_vk_set_frame16); the device draws into such an image */
 	VkImage swap_images[8];
 	u32 swap_count;
 	bool swap_logged;           /* the surface's transform was logged once */
@@ -567,9 +601,10 @@ static bool image_make(bust_vk *v, vk_image *const im, VkFormat f, int const w, 
 	v->vkGetImageMemoryRequirements(v->dev, im->image, &rq);
 	/* An attachment the driver's own layout makes far larger than its pixels (a GPU that pads it to powers of two: 32 MB
 	 * for a 2560 x 1440 target of 14 MB) is made in linear tiling instead, where the format takes the same uses there and
-	 * the image is smaller for it (RESOURCES.md "Memory"; BUST_VK_TILING=optimal keeps the driver's layout). */
+	 * the image is smaller for it (RESOURCES.md "Memory"; BUST_VK_TILING=optimal keeps the driver's layout). Far larger:
+	 * half as much again as its pixels, at four bytes each or the 16-bit target's two. */
 	if ((usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
-		&& rq.size > (VkDeviceSize)w * (VkDeviceSize)h * 6 && !tiling_optimal_only()) {
+		&& rq.size > (VkDeviceSize)w * (VkDeviceSize)h * (f == VK_FORMAT_R5G6B5_UNORM_PACK16 ? 3 : 6) && !tiling_optimal_only()) {
 		VkImageFormatProperties ip;
 		VkImage linear = VK_NULL_HANDLE;
 		ii.tiling = VK_IMAGE_TILING_LINEAR;
@@ -628,6 +663,7 @@ static bool image_make(bust_vk *v, vk_image *const im, VkFormat f, int const w, 
 }
 
 static void frame_next(bust_vk *v);
+static void store_old_free(bust_vk *v);
 
 /* The pending uploads recorded into `c`: the staging buffer's copies, ordered against what came before and after. */
 static void record_uploads(bust_vk *v, VkCommandBuffer c)
@@ -878,7 +914,7 @@ static bool make_target(bust_vk *v, int w, int const h)
 	v->gpu.f.h = h;
 	/* the depth and stencil are never loaded or stored (rendering_begin_in), but for a post stage that reads the depth */
 	bool const keep = v->fx_depth && v->depth_sampleable;
-	if (!image_make(v, &v->color, VK_FORMAT_R8G8B8A8_UNORM, w, h, COLOR_USAGE, VK_IMAGE_ASPECT_COLOR_BIT)
+	if (!image_make(v, &v->color, v->target_format, w, h, COLOR_USAGE, VK_IMAGE_ASPECT_COLOR_BIT)
 		|| !image_make(v, &v->depth, v->depth_format, w, h,
 			VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (keep ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT),
 			VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
@@ -935,6 +971,18 @@ enum {
 	PIPE_SOLID = 4,
 	WARM_PIPES = 6,
 };
+/* The third texture kind of the pipelines' tables, after the palette and the direct ones: none. Its fragment shader reads no
+ * texel (scene.frag's FLAT: the neutral one's value is its own), for the batches of untextured polygons alone: an ordered
+ * frame's `plain` list and its other lists' batches of mode 0 (gpu_draw.h). A texel read is a pass of the texture unit over
+ * the polygon on a tile-based GPU, and an untextured polygon's two are a third of its time there.
+ * The fourth, PIPE_INSIDE: the palette one whose fragment shader does not wrap the texel (scene.frag WRAP), for the batches
+ * marked BUST_GPU_INSIDE; the palette pipelines draw those with the same pixels (the atlas's ring, gpu_draw.h), and do
+ * until this one is made (late_work). */
+/* The fifth, PIPE_STORE: the direct one unwrapped, for the batches marked BUST_GPU_STORED, whose vertices name a view of the
+ * store (the atlas set's direct texture). Those can be drawn by no other, so no view is ready before these are all made
+ * (store_pipes), behind the draws as well. */
+enum { PIPE_FLAT = 2, PIPE_INSIDE = 3, PIPE_STORE = 4, PIPE_TEXTURES = 5 };
+_Static_assert(sizeof ((bust_vk *)0)->pipes / sizeof ((bust_vk *)0)->pipes[0] == PIPE_TEXTURES, "the pipelines' tables hold every texture kind");
 
 /* A scene pipeline made: the polygons' or the meshes' vertex shader with the scene's fragment shader (a shader effect's
  * with `fx`), for one texture kind, colour mode and blend. Reads the back end and changes nothing of it (warm_work calls
@@ -942,11 +990,11 @@ enum {
 /* A stage's specialisation constants: the scene's shaders' four (the texture kind, the console's colour, no transparency
  * test, and for the meshes' vertex shader whether an effect reads each corner's light alone: constant_id 0 to 3), the scaled planes' filter (constant_id 4), whether the lettering goes out with its share of the pixel (constant_id 5) and an
  * effect's parameters (vk_fx.c: constant_id 8 + k, each
- * `fx_<id>`), so that what a parameter's value switches off is not in the pipeline's code at all (a tile-based GPU's
+ * `fx_<id>`), and whether the polygons are untextured (constant_id 6), so that what a parameter's value switches off is not in the pipeline's code at all (a tile-based GPU's
  * shader pays for both sides of a branch on a value it reads). A module without an id takes no notice of its entry. */
 typedef struct {
-	struct { VkBool32 b[4]; s32 filter; VkBool32 cover; f32 p[BUST_VK_FX_PARAMS]; } val;
-	VkSpecializationMapEntry map[6 + BUST_VK_FX_PARAMS];
+	struct { VkBool32 b[4]; s32 filter; VkBool32 cover; VkBool32 flat; VkBool32 wrap; f32 p[BUST_VK_FX_PARAMS]; } val;
+	VkSpecializationMapEntry map[8 + BUST_VK_FX_PARAMS];
 	VkSpecializationInfo info;
 } fx_spec;
 
@@ -964,16 +1012,23 @@ static void fx_spec_make(fx_spec *const s, int const direct, int const ps1, int 
 		s->val.p[k] = param ? param[k] : 0.0f;
 		s->map[6 + k] = (VkSpecializationMapEntry){ 8 + k, (u32)(offsetof(fx_spec, val.p) - offsetof(fx_spec, val) + k * sizeof(f32)), sizeof(f32) };
 	}
-	s->info = (VkSpecializationInfo){ 6 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
+	s->map[6 + BUST_VK_FX_PARAMS] = (VkSpecializationMapEntry){ 6, (u32)(offsetof(fx_spec, val.flat) - offsetof(fx_spec, val)), sizeof(VkBool32) };
+	s->val.wrap = VK_TRUE;
+	s->map[7 + BUST_VK_FX_PARAMS] = (VkSpecializationMapEntry){ 7, (u32)(offsetof(fx_spec, val.wrap) - offsetof(fx_spec, val)), sizeof(VkBool32) };
+	s->info = (VkSpecializationInfo){ 8 + BUST_VK_FX_PARAMS, s->map, sizeof s->val, &s->val };
 }
 
-/* `flags`: a batch's (BUST_GPU_FILTERED, BUST_GPU_LETTER), read for the screen layer alone. */
-static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps1, int blend, int const flags, bool const screen, bool const mesh, bool const fx, bool const hull)
+/* `tex`: the texture kind (0 a palette one, 1 direct, PIPE_FLAT none, PIPE_INSIDE a palette one unwrapped, PIPE_STORE the store's). `flags`: a batch's (BUST_GPU_FILTERED,
+ * BUST_GPU_LETTER), read for the screen layer alone. */
+static VkPipeline pipeline_make(bust_vk const *v, int const tex, int const ps1, int blend, int const flags, bool const screen, bool const mesh, bool const fx, bool const hull)
 {
+	bool const direct = tex == 1 || tex == PIPE_STORE, flat = tex == PIPE_FLAT;
 	fx_spec spec;
-	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, hull || direct || (screen ? !(flags & BUST_GPU_FILTERED) : v->gpu.letters) ? 0 : v->gpu.filter, fx || hull ? v->fx_param : NULL);
-	bool const cover = screen && !direct && blend == BUST_BLEND_OPAQUE && (flags & BUST_GPU_LETTER) && v->gpu.filter;
+	fx_spec_make(&spec, direct, ps1, blend == PIPE_SOLID, fx, hull || direct || flat || (screen ? !(flags & BUST_GPU_FILTERED) : v->gpu.letters) ? 0 : v->gpu.filter, fx || hull ? v->fx_param : NULL);
+	bool const cover = screen && !direct && !flat && blend == BUST_BLEND_OPAQUE && (flags & BUST_GPU_LETTER) && v->gpu.filter;
 	spec.val.cover = (VkBool32)cover;
+	spec.val.flat = (VkBool32)flat;
+	spec.val.wrap = (VkBool32)(tex != PIPE_INSIDE && tex != PIPE_STORE);
 	VkPipelineShaderStageCreateInfo const stages[2] = {
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT,
 			hull ? (v->fx_hull_vs ? v->fx_hull_vs : v->mesh_hull_vs) : mesh ? (fx && v->fx_mesh_vs ? v->fx_mesh_vs : v->mesh_vs)
@@ -1044,7 +1099,7 @@ static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps
 	};
 	VkPipelineDynamicStateCreateInfo const dy = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0,
 		(u32)(sizeof dyn / sizeof dyn[0]), dyn };
-	VkFormat const cf = screen ? v->swap_format : VK_FORMAT_R8G8B8A8_UNORM;
+	VkFormat const cf = screen ? v->swap_format : v->target_format;
 	VkFormat const df = screen ? VK_FORMAT_UNDEFINED : v->depth_format;
 	VkPipelineRenderingCreateInfo const ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &cf, df, df };
 	VkGraphicsPipelineCreateInfo const pi = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, stages, &vin, &ia, NULL, &vp, &rs,
@@ -1061,7 +1116,10 @@ static VkPipeline pipeline_make(bust_vk const *v, int const direct, int const ps
  * large, and a driver that compiles it again for every pipeline (a phone's: 165 ms each) otherwise does so in the
  * round's first frames, as each blend is first drawn (three at once: half a second). The six of palette textures in the
  * colour mode of the load, the solid one first, then, under a scene shader with a shade or a vertex stage, its six
- * (mfxpipes: as long again), and the outlines' hull; a mesh's direct texture is still made at its first use. */
+ * (mfxpipes: as long again), and the outlines' hull; a mesh's direct texture is still made at its first use. Then the
+ * polygons' pipelines of every texture kind, each blend's: such a driver takes tens of milliseconds for each
+ * of those too, a frame of that length in the middle of a round the first time a stage draws a blend (the frame's own
+ * draws never wait for these: one drawn before the thread made it is made there, and the thread's is dropped). */
 static int const WARM_ORDER[WARM_PIPES] = { PIPE_SOLID, BUST_BLEND_OPAQUE, BUST_BLEND_AVG, BUST_BLEND_ADDITIVE, BUST_BLEND_SUBTRACTIVE, BUST_BLEND_QUARTER };
 
 static void *warm_work(void *const user)
@@ -1073,24 +1131,45 @@ static void *warm_work(void *const user)
 			v->warm[b] = pipeline_make(v, 0, v->warm_ps1, b, 0, false, true, false, false);
 		}
 	}
+	if (v->warm_flat_need && !atomic_load(&v->warm_stop)) {
+		v->warm_flat = pipeline_make(v, PIPE_FLAT, v->warm_ps1, PIPE_SOLID, 0, false, true, false, false);
+	}
 	for (int k = 0; k < WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
 		int const b = WARM_ORDER[k];
 		if (v->warm_fx_need[b]) {
 			v->warm_fx[b] = pipeline_make(v, 0, v->warm_ps1, b, 0, false, true, true, false);
 		}
 	}
+	if (v->warm_fx_flat_need && !atomic_load(&v->warm_stop)) {
+		v->warm_fx_flat = pipeline_make(v, PIPE_FLAT, v->warm_ps1, PIPE_SOLID, 0, false, true, true, false);
+	}
 	if (v->warm_hull_need && !atomic_load(&v->warm_stop)) {
 		v->warm_hull = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, 0, false, true, false, true);
+	}
+	for (int k = 0; k < PIPE_TEXTURES * WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
+		int const t = k / WARM_PIPES, b = WARM_ORDER[k % WARM_PIPES];
+		if (v->warm_poly_need[t][b]) {
+			v->warm_poly[t][b] = pipeline_make(v, t, v->warm_ps1, b, 0, false, false, false, false);
+		}
+	}
+	for (int k = 0; k < PIPE_TEXTURES * WARM_PIPES && !atomic_load(&v->warm_stop); k++) {
+		int const t = k / WARM_PIPES, b = WARM_ORDER[k % WARM_PIPES];
+		if (v->warm_fx_poly_need[t][b]) {
+			v->warm_fx_poly[t][b] = pipeline_make(v, t, v->warm_ps1, b, 0, false, false, true, false);
+		}
 	}
 	atomic_store(&v->warm_finished, true);
 	return NULL;
 }
+
+static void target_sync(bust_vk *v);
 
 void bust_vk_warm_begin(bust_vk *v)
 {
 	if (!v || !v->mesh_ok || !v->mesh_vs || v->warm_on) {
 		return;
 	}
+	target_sync(v);   /* the thread's pipelines are the target's of the round */
 	int const ps1 = v->ps1_colour ? 1 : 0;
 	bool any = false;
 	bool const fx = v->fx_shade_fs != VK_NULL_HANDLE || v->fx_mesh_vs != VK_NULL_HANDLE;
@@ -1104,7 +1183,19 @@ void bust_vk_warm_begin(bust_vk *v)
 	}
 	v->warm_hull_need = v->hull_on && v->mesh_hull_vs && v->hull_fs && v->hull_pipe == VK_NULL_HANDLE;
 	v->warm_hull = VK_NULL_HANDLE;
-	any = any || v->warm_hull_need;
+	v->warm_flat_need = v->gpu.f.plain_on && v->mpipes[PIPE_FLAT][ps1][PIPE_SOLID] == VK_NULL_HANDLE;
+	v->warm_fx_flat_need = v->gpu.f.plain_on && fx && v->mfxpipes[PIPE_FLAT][ps1][PIPE_SOLID] == VK_NULL_HANDLE;
+	v->warm_flat = v->warm_fx_flat = VK_NULL_HANDLE;
+	any = any || v->warm_hull_need || v->warm_flat_need || v->warm_fx_flat_need;
+	bool const pfx = v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE;   /* pipeline_for's */
+	for (int k = 0; k < PIPE_TEXTURES * WARM_PIPES; k++) {
+		int const t = k / WARM_PIPES, b = k % WARM_PIPES;
+		bool const used = (t != PIPE_FLAT || v->gpu.f.plain_on) && t != PIPE_INSIDE && t != PIPE_STORE;   /* the unwrapped ones: behind the draws (late_work) */
+		v->warm_poly_need[t][b] = used && v->pipes[t][ps1][b] == VK_NULL_HANDLE;
+		v->warm_fx_poly_need[t][b] = used && pfx && v->fxpipes[t][ps1][b] == VK_NULL_HANDLE;
+		v->warm_poly[t][b] = v->warm_fx_poly[t][b] = VK_NULL_HANDLE;
+		any = any || v->warm_poly_need[t][b] || v->warm_fx_poly_need[t][b];
+	}
 	if (!any) {
 		return;   /* an earlier load made them */
 	}
@@ -1114,9 +1205,60 @@ void bust_vk_warm_begin(bust_vk *v)
 	v->warm_on = pthread_create(&v->warm_thread, NULL, warm_work, v) == 0;
 }
 
-/* The thread joined (waited for, when it is still at work) and its pipelines put in their places. */
+/* The meshes' pipelines for untextured faces under a blend (PIPE_FLAT; the solid one is warm_work's): a round may draw
+ * none, each is long to make on a driver that compiles the meshes' vertex shader again for it, and the palette
+ * pipelines draw such faces with the same pixels (they read the neutral texel). So the first draw of such faces asks
+ * for theirs, made on a thread of its own, one at a time, and the palette pipelines draw them until it is there. The
+ * unwrapped pipelines (PIPE_INSIDE), the polygons' and the meshes', are made the same way: the palette ones wrap a texel
+ * the ring already holds, the same pixels again, so a round's load is no longer for them. */
+static void *late_work(void *const user)
+{
+	bust_vk *v = (bust_vk *)user;
+	v->late_pipe = pipeline_make(v, v->late_tex, v->late_ps1, v->late_blend, 0, false, v->late_mesh, v->late_fx, false);
+	atomic_store(&v->late_finished, true);
+	return NULL;
+}
+
+static VkPipeline *late_slot(bust_vk *const v, int const tex, int const ps1, int const blend, bool const mesh, bool const fx)
+{
+	return mesh ? (fx ? &v->mfxpipes[tex][ps1][blend] : &v->mpipes[tex][ps1][blend]) : fx ? &v->fxpipes[tex][ps1][blend] : &v->pipes[tex][ps1][blend];
+}
+
+/* The thread's pipeline into its slot once it is made (`wait`: now, waited for). */
+static void late_take(bust_vk *const v, bool const wait)
+{
+	if (!v->late_on || (!wait && !atomic_load(&v->late_finished))) {
+		return;
+	}
+	pthread_join(v->late_thread, NULL);
+	v->late_on = false;
+	VkPipeline *const slot = late_slot(v, v->late_tex, v->late_ps1, v->late_blend, v->late_mesh, v->late_fx);
+	if (v->late_pipe && *slot == VK_NULL_HANDLE && (!v->late_fx || v->fx_gen == v->late_gen)) {
+		*slot = v->late_pipe;
+	} else if (v->late_pipe) {
+		v->vkDestroyPipeline(v->dev, v->late_pipe, NULL);
+	}
+	v->late_pipe = VK_NULL_HANDLE;
+}
+
+static void late_begin(bust_vk *const v, int const tex, int const ps1, int const blend, bool const mesh, bool const fx)
+{
+	if (v->late_on) {
+		return;
+	}
+	v->late_tex = tex; v->late_mesh = mesh;
+	v->late_ps1 = ps1; v->late_blend = blend; v->late_fx = fx; v->late_gen = v->fx_gen;
+	v->late_pipe = VK_NULL_HANDLE;
+	atomic_store(&v->late_finished, false);
+	v->late_on = pthread_create(&v->late_thread, NULL, late_work, v) == 0;
+}
+
+/* The thread joined (waited for, when it is still at work) and its pipelines put in their places; late_work's too. */
 void bust_vk_warm_wait(bust_vk *v)
 {
+	if (v) {
+		late_take(v, true);
+	}
 	if (!v || !v->warm_on) {
 		return;
 	}
@@ -1141,6 +1283,40 @@ void bust_vk_warm_wait(bust_vk *v)
 			v->vkDestroyPipeline(v->dev, v->warm_hull, NULL);
 		}
 		v->warm_hull = VK_NULL_HANDLE;
+	}
+	if (v->warm_flat) {
+		VkPipeline *const slot = &v->mpipes[PIPE_FLAT][v->warm_ps1][PIPE_SOLID];
+		if (*slot == VK_NULL_HANDLE) {
+			*slot = v->warm_flat;
+		} else {
+			v->vkDestroyPipeline(v->dev, v->warm_flat, NULL);
+		}
+		v->warm_flat = VK_NULL_HANDLE;
+	}
+	if (v->warm_fx_flat) {
+		VkPipeline *const slot = &v->mfxpipes[PIPE_FLAT][v->warm_ps1][PIPE_SOLID];
+		if (*slot == VK_NULL_HANDLE && v->fx_gen == v->warm_gen) {
+			*slot = v->warm_fx_flat;
+		} else {
+			v->vkDestroyPipeline(v->dev, v->warm_fx_flat, NULL);
+		}
+		v->warm_fx_flat = VK_NULL_HANDLE;
+	}
+	for (int k = 0; k < PIPE_TEXTURES * WARM_PIPES; k++) {
+		int const t = k / WARM_PIPES, b = k % WARM_PIPES;
+		VkPipeline *const made[2] = { &v->warm_poly[t][b], &v->warm_fx_poly[t][b] };
+		VkPipeline *const slot[2] = { &v->pipes[t][v->warm_ps1][b], &v->fxpipes[t][v->warm_ps1][b] };
+		for (int i = 0; i < 2; i++) {
+			if (!*made[i]) {
+				continue;
+			}
+			if (*slot[i] == VK_NULL_HANDLE && (!i || v->fx_gen == v->warm_gen)) {
+				*slot[i] = *made[i];
+			} else {
+				v->vkDestroyPipeline(v->dev, *made[i], NULL);
+			}
+			*made[i] = VK_NULL_HANDLE;
+		}
 	}
 	for (int b = 0; b < WARM_PIPES; b++) {   /* a scene shader's: kept only while it is still the one they were made with */
 		VkPipeline *const slot = &v->mfxpipes[0][v->warm_ps1][b];
@@ -1178,30 +1354,51 @@ static void spipes_free(bust_vk *const v)
 	}
 }
 
-static VkPipeline pipeline_for(bust_vk *v, int const direct, int const ps1, int blend, int const flags, bool const screen, bool const mesh)
+/* `tex`: pipeline_make's. The meshes' untextured faces under a blend, and the batches drawn unwrapped (PIPE_INSIDE), are
+ * drawn by the palette pipelines until theirs is made (late_work). */
+static VkPipeline pipeline_for(bust_vk *v, int tex, int const ps1, int blend, int const flags, bool const screen, bool const mesh)
 {
 	if (blend < 0 || blend > 5) {
 		blend = 0;
 	}
+	/* a scene shader's shade or vertex stage: the frame's pipelines with its shaders (never the layers') */
+	bool const fx = !screen && (v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE);
+	if (tex == PIPE_FLAT && screen) {
+		tex = 0;
+	}
+	if (tex == PIPE_INSIDE && screen) {
+		tex = 0;
+	}
+	if ((tex == PIPE_FLAT && mesh && blend != PIPE_SOLID) || tex == PIPE_INSIDE) {
+		VkPipeline const *const made = late_slot(v, tex, ps1, blend, mesh, fx);
+		if (*made == VK_NULL_HANDLE) {
+			late_take(v, false);
+		}
+		if (*made == VK_NULL_HANDLE && !v->late_off) {
+			late_begin(v, tex, ps1, blend, mesh, fx);
+			tex = 0;
+		}
+	}
+	int const direct = tex == 1;
+	v->for_unwrapped = tex == PIPE_INSIDE;
+	v->for_stored = tex == PIPE_STORE;
 	if (screen && v->spipes_format != v->swap_format) {   /* made for another format: made again */
 		spipes_free(v);
 		v->spipes_format = v->swap_format;
 	}
-	/* a scene shader's shade or vertex stage: the frame's pipelines with its shaders (never the layers') */
-	bool const fx = !screen && (v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE);
 	int const kind = direct ? 1 : (flags & BUST_GPU_LETTER) && blend == BUST_BLEND_OPAQUE ? 3 : flags & BUST_GPU_FILTERED ? 2 : 0;
-	VkPipeline *const slot = screen ? &v->spipes[kind][blend] : mesh ? (fx ? &v->mfxpipes[direct][ps1][blend] : &v->mpipes[direct][ps1][blend])
-		: fx ? &v->fxpipes[direct][ps1][blend] : &v->pipes[direct][ps1][blend];
+	VkPipeline *const slot = screen ? &v->spipes[kind][blend] : mesh ? (fx ? &v->mfxpipes[tex][ps1][blend] : &v->mpipes[tex][ps1][blend])
+		: fx ? &v->fxpipes[tex][ps1][blend] : &v->pipes[tex][ps1][blend];
 	if (*slot != VK_NULL_HANDLE) {
 		return *slot;
 	}
-	if (mesh && !direct && v->warm_on && ps1 == v->warm_ps1) {   /* a draw before its load is over: the thread's, waited for */
+	if (mesh && !direct && tex != PIPE_STORE && v->warm_on && ps1 == v->warm_ps1) {   /* a draw before its load is over: the thread's, waited for */
 		bust_vk_warm_wait(v);
 		if (*slot != VK_NULL_HANDLE) {
 			return *slot;
 		}
 	}
-	*slot = pipeline_make(v, direct, ps1, blend, flags, screen, mesh, fx, false);
+	*slot = pipeline_make(v, tex, ps1, blend, flags, screen, mesh, fx, false);
 	return *slot;
 }
 
@@ -1215,6 +1412,34 @@ static VkPipeline hull_pipeline(bust_vk *v)
 		v->hull_pipe = pipeline_make(v, 0, 0, BUST_BLEND_OPAQUE, 0, false, true, false, true);
 	}
 	return v->hull_pipe;
+}
+
+/* Whether the store's pipelines are all made, the polygons' and the meshes' of every blend in the colour mode and with the
+ * scene shader of now: one asked for behind the draws (late_work) each time one is missing and the thread is free. A
+ * batch of the store can be drawn by no other pipeline, so no view is ready before (bust_gpu_store_frame's hold); one
+ * still missing at a draw is made there (pipeline_for). */
+static bool store_pipes(bust_vk *const v)
+{
+	if (v->late_off) {
+		return true;   /* each at its first draw */
+	}
+	int const ps1 = v->ps1_colour ? 1 : 0;
+	for (int k = 0; k < 2 * 6; k++) {
+		bool const mesh = k >= 6;
+		int const blend = k % 6;
+		if (mesh && !v->mesh_vs) {
+			break;
+		}
+		bool const fx = v->fx_shade_fs != VK_NULL_HANDLE || v->fx_vs != VK_NULL_HANDLE;   /* pipeline_for's */
+		if (*late_slot(v, PIPE_STORE, ps1, blend, mesh, fx) == VK_NULL_HANDLE) {
+			late_take(v, false);
+		}
+		if (*late_slot(v, PIPE_STORE, ps1, blend, mesh, fx) == VK_NULL_HANDLE) {
+			late_begin(v, PIPE_STORE, ps1, blend, mesh, fx);
+			return false;
+		}
+	}
+	return true;
 }
 
 /* A whole-rectangle pipeline (blit.vert and a stage's fragment shader) for the swapchain's format: no vertices, no depth,
@@ -1301,6 +1526,14 @@ static void mesh_setup(bust_vk *v)
 	}
 	v->mesh_ok = true;
 	{ char const *const o = getenv("BUST_VK_ORDER"); v->gpu.f.order_on = v->gpu.f.order_scene_on = !(o && o[0] == '0'); }
+	{ char const *const o = getenv("BUST_VK_PLAIN"); v->gpu.f.plain_on = !(o && o[0] == '0'); }
+	{ char const *const o = getenv("BUST_VK_INSIDE"); v->gpu.f.inside_on = !(o && o[0] == '0'); }
+	{ char const *const o = getenv("BUST_VK_LATE"); v->late_off = o && o[0] == '0'; }
+	/* the store's pipeline; the store itself is the renderer's call (bust_vk_set_store) or BUST_VK_STORE=1's */
+	if (v->gpu.f.inside_on && v->store_fs) {
+		v->store_pipe = cover_pipeline_in(v, v->blit_vs, v->store_fs, v->layout, VK_FORMAT_R8G8B8A8_UNORM, NULL);
+	}
+	bust_vk_set_store(v, false);
 }
 
 /* The instance's devices (16 at most; kept until the next call). */
@@ -1575,6 +1808,12 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 	v->depth_format = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
 	v->vkGetPhysicalDeviceFormatProperties(v->phys, v->depth_format, &fp);
 	v->depth_sampleable = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+	/* a 16-bit target: drawn into with every blend, shown as a texture, read back */
+	VkFormatFeatureFlags const need16 = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+		| VK_FORMAT_FEATURE_BLIT_SRC_BIT;
+	v->vkGetPhysicalDeviceFormatProperties(v->phys, VK_FORMAT_R5G6B5_UNORM_PACK16, &fp);
+	v->frame16_ok = (fp.optimalTilingFeatures & need16) == need16;
+	v->target_format = VK_FORMAT_R8G8B8A8_UNORM;
 
 	VkSamplerCreateInfo const smi = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, NULL, 0, VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 		VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -1676,6 +1915,7 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 	v->turn_vs = own_shader(v, "turn.vert", false, bust_vk_spv_turn_vert, sizeof bust_vk_spv_turn_vert);
 	v->turn_fs = own_shader(v, "turn.frag", false, bust_vk_spv_turn_frag, sizeof bust_vk_spv_turn_frag);
 	v->picture_fs = own_shader(v, "picture.frag", false, bust_vk_spv_picture_frag, sizeof bust_vk_spv_picture_frag);
+	v->store_fs = own_shader(v, "store.frag", false, bust_vk_spv_store_frag, sizeof bust_vk_spv_store_frag);
 	v->fx_turn_vs = own_shader(v, "fx_turn.vert", false, bust_vk_spv_fx_turn_vert, sizeof bust_vk_spv_fx_turn_vert);
 	bust_shc_release(false);   /* BUST_VK_SHC compiled them: the compiler's memory back */
 	if (!v->vs || !v->fs || !v->blit_vs || !v->turn_vs || !v->turn_fs || !v->picture_fs || !v->fx_turn_vs) {
@@ -1752,6 +1992,7 @@ void bust_vk_destroy(bust_vk *const v)
 		for (u32 i = 0; i < v->gpu.tex_cap; i++) {
 			image_free(v, &v->tex[i].index); image_free(v, &v->tex[i].pal); image_free(v, &v->tex[i].direct);
 			bust_texels_free(&v->tex[i].at.tk);
+			bust_free(v->tex[i].pal_hash);
 		}
 		if (v->depth_sview) {
 			v->vkDestroyImageView(v->dev, v->depth_sview, NULL);
@@ -1772,6 +2013,14 @@ void bust_vk_destroy(bust_vk *const v)
 		if (v->picture_fs) {
 			v->vkDestroyShaderModule(v->dev, v->picture_fs, NULL);
 		}
+		if (v->store_pipe) {
+			v->vkDestroyPipeline(v->dev, v->store_pipe, NULL);
+		}
+		if (v->store_fs) {
+			v->vkDestroyShaderModule(v->dev, v->store_fs, NULL);
+		}
+		image_free(v, &v->store);
+		store_old_free(v);
 		if (v->fx_turn_vs) {
 			v->vkDestroyShaderModule(v->dev, v->fx_turn_vs, NULL);
 		}
@@ -1806,7 +2055,7 @@ void bust_vk_destroy(bust_vk *const v)
 				v->up_count = 0; frame_next(v);
 			}
 		}
-		for (int a = 0; a < 2; a++) {
+		for (int a = 0; a < PIPE_TEXTURES; a++) {
 			for (int b = 0; b < 2; b++) {
 				for (int c = 0; c < 6; c++) {
 					if (v->mpipes[a][b][c]) {
@@ -1834,7 +2083,7 @@ void bust_vk_destroy(bust_vk *const v)
 				}
 			}
 		}
-		for (int a = 0; a < 2; a++) {
+		for (int a = 0; a < PIPE_TEXTURES; a++) {
 			for (int b = 0; b < 2; b++) {
 				for (int c = 0; c < 6; c++) {
 					if (v->pipes[a][b][c]) {
@@ -1896,6 +2145,7 @@ void bust_vk_destroy(bust_vk *const v)
 		v->vkDestroyInstance(v->inst, NULL);
 	}
 	bust_free(v->tex); bust_free(v->gpu.atlas.packer.shelf); bust_free(v->ups);
+	bust_gpu_store_free(&v->gpu.store);
 	bust_gpu_frame_free(&v->gpu.f);
 	bust_gpu_stream_free(&v->bake_st);
 	bust_free(v);
@@ -1912,10 +2162,19 @@ void bust_vk_resize(bust_vk *const v, int width, int height)
 	make_target(v, width, height);
 }
 
+/* The store's views left (bust_gpu_store_stop): the pipelines that draw from them are gone or are another mode's now. */
+static void store_stop(bust_vk *const v)
+{
+	if (bust_gpu_store_stop(&v->gpu.store)) {
+		v->gpu.atlas.layout++;
+	}
+}
+
 void bust_vk_set_ps1_colour(bust_vk *const v, bool const on)
 {
-	if (v) {
+	if (v && v->ps1_colour != on) {
 		v->ps1_colour = on;
+		store_stop(v);
 	}
 }
 void bust_vk_set_late(bust_vk *const v, bool const late)
@@ -1933,6 +2192,75 @@ void bust_vk_set_dither(bust_vk *const v, bool const on)
 
 /* ── textures (gfx_gl.c's atlas, item for item) ────────────────────────────────────────────────────────────── */
 
+/* The atlas's sets made again (one of their images changed): the index planes, the palettes and the store as the direct
+ * texture; and the same without the store, for the pass that draws into it (store_record). */
+/* The store's image that a larger one replaced and its set, freed: the frames that read them are drawn. */
+static void store_old_free(bust_vk *const v)
+{
+	if (v->store_old_set) {
+		v->vkFreeDescriptorSets(v->dev, v->dpool, 1, &v->store_old_set); v->store_old_set = VK_NULL_HANDLE;
+	}
+	image_free(v, &v->store_old);
+	v->store_old_frames = 0;
+}
+
+static void atlas_sets_make(bust_vk *const v)
+{
+	if (v->atlas_set) {
+		v->vkFreeDescriptorSets(v->dev, v->dpool, 1, &v->atlas_set);
+	}
+	if (v->store_src_set) {
+		v->vkFreeDescriptorSets(v->dev, v->dpool, 1, &v->store_src_set);
+	}
+	v->atlas_set = set_make(v, &v->atlas_index, &v->atlas_pal, v->store.image ? &v->store : NULL);
+	v->store_src_set = v->gpu.store.on ? set_make(v, &v->atlas_index, &v->atlas_pal, NULL) : VK_NULL_HANDLE;
+}
+
+void bust_vk_set_store(bust_vk *const v, bool on)
+{
+	if (!v || !v->store_pipe) {
+		return;
+	}
+	char const *const e = getenv("BUST_VK_STORE");
+	if (e && *e) {
+		on = e[0] != '0';
+	}
+	bust_gpu_store *const s = &v->gpu.store;
+	if (on == s->on) {
+		return;
+	}
+	if (on) {
+		s->on = true;
+		s->max_w = v->image_max < 4096 ? v->image_max : 4096;
+		s->max_h = v->image_max < 2048 ? v->image_max : 2048;
+		s->w = s->h = 0;
+		s->reset = s->fresh = true;
+		s->reset_at = s->frame + BUST_GPU_STORE_QUIET;
+	} else {
+		store_stop(v);
+		bust_gpu_store_clear(s);
+		s->on = false;
+		wait_all(v);   /* the last frames read the image */
+		image_free(v, &v->store);
+		store_old_free(v);
+	}
+	v->gpu.f.store = on ? s : NULL;
+	atlas_sets_make(v);
+}
+
+/* The ring's texels that repeat those of the rectangle x, y, w, h of e's plane in the atlas (the plane's texels, `part`
+ * the rectangle's with rows `stride` apart), written beside it (gpu_draw.h BUST_GPU_RING). */
+static void atlas_ring(bust_vk *const v, vk_tex const *const e, int const x, int const y, int const w, int const h, u8 const *const part, int const stride)
+{
+	int const s = e->at.scale > 1 ? e->at.scale : 1;
+	bust_gpu_ring_part ring[8];
+	int const n = bust_gpu_ring_parts(e->at.w * s, e->at.h * s, x, y, w, h, ring);
+	for (int i = 0; i < n; i++) {
+		image_upload(v, &v->atlas_index, e->at.ax + ring[i].dx, e->at.ay + ring[i].dy, ring[i].w, ring[i].h,
+			part + (size_t)ring[i].sy * (size_t)stride + (size_t)ring[i].sx, 1, stride);
+	}
+}
+
 /* The plane, scaled where the texture is (bust_gpu_plane), and the palette rows into the atlas at the texture's place. */
 static void atlas_write(bust_vk *const v, vk_tex const *const e, bust_texture const *const t, u8 const *const pal)
 {
@@ -1941,6 +2269,7 @@ static void atlas_write(bust_vk *const v, vk_tex const *const e, bust_texture co
 	int const s = e->at.scale > 1 ? e->at.scale : 1;
 	if (plane) {
 		image_upload(v, &v->atlas_index, e->at.ax, e->at.ay, e->at.w * s, e->at.h * s, plane, 1, e->at.w * s);
+		atlas_ring(v, e, 0, 0, e->at.w * s, e->at.h * s, plane, e->at.w * s);
 	}
 	if (owned) {
 		bust_free((void *)plane);
@@ -1961,8 +2290,40 @@ static void atlas_reserve_flat(bust_vk *const v)
 	image_upload(v, &v->atlas_pal, 0, v->gpu.f.flat_pal[0], 256, 1, row, 4, 256);
 }
 
+/* e's palette rows as they go up (`pal`: 256 RGBA entries a row): the store is told the rows whose entries changed since
+ * the last time (bust_gpu_store_row), by a hash kept of each; the views of its other rows stay as they are. */
+static void store_palette(bust_vk *const v, vk_tex *const e, u32 const id, u8 const *const pal)
+{
+	if (!v->gpu.store.on || !pal || e->at.rows <= 0) {
+		return;
+	}
+	if (e->pal_hashed != e->at.rows) {
+		u32 *const n = bust_realloc(e->pal_hash, (size_t)e->at.rows * sizeof *n);
+		if (!n) {
+			e->pal_hashed = 0;
+			bust_gpu_store_written(&v->gpu.store, id);
+			return;
+		}
+		e->pal_hash = n;
+		e->pal_hashed = 0;
+	}
+	for (int r = 0; r < e->at.rows; r++) {
+		u32 h = 2166136261u;   /* FNV-1a */
+		for (int i = 0; i < 256 * 4; i++) {
+			h = (h ^ pal[r * 256 * 4 + i]) * 16777619u;
+		}
+		if (r >= e->pal_hashed || h != e->pal_hash[r]) {
+			e->pal_hash[r] = h;
+			bust_gpu_store_row(&v->gpu.store, id, r);
+		}
+	}
+	e->pal_hashed = e->at.rows;
+}
+
 static void tex_release(bust_vk *v, vk_tex *const e)
 {
+	bust_gpu_store_drop(&v->gpu.store, (u32)(e - v->tex) + 1);
+	bust_free(e->pal_hash);
 	bust_texels_free(&e->at.tk);
 	if (e->index.image || e->pal.image || e->direct.image) {
 		flush_uploads(v);   /* no copy may wait for an image that goes */
@@ -2015,8 +2376,10 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 		e->at.rows = (int)t->clut_count;
 		u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
 		atlas_write(v, e, t, pal);
+		store_palette(v, e, id, pal);
 		bust_free(pal);
 		bust_gpu_tex_keep(&v->gpu.atlas, &e->at, t, 0, 0, e->at.w, e->at.h, true);
+		bust_gpu_store_written(&v->gpu.store, id);
 		return;
 	}
 	/* a repack brings the texture as it is: a direct one stays where it is, and an indexed one keeps what is known of
@@ -2055,6 +2418,7 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 		return;
 	}
 	e->at.mode = 1;
+	bust_gpu_store_written(&v->gpu.store, id);
 	e->at.rows = (int)t->clut_count;
 	e->at.scale = bust_gpu_scale_of(t);
 	e->at.filter = bust_gpu_filtered(&v->gpu, t);
@@ -2068,6 +2432,7 @@ void bust_vk_texture(bust_vk *v, u32 const id, bust_texture const *const t)
 	}
 	if (bust_gpu_atlas_put(&v->gpu.atlas, &e->at)) {
 		atlas_write(v, e, t, pal);
+		store_palette(v, e, id, pal);
 	} else {
 		int const s = e->at.scale;
 		if (image_make(v, &e->index, VK_FORMAT_R8_UINT, e->at.w * s, e->at.h * s, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
@@ -2114,6 +2479,7 @@ bool bust_vk_texture_palette(bust_vk *v, u32 const id, bust_texture const *const
 		return false;
 	}
 	image_upload(v, e->at.atlas ? &v->atlas_pal : &e->pal, 0, e->at.atlas ? e->at.pbase : 0, 256, e->at.rows, pal, 4, 256);
+	store_palette(v, e, id, pal);
 	bust_free(pal);
 	bust_texels_palette(&e->at.tk, t, e->at.rows, &v->gpu.atlas.texels_count);
 	return true;
@@ -2169,6 +2535,7 @@ void bust_vk_texture_rect(bust_vk *v, u32 const id, bust_texture const *const t,
 	}
 	vk_image const *const im = e->at.atlas ? &v->atlas_index : &e->index;
 	int const ox = e->at.atlas ? e->at.ax : 0, oy = e->at.atlas ? e->at.ay : 0;
+	bust_gpu_store_rect(&v->gpu.store, &e->at, id, x, y, w, h);
 	if (e->at.scale > 1) {   /* the rectangle of the scaled plane */
 		int const s = e->at.scale;
 		int rx = x, ry = y, rw = w, rh = h, stride;
@@ -2176,12 +2543,18 @@ void bust_vk_texture_rect(bust_vk *v, u32 const id, bust_texture const *const t,
 		u8 const *const part = bust_gpu_scaled_part(t, s, rx, ry, rw, rh, &stride, &owned);
 		if (part) {
 			image_upload(v, im, ox + rx * s, oy + ry * s, rw * s, rh * s, part, 1, stride);
+			if (e->at.atlas) {
+				atlas_ring(v, e, rx * s, ry * s, rw * s, rh * s, part, stride);
+			}
 		}
 		if (owned) {
 			bust_free((void *)part);
 		}
 	} else {
 		image_upload(v, im, ox + x, oy + y, w, h, t->index + (size_t)y * t->w + (size_t)x, 1, (int)t->w);
+		if (e->at.atlas) {
+			atlas_ring(v, e, x, y, w, h, t->index + (size_t)y * t->w + (size_t)x, (int)t->w);
+		}
 	}
 	bust_gpu_tex_keep(&v->gpu.atlas, &e->at, t, x, y, w, h, false);
 }
@@ -2213,13 +2586,11 @@ void bust_vk_atlas_clear(bust_vk *v)
 			if (v->gpu.atlas.pal_grow) {
 				image_free(v, &v->atlas_pal); v->atlas_pal = np; v->gpu.atlas.pal_h = ph;
 			}
-			if (v->atlas_set) {
-				v->vkFreeDescriptorSets(v->dev, v->dpool, 1, &v->atlas_set);
-			}
-			v->atlas_set = set_make(v, &v->atlas_index, &v->atlas_pal, NULL);
+			atlas_sets_make(v);
 		}
 	}
 	bust_gpu_atlas_empty(&v->gpu.atlas);
+	bust_gpu_store_clear(&v->gpu.store);
 	for (u32 i = 0; i < v->gpu.tex_cap; i++) {
 		v->tex[i].at.atlas = false;
 	}
@@ -2237,6 +2608,57 @@ void bust_vk_frame_used(bust_vk *const v)
 
 bust_gpu *bust_vk_base(bust_vk *const v) { return &v->gpu; }
 
+/* The colour target's format: 16 bits (R5G6B5) where the frame is asked for so, the device draws into such an image and
+ * nothing reads the target's alpha: a shader effect marks the scene's parts in it; without one every pixel's alpha is 1,
+ * which is what a 16-bit image gives a polygon that shows the last frame. */
+static VkFormat target_want(bust_vk const *const v)
+{
+	return v->frame16 && v->frame16_ok && !bust_vk_effect_on(v) ? VK_FORMAT_R5G6B5_UNORM_PACK16 : VK_FORMAT_R8G8B8A8_UNORM;
+}
+
+/* The target and the scene's pipelines in the format wanted: made again when it is another (a frame's start, a round's
+ * load). The pipelines of the old format go; the frame's are made at their first draw, the meshes' by the next load. */
+static void target_sync(bust_vk *const v)
+{
+	VkFormat const want = target_want(v);
+	if (want == v->target_format) {
+		return;
+	}
+	bust_vk_warm_wait(v);   /* the threads' pipelines are of the old format */
+	wait_all(v);
+	store_stop(v);          /* no view is ready before the store's pipelines are made again */
+	for (int a = 0; a < PIPE_TEXTURES; a++) {
+		for (int b = 0; b < 2; b++) {
+			for (int c = 0; c < 6; c++) {
+				VkPipeline *const slot[4] = { &v->pipes[a][b][c], &v->mpipes[a][b][c], &v->fxpipes[a][b][c], &v->mfxpipes[a][b][c] };
+				for (int k = 0; k < 4; k++) {
+					if (*slot[k]) {
+						v->vkDestroyPipeline(v->dev, *slot[k], NULL); *slot[k] = VK_NULL_HANDLE;
+					}
+				}
+			}
+		}
+	}
+	if (v->hull_pipe) {
+		v->vkDestroyPipeline(v->dev, v->hull_pipe, NULL); v->hull_pipe = VK_NULL_HANDLE;
+	}
+	v->target_format = want;
+	if (v->color.image && !make_target(v, v->gpu.f.w, v->gpu.f.h) && want != VK_FORMAT_R8G8B8A8_UNORM) {
+		v->frame16_ok = false;   /* no such image after all: the 24-bit target again */
+		v->target_format = VK_FORMAT_R8G8B8A8_UNORM;
+		make_target(v, v->gpu.f.w, v->gpu.f.h);
+	}
+}
+
+void bust_vk_set_frame16(bust_vk *const v, bool const on)
+{
+	if (v) {
+		v->frame16 = on;
+	}
+}
+
+bool bust_vk_frame16(bust_vk const *const v) { return v && v->target_format == VK_FORMAT_R5G6B5_UNORM_PACK16; }
+
 void bust_vk_begin(bust_vk *const v, u32 const clear_color)
 {
 	if (!v) {
@@ -2244,6 +2666,12 @@ void bust_vk_begin(bust_vk *const v, u32 const clear_color)
 	}
 	if (v->slot_used) {
 		frame_next(v);   /* the frame before last is waited for; the last one draws while this one is made */
+	}
+	target_sync(v);
+	/* a frame's start hands this frame the set of the frame before last, drawn by then, or leaves the set where it is,
+	 * and the frame's end then waits for the last frame: after two starts every frame older than the last is drawn */
+	if (v->store_old_frames && --v->store_old_frames == 0) {
+		store_old_free(v);
 	}
 	v->submitted = false;
 	bust_gpu_frame_begin(&v->gpu.f, clear_color);
@@ -2452,7 +2880,7 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
 		int const passes = b->mode && bl != BUST_BLEND_OPAQUE ? 2 : 1;
 		for (int pass = 0; pass < passes; pass++) {
 			int const pb = passes == 2 && pass == 0 ? BUST_BLEND_OPAQUE : bl;
-			VkPipeline const pl = pipeline_for(v, direct, ps1, pb, passes == 2 ? b->blend & ~BUST_GPU_LETTER : b->blend, screen, b->src != 0);
+			VkPipeline const pl = pipeline_for(v, direct ? 1 : b->blend & BUST_GPU_STORED ? PIPE_STORE : b->blend & BUST_GPU_INSIDE ? PIPE_INSIDE : 0, ps1, pb, passes == 2 ? b->blend & ~BUST_GPU_LETTER : b->blend, screen, b->src != 0);
 			if (!pl) {
 				continue;
 			}
@@ -2477,6 +2905,8 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
 			v->vkCmdDrawIndexed(c, (u32)b->count, 1, (u32)b->first, 0, 0);
 			v->stat_draws++;
 			v->stat_vertices += (u32)b->count;
+			v->stat_unwrapped += v->for_unwrapped;
+			v->stat_stored += v->for_stored;
 		}
 	}
 	if (last_far == 1) {
@@ -2496,7 +2926,9 @@ static void draw_batches_in(bust_vk *const v, VkCommandBuffer const c, int const
  * indices round; the batches are walked from the last): a GPU that tests the depth before it shades then shades little
  * that is hidden. Each polygon has a depth of its own, so a draw at the depth already there is the polygon's own: among
  * the unblended draws the first one wins (LESS: its second triangle, drawn first, over its first), and a blended one
- * passes over its own opaque texels (LESS_OR_EQUAL). The index buffer holds the three lists one after the other.
+ * passes over its own opaque texels (LESS_OR_EQUAL). The untextured solid polygons are a list of their own (`plain`),
+ * drawn as the solid ones by the pipelines that read no texel (PIPE_FLAT), and so is every batch of untextured polygons
+ * in the last list. The index buffer holds the four lists one after the other.
  * An ordered scene frame (the scene's depth: gpu_draw.c order_scene, scene_indices) has the same three lists and other
  * tests. The first two are the tested faces' opaque texels at their own depth (LESS_OR_EQUAL: each face a step nearer
  * than the one painted before it), each batch writing its wave into the stencil's low seven bits where it is drawn. The
@@ -2533,15 +2965,16 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 	}
 	int last_ref = 0;
 	bust_gpu_list const main_list = { v->gpu.f.st.idx, v->gpu.f.st.idx_count, v->gpu.f.st.idx_cap, v->gpu.f.st.batches, v->gpu.f.st.batch_count, v->gpu.f.st.batch_cap };
-	bust_gpu_list const *const lists[3] = { &main_list, &v->gpu.f.cut, &v->gpu.f.blended };
+	bust_gpu_list const *const lists[4] = { &main_list, &v->gpu.f.plain, &v->gpu.f.cut, &v->gpu.f.blended };
 	int const ps1 = v->ps1_colour ? 1 : 0;
 	int pushed_pass = -1, cur_src = 0, last_mask = 0, first0 = 0;
 	f32 last_k = 0.5f;
 	VkPipeline bound = VK_NULL_HANDLE;
 	VkDescriptorSet bound_set = VK_NULL_HANDLE;
 	bool blocks_bound = false;
-	for (int k = 0; k < 3; k++) {
-		bust_gpu_list const *const l = lists[k];
+	for (int li = 0; li < 4; li++) {
+		bust_gpu_list const *const l = lists[li];
+		int const k = li < 2 ? 0 : li - 1;   /* the list's kind: 0 solid (the frame's own and `plain`), 1 cut, 2 blended */
 		if (k == 2 && !waves) {
 			v->vkCmdSetDepthWriteEnable(c, VK_FALSE);
 			v->vkCmdSetDepthCompareOp(c, VK_COMPARE_OP_LESS_OR_EQUAL);
@@ -2623,7 +3056,8 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 			bust_gpu_order_passes(b, k, &p0, &p1);
 			for (int pass = p0; pass <= p1; pass++) {
 				int const pb = k == 0 || (waves && pass != 2 && (b->blend & BUST_GPU_SOLID)) ? PIPE_SOLID : k == 1 || pass == 1 ? BUST_BLEND_OPAQUE : bl;
-				VkPipeline const pl = pipeline_for(v, direct, ps1, pb, 0, false, b->src != 0);
+				/* a list's batch is of one mode, and 0 is the untextured polygons' */
+				VkPipeline const pl = pipeline_for(v, li && !b->mode ? PIPE_FLAT : direct ? 1 : b->blend & BUST_GPU_STORED ? PIPE_STORE : b->blend & BUST_GPU_INSIDE ? PIPE_INSIDE : 0, ps1, pb, 0, false, b->src != 0);
 				if (!pl) {
 					continue;
 				}
@@ -2649,6 +3083,8 @@ static void draw_ordered(bust_vk *const v, VkCommandBuffer const c)
 				v->vkCmdDrawIndexed(c, (u32)b->count, 1, (u32)(first0 + first), 0, 0);
 				v->stat_draws++;
 				v->stat_vertices += (u32)b->count;
+				v->stat_unwrapped += v->for_unwrapped;
+			v->stat_stored += v->for_stored;
 			}
 		}
 		first0 += l->idx_count;
@@ -2720,6 +3156,81 @@ static void bake_record(bust_vk *const v, VkCommandBuffer const c, VkDeviceSize 
 	barrier(v, c);
 }
 
+/* The store's step for this frame (bust_gpu_store_frame): its image made anew where the step asks, and the count of
+ * rectangles to resolve before the frame's draws (store_record). */
+enum { STORE_OLD_FRAMES = 3 };   /* frame starts a replaced store image outlives (store_step): one more than it needs */
+
+static int store_step(bust_vk *const v)
+{
+	bust_gpu_store *const s = &v->gpu.store;
+	if (!s->on) {
+		return 0;
+	}
+	bool remake, changed;
+	int n = bust_gpu_store_frame(s, &v->gpu, !store_pipes(v), &remake, &changed);
+	if (changed) {
+		v->gpu.atlas.layout++;   /* the mesh faces placed again: by a view, or by the atlas */
+	}
+	if (remake) {
+		/* The last frames read the old image through the atlas set that names it: both are kept until those frames are
+		 * drawn, and this frame goes on with a new image and set. A wait for the GPU here would hold the frame for as long
+		 * as the frames in flight take, which shows as a frame or two late where the GPU bounds the picture. A second
+		 * larger image before the first has gone does wait. */
+		if (v->store_old.image || v->store_old_set) {
+			wait_all(v);
+			store_old_free(v);
+		}
+		v->store_old = v->store;
+		v->store_old_set = v->atlas_set;
+		v->store_old_frames = STORE_OLD_FRAMES;
+		memset(&v->store, 0, sizeof v->store);
+		if (!image_make(v, &v->store, VK_FORMAT_R8G8B8A8_UNORM, s->w, s->h,
+				VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+			s->on = false;   /* without the memory: none (no view is ready after a reset) */
+			v->gpu.f.store = NULL;
+			n = 0;
+		}
+		v->atlas_set = set_make(v, &v->atlas_index, &v->atlas_pal, v->store.image ? &v->store : NULL);
+	}
+	return n;
+}
+
+/* The step's rectangles resolved (store.frag), each texel the palette entry of its plane's texel in the atlas as it is
+ * after this frame's uploads. */
+static void store_record(bust_vk *const v, VkCommandBuffer const c, int const n)
+{
+	bust_gpu_store_job const *const job = v->gpu.store.job;
+	int x0 = job[0].x, y0 = job[0].y, x1 = x0 + job[0].w, y1 = y0 + job[0].h;
+	for (int i = 1; i < n; i++) {
+		x0 = job[i].x < x0 ? job[i].x : x0;
+		y0 = job[i].y < y0 ? job[i].y : y0;
+		x1 = job[i].x + job[i].w > x1 ? job[i].x + job[i].w : x1;
+		y1 = job[i].y + job[i].h > y1 ? job[i].y + job[i].h : y1;
+	}
+	VkRenderingAttachmentInfo const ca = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, v->store.view, VK_IMAGE_LAYOUT_GENERAL,
+		VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
+		{ .color = { { 0.0f, 0.0f, 0.0f, 0.0f } } } };
+	VkRenderingInfo const ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, { { x0, y0 }, { (u32)(x1 - x0), (u32)(y1 - y0) } }, 1, 0, 1, &ca, NULL, NULL };
+	barrier(v, c);
+	v->vkCmdBeginRendering(c, &ri);
+	VkViewport const vp = { 0.0f, 0.0f, (f32)v->store.w, (f32)v->store.h, 0.0f, 1.0f };
+	v->vkCmdSetViewport(c, 0, 1, &vp);
+	v->vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, v->store_pipe);
+	v->vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, 0, 1, &v->store_src_set, 0, NULL);
+	for (int i = 0; i < n; i++) {
+		vk_tex const *const e = &v->tex[job[i].tex - 1];
+		VkRect2D const sc = { { job[i].x, job[i].y }, { (u32)job[i].w, (u32)job[i].h } };
+		/* store.frag's: the plane's texel under a pixel less the pixel's place, the plane's place, the palette row's line */
+		s32 const at[5] = { job[i].tx - job[i].x, job[i].ty - job[i].y, e->at.ax, e->at.ay, e->at.pbase + job[i].row };
+		v->vkCmdSetScissor(c, 0, 1, &sc);
+		v->vkCmdPushConstants(c, v->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof at, at);
+		v->vkCmdDraw(c, 3, 1, 0, 0);
+	}
+	v->vkCmdEndRendering(c);
+	barrier(v, c);
+	v->stat_resolved += (u32)n;
+}
+
 void bust_vk_end(bust_vk *const v)
 {
 	if (!v) {
@@ -2734,11 +3245,15 @@ void bust_vk_end(bust_vk *const v)
 	bool const waves = v->gpu.f.order_state == 3, ordered = v->gpu.f.order_state == 1 || waves;
 	v->gpu.f.quad_z = waves ? 1.0f : ordered ? BUST_GPU_ORDER_FAR : 0.0f;
 	for (int i = 0; i < v->gpu.f.pre_count; i++) {
-		bust_gpu_frame_quad(&v->gpu.f, v->gpu.f.pre[i].x, v->gpu.f.pre[i].y, v->gpu.f.pre[i].w, v->gpu.f.pre[i].h, v->gpu.f.pre[i].color);
+		if (ordered) {
+			bust_gpu_frame_solid_quad(&v->gpu.f, v->gpu.f.pre[i].x, v->gpu.f.pre[i].y, v->gpu.f.pre[i].w, v->gpu.f.pre[i].h, v->gpu.f.pre[i].color);
+		} else {
+			bust_gpu_frame_quad(&v->gpu.f, v->gpu.f.pre[i].x, v->gpu.f.pre[i].y, v->gpu.f.pre[i].w, v->gpu.f.pre[i].h, v->gpu.f.pre[i].color);
+		}
 	}
 	v->gpu.f.quad_z = 0.0f;
 	int const all_batches = v->gpu.f.st.batch_count;
-	int const more_idx = ordered ? v->gpu.f.cut.idx_count + v->gpu.f.blended.idx_count : 0;
+	int const more_idx = ordered ? v->gpu.f.plain.idx_count + v->gpu.f.cut.idx_count + v->gpu.f.blended.idx_count : 0;
 	wait_frame(v);   /* what this frame's set submitted before (a frame made without a begin, uploads that kept the set) */
 	if (v->one_frame) {
 		wait_frames(v);
@@ -2754,18 +3269,24 @@ void bust_vk_end(bust_vk *const v)
 	if (ordered) {
 		/* the unblended lists nearest first (draw_ordered), turned round here: the buffers' memory is for writing alone */
 		bust_gpu_triangles_reverse(v->gpu.f.st.idx, v->gpu.f.st.idx_count);
+		bust_gpu_triangles_reverse(v->gpu.f.plain.idx, v->gpu.f.plain.idx_count);
 		bust_gpu_triangles_reverse(v->gpu.f.cut.idx, v->gpu.f.cut.idx_count);
 	}
 	list_copy(v->vbuf.map, v->gpu.f.st.vtx, (size_t)v->gpu.f.st.vtx_count * sizeof(bust_gpu_vtx));
 	list_copy(v->ibuf.map, v->gpu.f.st.idx, (size_t)v->gpu.f.st.idx_count * sizeof(u32));
 	if (ordered) {
-		list_copy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count, v->gpu.f.cut.idx, (size_t)v->gpu.f.cut.idx_count * sizeof(u32));
-		list_copy((u32 *)v->ibuf.map + v->gpu.f.st.idx_count + v->gpu.f.cut.idx_count, v->gpu.f.blended.idx, (size_t)v->gpu.f.blended.idx_count * sizeof(u32));
+		bust_gpu_list const *const more[3] = { &v->gpu.f.plain, &v->gpu.f.cut, &v->gpu.f.blended };
+		u32 *at = (u32 *)v->ibuf.map + v->gpu.f.st.idx_count;
+		for (int k = 0; k < 3; k++) {
+			list_copy(at, more[k]->idx, (size_t)more[k]->idx_count * sizeof(u32));
+			at += more[k]->idx_count;
+		}
 	}
 	if (bake) {
 		list_copy((u8 *)v->vbuf.map + voff, v->bake_st.vtx, (size_t)bake_v);
 		list_copy((u8 *)v->ibuf.map + ioff, v->bake_st.idx, (size_t)bake_i);
 	}
+	int const resolves = store_step(v);
 	mesh_flush(v);
 	VkCommandBuffer const c = v->cmd;
 	v->vkResetCommandBuffer(c, 0);
@@ -2784,13 +3305,16 @@ void bust_vk_end(bust_vk *const v)
 	v->up_count = 0;
 	v->stage_used = 0;
 	v->stage_busy = true;   /* the next uploads go to the other frame's buffer while this one is read */
+	if (resolves) {
+		store_record(v, c, resolves);
+	}
 	barrier(v, c);
 	if (v->frame_used || v->frame_want) {
 		/* the last frame, for this frame's polys that show it (BUST_GFX_FRAME_TEXTURE): the colour target, which holds
 		 * it, becomes that texture, and the image that was the texture becomes the target (cleared below), each with
 		 * its sets. Nothing is copied. */
 		if (!v->frame.image) {
-			image_make(v, &v->frame, VK_FORMAT_R8G8B8A8_UNORM, v->gpu.f.w, v->gpu.f.h, COLOR_USAGE, VK_IMAGE_ASPECT_COLOR_BIT);
+			image_make(v, &v->frame, v->target_format, v->gpu.f.w, v->gpu.f.h, COLOR_USAGE, VK_IMAGE_ASPECT_COLOR_BIT);
 		}
 		if (v->frame.image) {
 			vk_image const im = v->color;
@@ -2940,7 +3464,8 @@ void bust_vk_read_rect(bust_vk *v, int const x, int const y, int const w, int co
 	bake_flush(v);
 	wait_frame(v);
 	/* the read buffer is kept (a freeze reads the whole frame twice, the orbit a few pixels every frame) */
-	VkDeviceSize const bytes = (VkDeviceSize)w * h * 4;
+	bool const packed = v->target_format == VK_FORMAT_R5G6B5_UNORM_PACK16;
+	VkDeviceSize const bytes = (VkDeviceSize)w * h * (packed ? 2 : 4);
 	if (v->rbuf.size < bytes) {
 		buffer_free(v, &v->rbuf);
 		if (!buffer_make_for(v, &v->rbuf, bytes < 65536 ? 65536 : bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
@@ -2954,7 +3479,12 @@ void bust_vk_read_rect(bust_vk *v, int const x, int const y, int const w, int co
 	barrier(v, c);
 	one_end(v);
 	u8 const *const px = (u8 const *)v->rbuf.map;
-	for (size_t i = 0; i < (size_t)w * h; i++) {
+	for (size_t i = 0; packed && i < (size_t)w * h; i++) {   /* 5, 6 and 5 bits as a sampler widens them: n / 31 or n / 63 of 255, rounded */
+		u16 p;
+		memcpy(&p, px + i * 2, sizeof p);
+		out[i] = 0xff000000u | ((((u32)p >> 11) * 255 + 15) / 31 << 16) | (((((u32)p >> 5) & 63) * 255 + 31) / 63 << 8) | ((((u32)p & 31) * 255 + 15) / 31);
+	}
+	for (size_t i = 0; !packed && i < (size_t)w * h; i++) {
 		out[i] = 0xff000000u | ((u32)px[i * 4] << 16) | ((u32)px[i * 4 + 1] << 8) | px[i * 4 + 2];
 	}
 }
@@ -3788,6 +4318,41 @@ bool bust_vk_present_offscreen(bust_vk *const v, int const win_w, int const win_
 
 /* ── shader effects ────────────────────────────────────────────────────────────────────────────────────────── */
 
+u32 bust_vk_take_unwrapped(bust_vk *const v)
+{
+	u32 const n = v ? v->stat_unwrapped : 0;
+	if (v) {
+		v->stat_unwrapped = 0;
+	}
+	return n;
+}
+
+void bust_vk_take_stored(bust_vk *const v, u32 *const draws, u32 *const resolved)
+{
+	*draws = v ? v->stat_stored : 0;
+	*resolved = v ? v->stat_resolved : 0;
+	if (v) {
+		v->stat_stored = v->stat_resolved = 0;
+	}
+}
+
+bool bust_vk_store_info(bust_vk const *const v, int *const w, int *const h, long *const used, long *const lost, int *const views)
+{
+	if (!v || !v->gpu.store.on) {
+		return false;
+	}
+	bust_gpu_store const *const s = &v->gpu.store;
+	*w = v->store.image ? s->w : 0;
+	*h = v->store.image ? s->h : 0;
+	*used = s->used;
+	*lost = s->lost;
+	*views = 0;
+	for (int i = 0; i < s->view_count; i++) {
+		*views += s->view[i].ready;
+	}
+	return true;
+}
+
 void bust_vk_take_stats(bust_vk *const v, u32 *const draws, u32 *const vertices)
 {
 	*draws = v ? v->stat_draws : 0;
@@ -3832,6 +4397,7 @@ static void fx_pipes_free(bust_vk *const v)
 {
 	bust_vk_warm_wait(v);   /* the warm thread may be making pipelines with the modules and values of before */
 	wait_all(v);
+	store_stop(v);
 	v->fx_gen++;
 	for (int k = 0; k < v->fxb_n[0]; k++) {
 		if (v->fxb[0][k].pipe) {
@@ -3841,7 +4407,7 @@ static void fx_pipes_free(bust_vk *const v)
 	if (v->hull_pipe) {   /* made with the effect's own hull module and values, or for the next one's */
 		v->vkDestroyPipeline(v->dev, v->hull_pipe, NULL); v->hull_pipe = VK_NULL_HANDLE;
 	}
-	for (int a = 0; a < 2; a++) {
+	for (int a = 0; a < PIPE_TEXTURES; a++) {
 		for (int b = 0; b < 2; b++) {
 			for (int c = 0; c < 6; c++) {
 				if (v->fxpipes[a][b][c]) {
@@ -3850,7 +4416,7 @@ static void fx_pipes_free(bust_vk *const v)
 			}
 		}
 	}
-	for (int a = 0; a < 2; a++) {
+	for (int a = 0; a < PIPE_TEXTURES; a++) {
 		for (int b = 0; b < 2; b++) {
 			for (int c = 0; c < 6; c++) {
 				if (v->mfxpipes[a][b][c]) {
@@ -3873,7 +4439,7 @@ void bust_vk_set_filter(bust_vk *const v, int const filter, bool const letters)
 		return;
 	}
 	fx_pipes_free(v);   /* waits for the GPU and the warm thread too */
-	for (int k = 0; k < 2 * 2 * 6; k++) {
+	for (int k = 0; k < PIPE_TEXTURES * 2 * 6; k++) {
 		VkPipeline *const p[2] = { &v->pipes[k / 12][k / 6 % 2][k % 6], &v->mpipes[k / 12][k / 6 % 2][k % 6] };
 		for (int i = 0; i < 2; i++) {
 			if (*p[i]) {
@@ -4146,16 +4712,22 @@ void bust_vk_upload_frame(bust_vk *const v, u32 const *const px, int const w, in
 		return;
 	}
 	size_t const n = (size_t)w * h;
-	u8 *const rgba = bust_alloc(n * 4);
+	bool const packed = v->target_format == VK_FORMAT_R5G6B5_UNORM_PACK16;
+	u8 *const rgba = bust_alloc(n * (packed ? 2 : 4));
 	if (!rgba) {
 		return;
 	}
-	for (size_t i = 0; i < n; i++) {
+	for (size_t i = 0; packed && i < n; i++) {   /* each channel to the nearest of its 5 or 6 bits, as the GPU stores a colour */
+		u32 const c = px[i];
+		u16 const p = (u16)(((((c >> 16) & 0xff) * 31 + 127) / 255) << 11 | ((((c >> 8) & 0xff) * 63 + 127) / 255) << 5 | (((c & 0xff) * 31 + 127) / 255));
+		memcpy(rgba + i * 2, &p, sizeof p);
+	}
+	for (size_t i = 0; !packed && i < n; i++) {
 		u32 const c = px[i];
 		rgba[i * 4] = (u8)(c >> 16); rgba[i * 4 + 1] = (u8)(c >> 8); rgba[i * 4 + 2] = (u8)c; rgba[i * 4 + 3] = 255;
 	}
 	wait_all(v);   /* the frame's commands and the last present's may still read the target */
-	image_upload(v, &v->color, 0, 0, w, h, rgba, 4, w);
+	image_upload(v, &v->color, 0, 0, w, h, rgba, packed ? 2 : 4, w);
 	flush_uploads(v);
 	bust_free(rgba);
 	v->soft = true;
@@ -4193,6 +4765,7 @@ void bust_vk_memory_report(bust_vk *const v)
 	sum += report_image("upright picture", &v->upright);
 	sum += report_image("atlas, index planes", &v->atlas_index);
 	sum += report_image("atlas, palettes", &v->atlas_pal);
+	sum += report_image("store", &v->store);
 	VkDeviceSize own = 0;
 	int owned = 0;
 	for (u32 i = 0; i < v->gpu.tex_cap; i++) {

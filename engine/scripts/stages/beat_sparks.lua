@@ -10,8 +10,7 @@ local M = {}
 
 local SPARKS = 96
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function sin12(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local sin12 = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
 local function rand(self) return self.rng:next() end
 local function rnd_mod(self, n) return rand(self) % n end                   -- f_801e3898
@@ -21,11 +20,14 @@ local function rnd_sym(self, n)                                             -- f
 end
 local function v3(a, b, c) return { a, b, c } end
 
--- f_801e2808
-local function spawn(self, pos, vel, kind)
-	for k = 0, SPARKS - 1 do
-		if not self.spark[k].alive then
-			local p = { alive = true, fresh = true, kind = kind, bounces = 0, angle = rand(self) & 0xfff }
+-- f_801e2808: the first free record from `from` on takes the spark (the records are made once: show_init); its index, or
+-- SPARKS with none free
+local function spawn(self, px, py, pz, vx, vy, vz, kind, from)
+	local spark = self.spark
+	for k = from or 0, SPARKS - 1 do
+		local p = spark[k]
+		if not p.alive then
+			p.alive, p.fresh, p.kind, p.bounces, p.angle = true, true, kind, 0, rand(self) & 0xfff
 			if kind == 1 then
 				p.idx, p.row, p.size, p.grav, p.rot = rnd_mod(self, 2) + 2, 0, 0x80, 2, 0
 				p.row = rnd_mod(self, 3)
@@ -38,11 +40,12 @@ local function spawn(self, pos, vel, kind)
 				p.idx, p.row, p.size, p.grav = rnd_mod(self, 2) + 4, 0, 0x80, 1
 				p.rot = rnd_sym(self, 0x40)
 			end
-			p.pos, p.vel = v3(pos[1], pos[2], pos[3]), v3(vel[1], vel[2], vel[3])
-			self.spark[k] = p
-			return
+			local pos, vel = p.pos, p.vel
+			pos[1], pos[2], pos[3], vel[1], vel[2], vel[3] = px, py, pz, vx, vy, vz
+			return k
 		end
 	end
+	return SPARKS
 end
 
 -- the left burst (kind 1) and the swing
@@ -50,7 +53,7 @@ local function burst_left(self)
 	local a = rnd_sym(self, 0x100)
 	local b = rnd_sym(self, 0x80)
 	local c = (b + 0x100) & 0xfff
-	spawn(self, { -0xa00, 400, -0xc00 }, { s16(idiv(sin12(c + 0x400) * 0x30, 4096)), s16(idiv(sin12(a + 0x400) * 0x40, 4096)), s16(idiv(sin12(c) * 0x30, 4096)) }, 1)
+	spawn(self, -0xa00, 400, -0xc00, s16(idiv(sin12(c + 0x400) * 0x30, 4096)), s16(idiv(sin12(a + 0x400) * 0x40, 4096)), s16(idiv(sin12(c) * 0x30, 4096)), 1)
 	self.swing = -0x666
 end
 
@@ -59,35 +62,42 @@ local function burst_right(self)
 	local a = rnd_sym(self, 0x40)
 	local b = rnd_sym(self, 0x20)
 	local c = (b + 0x700) & 0xfff
-	spawn(self, { 0xb00, 400, -0xe00 }, { s16(idiv(sin12(c + 0x400) * 0x30, 4096)), s16(idiv(sin12(a + 0x180) * 0x48, 4096)), s16(idiv(sin12(c) * 0x30, 4096)) }, 2)
+	spawn(self, 0xb00, 400, -0xe00, s16(idiv(sin12(c + 0x400) * 0x30, 4096)), s16(idiv(sin12(a + 0x180) * 0x48, 4096)), s16(idiv(sin12(c) * 0x30, 4096)), 2)
 end
 
--- confetti (kind 0)
+-- confetti (kind 0); no record frees between two of a throw, so each search goes on from the one before's
 local function confetti(self, n)
+	local k = 0
 	for _ = 1, n do
 		local vx = rnd_sym(self, 0xe)
 		local vy = rnd_mod(self, 0x10) + 0x18
 		local vz = rnd_mod(self, 0x18) + 0x28   -- 0x801e253c: a0 = 0x18, the second draw's constant and the third's modulus
-		spawn(self, { 0, 0x460, -0xf00 }, { vx, vy, vz }, 0)
+		k = spawn(self, 0, 0x460, -0xf00, vx, vy, vz, 0, k)
 	end
 end
 
 local BOUNCE = { [0] = { 2, 0x100 }, { 3, 0xc0 }, { 3, 0x40 } }   -- by kind: the bounce's speed divisor, the new spin's range
 
+-- The motion runs for every live spark, up to 96 a frame, so its s16 casts are written in place, not called
+-- (bust.math.s16): the 16 bits under a moved sign.
 local function step_sparks(self, dt)
+	local spark = self.spark
 	for k = 0, SPARKS - 1 do
-		local p = self.spark[k]
+		local p = spark[k]
 		if p.alive then
+			local pos, vel = p.pos, p.vel
+			local x, y, z, vx, vy, vz, angle, rot, grav = pos[1], pos[2], pos[3], vel[1], vel[2], vel[3], p.angle, p.rot, p.grav
 			for _ = 1, dt do
-				for j = 1, 3 do p.pos[j] = s16(p.pos[j] + p.vel[j]) end
-				if p.pos[2] < 0 then p.pos[2] = 0 end
-				p.angle = (p.angle + p.rot) & 0xfff
-				p.vel[2] = s16(p.vel[2] - p.grav)
+				x, y, z = ((x + vx + 0x8000) & 0xffff) - 0x8000, ((y + vy + 0x8000) & 0xffff) - 0x8000, ((z + vz + 0x8000) & 0xffff) - 0x8000
+				if y < 0 then y = 0 end
+				angle = (angle + rot) & 0xfff
+				vy = ((vy - grav + 0x8000) & 0xffff) - 0x8000
 			end
+			pos[1], pos[2], pos[3], vel[2], p.angle = x, y, z, vy, angle
 			if p.bounces > 2 then p.alive = false
-			elseif p.vel[2] < 0 and p.pos[2] <= 0 then
+			elseif vy < 0 and y <= 0 then
 				local b = BOUNCE[p.kind]
-				p.vel[2] = s16(idiv(-p.vel[2], b[1]))
+				vel[2] = s16(idiv(-vy, b[1]))
 				p.rot = rnd_sym(self, b[2])
 				p.angle = rand(self) & 0xfff
 				p.bounces = u8(p.bounces + 1)
@@ -101,14 +111,18 @@ local TAB_A = { 2, 2, -2, -2, 2, 2, -2, -2, 2, -2, -2, 2, 2, -2, -2, 2, 0, 2, 0,
 local TAB_B = { 1, -1, -1, 1, 1, -1, -1, 1, -1, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0 }
 
 local function ease(cur, tgt, d) return s16(cur + s16(idiv(tgt - cur, d))) end
+local function ease3(cur, tgt, d)
+	cur[1], cur[2], cur[3] = ease(cur[1], tgt[1], d), ease(cur[2], tgt[2], d), ease(cur[3], tgt[3], d)
+end
 
 -- one pass of the easing per dt
 local function ease_all(self, dt)
 	if self.pstate == 1 then return end
+	local pos, tgt, eul, etgt, acur, atgt, bcur, btgt = self.pos, self.tgt, self.eul, self.etgt, self.acur, self.atgt, self.bcur, self.btgt
 	for _ = 1, dt do
-		for k = 1, 3 do self.pos[k] = ease(self.pos[k], self.tgt[k], 0x14) self.eul[k] = ease(self.eul[k], self.etgt[k], 0x14) end
-		for j = 1, 2 do for k = 1, 3 do self.acur[j][k] = ease(self.acur[j][k], self.atgt[j][k], 0xe) end end
-		for j = 1, 2 do for k = 1, 3 do self.bcur[j][k] = ease(self.bcur[j][k], self.btgt[j][k], 0xe) end end
+		ease3(pos, tgt, 0x14) ease3(eul, etgt, 0x14)
+		ease3(acur[1], atgt[1], 0xe) ease3(acur[2], atgt[2], 0xe)
+		ease3(bcur[1], btgt[1], 0xe) ease3(bcur[2], btgt[2], 0xe)
 	end
 end
 
@@ -162,7 +176,9 @@ end
 
 function M.show_init(self)
 	self.spark = {}
-	for k = 0, SPARKS - 1 do self.spark[k] = { alive = false } end
+	for k = 0, SPARKS - 1 do
+		self.spark[k] = { alive = false, fresh = false, kind = 0, bounces = 0, angle = 0, idx = 0, row = 0, size = 0, grav = 0, rot = 0, pos = v3(0, 0, 0), vel = v3(0, 0, 0) }
+	end
 	self.beats, self.t_burst, self.t_confetti, self.swing = 0, 0, 0, 0
 	self.rng = bust.math.shared_rng() or bust.math.rng(1)   -- the game's one rand()
 end
@@ -281,34 +297,37 @@ end
 -- the sparks' records: placed at a spark's first frame, then moved with its turn
 local function show(self)
 	if not self.set then return end
+	local set, spark, shown, sprites = self.set, self.spark, self.shown, self.params.sprites
 	for k = 0, SPARKS - 1 do
-		local sp = self.spark[k]
-		local t = sp.alive and self.params.sprites[(sp.idx % 6) + 1]
+		local sp = spark[k]
+		local t = sp.alive and sprites[(sp.idx % 6) + 1]
 		if t then
+			local pos = sp.pos
 			if sp.fresh then
-				sp.fresh = nil
-				bust.scene.billboard(self.set, k + 1, sp.pos[1], sp.pos[2], sp.pos[3], t[2], t[3], t[4], t[5], sp.size, sp.row, t[1], 0, "opaque")
-				bust.scene.billboard_turn(self.set, k + 1, sp.angle)
+				sp.fresh = false
+				bust.scene.billboard(set, k + 1, pos[1], pos[2], pos[3], t[2], t[3], t[4], t[5], sp.size, sp.row, t[1], 0, "opaque")
+				bust.scene.billboard_turn(set, k + 1, sp.angle)
 			else
-				bust.scene.billboard_at(self.set, k + 1, sp.pos[1], sp.pos[2], sp.pos[3], sp.angle)
+				bust.scene.billboard_at(set, k + 1, pos[1], pos[2], pos[3], sp.angle)
 			end
-			self.shown[k] = true
-		elseif self.shown[k] then
-			bust.scene.billboard_off(self.set, k + 1)
-			self.shown[k] = nil
+			shown[k] = true
+		elseif shown[k] then
+			bust.scene.billboard_off(set, k + 1)
+			shown[k] = false
 		end
 	end
 end
 
 -- the swing: RotMatrixX(swing) about the node's origin; the puppet: node 0 at the eased position with RotMatrix(euler) over its
 -- rest linear part, the arms and legs their rest locals with RotMatrix(their euler) under it
+local function limb(n, e) bust.mesh.under(n, 0, e[1], e[2], e[3]) end
 local function pose(self)
-	local p = self.params
+	local p, pos, eul = self.params, self.pos, self.eul
 	bust.mesh.hinge(p.swing[1], s16(self.swing), 0, 0, p.swing[2])
-	bust.mesh.set(0, { t = self.pos, rot = self.eul, scale = { 0x1000, 0x1000, 0x1000 } })
+	bust.mesh.set(0, pos[1], pos[2], pos[3], eul[1], eul[2], eul[3])
 	bust.mesh.under(1, 0)
-	local e = { [p.arms[1]] = self.acur[1], [p.arms[2]] = self.acur[2], [p.legs[1]] = self.bcur[1], [p.legs[2]] = self.bcur[2] }
-	for _, n in ipairs { p.arms[2], p.legs[2], p.legs[1], p.arms[1] } do bust.mesh.under(n, 0, e[n][1], e[n][2], e[n][3]) end
+	local arms, legs, acur, bcur = p.arms, p.legs, self.acur, self.bcur
+	limb(arms[2], acur[2]) limb(legs[2], bcur[2]) limb(legs[1], bcur[1]) limb(arms[1], acur[1])
 end
 
 -- every tick: the gate; on the odd tick between two frames the frame's second tick of the swing and the puppet, posed again

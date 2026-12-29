@@ -53,6 +53,86 @@ static int loaded(int *const flag, int *const conflict)
 	return songs;
 }
 
+/* A slot with something in every file of an autosave, in use in `dir`. */
+static bust_slots *writer_slots(char const *const dir)
+{
+	bust_slots *const t = bust_slots_create();
+	bust_slots_load(t, dir);
+	bust_slots_select(t, 2);
+	bust_slot *const sl = bust_slots_current(t);
+	sl->used = true;
+	sl->progress.songs_played = 41;
+	sl->progress.best_score = 31337;
+	sl->progress.records.cleared[5] = 1;
+	bust_slots_set_name(t, 2, "WRITER");
+	bust_input_map_set(&sl->input, BUST_ACTION_PAUSE, 'k', BUST_INPUT_NONE);
+	bust_settings_set_difficulty(t->settings, 2);
+	return t;
+}
+
+/* The writer thread (slots.h bust_slots_autosave_begin): the files it writes are the ones the autosave in place writes,
+ * every call that touches the folder ends it first, and a write that failed is due again. */
+static void test_writer(void)
+{
+	static char const *const SYNC = "/tmp/bust-test-slots-sync", *const THREAD = "/tmp/bust-test-slots-thread";
+	static char const *const BLOCKED = "/tmp/bust-test-slots-blocked";
+	char cmd[512];
+	snprintf(cmd, sizeof cmd, "rm -rf %s %s %s && mkdir -p %s %s && : > %s", SYNC, THREAD, BLOCKED, SYNC, THREAD, BLOCKED);
+	CHECK(system(cmd) == 0, "clean directories");
+
+	bust_slots *const a = writer_slots(SYNC);
+	CHECK(bust_slots_autosave(a), "the autosave in place");
+	CHECK(a->job == NULL, "which leaves no job behind");
+	bust_slots *const b = writer_slots(THREAD);
+	bust_slots_autosave_begin(b);
+	CHECK(!bust_slots_changed(b), "a save in flight is not a change to save");
+	CHECK(bust_slots_flush(b), "the writer's save");
+	CHECK(b->job == NULL && !bust_slots_changed(b), "ended, and nothing is due");
+	snprintf(cmd, sizeof cmd, "diff -r %s %s > /dev/null", SYNC, THREAD);
+	CHECK(system(cmd) == 0, "the writer's files are the autosave's, byte for byte");
+
+	/* a second save while the first is in flight waits for it; so does the end of the slots */
+	for (int i = 0; i < 20; i++) {
+		bust_slots_current(b)->progress.songs_played = 100 + i;
+		bust_slots_autosave_begin(b);
+	}
+	bust_slots_destroy(b);
+	bust_slots_current(a)->progress.songs_played = 119;
+	CHECK(bust_slots_autosave(a), "the same state in place");
+	CHECK(system(cmd) == 0, "the last of a run of saves is what the files hold");
+	snprintf(cmd, sizeof cmd, "ls %s | grep -c tmp > /dev/null", THREAD);
+	CHECK(system(cmd) != 0, "no temporary file is left");
+
+	/* deleting the slot ends its save first: the files stay gone */
+	bust_slots *const c = bust_slots_create();
+	bust_slots_load(c, THREAD);
+	CHECK(c->current == 2 && c->slots[2].progress.songs_played == 119, "the slot comes back (%d)", c->slots[2].progress.songs_played);
+	bust_slots_current(c)->progress.songs_played = 7;
+	bust_slots_autosave_begin(c);
+	CHECK(bust_slots_delete(c, 2), "the slot deleted");
+	bust_slots_destroy(c);
+	snprintf(cmd, sizeof cmd, "test ! -e %s/slot2.bin", THREAD);
+	CHECK(system(cmd) == 0, "and its file is gone");
+
+	/* a folder that cannot be made: the save fails, and is due again */
+	bust_slots_destroy(a);
+	char under[256];
+	snprintf(under, sizeof under, "%s/config", BLOCKED);
+	bust_slots *const d = writer_slots(under);
+	bust_slots_autosave_begin(d);
+	CHECK(!bust_slots_flush(d), "a save that cannot be written fails");
+	CHECK(bust_slots_changed(d), "and is due again");
+	bust_slots_autosave_begin(d);
+	while (d->job) {
+		bust_slots_poll(d);
+	}
+	CHECK(bust_slots_changed(d), "found by the poll too");
+	CHECK(!bust_slots_autosave(d), "as in place");
+	bust_slots_destroy(d);
+	snprintf(cmd, sizeof cmd, "rm -rf %s %s %s", SYNC, THREAD, BLOCKED);
+	if (system(cmd) != 0) { /* the directories go on their own */ }
+}
+
 /* A save into the directory loaded writes only what changed (slots.h bust_slots_save): an unchanged run leaves the files of
  * a second instance on the same directory alone. */
 static void test_unchanged(void)
@@ -492,6 +572,7 @@ int main(void)
 
 	test_copy();
 	test_unchanged();
+	test_writer();
 
 	printf("%s\n", failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;

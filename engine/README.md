@@ -93,7 +93,7 @@ About 170 tests: unit tests of the decoders and rules, differential tests agains
 | `scripts/` | The engine's own content: data tables, menus, layouts, translations, stage and effect scripts, icons, automation scripts. Shipped beside the program. |
 | `examples/` | An example mod, `rail_ride/`: a stage of its own with an authored chart (`.claude/docs/engine/MODDING.md`). |
 | `tools/` | Programs built with the engine: `bustpack` (packs a disc into an asset pack), `labeldump` and `fontdump` (the disc's label sheets and fonts as PNGs, for research), `check_help` (fits the help texts). |
-| `android/`, `ios/` | The Android and iOS ports' build trees (`.claude/docs/engine/ANDROID.md`, `.claude/docs/engine/IOS.md`). |
+| `ports/` | One folder a machine that is no desktop computer: `android/`, `ios/` and `psp/`, each with its build and, in `src/`, its own C (`.claude/docs/engine/ANDROID.md`, `IOS.md`, `PSP.md`). |
 | `tests/` | The test suite. |
 | `third_party/` | Lua 5.4, Monocypher 4.0.2, QR Code generator 1.8.0, miniupnpc 2.3.5. |
 

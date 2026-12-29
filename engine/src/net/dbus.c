@@ -1,7 +1,7 @@
 /* dbus.c — a minimal D-Bus client: the system bus's socket, its wire format, file descriptors passed with messages. */
 #include "dbus.h"
 
-#if !defined(_WIN32) && !defined(__APPLE__)   /* BlueZ's bus: bt_linux.c alone speaks to it */
+#ifdef __linux__   /* BlueZ's bus: bt_linux.c alone speaks to it */
 
 #include <errno.h>
 #include <fcntl.h>

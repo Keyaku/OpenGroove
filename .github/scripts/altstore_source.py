@@ -18,7 +18,7 @@ def main() -> int:
 		print(__doc__.strip(), file=sys.stderr)
 		return 2
 	tag, ipa, repo = sys.argv[1:]
-	version = tag.lstrip("v").split("-")[0]   # the bundle's version: numbers only (engine/ios/build.sh)
+	version = tag.lstrip("v").split("-")[0]   # the bundle's version: numbers only (engine/ports/ios/build.sh)
 	site = f"https://github.com/{repo}"
 	icon = f"https://raw.githubusercontent.com/{repo}/main/packaging/macos/OpenGroove.png"
 	about = ("An open-source engine that plays the 1998 PlayStation dance game from your own disc. "

@@ -243,6 +243,14 @@ static bool preset_allows(bust_option_ctx const *const c, int const v)
 }
 static void preset_set(bust_option_ctx const *const c, int const v) { bust_settings_choose_preset(c->s, c->opened, preset_order[v]); }
 
+/* COLOUR DEPTH: 16-BIT is the Vulkan back end's alone; the others draw 24-bit under it, and the row says so */
+static bool colour_allows(bust_option_ctx const *const c, int const v) { return v != BUST_COLOUR_16 || bust_settings_renderer(c->s) == BUST_RENDERER_VULKAN; }
+static int colour_get(bust_option_ctx const *const c)
+{
+	int const v = bust_settings_colour_depth(c->s);
+	return colour_allows(c, v) ? v : BUST_COLOUR_24;
+}
+
 /* SOFTWARE, OPENGL, and VULKAN in a build with it; a mobile build has no SOFTWARE */
 static int const renderer_order[] = { BUST_RENDERER_SOFTWARE, BUST_RENDERER_GL, BUST_RENDERER_VULKAN };
 static bool renderer_allows(bust_option_ctx const *const c, int const v)
@@ -592,7 +600,8 @@ static option const options[BUST_SETTING_ROW_COUNT] = {
 	[BUST_SETTING_ROW_PROJECTION] = VALUES(2, projection, "settings.ps1_wobble", "settings.precise"),
 	[BUST_SETTING_ROW_TEXTURING] = VALUES(2, texturing, "settings.off_ps1", "settings.on"),
 	[BUST_SETTING_ROW_DEPTH] = { .count = 2, .sget = bust_settings_depth, .sset = bust_settings_set_depth, .order = depth_order, .text = depth_text },
-	[BUST_SETTING_ROW_PS1_COLOUR] = VALUES(2, ps1_colour, "settings.24_bit", "settings.15_bit_ps1"),
+	[BUST_SETTING_ROW_PS1_COLOUR] = { .count = BUST_COLOUR_COUNT, .get = colour_get, .sset = bust_settings_set_colour_depth, .allows = colour_allows,
+		.texts = TEXTS("settings.24_bit", "settings.15_bit_ps1", "settings.16_bit") },
 	[BUST_SETTING_ROW_LIGHTING] = { .count = BUST_LIGHTING_COUNT, .sget = bust_settings_lighting, .sset = bust_settings_set_lighting, .order = lighting_order,
 		.texts = TEXTS("settings.original", "settings.light_soft", "settings.off") },
 	[BUST_SETTING_ROW_FOG] = VALUES(2, fog, "settings.original", "settings.off"),
@@ -764,15 +773,25 @@ void bust_option_plain(char *const v, size_t const n)
 /* A row the output has no use for: a device's own screen has no window to choose (type, size, shape); a presentation output
  * is always fullscreen, its sizes its own modes whatever their shape. A phone's own screen also draws at its own resolution
  * and freezes in the background, the system's way (bust_settings_phone): those rows come back in a desktop-like window.
- * The keyboard's rows are a desktop's, or a phone's with a keyboard connected; the controller's need one connected or a
- * touch screen (its buttons are the touch buttons' too). */
+ * The keyboard's rows are a desktop's, or with a keyboard connected a phone's or a fixed set's machine's; the controller's
+ * need one connected or a touch screen (its buttons are the touch buttons' too). */
 bool bust_option_hidden(bust_settings const *const s, int const row)
 {
 	if (row == BUST_SETTING_ROW_TOUCH_LAYOUT) {
 		return !bust_settings_has_touch(s);
 	}
+	bool const fixed = bust_settings_fixed_set(s);
 	if (bust_option_action(row) >= 0) {
-		return bust_settings_mobile(s) && !bust_settings_has_keyboard(s);
+		return (bust_settings_mobile(s) || fixed) && !bust_settings_has_keyboard(s);
+	}
+	/* a machine of one graphics set (settings.h bust_settings_set_fixed_set): of the picture's rows RENDER ASPECT and
+	 * DITHERING alone, and the picture's rate; it has no window, and nothing behind the game */
+	if (fixed && row <= BUST_SETTING_ROW_FONT_SMOOTH && row != BUST_SETTING_ROW_ASPECT && row != BUST_SETTING_ROW_DITHER
+		&& row != BUST_SETTING_ROW_FRAME_RATE) {
+		return true;
+	}
+	if (fixed && (row == BUST_SETTING_ROW_BG_ACTIVE || row == BUST_SETTING_ROW_BG_MUTE)) {
+		return true;
 	}
 	if (row >= BUST_SETTING_ROW_FACE_SQUARE && row <= BUST_SETTING_ROW_FACE_TRIANGLE) {
 		return !bust_settings_has_pad(s) && !bust_settings_has_touch(s);
@@ -828,6 +847,12 @@ bool bust_option_hidden(bust_settings const *const s, int const row)
 
 char const *bust_option_limit(bust_option_ctx const *const c, int const row)
 {
+	if (row == BUST_SETTING_ROW_PS1_COLOUR) {
+		return colour_allows(c, BUST_COLOUR_16) ? "COLOUR DEPTH, 16-BIT" : NULL;
+	}
+	if (row == BUST_SETTING_ROW_FRAME_RATE) {   /* a round is drawn at 30 under the clock in force */
+		return bust_settings_round_slowed(c->s) ? "FRAME RATE, SLOW ROUND" : NULL;
+	}
 	return row == BUST_SETTING_ROW_TEX_UPSCALE && bust_settings_weak_gpu(c->s) ? "UPSCALING, SLOW GPU" : NULL;
 }
 

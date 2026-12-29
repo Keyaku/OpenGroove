@@ -418,13 +418,9 @@ static bool bd_opt_texts(FILE *const f, char const *const name, bust_opt_text co
 	return ok;
 }
 
-/* frontend.bdat: the frontend's fonts, the Dance View's tables and the option screen's pages (extract_ui.c). */
-static bool extract_ui(bust_assets *assets, char const *const dir)
+/* The extracted UI definition `u` written as dir/frontend.bdat. */
+static bool write_ui(bust_ui_def const *const u, char const *const dir)
 {
-	static bust_ui_def u;
-	if (!bust_extract_ui(assets, &u)) {
-		return false;
-	}
 	char path[1024];
 	snprintf(path, sizeof path, "%s/frontend.bdat", dir);
 	FILE *const f = fopen(path, "w");
@@ -435,69 +431,69 @@ static bool extract_ui(bust_assets *assets, char const *const dir)
 	fprintf(f, "# Generated from the disc's EXE and BIN1 overlays by bust_content_extract: game data, never commit.\n");
 	fprintf(f, "\n[fonts: cell face_u face_v face_row]   # the four UI fonts\n");
 	for (int k = 0; k < 4; k++) {
-		fprintf(f, "%d %d %d %d\n", u.font_cell[k], u.font_face[k][0], u.font_face[k][1], u.font_face[k][2]);
+		fprintf(f, "%d %d %d %d\n", u->font_cell[k], u->font_face[k][0], u->font_face[k][1], u->font_face[k][2]);
 	}
 	fprintf(f, "\n[font_glyphs: font u v w]   # each font's glyphs from 0x20\n");
 	for (int k = 0; k < 4; k++) {
 		for (int c = 0; c < BUST_FONT_GLYPHS; c++) {
-			fprintf(f, "%d %d %d %d\n", k, u.font_glyph[k][c][0], u.font_glyph[k][c][1], u.font_glyph[k][c][2]);
+			fprintf(f, "%d %d %d %d\n", k, u->font_glyph[k][c][0], u->font_glyph[k][c][1], u->font_glyph[k][c][2]);
 		}
 	}
 	fprintf(f, "\n[credit_glyphs: u v w h]   # from 0x20\n");
 	for (int c = 0; c < 96; c++) {
-		fprintf(f, "%d %d %d %d\n", u.credit_glyph[c][0], u.credit_glyph[c][1], u.credit_glyph[c][2], u.credit_glyph[c][3]);
+		fprintf(f, "%d %d %d %d\n", u->credit_glyph[c][0], u->credit_glyph[c][1], u->credit_glyph[c][2], u->credit_glyph[c][3]);
 	}
 	fprintf(f, "\n[credit_emblem_offsets: dx dy]   # of the extra codes 0xb1..0xdd\n");
 	for (int c = 0; c < 45; c++) {
-		fprintf(f, "%d %d\n", u.credit_emblem_off[c][0], u.credit_emblem_off[c][1]);
+		fprintf(f, "%d %d\n", u->credit_emblem_off[c][0], u->credit_emblem_off[c][1]);
 	}
 	fprintf(f, "\n[view]\n");
 	{
 		int pre[8], cam[10];
 		for (int i = 0; i < 8; i++) {
-			pre[i] = u.view_preset_base[i];
+			pre[i] = u->view_preset_base[i];
 		}
 		for (int i = 0; i < 10; i++) {
-			cam[i] = u.view_cam_pos[i];
+			cam[i] = u->view_cam_pos[i];
 		}
 		bd_key(f, "presets", pre, 8);
 		bd_key(f, "camera", cam, 10);
-		fprintf(f, "x_label = %d\nx_display = %d\nx_cross = %d\nx_onoff = %d\nx_onoff_free = %d\n", u.view_x_label, u.view_x_display, u.view_x_cross,
-			u.view_x_onoff, u.view_x_onoff_free);
+		fprintf(f, "x_label = %d\nx_display = %d\nx_cross = %d\nx_onoff = %d\nx_onoff_free = %d\n", u->view_x_label, u->view_x_display, u->view_x_cross,
+			u->view_x_onoff, u->view_x_onoff_free);
 	}
 	fprintf(f, "\n[view_labels]\n");
 	for (int i = 0; i < BUST_VIEW_LABELS; i++) {
 		fprintf(f, "%s = ", bust_view_label_key(i));
-		ok = bd_str(f, u.view_label[i]) && ok;
+		ok = bd_str(f, u->view_label[i]) && ok;
 		fprintf(f, "\n");
 	}
 	fprintf(f, "\n[view_moves: name move beats]   # beats 0: natural speed\n");
 	for (int i = 0; i < BUST_VIEW_MOVES; i++) {
-		ok = bd_str(f, u.view_move_name[i]) && ok;
-		fprintf(f, " %d %d\n", u.view_move_id[i], u.view_move_beats[i]);
+		ok = bd_str(f, u->view_move_name[i]) && ok;
+		fprintf(f, " %d %d\n", u->view_move_id[i], u->view_move_beats[i]);
 	}
-	if (u.opt_available) {
+	if (u->opt_available) {
 		int xa[12];
 		for (int t = 0; t < 12; t++) {
-			xa[t] = u.opt_test_xa[t];
+			xa[t] = u->opt_test_xa[t];
 		}
 		fprintf(f, "\n[options]\n");
 		bd_key(f, "test_xa", xa, 12);   /* the test track's XA channel by label */
 		fprintf(f, "\n[option_prims: x y w h u0 v0 u1 v1 material row text_material]   # u1 v1 exclusive\n");
-		for (int i = 0; i < u.opt_prim_count; i++) {
-			bd_opt_prim(f, &u.opt_prims[i]);
+		for (int i = 0; i < u->opt_prim_count; i++) {
+			bd_opt_prim(f, &u->opt_prims[i]);
 		}
-		ok = bd_opt_texts(f, "option_texts", u.opt_texts, u.opt_text_count) && ok;
-		bd_opt_states(f, "option_page0", u.opt_page0, 4);
-		bd_opt_states(f, "option_page1", u.opt_page1, 32);
-		bd_opt_states(f, "option_page2", u.opt_page2, 18);
+		ok = bd_opt_texts(f, "option_texts", u->opt_texts, u->opt_text_count) && ok;
+		bd_opt_states(f, "option_page0", u->opt_page0, 4);
+		bd_opt_states(f, "option_page1", u->opt_page1, 32);
+		bd_opt_states(f, "option_page2", u->opt_page2, 18);
 		fprintf(f, "\n[option_tests: track x y w h u0 v0 u1 v1 material row text_material]   # the test-music label's sprites\n");
 		for (int t = 0; t < 12; t++) {
-			for (int k = 0; k < u.opt_test_count[t]; k++) {
-				fprintf(f, "%d ", t); bd_opt_prim(f, &u.opt_tests[t][k]);
+			for (int k = 0; k < u->opt_test_count[t]; k++) {
+				fprintf(f, "%d ", t); bd_opt_prim(f, &u->opt_tests[t][k]);
 			}
 		}
-		ok = bd_opt_texts(f, "option_sfx", u.opt_sfx, BUST_OPT_SFX) && ok;   /* the SE TEST's name by value */
+		ok = bd_opt_texts(f, "option_sfx", u->opt_sfx, BUST_OPT_SFX) && ok;   /* the SE TEST's name by value */
 	}
 	if (fclose(f) != 0) {
 		return false;
@@ -505,6 +501,15 @@ static bool extract_ui(bust_assets *assets, char const *const dir)
 	if (!ok) {
 		bust_errorf("content: a frontend text holds a quote or a control character and cannot be written\n");
 	}
+	return ok;
+}
+
+/* frontend.bdat: the frontend's fonts, the Dance View's tables and the option screen's pages (extract_ui.c). */
+static bool extract_ui(bust_assets *assets, char const *const dir)
+{
+	bust_ui_def *const u = bust_calloc(1, sizeof *u);   /* large (the option screen's sprites): the extraction's alone */
+	bool const ok = u && bust_extract_ui(assets, u) && write_ui(u, dir);
+	bust_free(u);
 	return ok;
 }
 
@@ -751,7 +756,10 @@ static bool write_edition(char const *const dir)
  * fonts (cut from those sheets), in `dir`. */
 bool bust_content_extract_language(bust_assets *assets, char const *const dir)
 {
-	if (!bust_make_dirs(dir)) {
+	/* no EXE, nothing to extract: checked before the directory is made, so that a path that is no disc gets no empty
+	 * scripts/language-<letter> beside it */
+	bust_exe exe;
+	if (!bust_exe_open(&exe, assets) || !bust_make_dirs(dir)) {
 		return extract_stop(__LINE__);
 	}
 	if (!extract_ui(assets, dir)) {

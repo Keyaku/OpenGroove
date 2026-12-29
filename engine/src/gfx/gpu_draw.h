@@ -18,6 +18,13 @@
 #define BUST_GPU_ATLAS 0xffffffe0u
 _Static_assert(BUST_GPU_ATLAS != BUST_GFX_FRAME_TEXTURE, "the frame's batch key is its own");
 
+/* A batch's key under bust_gpu_frame row_keys, for an indexed texture: its id in the low bits and the polygons' palette
+ * row above them (bit 31 clear: neither BUST_GPU_ATLAS nor the frame's), so a batch is one texture under one row. */
+enum { BUST_GPU_ROW_SHIFT = 18, BUST_GPU_ROW_MAX = 1 << 13 };
+static inline u32 bust_gpu_row_key(u32 id, u32 row) { return id | row << BUST_GPU_ROW_SHIFT; }
+static inline u32 bust_gpu_key_tex(u32 key) { return key & ((1u << BUST_GPU_ROW_SHIFT) - 1); }
+static inline int bust_gpu_key_row(u32 key) { return (int)(key >> BUST_GPU_ROW_SHIFT); }
+
 /* A stream vertex: 48 bytes, the attribute offsets of both back ends' pipelines depend on it. */
 typedef struct {
 	f32 x, y, z;
@@ -35,9 +42,15 @@ _Static_assert(sizeof(bust_gpu_vtx) == 48, "the pipelines' attribute offsets ass
  * transparent (the shader without the test); LATE, a tested polygon past the last wave, painted in its place as the
  * painter's draw paints it; and its wave in the seven bits from BUST_GPU_WAVE_SHIFT. A layer's batches carry two: FILTERED,
  * its planes are read through the scaled planes' filter, and LETTER, that filter is CONTOUR's (the lettering, blended by its
- * share of the pixel); the layer's other batches are drawn without the filter's code and without blending. */
+ * share of the pixel); the layer's other batches are drawn without the filter's code and without blending. INSIDE, on a
+ * frame's batch where the back end asks for it (bust_gpu_frame inside_on): no polygon of it reads a texel past its texture's
+ * edge by more than the ring the atlas keeps around a plane (bust_gpu_tex_inside), an untextured one among them, so a
+ * shader that does not wrap the texel draws the same pixels. STORED, with INSIDE: its polygons' texels are read from
+ * the store (bust_gpu_store below), their vertices' mode 3. NEAR, under bust_gpu_frame row_keys, on a batch whose
+ * polygons leave their texture: none reads past its second period each way (a polygon's texels are then counted from
+ * the period its first corner is in). */
 enum { BUST_GPU_HULL = 0x1000, BUST_GPU_WHOLE = 0x2000, BUST_GPU_SOLID = 0x4000, BUST_GPU_LATE = 0x8000, BUST_GPU_WAVE_SHIFT = 16,
-	BUST_GPU_FILTERED = 1 << 23, BUST_GPU_LETTER = 1 << 24,
+	BUST_GPU_FILTERED = 1 << 23, BUST_GPU_LETTER = 1 << 24, BUST_GPU_INSIDE = 1 << 25, BUST_GPU_STORED = 1 << 26, BUST_GPU_NEAR = 1 << 27,
 	BUST_GPU_WAVE_LAST = 126 };
 static inline int bust_gpu_wave(int blend) { return (blend >> BUST_GPU_WAVE_SHIFT) & 0x7f; }
 
@@ -94,7 +107,7 @@ static inline void bust_gpu_order_passes(bust_gpu_batch const *b, int list, int 
 	*last = two ? 2 : *first;
 }
 
-/* An ordered frame's second and third lists; the first is the frame's own indices and batches. */
+/* An ordered frame's other lists; the first is the frame's own indices and batches. */
 typedef struct { u32 *idx; int idx_count, idx_cap; bust_gpu_batch *batches; int batch_count, batch_cap; } bust_gpu_list;
 
 /* An atlas shelf: a row of index-plane rectangles of about one height. */
@@ -167,7 +180,7 @@ u8 *bust_gpu_palette_rgba(bust_texture const *t);
 typedef struct {
 	int w, h, rows;
 	int mode;    /* 0 unused, 1 indexed, 2 direct */
-	bool atlas;  /* indexed, held in the atlas at ax, ay, its palette rows from pbase (pcap of them reserved) */
+	bool atlas;  /* indexed, held in the atlas at ax, ay inside its ring (BUST_GPU_RING), its palette rows from pbase (pcap of them reserved) */
 	int ax, ay, pbase, pcap;
 	int scale;   /* TEXTURE UPSCALING: an indexed plane held at this many times its size (upscale.h), w x h as it is */
 	int filter;  /* the filter the shaders run on it (upscale.h BUST_UPSCALE_FILTER_*; 0: none) */
@@ -180,6 +193,19 @@ typedef struct {
 #define BUST_GPU_SCALE_SHIFT 13
 #define BUST_GPU_FILTER_BIT 0x8000
 #define BUST_GPU_CONTOUR_BIT 0x8000
+
+/* The ring: a plane in the atlas has a texel of the plane's far edge before each of its edges and one of the near edge
+ * after (the texel a wrap would give there), a corner's diagonal one at each corner. A polygon whose corners lie in its
+ * texture reads at most one texel past an edge (the interpolation's rounding at a corner on the edge), so its texels need
+ * no wrap: on a tile-based phone GPU the wrap is a seventh of the scene shader's time. */
+enum { BUST_GPU_RING = 1 };
+
+/* A strip of the ring to write beside a rectangle of a plane: w x h texels from sx, sy of the rectangle's own texels, to
+ * dx, dy from the plane's corner (-1 and the plane's size are the ring's). */
+typedef struct { int sx, sy, w, h, dx, dy; } bust_gpu_ring_part;
+/* The ring's strips that repeat texels of the rectangle x, y, w, h of a plane pw x ph (all in the plane's texels, scaled
+ * ones for a scaled plane): at most eight, their count returned. */
+int bust_gpu_ring_parts(int pw, int ph, int x, int y, int w, int h, bust_gpu_ring_part out[8]);
 
 /* The scale a back end holds t's plane at: t->scale for an indexed texture, else 1. */
 static inline int bust_gpu_scale_of(bust_texture const *const t) { return !t->direct && t->scale > 1 ? t->scale : 1; }
@@ -279,6 +305,97 @@ void bust_gpu_tex_keep(bust_gpu_atlas *a, bust_gpu_tex *e, bust_texture const *t
 u8 *bust_gpu_direct_rgba(bust_texture const *t);
 void bust_gpu_direct_alpha_back(u8 *px, size_t n);
 
+/* ── the store ── */
+
+/* The texels of the palette textures as the polygons draw them, resolved: a texel of an indexed texture takes two reads, its
+ * index and then its palette row's entry, and a tile-based phone GPU pays for each read of every layer it shades. The store
+ * is one direct-colour image of views: a view holds, for one texture and one palette row, the entries of the texels in the
+ * box its polygons span (the texture's own texels, the box's sides on multiples of 4; at the plane's scale), with a ring
+ * of one texel around it as the atlas keeps around a plane (BUST_GPU_RING), so that a polygon inside its texture reads its
+ * texel in one read, unwrapped. The palette path draws the same pixels and stays what every polygon without a view is
+ * drawn by: one whose texels wrap, whose plane the shaders filter, whose view is not made yet.
+ *
+ * A view follows what is asked of it. The polygons ask each frame (bust_gpu_store_ask: the mesh faces when they are
+ * placed); a view is made once its box has stood unchanged for BUST_GPU_STORE_QUIET frames, in the frame's step
+ * (bust_gpu_store_frame), which hands the back end the rectangles to resolve before the frame's draws. A write is answered
+ * in that same step, the frame's polygons having been placed by the views as they stood: texels written into a plane are
+ * resolved again where a ready view holds them (bust_gpu_store_rect: a sheet's animated part costs its own texels); a
+ * palette row that changes, or a plane sent whole, has its views resolved again, whole. The views of what is written take
+ * BUST_GPU_STORE_LIVE texels of a frame at most: within that share a view stays ready through the writes and is made
+ * without waiting for them to end (a palette that cycles: its polygons stay in the store's batches, among their
+ * neighbours); one the share does not take is left, or not made, until a later frame, and one larger than the whole
+ * share until its texture has stood unwritten for its `quiet` frames, each time for twice as long. A box that grows is
+ * placed anew; what the old one took is lost until the store is emptied (a reset: every view left for a frame, the image
+ * made at the size the boxes ask, each placed again), which also grows it. */
+enum {
+	BUST_GPU_STORE_QUIET = 30,       /* frames */
+	BUST_GPU_STORE_QUIET_MAX = 960,
+	BUST_GPU_STORE_LIVE = 1 << 17,   /* texels a frame: two sheets of 256 x 256, a thirtieth of a 2560 x 1440 frame's pixels */
+	BUST_GPU_STORE_BIAS = 4096,      /* added to a view's origin in a vertex's aTex (the origin is the box's first texel less the box's place in the texture: below zero for a box far in a large plane) */
+};
+
+typedef struct {
+	u32 tex;                 /* its texture's id; 0: a free record */
+	u16 row;
+	u16 next;                /* the texture's next view + 1; a free record's next free one + 1 */
+	s16 x0, y0, x1, y1;      /* the texels held; x1 == x0: none placed */
+	s16 wx0, wy0, wx1, wy1;  /* the texels asked for: the held ones among them */
+	u16 sx, sy;              /* the held box's first texel in the store */
+	u32 texels;              /* the store's texels it takes, its ring among them */
+	bool ready;              /* the polygons in the held box are drawn from it */
+	u16 quiet;               /* the frames its plane and palette row must have stood unwritten */
+	u32 written;             /* the step before which they were last written whole (bust_gpu_store_written, _row) */
+	u32 resolved;            /* the step it was last resolved in */
+	u32 asked;               /* the step before which its asked box last grew */
+	u32 tried;               /* the step it last found no room in */
+} bust_gpu_view;
+
+/* A rectangle of the store to resolve: w x h texels at x, y (a view's box and its ring), the first one the texel tx, ty of
+ * the texture's plane at its scale (-1: the ring's), with palette row `row`. */
+typedef struct { int x, y, w, h, tx, ty; u32 tex; int row; } bust_gpu_store_job;
+
+typedef struct {
+	bool on;                 /* the back end holds a store */
+	bool any_plane;          /* it resolves the views from the textures as the engine holds them (gfx_gl.c, the lite pipeline): one outside the atlas has views too */
+	int w, h;                /* the image's size (0: none yet) */
+	int max_w, max_h;        /* the largest the back end makes */
+	struct bust_gpu_sky { u16 x, w; int y; } *sky;   /* the skyline the views are packed under: runs of columns filled to row y, left to right */
+	int sky_count, sky_cap;
+	bust_gpu_view *view;
+	int view_count, view_cap, view_free;
+	u16 *head;               /* by texture id - 1: its first view + 1 */
+	u32 *written;            /* and the step before which it was last written whole: a view made later starts from it */
+	u32 tex_cap;
+	u32 frame;               /* the steps so far */
+	bool reset;              /* a reset is due at step reset_at: no view is ready until it is done */
+	bool fresh;              /* emptied since the last reset: the next one may make the image smaller */
+	u32 reset_at, reset_last;
+	long min_texels;         /* the next reset's image holds more than this: the last one's size left a view without room */
+	u16 *order;              /* the step's views, the tallest box first after a reset (the shelves pack those best) */
+	int order_cap;
+	long used, lost;         /* texels placed, and those of them a view left behind */
+	bust_gpu_store_job *job;
+	int job_count, job_cap;
+	bust_gpu_store_job *patch;   /* the rectangles written since the last step (bust_gpu_store_rect) */
+	int patch_count, patch_cap;
+} bust_gpu_store;
+
+/* A texture was made or sent whole: its views are not ready until it stands still. And one palette row of it changed:
+ * that row's view. */
+void bust_gpu_store_written(bust_gpu_store *s, u32 id);
+void bust_gpu_store_row(bust_gpu_store *s, u32 id, int row);
+/* The texels x, y, w, h of t's plane (texture `id`; its own texels) were written: resolved again in the next step where a
+ * ready view holds them, in its box or as its ring. */
+void bust_gpu_store_rect(bust_gpu_store *s, bust_gpu_tex const *t, u32 id, int x, int y, int w, int h);
+/* A texture is gone, or another takes its id: its views with it. */
+void bust_gpu_store_drop(bust_gpu_store *s, u32 id);
+/* Every view gone (the atlas emptied: the textures come again); a reset follows once they have been asked for again. */
+void bust_gpu_store_clear(bust_gpu_store *s);
+/* No view ready any more (the back end's pipelines for them are gone); true when one was: the mesh faces are to be placed
+ * again. Never between a frame's first polygon and its step. */
+bool bust_gpu_store_stop(bust_gpu_store *s);
+void bust_gpu_store_free(bust_gpu_store *s);
+
 /* ── a frame ── */
 
 typedef struct { s16 x, y, w, h; u32 color; } bust_gpu_rect;
@@ -289,7 +406,10 @@ typedef struct { s16 x, y, w, h; u32 color; } bust_gpu_rect;
  * the order, so the unblended polygons can go first in any order and the blended ones after them, in order. The frame's
  * own lists then hold the polygons whose texels are all opaque (drawn by a shader that cannot discard: a tile-based GPU
  * shades only what they leave visible, of themselves and of everything behind them), `cut` those with a transparent texel
- * and the opaque texels of the blended textured ones, `blended` the blended draws. */
+ * and the opaque texels of the blended textured ones, `blended` the blended draws. `plain` (plain_on, the back end's)
+ * takes the untextured polygons of the frame's own lists: a back end with a shader for them that reads no texel draws
+ * them by it, in draws of their own without one more for each time they alternate with textured ones (a list's batch is
+ * of one mode; an untextured polygon is its mode 0 in `blended` too). */
 typedef struct {
 	int w, h;                    /* the target */
 	int depth_buffer;            /* gfx.h BUST_DEPTH_* */
@@ -318,7 +438,18 @@ typedef struct {
 	bool in_layer;               /* a layer's polygon is being added: never ordered */
 	u32 order_next;              /* the next polygon's place */
 	u32 rank_next;               /* BUST_DEPTH_SCENE: the next zgroup polygon's place among the frame's (bust_gfx_rank_bias) */
-	bust_gpu_list cut, blended;
+	bust_gpu_list cut, blended, plain;
+	bool plain_on;               /* the untextured solid polygons go to `plain` */
+	bool inside_on;              /* the polygons that read no texel past their texture's ring are marked (BUST_GPU_INSIDE) */
+	bust_gpu_store *store;       /* the store those polygons' texels are read from where it holds them (NULL: none) */
+	bool row_keys;               /* a back end that holds an indexed texture resolved, a palette row a texture (gfx_gl.c, the lite pipeline): a
+	                              * textured polygon's batch is its texture's and row's (bust_gpu_row_key; one whose row its texture has not is
+	                              * left out), BUST_GPU_INSIDE marks every polygon, a layer's too, whose corners lie in its texture, and one
+	                              * that leaves it has its texels counted from the period of its least corner (BUST_GPU_NEAR); a polygon's
+	                              * aPal holds its corners' least red, green and blue in place of the palette's place. With a store that
+	                              * has its image, an unblended polygon outside the layers whose texels the store holds goes to the store's
+	                              * batch (BUST_GPU_ATLAS, BUST_GPU_STORED; aTex the view's origin), and an untextured one with it (aTex
+	                              * the bias alone, aPal's fourth 1: its shader takes no texel) */
 	f32 *morder;                 /* a mesh corner's depth by its number in the meshes' buffer, this frame's faces alone */
 	int morder_cap, morder_lo, morder_hi;
 	bust_texels_memo tmemo;      /* the polygons' answers of an ordered frame */
@@ -337,14 +468,17 @@ void bust_gpu_frame_rect(bust_gpu_frame *f, int x, int y, int w, int h, u32 colo
 bool bust_gpu_frame_flat_place(bust_gpu_frame *f, bust_gpu_atlas *a, u8 row[256 * 4]);
 /* A flat quad into the stream. */
 void bust_gpu_frame_quad(bust_gpu_frame *f, int x, int y, int w, int h, u32 color);
+/* The same among an ordered frame's solid polygons: `plain`'s where the frame has it. */
+void bust_gpu_frame_solid_quad(bust_gpu_frame *f, int x, int y, int w, int h, u32 color);
 /* A polygon; t its texture, NULL when it has none, shows the last frame, or the texture is gone (nothing is drawn). */
 void bust_gpu_frame_poly(bust_gpu_frame *f, bust_poly const *p, bust_gpu_tex const *t);
 /* A polygon and a rectangle of a layer (&f->screen_st, &f->flat_st). */
 void bust_gpu_frame_layer_poly(bust_gpu_frame *f, bust_gpu_stream *layer, bust_poly const *p, bust_gpu_tex const *t);
 void bust_gpu_frame_flat_rect(bust_gpu_frame *f, int x, int y, int w, int h, u32 color);
-/* A mesh face's texture as the vertices address it, and its batch: pf's key, mode and atlas from its texture and blend.
- * False when the texture is gone. */
-bool bust_gpu_frame_mesh_place(bust_gpu_frame const *f, bust_gpu_tex const *t, bust_mesh_pface *pf, u16 tex[4], u16 pal[4]);
+/* A mesh face's texture as the vertices address it, and its batch: pf's key, mode and atlas from its texture and blend,
+ * whether its corners' texels `uv` lie inside the texture (bust_gpu_tex_inside), and whether the store holds them under
+ * its palette row `row` (pf->stored: the place is then the view's). False when the texture is gone. */
+bool bust_gpu_frame_mesh_place(bust_gpu_frame const *f, bust_gpu_tex const *t, bust_mesh_pface *pf, s16 const uv[4][2], int row, u16 tex[4], u16 pal[4]);
 /* Faces in drawing order, among the polygons: face[0..n) of the pool (of `total` faces; none dead), each with what
  * bust_gpu_frame_mesh_place gave for it and the kinds of texel it spans (bust_gpu_texels). A face's corners are the four
  * from 4 x its number in the meshes' vertices. */
@@ -361,6 +495,7 @@ typedef struct {
 	u32 tex_cap;
 	int filter;              /* the scaled planes' filter the shaders run (upscale.h BUST_UPSCALE_FILTER_*); 0 where they have none */
 	bool letters;            /* that filter is the lettering's alone: the scene's planes are drawn without (a weak GPU) */
+	bust_gpu_store store;    /* f.store, where the back end has one */
 } bust_gpu;
 
 /* The filter a back end's shaders run on t's plane (BUST_UPSCALE_FILTER_*; 0: none): its method's, for a scaled one where
@@ -378,11 +513,29 @@ static inline int bust_gpu_filtered(bust_gpu const *g, bust_texture const *t)
 	return g->filter == BUST_UPSCALE_FILTER_ADAPTIVE && f == BUST_UPSCALE_FILTER_CONTOUR ? f : BUST_UPSCALE_FILTER_NONE;
 }
 
+/* Whether a polygon whose corners' texels span u0..u1, v0..v1 of t reads none past the ring: an unfiltered plane in the
+ * atlas, the corners on it or on its edges. Any other is drawn with its texels wrapped. */
+static inline bool bust_gpu_tex_inside(bust_gpu_tex const *const t, f32 const u0, f32 const v0, f32 const u1, f32 const v1)
+{
+	return t->mode == 1 && t->atlas && !(t->scale > 1 && t->filter) && u0 >= 0.0f && v0 >= 0.0f && u1 <= (f32)t->w && v1 <= (f32)t->h;
+}
+
 /* The texture `id`; NULL when there is none (0, the last frame). */
 static inline bust_gpu_tex const *bust_gpu_tex_of(bust_gpu const *g, u32 id)
 {
 	return id && id <= g->tex_cap ? (bust_gpu_tex const *)((u8 const *)g->tex + (id - 1) * g->tex_size) : NULL;
 }
+
+/* A polygon inside its texture t (`id`; bust_gpu_tex_inside) draws the texels u0..u1, v0..v1 under palette row `row`: true
+ * where the store holds them, org the view's origin for the vertices' aTex (BUST_GPU_STORE_BIAS added); else the box is
+ * asked for, and the polygon is the palette path's. */
+bool bust_gpu_store_ask(bust_gpu_store *s, bust_gpu_tex const *t, u32 id, int row, f32 u0, f32 v0, f32 u1, f32 v1, u16 org[2]);
+/* The frame's step, after its last polygon and before its draws: the rectangles the back end resolves now (their count;
+ * s->job), in this order (a later one may write over an earlier one's texels). *remake: first the image made anew, empty,
+ * at s->w x s->h (nothing drawn since the last step reads the old one). *changed: a view became ready or stopped being so,
+ * the mesh faces are to be placed again (the atlas's layout). `hold`: no view becomes ready (the back end's pipelines are
+ * not all made). */
+int bust_gpu_store_frame(bust_gpu_store *s, bust_gpu const *g, bool hold, bool *remake, bool *changed);
 static inline void bust_gpu_poly(bust_gpu *g, bust_poly const *p) { bust_gpu_frame_poly(&g->f, p, bust_gpu_tex_of(g, p->texture)); }
 static inline void bust_gpu_layer_poly(bust_gpu *g, bust_gpu_stream *layer, bust_poly const *p)
 {

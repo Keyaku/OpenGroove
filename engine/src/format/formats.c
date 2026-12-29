@@ -391,6 +391,40 @@ static s32 const vag_filter[5][2] = {
 	{ 0, 0 }, { 60, 0 }, { 115, -52 }, { 98, -55 }, { 122, -60 },
 };
 
+/* One block's 28 samples from its 16 bytes; `h` carries the filter's two last samples from block to block. */
+static void vag_block(u8 const *const blk, s32 h[2], s16 out[VAG_BLOCK_SAMPLES])
+{
+	u32 shift = blk[0] & 0x0f;
+	u32 const filt = (blk[0] >> 4) & 0x07;
+	if (shift > 12) {
+		shift = 9;   /* the SPU treats shift 13..15 as 9 */
+	}
+	s32 f0 = 0, f1 = 0;
+	if (filt < 5) {
+		f0 = vag_filter[filt][0]; f1 = vag_filter[filt][1];
+	}
+	s32 h1 = h[0], h2 = h[1];
+	u32 n = 0;
+	for (u32 i = 2; i < 16; i++) {
+		u8 const byte = blk[i];
+		for (int k = 0; k < 2; k++) {
+			u32 const nib = (k == 0) ? (byte & 0x0f) : (byte >> 4);
+			s32 s = (s32)(s16)(u16)(nib << 12) >> shift;
+			s += (h1 * f0 + h2 * f1 + 32) >> 6;
+			if (s > 32767) {
+				s = 32767;
+			}
+			if (s < -32768) {
+				s = -32768;
+			}
+			out[n++] = (s16)s;
+			h2 = h1;
+			h1 = s;
+		}
+	}
+	h[0] = h1; h[1] = h2;
+}
+
 u32 vag_decode(u8 const *const src, u32 const size, s16 *const out, u32 const max_samples)
 {
 	return vag_decode_loop(src, size, out, max_samples, NULL);
@@ -404,10 +438,8 @@ u32 vag_decode_loop(u8 const *const src, u32 const size, s16 *const out, u32 con
 	if (loop_start) {
 		*loop_start = -1;
 	}
-	s32 h1 = 0, h2 = 0;
+	s32 h[2] = { 0, 0 };
 	for (u32 p = 0; p + 16 <= size; p += 16) {
-		u32 shift = src[p] & 0x0f;
-		u32 const filt = (src[p] >> 4) & 0x07;
 		u8 const flag = src[p + 1];
 		if (flag == 7) {
 			break;
@@ -418,38 +450,43 @@ u32 vag_decode_loop(u8 const *const src, u32 const size, s16 *const out, u32 con
 		if (flag == 3) {
 			repeat = true;
 		}
-		if (shift > 12) {
-			shift = 9;   /* the SPU treats shift 13..15 as 9 */
-		}
-		s32 f0 = 0, f1 = 0;
-		if (filt < 5) {
-			f0 = vag_filter[filt][0]; f1 = vag_filter[filt][1];
-		}
-		for (u32 i = 2; i < 16; i++) {
-			u8 const byte = src[p + i];
-			for (int k = 0; k < 2; k++) {
-				u32 const nib = (k == 0) ? (byte & 0x0f) : (byte >> 4);
-				s32 s = (s32)(s16)(u16)(nib << 12) >> shift;
-				s += (h1 * f0 + h2 * f1 + 32) >> 6;
-				if (s > 32767) {
-					s = 32767;
-				}
-				if (s < -32768) {
-					s = -32768;
-				}
-				if (n < max_samples) {
-					out[n] = (s16)s;
-				}
-				n++;
-				h2 = h1;
-				h1 = s;
+		if (n + VAG_BLOCK_SAMPLES <= max_samples) {
+			vag_block(src + p, h, out + n);
+		} else {
+			s16 blk[VAG_BLOCK_SAMPLES];
+			vag_block(src + p, h, blk);
+			if (n < max_samples) {
+				memcpy(out + n, blk, (size_t)(max_samples - n) * sizeof(s16));
 			}
 		}
+		n += VAG_BLOCK_SAMPLES;
 	}
 	if (loop_start) {
 		*loop_start = (repeat && start >= 0 && (u32)start < n) ? start : (repeat ? 0 : -1);
 	}
 	return n < max_samples ? n : max_samples;
+}
+
+void vag_stream_open(vag_stream *const st, u8 const *const src, u32 const size)
+{
+	memset(st, 0, sizeof(*st));
+	st->src = src;
+	st->size = size;
+}
+
+bool vag_stream_next(vag_stream *const st, s16 *const out)
+{
+	if (st->i == st->n) {
+		if (st->at + 16 > st->size || st->src[st->at + 1] == 7) {
+			return false;
+		}
+		vag_block(st->src + st->at, st->h, st->blk);
+		st->at += 16;
+		st->i = 0;
+		st->n = VAG_BLOCK_SAMPLES;
+	}
+	*out = st->blk[st->i++];
+	return true;
 }
 
 /* vag_decode_loop's count and loop start without the samples: they follow from the blocks' flags alone (28 samples a

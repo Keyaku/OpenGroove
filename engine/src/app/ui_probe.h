@@ -21,7 +21,7 @@ int bust_ui_probe_shader_test(bust_shader_test *t, bust_renderer *r, bust_fe_art
 int bust_ui_probe_netplay(bust_netplay *np, bust_renderer *r, bust_fe_art const *art, bust_ui_node *nodes, int max, s16 (*ink)[4], int *root);
 
 /* `shader_test:STAGE` in place of a page dumps the BENCHMARK's screen at that stage.
- * `bust_a_groove --ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--cursor N] [--lang L] [--png FILE] [--bench N]`: the
+ * `bust_a_groove --ui-dump PAGE[:TAB] [--size WxH] [--touch] [--phone] [--fixed-set] [--cursor N] [--lang L] [--png FILE] [--bench N]`: the
  * page's record as JSON on stdout (bust_ui_write_json), with --png the frame too (written by `png`), with --bench what one
  * draw of the page costs, over N of them, on stderr; argv the arguments after the option. 0 on success. */
 typedef bool (*bust_ui_png_fn)(char const *path, u32 const *pixels, int w, int h);

@@ -31,10 +31,25 @@ local function point(self, i)
 	return idiv(v[1] * 0x600, 0x1000), idiv(v[2] * 0x600, 0x1000), idiv(v[3] * 0x600, 0x1000)
 end
 
-local function new_puff(x, y, z, dir, k, size)
-	local p = { pos = { x, y, z }, bright = 0x80, age = 0, scale = 0, frame = 0, size = size }
-	p.vel = { dir[1] * k, dir[2] * k, dir[3] * k }
-	return p
+-- a puff's record, made once with every field and started in place (.claude/docs/engine/RESOURCES.md item 7)
+local function puffs(n)
+	local list = {}
+	for i = 1, n do list[i] = { pos = { 0, 0, 0 }, vel = { 0, 0, 0 }, bright = 0, age = 0, scale = 0, frame = 0, size = 0, marks = 0 } end
+	return list
+end
+
+local function start_puff(p, x, y, z, dx, dy, dz, k, size)
+	local pos, vel = p.pos, p.vel
+	pos[1], pos[2], pos[3] = x, y, z
+	vel[1], vel[2], vel[3] = dx * k, dy * k, dz * k
+	p.bright, p.age, p.scale, p.frame, p.size, p.marks = 0x80, 0, 0, 0, size, 0
+end
+
+-- three random angles, each 0x4000 less a draw over 2^shift
+local function angles(self, shift)
+	local a = s16(asr(0x4000 - rand(self), shift))
+	local b = s16(asr(0x4000 - rand(self), shift))
+	return a, b, s16(asr(0x4000 - rand(self), shift))
 end
 
 -- f_801e4884: the jet's 12 puffs at point `self.jet_point`, y - 0x96 and z + 0x28
@@ -44,10 +59,9 @@ local function start_jet(self)
 	local d = self.params.jet_dir
 	for i = 1, JET do
 		local k = (rand(self) >> 10) + 0x80
-		local a = {}
-		for c = 1, 3 do a[c] = s16(asr(0x4000 - rand(self), 6)) end
-		local dx, dy, dz = bust.math.rotate_xyz(a[1], a[2], a[3], d[1], d[2], d[3])
-		self.jet[i] = new_puff(x, y - 0x96, z + 0x28, { dx, dy, dz }, k, 0x1cc)
+		local ax, ay, az = angles(self, 6)
+		local dx, dy, dz = bust.math.rotate_xyz(ax, ay, az, d[1], d[2], d[3])
+		start_puff(self.jet[i], x, y - 0x96, z + 0x28, dx, dy, dz, k, 0x1cc)
 	end
 	self.jet_first, self.jet_count, self.jet_on, self.jet_done = 0, 1, true, false
 end
@@ -59,10 +73,9 @@ local function start_vent(self, v, pt)
 	if not x or not dir then return end
 	for i = 1, VENT do
 		local k = (rand(self) >> 10) + 0x20
-		local a = {}
-		for c = 1, 3 do a[c] = s16(asr(0x4000 - rand(self), 7)) end
-		local dx, dy, dz = bust.math.rotate_xyz(a[1], a[2], a[3], dir[1], dir[2], dir[3])
-		v.puff[i] = new_puff(x, y, z, { dx, dy, dz }, k, 0x82)
+		local ax, ay, az = angles(self, 7)
+		local dx, dy, dz = bust.math.rotate_xyz(ax, ay, az, dir[1], dir[2], dir[3])
+		start_puff(v.puff[i], x, y, z, dx, dy, dz, k, 0x82)
 	end
 	v.first, v.count, v.point = 0, 1, pt
 	self.vents_on, self.vents_done = true, 0
@@ -70,7 +83,7 @@ end
 
 -- one puff's tick: `vent` moves by the previous velocity / 3000 and slows by 30 / 32, the jet by >> 12 and 59 / 64
 local function step_puff(p, dt, vent, tick)
-	p.marks = (p.marks or 0) + 1
+	p.marks = p.marks + 1
 	p.age = p.age + dt
 	for c = 1, 3 do
 		local v = p.vel[c]
@@ -110,9 +123,11 @@ function M.init(self, ctx)
 		local x, y, z = bust.math.rotate_xyz(0, 0x1000 - 0x100 * e[2], 0, b[1], b[2], b[3])
 		self.dirs[VENT_FIRST + i - 1] = { x, y, z }
 	end
-	self.jet, self.jet_point = {}, p.jet_points[1]
+	self.jet, self.jet_point = puffs(JET), p.jet_points[1]
 	self.jet_first, self.jet_count, self.jet_on, self.jet_done = 0, 0, false, true
-	self.vent = { { puff = {}, first = 0, count = 0 }, { puff = {}, first = 0, count = 0 } }
+	self.vent = { { puff = puffs(VENT), first = 0, count = 0, point = 0 }, { puff = puffs(VENT), first = 0, count = 0, point = 0 } }
+	self.shown = {}   -- the set's records that are on: one that stops is taken off once
+	for k = 1, JET + 2 * VENT do self.shown[k] = false end
 	self.vents_on, self.vents_done = false, 1
 	-- the EXE's billboard: half sizes w x size x 32 / 5 and h x size x 4 over otz (through f32), kept for 0x60 <= otz < 0x1060
 	-- and a centre without the error flag, at 0x80035b50's bin of the otz less the puff's scale; additive, the sheet's row
@@ -122,13 +137,13 @@ end
 -- a group's puffs from `first` to `count` on, the others off: a puff is placed anew until its second step (shown before it
 -- is stepped, and at its first step, it is not blended), then moved
 local function show_group(self, base, list, n, first, count, on)
-	local set, cells, row = self.set, self.params.cells, self.params.row or 0
+	local set, cells, row, shown = self.set, self.params.cells, self.params.row or 0, self.shown
 	for i = 0, n - 1 do
 		local p, k = list[i + 1], base + i + 1
-		if on and p and i >= first and i < count then
+		if on and i >= first and i < count then
 			local o = (p.frame & 15) * 8
 			local u, v, w, h = u8at(cells, o), u8at(cells, o + 2), s16at(cells, o + 4), s16at(cells, o + 6)
-			if (p.marks or 0) <= 1 then
+			if p.marks <= 1 then
 				bust.scene.billboard(set, k, p.pos[1], p.pos[2], p.pos[3], u, v, w, h, p.size, row, -1, self.sheet, "additive")
 			else
 				bust.scene.billboard_at(set, k, p.pos[1], p.pos[2], p.pos[3])
@@ -138,8 +153,10 @@ local function show_group(self, base, list, n, first, count, on)
 			local b = p.bright & 0xff
 			bust.scene.billboard_colour(set, k, b, b, b)
 			bust.scene.billboard_depth(set, k, p.scale)
-		else
+			shown[k] = true
+		elseif shown[k] then
 			bust.scene.billboard_off(set, k)
+			shown[k] = false
 		end
 	end
 end

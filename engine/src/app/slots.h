@@ -66,6 +66,8 @@ typedef struct {
 	bool file_valid[BUST_SLOT_COUNT];
 	/* Slots whose autosave copy holds progress the slot lacks while the slot holds some the copy lacks (bust_slots_conflict). */
 	bool conflict[BUST_SLOT_COUNT];
+	/* The autosave being written (slots.c), NULL when none. */
+	struct bust_slots_job *job;
 } bust_slots;
 
 /* Sets the projection for this run only: the settings file keeps the one it had unless the player changes it. */
@@ -93,6 +95,16 @@ bool bust_slots_save(bust_slots *s, char const *dir);
  * when nothing changed:
  * the original has no autosave (the player saves from Options > Memory card). False when nothing could be written. */
 bool bust_slots_autosave(bust_slots *s);
+
+/* The same write without the wait: what is to be saved is copied here, and a thread of its own writes the same files in
+ * the same order, so the caller does not stand still for the card (a round's decided end, a setting changed on a page).
+ * One write at a time: a second one, and every function here that reads or writes the save folder, first waits for the
+ * one in flight, as bust_slots_destroy does. Without a thread the files are written here. */
+void bust_slots_autosave_begin(bust_slots *s);
+/* Waits for the write in flight; false when it failed (it is then due again: bust_slots_changed). */
+bool bust_slots_flush(bust_slots *s);
+/* The same for a write that has ended, without waiting for one that has not. */
+void bust_slots_poll(bust_slots *s);
 
 /* Whether bust_slots_autosave would write anything: the settings, the slot in use or the choice of slot differ from what
  * was last loaded or written. */

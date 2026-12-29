@@ -65,6 +65,11 @@ u8 *bust_music_song_entry(u8 const *sectors, u32 n, bool raw, bool coded, size_t
  * May run on another thread while the music plays, but not alongside another call on this player but bust_music_read and
  * bust_music_position (the round loader joins it before the song starts). */
 bool bust_music_prepare(bust_music *m, int song);
+/* bust_music_prepare for a song that is read as it plays (a tree's file, a pack's chunked entry), whose opening is a few
+ * small reads: false, with nothing read, for a song held whole. For the song a screen will ask for later while another
+ * plays (a round's finale): opened ahead, its first sectors are made before its start; opened at its start, the audio
+ * callback waits for them with the mixer held, and the game with it on a processor its thread shares with the song's. */
+bool bust_music_prepare_streamed(bust_music *m, int song);
 
 /* Plays a song from a file (a custom stage's): a 16-bit FLAC or a 16-bit PCM WAVE, mono or stereo, at any rate (resampled to
  * the player's 37800). False when the file is unreadable. */

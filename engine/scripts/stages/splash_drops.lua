@@ -17,8 +17,7 @@ local M = {}
 local DROPS, BURST, PERIOD = 96, 48, 300
 
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
 
 -- f_801e242c / f_801e2474: rand() % 2n - n and rand() % n, 0 when rand() gives 0 (the rand() is drawn either way)
@@ -32,7 +31,12 @@ function M.init(self, ctx)
 	self.rng = bust.math.shared_rng() or bust.math.rng(1)
 	self.timer = 0
 	self.drops = {}
-	for i = 0, DROPS - 1 do self.drops[i] = { alive = false } end
+	-- the records are made once, with every field, and reused; shown: the set's records in use (one is taken off once, as
+	-- its drop ends)
+	for i = 0, DROPS - 1 do
+		self.drops[i] = { alive = false, state = 0, cell = 0, bright = 0, delay = 0, speed = 0, size = 0, marks = 0, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
+	self.shown = {}
 	local p = self.params
 	local sh = p.sheet
 	self.sheet = type(sh) == "table" and bust.vram.texture(sh[1], sh[2]) or sh and bust.vram.texture(sh) or 0
@@ -41,9 +45,9 @@ function M.init(self, ctx)
 	if self.sheet ~= 0 and p.cells then self.set = bust.scene.billboards(DROPS, { depth = "ot", otz = "floor" }) end
 end
 
--- f_801e1e60(i, side): the first free record
-local function spawn(self, i, side)
-	for k = 0, DROPS - 1 do
+-- f_801e1e60(i, side): the first free record from `from` on (no record frees inside a burst); its index, DROPS with none
+local function spawn(self, i, side, from)
+	for k = from, DROPS - 1 do
 		local d = self.drops[k]
 		if not d.alive then
 			d.alive, d.state, d.cell, d.bright, d.delay = true, 0, 5, 0xff, i * 2
@@ -55,14 +59,17 @@ local function spawn(self, i, side)
 			local vy = s16(trunc(d.speed * rsin(0x280) / 4096))
 			if (side & 1) ~= 0 then x, vx = s16(-x), s16(-vx) end
 			z = s16(z - trunc(side / 2) * 0x7d0)
-			d.pos, d.vel, d.marks = { x, -0x9c4, z }, { vx, vy, 0 }, 0
-			return
+			local pos, vel = d.pos, d.vel
+			pos[1], pos[2], pos[3], vel[1], vel[2], vel[3], d.marks = x, -0x9c4, z, vx, vy, 0, 0
+			return k
 		end
 	end
+	return DROPS
 end
 
 -- f_801e1fd4's step
 local function step(self, d, dt, tick)
+	local pos, vel = d.pos, d.vel
 	if d.state == 0 then
 		d.delay = d.delay - dt
 		if d.delay <= 0 then d.delay, d.state = 0, 1 end
@@ -77,16 +84,16 @@ local function step(self, d, dt, tick)
 		end
 		for _ = 1, dt do
 			d.size = u16(d.size + 5)
-			for c = 1, 3 do d.pos[c] = s16(d.pos[c] + d.vel[c]) end
+			pos[1], pos[2], pos[3] = s16(pos[1] + vel[1]), s16(pos[2] + vel[2]), s16(pos[3] + vel[3])
 		end
-		if d.pos[2] >= 0 then   -- the floor: a splash in a random direction
-			d.pos[2] = 0
+		if pos[2] >= 0 then   -- the floor: a splash in a random direction
+			pos[2] = 0
 			local a = urand(self, 0x1000) & 0xfff
-			d.vel = { s16(trunc(d.speed * rsin(a + 0x400) * 2 / 4096)), 0, s16(trunc(d.speed * rsin(a) * 2 / 4096)) }
+			vel[1], vel[2], vel[3] = s16(trunc(d.speed * rsin(a + 0x400) * 2 / 4096)), 0, s16(trunc(d.speed * rsin(a) * 2 / 4096))
 			d.delay, d.state = 0, 2
 		end
 		if d.bright > 0x20 then d.bright = s16(d.bright - dt * 4) end
-		local lim = trunc(-d.pos[2] * 223 / 2500) + 0x20   -- dimmer nearer the floor
+		local lim = trunc(-pos[2] * 223 / 2500) + 0x20   -- dimmer nearer the floor
 		if lim < d.bright then d.bright = lim end
 	else
 		d.delay = d.delay + 1
@@ -96,10 +103,9 @@ local function step(self, d, dt, tick)
 		end
 		for _ = 1, dt do
 			d.size = u16(d.size + 2)
-			d.pos[1] = s16(d.pos[1] + d.vel[1])
-			d.pos[3] = s16(d.pos[3] + d.vel[3])
-			d.vel[1] = s16(d.vel[1] - trunc(d.vel[1] / 12))
-			d.vel[3] = s16(d.vel[3] - trunc(d.vel[3] / 12))
+			local vx, vz = vel[1], vel[3]
+			pos[1], pos[3] = s16(pos[1] + vx), s16(pos[3] + vz)
+			vel[1], vel[3] = s16(vx - trunc(vx / 12)), s16(vz - trunc(vz / 12))
 		end
 		d.bright = s16(d.bright - dt)
 		if d.bright <= 0 then d.bright, d.alive = 0, false end
@@ -111,22 +117,25 @@ end
 local function show(self)
 	local set, p = self.set, self.params
 	if not set then return end
+	local drops, shown, cells, sheet, row, scene = self.drops, self.shown, p.cells, self.sheet, p.row or 0, bust.scene
 	for i = 0, DROPS - 1 do
-		local d = self.drops[i]
+		local d, n = drops[i], i + 1
 		if d.alive and d.state ~= 0 and d.bright ~= 0 then
-			local o = d.cell * 8
-			local u, v, w, h = u8at(p.cells, o), u8at(p.cells, o + 2), s16at(p.cells, o + 4), s16at(p.cells, o + 6)
+			local o, pos = d.cell * 8, d.pos
+			local u, v, w, h = u8at(cells, o), u8at(cells, o + 2), s16at(cells, o + 4), s16at(cells, o + 6)
 			if (d.marks or 0) <= 1 then
-				bust.scene.billboard(set, i + 1, d.pos[1], d.pos[2], d.pos[3], u, v, w, h, s16(d.size), p.row or 0, -1, self.sheet, "additive")
+				scene.billboard(set, n, pos[1], pos[2], pos[3], u, v, w, h, s16(d.size), row, -1, sheet, "additive")
 			else
-				bust.scene.billboard_at(set, i + 1, d.pos[1], d.pos[2], d.pos[3])
-				bust.scene.billboard_cell(set, i + 1, u, v, w, h)
-				bust.scene.billboard_scale(set, i + 1, s16(d.size))
+				scene.billboard_at(set, n, pos[1], pos[2], pos[3])
+				scene.billboard_cell(set, n, u, v, w, h)
+				scene.billboard_scale(set, n, s16(d.size))
 			end
 			local b = d.bright & 0xff
-			bust.scene.billboard_colour(set, i + 1, b, b, b)
-		else
-			bust.scene.billboard_off(set, i + 1)
+			scene.billboard_colour(set, n, b, b, b)
+			shown[i] = true
+		elseif shown[i] then
+			scene.billboard_off(set, n)
+			shown[i] = false
 		end
 	end
 end
@@ -136,7 +145,8 @@ function M.frame(self, ctx, dt)
 	if ctx.tier > 0 then
 		if self.timer <= 0 then
 			local side = urand(self, 0x60) >> 4
-			for i = 0, BURST - 1 do spawn(self, i, side) end
+			local k = 0
+			for i = 0, BURST - 1 do k = spawn(self, i, side, k) end
 			self.timer = PERIOD
 		else
 			self.timer = s16(self.timer - dt)

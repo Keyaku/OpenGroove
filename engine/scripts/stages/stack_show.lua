@@ -8,7 +8,7 @@ local idiv, asr, s16, u16 = bust.math.idiv, bust.math.asr, bust.math.s16, bust.m
 local M = {}
 
 local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local LIFT = { 0, 0, 0, 1, -1 }   -- the twist's sign by the five-step counter (f_801e3260's local table)
 
 -- f_801e4660: identity, the rest translation, scale 0x600; the counters
@@ -152,7 +152,7 @@ local function twist(self, dt)
 	local prev_x = self.below_x
 	for j = 3, 11 do
 		local r = self.root[j - 3]
-		r.rot = { 0, 0, asr(sc * L * -0x40 * (j - 3), 12) }
+		r.rot[1], r.rot[2], r.rot[3] = 0, 0, asr(sc * L * -0x40 * (j - 3), 12)
 		r.s[1] = scale_of(0x600, sa * (2 - n) * 0xc0 * 4)
 		r.s[2] = scale_of(0x600, sa * (2 - n) * -0x60 * 4)
 		r.s[3] = scale_of(0x600, sa * (2 - n) * 0xc0 * 4)
@@ -221,14 +221,21 @@ function M.frame(self, ctx, dt)
 	end
 	-- the roots' matrices: T x R x (scale / 0x600) about the rest point
 	local p = self.params
+	local R, S, m = self.R, self.S, self.m   -- kept 3 x 4 tables: no table a frame
+	if not R then
+		R, S, m = {}, { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, {}
+		self.R, self.S, self.m = R, S, m
+	end
 	for i = 0, p.count - 1 do
 		local r = self.root[i]
-		local R = bust.math.rot_xyz(r.rot[1], r.rot[2], r.rot[3], 0x1000)
-		local S = { r.s[1] / 0x600, 0, 0, 0, 0, r.s[2] / 0x600, 0, 0, 0, 0, r.s[3] / 0x600, 0 }
-		local m = bust.math.mat_mul(R, S)
-		m[4] = r.t[1] - (m[1] * r.rest[1] + m[2] * r.rest[2] + m[3] * r.rest[3])
-		m[8] = r.t[2] - (m[5] * r.rest[1] + m[6] * r.rest[2] + m[7] * r.rest[3])
-		m[12] = r.t[3] - (m[9] * r.rest[1] + m[10] * r.rest[2] + m[11] * r.rest[3])
+		local rot, sc, t, rest = r.rot, r.s, r.t, r.rest
+		bust.math.rot_xyz(rot[1], rot[2], rot[3], 0x1000, R)
+		S[1], S[6], S[11] = sc[1] / 0x600, sc[2] / 0x600, sc[3] / 0x600
+		bust.math.mat_mul(R, S, m)
+		local x, y, z = rest[1], rest[2], rest[3]
+		m[4] = t[1] - (m[1] * x + m[2] * y + m[3] * z)
+		m[8] = t[2] - (m[5] * x + m[6] * y + m[7] * z)
+		m[12] = t[3] - (m[9] * x + m[10] * y + m[11] * z)
 		bust.mesh.subtree(r.node, m)
 	end
 end

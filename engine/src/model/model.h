@@ -133,7 +133,7 @@ typedef struct {
 	s8 abr;              /* -1 opaque, else the GPU blend */
 	bool double_sided;
 	bool shadow;         /* a shadow piece (a glTF dancer's mesh on a node named "shadow..."): cast, not drawn */
-	bool far;            /* drawn at the floor's depth, behind everything but the sky (a stage's floor, script/stage_geometry.h) */
+	bool backmost;       /* drawn at the floor's depth, behind everything but the sky (a stage's floor, script/stage_geometry.h) */
 } bust_native_face;
 
 /* A native body's blended vertex (model/dancer_gltf.h, smooth skinning): up to 4 joints with their weights (summing to 1)
@@ -283,7 +283,7 @@ typedef struct {
 	u8 rgb[3];         /* BUST_FACE_RGB: the FT slots' literal colour */
 	bool double_sided; /* drawn from both sides (a native mesh's double-sided material) */
 	s32 vert[4];       /* a glTF body's vertex per corner (its morph offsets); meaningful only for a body with morph targets */
-	bool far;          /* drawn at the floor's depth (bust_native_face.far) */
+	bool backmost;     /* drawn at the floor's depth (bust_native_face.backmost) */
 	/* the two corners the original's packer buckets the face on (draw_frame's packers, .claude/docs/decomp/d_80029fb0.md: a
 	 * triangle on its record's index bytes 1 and 2, a quad on bytes 1 and 3: `(z[a] + z[b]) >> 3`); -1 none (all corners) */
 	s8 sort_k[2];
@@ -394,6 +394,8 @@ void bust_anim_free(bust_anim *a);
 void bust_anim_root(bust_clip const *c, int k, s32 out[3]);
 void bust_anim_group_euler(bust_clip const *c, int gid, int k, s16 out[3]);
 bool bust_anim_node_euler(bust_clip const *c, int gid, int k, s16 out[3]);
+/* The same at two keyframes, the group looked for once (a pose blends two keys of every node). */
+bool bust_anim_node_eulers(bust_clip const *c, int gid, int k0, int k1, s16 out0[3], s16 out1[3]);
 /* A glTF clip's translation (model units) and scale (4096 = 1.0) of group `gid` at stored keyframe k; false when the clip
  * carries none (the disc's: the node's rest TRS holds). */
 bool bust_anim_node_trs(bust_clip const *c, int gid, int k, s32 t[3], s32 s[3]);

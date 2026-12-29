@@ -41,21 +41,29 @@
 
 _Static_assert(sizeof ((bust_platform *)0)->keys_pressed == BUST_KEY_BYTES, "the key sets hold every key code, the mouse's too");
 
-/* Android and iOS have one window, the whole screen: every window is made fullscreen and the window settings are not
- * applied */
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-#define BUST_MOBILE 1
+/* A machine of one window, the whole screen (util/machine.h): every window is made fullscreen and the window settings are
+ * not applied */
+#if !BUST_MACHINE_ONE_WINDOW
+#define BUST_SDL_WINDOW_EXTRA 0
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
 /* the screen's pixels, not its points: a Retina drawable (picture_rect's px_ratio maps the points the events give) */
 #define BUST_SDL_WINDOW_EXTRA (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY)
-#elif defined(__ANDROID__)
-#define BUST_MOBILE 1
-#define BUST_SDL_WINDOW_EXTRA SDL_WINDOW_FULLSCREEN
 #else
-#define BUST_MOBILE 0
-#define BUST_SDL_WINDOW_EXTRA 0
+#define BUST_SDL_WINDOW_EXTRA SDL_WINDOW_FULLSCREEN
 #endif
+/* Where the platform's event pump sleeps and brings nothing the pads' state does not (a scheduler's turn at its end,
+ * about a fifth of a millisecond), the machine gives BUST_PUMP_EVERY (util/machine.h): a read of the events updates the
+ * pads and takes the queue without the pump, which runs once in that many reads (it frees what SDL's calls left for it).
+ * 1: the pump at every read. */
+/* A keyboard on the screen (BUST_MACHINE_SCREEN_KEYBOARD), shown when a field asks for it: a phone's; a machine whose text
+ * input is the system's own dialog, which holds the program until it closes. Elsewhere the keys type from the start. */
 
 /* ── Audio ─────────────────────────────────────────────────────────────────── */
+
+/* A pad's state is read from SDL after an event of a pad or a joystick (a button, an axis, one plugged, mapped): SDL
+ * changes a pad's state as it queues the event, and reading it is a query a button. Set where such events are dropped
+ * unread, and at the start. */
+static bool g_pads_stale = true;
 
 /* The audio stream's lock (the callback's state). */
 static void audio_lock(bust_platform *p);
@@ -96,7 +104,7 @@ static void audio_callback(void *const user, SDL_AudioStream *const stream, int 
 
 /* The audio device: about 1024 frames a callback (desktops).
  * Android: the device at its own rate and burst (BustActivity.audioNative: AudioManager's output sample rate and frames
- * per buffer), the low-latency mode with an audio session of its own (SDL's AAudio backend patched by android/build.sh):
+ * per buffer), the low-latency mode with an audio session of its own (SDL's AAudio backend patched by ports/android/build.sh):
  * a session keeps AAudio off MMAP, so the stream is the mixer's fast track, which a screen recording captures; an MMAP
  * stream goes past the mixer (silent in a recording, taken back when one ends). The mixer's 44.1 kHz stream is bound to
  * the device and converted by SDL. Measured on an Android test handheld: 28.4 ms of track latency against 111 ms for the mixer's
@@ -134,6 +142,7 @@ static void open_audio(bust_platform *const p)
 		SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
 		st = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, audio_callback, p);
 	}
+	p->device_period = -1.0;
 	if (st) {
 		p->audio = st;
 		SDL_ResumeAudioStreamDevice(st);
@@ -376,7 +385,7 @@ char *bust_platform_clipboard_text(void)
 /* `kind`: 0 plain text, 1 a name (capitals), 2 a password (hidden as typed, where the system does that). */
 static void text_keyboard(bust_platform *const p, bool const on, int const kind)
 {
-#if BUST_MOBILE
+#if BUST_MACHINE_SCREEN_KEYBOARD
 	SDL_Window *const win = p ? (SDL_Window *)p->window : NULL;
 	if (!win) {
 		return;
@@ -406,7 +415,7 @@ void bust_platform_password_keyboard(bust_platform *const p, bool const on) { te
 
 bool bust_platform_name_keyboard_shown(bust_platform const *const p)
 {
-#if BUST_MOBILE
+#if BUST_MACHINE_PHONE
 	SDL_Window *const win = p ? (SDL_Window *)p->window : NULL;
 	return win && SDL_ScreenKeyboardShown(win);
 #else
@@ -428,7 +437,7 @@ static SDL_Window *make_window(char const *const title, int w, int h, SDL_Window
 	SDL_Window *const win = SDL_CreateWindowWithProperties(pr);
 	SDL_DestroyProperties(pr);
 	apply_icon(win);
-#if !BUST_MOBILE
+#if !BUST_MACHINE_SCREEN_KEYBOARD
 	if (win) {
 		SDL_StartTextInput(win);   /* typed text (the console, the slot names); SDL2 had it on by default on the desktop */
 	}
@@ -536,6 +545,7 @@ bool bust_platform_pick_file(char const *const title, char const *const filter_n
 	while (!s.done) {   /* the answer comes through the event loop (the portal's D-Bus reply) */
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
+			g_pads_stale = true;   /* a pad's events go unread here */
 			if (e.type == SDL_EVENT_QUIT) {
 				s.done = s.done ? s.done : -1;
 			}
@@ -612,6 +622,7 @@ static void open_finish(bust_platform *const p, int const w, int h)
 {
 	/* The audio device. */
 	p->device_latency = -1.0;
+	p->device_period = -1.0;
 	p->cb_music_pos = -1.0;
 	bust_mixer_init(&p->mix, BUST_AUDIO_RATE);
 	open_audio(p);
@@ -881,6 +892,21 @@ bool bust_platform_open_gl(bust_platform *p, char const *const title, int w, int
 	}
 	if (!make_gl_window(p, title, w * 2, h * 2)) {
 		SDL_Quit(); return false;
+	}
+	open_finish(p, w, h);
+	return true;
+}
+
+bool bust_platform_open_bare(bust_platform *const p, char const *const title, int const w, int const h)
+{
+	if (!open_start(p)) {
+		return false;
+	}
+	p->window = make_window(title, w * 2, h * 2, 0);
+	if (!p->window) {
+		bust_log("SDL_CreateWindow: %s", SDL_GetError());
+		SDL_Quit();
+		return false;
 	}
 	open_finish(p, w, h);
 	return true;
@@ -1220,6 +1246,13 @@ void bust_platform_present_vk(bust_platform *p, struct bust_vk *const vk)
 }
 #endif
 
+void bust_platform_present_bare(bust_platform *const p, int const ow, int const oh)
+{
+	pump_events(p);
+	window_frame(p, ow, oh);
+	picture_rect(p, ow, oh);
+}
+
 void *bust_platform_gl_getproc(char const *const name)
 {
 	return (void *)SDL_GL_GetProcAddress(name);
@@ -1380,7 +1413,7 @@ bool bust_platform_import_paths(bust_platform const *const p, char *const dest, 
 #endif
 }
 
-#if !defined(__ANDROID__) && !BUST_MOBILE
+#if !BUST_MACHINE_PHONE
 /* The folder the system's dialog gave (its callback may run on another thread), until it is taken. */
 static SDL_Mutex *g_folder_lock;
 static char g_folder_path[1100];
@@ -1442,7 +1475,7 @@ void bust_platform_pick_folder(bust_platform const *const p)
 #if defined(__ANDROID__)
 	(void)p;
 	bust_android_pick_folder();
-#elif BUST_MOBILE
+#elif BUST_MACHINE_PHONE
 	(void)p;
 #else
 	if (!g_folder_lock) {
@@ -1490,7 +1523,7 @@ bool bust_platform_take_folder(bust_platform const *const p)
 	(void)p;
 #if defined(__ANDROID__)
 	return bust_android_take_folder();
-#elif BUST_MOBILE
+#elif BUST_MACHINE_PHONE
 	return false;
 #else
 	if (!g_folder_lock) {
@@ -1507,7 +1540,7 @@ bool bust_platform_picked_folder(bust_platform const *const p, char *const path,
 {
 	(void)p;
 	path[0] = 0;
-#if !defined(__ANDROID__) && !BUST_MOBILE
+#if !BUST_MACHINE_PHONE
 	if (g_folder_lock) {
 		SDL_LockMutex(g_folder_lock);
 		if (g_folder_given) {
@@ -1642,10 +1675,8 @@ void bust_platform_set_orientation(bool const portrait)
 
 int bust_platform_mobile(void)
 {
-#if defined(__ANDROID__)
-	return 1;
-#elif BUST_MOBILE
-	return 2;
+#if BUST_MACHINE_PHONE
+	return BUST_MACHINE_PHONE;
 #else
 	/* a desktop build as a phone, for the tests of a phone's layouts (BUST_MOBILE_SIM=1 Android's, 2 iOS's) */
 	static int sim = -1;
@@ -1654,6 +1685,11 @@ int bust_platform_mobile(void)
 	}
 	return sim;
 #endif
+}
+
+bool bust_platform_packs_only(void)
+{
+	return BUST_MACHINE_PACKS_ONLY || bust_platform_mobile() != 0;
 }
 
 void bust_platform_send_to_back(bust_platform const *p)
@@ -1669,7 +1705,7 @@ int bust_platform_output(bust_platform const *p)
 	if (bust_platform_extended(p, NULL, NULL)) {
 		return 2;   /* BUST_OUTPUT_PRESENTATION: the external display shows the game */
 	}
-#if BUST_MOBILE
+#if BUST_MACHINE_PHONE
 	SDL_DisplayID di = p && p->window ? SDL_GetDisplayForWindow((SDL_Window *)p->window) : 0;
 	return di && di != SDL_GetPrimaryDisplay() ? 2 : 1;   /* BUST_OUTPUT_PRESENTATION : BUST_OUTPUT_DEVICE */
 #else
@@ -2089,7 +2125,7 @@ void bust_platform_inject_mouse(bust_platform *p, int const state, int const fx,
 		e.button.x = wx; e.button.y = wy;
 	}
 	SDL_PushEvent(&e);
-#if BUST_MOBILE
+#if BUST_MACHINE_PHONE
 	{   /* a phone's touch is a finger too (SDL makes the mouse from it): the script's finger as the screen's own */
 		int ww = 0, wh = 0;
 		SDL_GetWindowSize((SDL_Window *)p->window, &ww, &wh);
@@ -2144,7 +2180,7 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 		SDL_TouchID *touch = SDL_GetTouchDevices(&nt);
 		SDL_free(touch);
 		p->has_touch = nt > 0 || p->touch_sim;
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+#if BUST_MACHINE_PHONE
 		p->touch_first = p->has_touch;
 #else
 		p->touch_first = p->touch_sim;
@@ -2191,9 +2227,14 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 	}
 #endif
 	u32 tap[4] = { 0, 0, 0, 0 };
+	static u32 reads;
+	bool const pumped = ++reads % BUST_PUMP_EVERY == 0;
+	if (!pumped) {
+		SDL_UpdateJoysticks();
+	}
 	for (;;) {
 		gate_open();   /* SDL may hold this thread in here (Android, in the background): the background work runs meanwhile */
-		bool const got = SDL_PollEvent(&ev);
+		bool const got = pumped ? SDL_PollEvent(&ev) : SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0;
 		gate_close();
 		if (!got) {
 			break;
@@ -2207,6 +2248,12 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 			(t >= SDL_EVENT_WINDOW_FIRST && t <= SDL_EVENT_WINDOW_LAST) || t == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
 			t == SDL_EVENT_GAMEPAD_BUTTON_UP || t == SDL_EVENT_QUIT) {
 			p->any_event = true;
+		}
+		if (t >= SDL_EVENT_JOYSTICK_AXIS_MOTION && t < SDL_EVENT_FINGER_DOWN) {   /* the joysticks' events and the pads' */
+			g_pads_stale = true;
+		}
+		if (t == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED) {
+			p->device_period = -1.0;   /* another device or format: its period is asked again */
 		}
 		if (t == SDL_EVENT_QUIT || t == SDL_EVENT_TERMINATING) {
 			p->quit = true;
@@ -2226,6 +2273,7 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 				SDL_PauseAudioStreamDevice((SDL_AudioStream *)p->audio);
 			}
 			SDL_Event w;
+			g_pads_stale = true;   /* the wait takes the pads' events with the rest */
 			for (;;) {
 				if (!SDL_WaitEventTimeout(&w, 100)) {
 					continue;
@@ -2467,12 +2515,16 @@ static void pump_events_inner(bust_platform *const p, bool *const device)
 	}
 	/* The controllers' state after the events, and the previous one for the edges. */
 	for (int i = 0; i < 4; i++) {
+		if (g_pads_stale) {
+			p->ctrl_polled[i] = bust_pad_buttons_of(&p->pads, i);
+		}
 		p->ctrl_prev[i] = p->ctrl_held[i];
-		p->ctrl_held[i] = bust_pad_buttons_of(&p->pads, i) | tap[i];
+		p->ctrl_held[i] = p->ctrl_polled[i] | tap[i];
 		if (p->ctrl_held[i] & ~p->ctrl_prev[i]) {
 			bust_pad_used(&p->pads, i);
 		}
 	}
+	g_pads_stale = false;
 }
 
 void bust_platform_poll_input(bust_platform *const p)
@@ -2501,6 +2553,7 @@ bool bust_platform_input_pending(bust_platform const *const p)
 void bust_platform_drop_motion(bust_platform const *const p)
 {
 	(void)p;
+	g_pads_stale = true;
 	SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
 	SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_JOYSTICK_HAT_MOTION);
 	SDL_FlushEvent(SDL_EVENT_JOYSTICK_UPDATE_COMPLETE);
@@ -2806,7 +2859,24 @@ static void play(bust_platform *const p, int const slot, s16 const *const pcm, u
 	}
 	memcpy(copy, pcm, n * sizeof(s16));
 	audio_lock(p);
-	s16 *const old = bust_mixer_play(&p->mix, slot, copy, frames, rate, stereo, loop_start, vol_l, vol_r);
+	void *const old = bust_mixer_play(&p->mix, slot, copy, frames, rate, stereo, loop_start, vol_l, vol_r);
+	audio_unlock(p);
+	free(old);
+}
+
+void bust_platform_play_vag(bust_platform *const p, int const slot, u8 const *const vag, u32 const size, u32 const frames, u32 const rate,
+	s32 const loop_start, int const vol_l, int const vol_r)
+{
+	if (!p || !p->audio || !vag || !size || !frames) {
+		return;
+	}
+	u8 *const copy = malloc(size);
+	if (!copy) {
+		return;
+	}
+	memcpy(copy, vag, size);
+	audio_lock(p);
+	void *const old = bust_mixer_play_vag(&p->mix, slot, copy, size, frames, rate, loop_start, vol_l, vol_r);
 	audio_unlock(p);
 	free(old);
 }
@@ -2827,6 +2897,18 @@ void bust_platform_play_voice(bust_platform *const p, int const slot, s16 const 
 	s32 const loop_start, int const vol_l, int const vol_r)
 {
 	play(p, slot, pcm, frames, rate, false, loop_start, vol_l, vol_r);
+}
+
+void bust_platform_play_stream(bust_platform *const p, int const slot, bust_mixer_stream_fn const read, void *const user, u32 const rate,
+	int const volume)
+{
+	if (!p || !p->audio || !read) {
+		return;
+	}
+	audio_lock(p);
+	void *const old = bust_mixer_play_stream(&p->mix, slot, read, user, rate, volume, volume);
+	audio_unlock(p);
+	free(old);
 }
 
 void bust_platform_set_slot_volume(bust_platform *const p, int const slot, int const vol_l, int const vol_r)
@@ -2921,13 +3003,16 @@ double bust_platform_output_latency(bust_platform *const p)
 		return s + dl;   /* AAudio's own: everything from the device's buffer to the speaker */
 	}
 #endif
-	SDL_AudioSpec spec;
-	int frames = 0;
-	SDL_AudioDeviceID const dev = SDL_GetAudioStreamDevice(st);
-	if (dev && SDL_GetAudioDeviceFormat(dev, &spec, &frames) && spec.freq > 0 && frames > 0) {
-		s += 2.0 * frames / spec.freq;
+	/* Asked once and again when the device's format changes (bust_platform's event loop), not at every call: the question
+	 * takes the device's lock, which a backend whose output call blocks (the PSP's) holds for a whole period, and the
+	 * round asks at every game frame. */
+	if (p->device_period < 0.0) {
+		SDL_AudioSpec spec;
+		int frames = 0;
+		SDL_AudioDeviceID const dev = SDL_GetAudioStreamDevice(st);
+		p->device_period = dev && SDL_GetAudioDeviceFormat(dev, &spec, &frames) && spec.freq > 0 && frames > 0 ? 2.0 * frames / spec.freq : 0.0;
 	}
-	return s;
+	return s + p->device_period;
 }
 
 double bust_platform_video_latency(bust_platform const *const p)
@@ -3032,9 +3117,11 @@ void bust_platform_set_music_volume(bust_platform *const p, int volume)
 
 void bust_platform_set_music_speed(bust_platform *const p, double const speed)
 {
-	if (p && p->mix.music_speed != speed) {
+	/* the mixer's own unit (2^-24); a speed is 1 or a little under (netpace.h), or 0 for a song held still */
+	u32 const units = speed <= 0.0 ? 0u : speed >= 2.0 ? 2u * BUST_MIXER_SPEED_ONE : (u32)(speed * BUST_MIXER_SPEED_ONE + 0.5);
+	if (p && p->mix.music_speed != units) {
 		audio_lock(p);
-		p->mix.music_speed = speed;
+		p->mix.music_speed = units;
 		audio_unlock(p);
 	}
 }
@@ -3089,13 +3176,17 @@ void bust_platform_lock_to_game_rate(bust_platform *const p, int const on)
 	p->lock_to_game_rate = on ? 1 : 0;
 }
 
-/* the draws' next deadline and the game clock's last whole frame (bust_platform_reset_clock zeroes both) */
+/* the draws' next deadline, the game clock's last whole frame and the last blank's time (bust_platform_reset_clock
+ * zeroes them) */
 static u64 next_us;
 static f64 last_game;
 static f32 game_frac;   /* the part of a game frame passed since the last whole one, at the last wait */
+static u64 blank_at;
 f32 bust_platform_game_fraction(void) { return game_frac; }
 
-void bust_platform_reset_clock(void) { next_us = 0; last_game = 0.0; game_frac = 0.0f; }
+void bust_platform_reset_clock(void) { next_us = 0; last_game = 0.0; game_frac = 0.0f; blank_at = 0; }
+
+void bust_platform_blank_at(u64 const us) { blank_at = us; }
 
 int bust_platform_wait_frame(bust_platform *const p)
 {
@@ -3113,8 +3204,8 @@ int bust_platform_wait_frame(bust_platform *const p)
 	if (p->lock_to_game_rate) {
 		/* Locked: one draw per game frame, so the draws are paced at the game's own rate whatever the render rate says
 		 * (pacing them at another rate would run the game faster or slower). */
-	} else if (p->render_rate == BUST_RENDER_UNLIMITED) {
-		/* As fast as the machine can: the game still advances on
+	} else if (p->render_rate == BUST_RENDER_UNLIMITED || p->blank_paced) {
+		/* As fast as the machine can, or as the screen's blanks let the passes go: the game still advances on
 		 * its own clock, so the beat does not speed up. */
 		render_us = 0;
 	} else if (p->render_rate > 0) {
@@ -3151,39 +3242,24 @@ int bust_platform_wait_frame(bust_platform *const p)
 		}
 	} else {
 		/* Uncapped: give the machine a moment, but do not wait a
-		 * whole frame. */
-		SDL_Delay(0);
+		 * whole frame. A pass that slept until a blank has given it (where threads of one priority run until they
+		 * wait, a pass that is late for its blank is the only one the others would wait behind). */
+		if (!(p->blank_paced && p->blank_slept)) {
+			SDL_Delay(0);
+		}
+		p->blank_slept = false;
 		next_us = 0;
 		p->frame_late = false;   /* no rate to be late for */
 	}
-	u64 const now = bust_platform_micros();
-
 	/* How many game frames passed. The game clock is a separate
 	 * accumulator, so the beat keeps the original's timing. */
 	/* The game's frames always come from the clock, locked or not: tying them to the draws ran the game at the draw rate
 	 * (4.4x fast when the 50 Hz setting reached here as "unlimited", and slow whenever a draw and a vsync'd present took
-	 * longer than a game frame). The lock only paces the draws (above). */
-	if (last_game <= 0.0) {
-		last_game = (f64)now;
-	}
-	int game_frames = 0;
-	if ((f64)now > last_game) {
-		game_frames = (int)(((f64)now - last_game) / game_period);
-		last_game += (f64)game_frames * game_period;   /* fractional: whole periods accumulate without rounding */
-		/* Never go backwards, and never advance more than a second's
-		 * worth in one go. */
-		if (last_game > (f64)now) {
-			last_game = (f64)now;
-		}
-	}
-	if (game_frames > (int)(1e6 / game_period)) {
-		game_frames = (int)(1e6 / game_period);
-	}
-	game_frac = (f64)now > last_game ? (f32)(((f64)now - last_game) / game_period) : 0.0f;
-	if (game_frac > 1.0f) {
-		game_frac = 1.0f;
-	}
-	return game_frames;
+	 * longer than a game frame). The lock only paces the draws (above).
+	 * Paced by the screen's blanks, the clock is read as of the blank the pass follows (bust_platform_blank_at), the same
+	 * for the passes run back to back after it (util/pace.h bust_pace_game_frames). */
+	u64 const now = p->blank_paced && blank_at ? blank_at : bust_platform_micros();
+	return bust_pace_game_frames(&last_game, now, game_period, &game_frac);
 }
 
 /* ── Controllers ──────────────────────────────────────────────────────────── */

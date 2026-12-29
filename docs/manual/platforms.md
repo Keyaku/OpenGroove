@@ -44,11 +44,11 @@ The engine is an APK of the same C sources, with SDL3 providing the activity, wi
 
 ### The build
 
-There is no Gradle. `engine/android/build.sh` drives the NDK, `javac`, R8, `aapt2`, `zipalign` and `apksigner` directly.
+There is no Gradle. `engine/ports/android/build.sh` drives the NDK, `javac`, R8, `aapt2`, `zipalign` and `apksigner` directly.
 
 - **Requirements:** the Android SDK (`$ANDROID_HOME`) with a platform, build-tools 35 or later, the SDK's CMake and an NDK (`$NDK` or the newest installed); a JDK; `curl` and `zip`. SDL3's source tree and Jetpack WindowManager with its runtime dependencies are fetched once, each checked against a SHA-256 in the script.
-- **Debug build:** `android/build.sh` writes `build/android/bust_a_groove.apk`, signed with the debug key.
-- **Release build:** `RELEASE=1 KEYSTORE=<key store> android/build.sh` signs with your own key (its password from `KEYSTORE_PASS` or the file `KEYSTORE_PASS_FILE`, never an argument), leaves the debug tools, the log files and the debuggable flag out and writes `bust_a_groove-release.apk`. `VERSION_CODE` and `VERSION_NAME` set the package's version (the name defaults to the engine's own: the `VERSION` file, else `git describe`); an update installs only over a lower version code signed by the same key. The repository holds no key.
+- **Debug build:** `ports/android/build.sh` writes `build/android/bust_a_groove.apk`, signed with the debug key.
+- **Release build:** `RELEASE=1 KEYSTORE=<key store> ports/android/build.sh` signs with your own key (its password from `KEYSTORE_PASS` or the file `KEYSTORE_PASS_FILE`, never an argument), leaves the debug tools, the log files and the debuggable flag out and writes `bust_a_groove-release.apk`. `VERSION_CODE` and `VERSION_NAME` set the package's version (the name defaults to the engine's own: the `VERSION` file, else `git describe`); an update installs only over a lower version code signed by the same key. The repository holds no key.
 - `ABIS="arm64-v8a armeabi-v7a x86 x86_64"` builds several ABIs.
 - The device scripts (`install.sh`, `push-obb.sh`, `run.sh`, `deploy.sh`) refuse to run unless `ANDROID_SERIAL` names an attached device, so several connected devices cannot be confused.
 
@@ -64,7 +64,7 @@ It plays the pack chosen in that page, else the first it finds of its own versio
 
 Two ways to make it:
 
-- **On a computer:** `make` builds `bustpack` with the game, then `build/bustpack obb --disc "<dump>.cue" --out obb/` writes the file (about 200 MB). `android/push-obb.sh` copies it to the device, or any file manager or USB copy does.
+- **On a computer:** `make` builds `bustpack` with the game, then `build/bustpack obb --disc "<dump>.cue" --out obb/` writes the file (about 200 MB). `ports/android/push-obb.sh` copies it to the device, or any file manager or USB copy does.
 - **On the device:** OPTIONS > SYSTEM > GAME DATA > IMPORT GAME DATA opens the system's document picker. It takes a raw `.bin`, a cooked `.iso` or a pack built on a computer (told by its magic bytes). A `.cue` picked alone is refused with PICK THE .BIN; picked together with its `.bin` (a long press selects several), the `.bin` is imported. A folder of the disc's files is taken by the desktop's disc window only. The import writes the pack into the packs folder as a `.part` file and renames it when whole, shows the step on screen (CHECKING THE FILE, READING THE DISC, PACKING, COPYING), then restarts the app on the new data. A failure leaves the old data unchanged and asks TRY AGAIN?, with the reason and the row to import from later: YES opens the picker again, NO goes on to the main menu. The free space is checked first. Packing a disc image holds about 220 MB of RAM at its peak (the packer's batches; it is freed when the app restarts), so on a device with less than 512 MB make the pack on a computer (the first way above) and import that.
 
 An app started with no game data runs the content-less engine, says NO GAME DATA and opens the picker; a ready-to-play package ([installing.md](installing.md#ready-to-play-packages)) copies its own pack instead. The app has the system make its OBB directory at its start. When copying an OBB with `push-obb.sh`, push it before installing the APK: a directory made by the shell first is not the app's, and the app cannot open it.
@@ -94,7 +94,7 @@ An app started with no game data runs the content-less engine, says NO GAME DATA
 | The engine's own scripts | packed as APK assets and copied to `files/engine-scripts`; a start writes only the files whose bytes changed |
 | The log | `/sdcard/Android/data/io.opengroove.engine/files/log.txt` and logcat, tag `bust`; a development build's `log.txt` holds all of stderr (`stdout.txt` beside it) |
 
-The app takes no command line from a shortcut. `android/run.sh --battle --gl` restarts it with arguments, and `env.txt` in the app's files directory (`KEY=VALUE` lines, loaded into the environment before the engine starts) sets `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_AUTO`, `BUST_TOUCH_LOG`, `BUST_STRICT_DATA` and the like. `android/set-env.sh KEY=VALUE ...` writes it owned by the app.
+The app takes no command line from a shortcut. `ports/android/run.sh --battle --gl` restarts it with arguments, and `env.txt` in the app's files directory (`KEY=VALUE` lines, loaded into the environment before the engine starts) sets `BUST_TIMING_LOG`, `BUST_TRACE`, `BUST_AUTO`, `BUST_TOUCH_LOG`, `BUST_STRICT_DATA` and the like. `ports/android/set-env.sh KEY=VALUE ...` writes it owned by the app.
 
 Some devices refuse `run-as` or list the OBB directory with an error; the engine then asks that folder for the OBB's names, and the OBB route works either way.
 
@@ -109,11 +109,11 @@ The engine is an `.ipa` built on Linux with no Mac and no Xcode: LLVM's `clang` 
 ### The build and signing
 
 ```sh
-ios/build.sh                                                  # build/ios/OpenGroove.ipa
+ports/ios/build.sh                                                  # build/ios/OpenGroove.ipa
 build/bustpack pack --disc "<dump>.cue" --out game.bustpak    # the game data, from the player's own disc
 ```
 
-- `ios/build.sh` fetches SDL3 and, unless `IOS_SDK=<dir>.sdk` points at one, a redistribution of an iPhoneOS SDK's headers and stubs; the bundle is assembled by hand and zipped.
+- `ports/ios/build.sh` fetches SDL3 and, unless `IOS_SDK=<dir>.sdk` points at one, a redistribution of an iPhoneOS SDK's headers and stubs; the bundle is assembled by hand and zipped.
 - The `.ipa` is signed ad hoc, which is not a store signature. A sideloading tool signs it again with the owner's own identity on install. Under a free developer identity the app expires after seven days and is installed again.
 - The Vulkan renderer through MoltenVK is built in (`VULKAN=0` leaves it out); its framework is fetched once, checked against a SHA-256, and goes into the bundle with its licence. MoltenVK needs iOS 15.
 
@@ -130,6 +130,12 @@ build/bustpack pack --disc "<dump>.cue" --out game.bustpak    # the game data, f
 - The app holds in the background: iOS ends an app that issues GL commands there, so the event pump pauses the audio and waits, then resets the frame clock on the return.
 - The audio category is `playback`, so the music plays with the silent switch on.
 - No RetroAchievements: the engine has no HTTPS client for Apple's systems yet, so EXTRA has no row for it ([RetroAchievements](retroachievements.md)).
+
+## PSP
+
+A build for the PSP exists as work in progress. Its code is a folder of its own, `ports/psp/src/`: the start-up, the graphics chip's driver and a header of the PSP's answers to the questions the general code asks about a machine (`src/util/machine.h`); `src/` names no PSP and no other build compiles that folder. `ports/psp/build.sh` fetches the pspdev toolchain and makes the program's folder (`EBOOT.PBP`, the engine's scripts and fonts, a `packs/` folder for the game's pack), and `ports/psp/run.sh` runs it in PPSSPP's headless runner. It starts, finds its pack and plays a round. The PSP's graphics chip, which has no shaders, draws the frames: the fixed-function pipeline (`rendering.md`) hands it the sorted polygons through a driver of its own (`ports/psp/src/gu.c`), with palette textures, the console's blends, the mask bit, the console's 15-bit colour and, when the player turns it on, its dithering as the chip's own states. A PSP plays with one graphics set: the PS1 type's picture in 15-bit colour, drawn for its 480 x 272 screen. Its settings screen lists RENDER ASPECT, DITHERING and FRAME RATE alone of the picture's rows, and no window or keyboard rows. FRAME RATE is 60 or 30 and applies to the rounds as well: 60 draws a round at every refresh, 30 draws the console's 30 pictures a second. The processor's clock is not a setting: the engine asks the system for the lowest clock that holds what it shows, so that the battery lasts, and goes by the clock the system then reports. That is 222 MHz, the clock a PSP starts a program at, for 60 pictures a second, 133 MHz for FRAME RATE 30 and 190 MHz while a movie plays; it never asks for more than 222. Where the system holds a lower clock than the full rate needs (a custom firmware's setting) a round is drawn at 30 whatever FRAME RATE says, and the menus stay at FRAME RATE. Its EXTRA menu has no NETWORK, SHADERS or RETROACHIEVEMENTS row, and GAME DATA lists the packs in the program's folder without a folder to choose or an import. Its pack is one made with `bustpack pack --quick`: the smaller pack's song coder is too heavy for that processor. The PSP's processor has no double-precision arithmetic, which Lua's numbers and parts of the engine use: the build carries its own routines for it (`platform/softdouble.c`, IEEE results to the bit) in place of the compiler library's far slower ones. In the emulator a round keeps its song's pace and shows 60 pictures a second on every stage at 333 and 300 MHz, or the console's 30 at FRAME RATE 30 and under 300 MHz. Netplay, RetroAchievements and the Vulkan and OpenGL renderers are not part of that build. The details and the measurements are in `.claude/docs/engine/PSP.md`.
+
+The chip transforms the dancers' meshes, the stage's, the floor and the shadows itself (`gfx/mesh_chip.h`): their corners are written once in the chip's memory, a frame gives the nodes' matrices, and the chip projects them. It orders their faces with a depth buffer, and the light pass runs on the PSP's vector unit. A stage's faces that a depth buffer cannot order (semi-transparent ones, a decal on its wall) keep their sorted order, and the few faces a frame that the chip cannot draw the way the console did (too near the eye, or larger than the console drew) go through the software path. A round then keeps 60 pictures a second at the PSP's stock 222 MHz. What the chip transforms is drawn at fractional positions with perspective-correct textures, not on whole pixels as the console drew it. The measurements are in [PSP.md](../../.claude/docs/engine/PSP.md).
 
 ## Controllers
 
@@ -165,7 +171,7 @@ On a device with a touch screen, or on the desktop under `--touch-sim`, the menu
 | Default renderer | Vulkan on a fresh start, OpenGL where Vulkan does not start; a graphics type then chooses its own (ENHANCED measures OpenGL against Vulkan) | Vulkan | OpenGL |
 | Window | every window row listed | fullscreen; display modes read from the device | fullscreen, native pixel density |
 | Vsync | a setting | always on | always on |
-| Command line | full | an intent extra (`android/run.sh`), `env.txt` | none; `env.txt` |
+| Command line | full | an intent extra (`ports/android/run.sh`), `env.txt` | none; `env.txt` |
 | Game data | `--disc`, a pack, the first-start window | packs in its folders, or the import | packs or a tree in Documents |
 | Config path | `$XDG_CONFIG_HOME/bust_a_groove/`, Windows `%APPDATA%\bust_a_groove\` | `files/config/` in the app's storage | `Library/Application Support/config/` |
 | Log | stderr and `<state dir>/last_run.log` | logcat and `log.txt` in the external files directory | the device's console and `Documents/log.txt` |

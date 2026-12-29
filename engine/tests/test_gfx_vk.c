@@ -36,6 +36,230 @@ static void attached_pictures(bust_vk *const vk, u8 const scene, bool const befo
 }
 
 /* ADAPTIVE's filter runs whether a texture went up before the back end's attach or after it, and not on a weak GPU. */
+/* the frame of the "texels unwrapped" check: quads and triangles of texture `id` in and past its edges, untextured ones */
+static void unwrapped_scene(bust_renderer *const hw, int const mode, u32 const id)
+{
+	bust_gfx_begin(hw, 0x00102030u);
+	bust_gfx_draw_rect(hw, 0, 40, W, 30, 0x00406080u);
+	bust_gfx_set_scene(hw, mode != 0);
+	static int const blends[5] = { 0, 1, 2, 3, 5 };
+	for (int i = 0; i < 48; i++) {
+		int const x0 = 2 + (i * 29) % (W - 44), y0 = 2 + (i * 17) % (H - 36);
+		bust_poly q = quad(x0, y0, x0 + 16 + i % 23, y0 + 16 + i % 13, (u32)(6000 - i * 100));
+		f32 const half = i % 2 ? 0.5f : 0.0f;   /* a pixel's centre on each edge */
+		for (int c = 0; c < 4; c++) {
+			q.x[c] += half; q.y[c] += half;
+			q.r[c] = (u8)(100 + i * 3 + c * 9); q.g[c] = (u8)(128 - c * 11); q.b[c] = (u8)(70 + i * 3);
+			q.zdist[c] = 800.0f + (f32)((i * 53) % 400) + (f32)c * 20.0f;
+		}
+		f32 u0 = 0.0f, u1 = 16.0f, v0 = 0.0f, v1 = 16.0f;
+		if (i % 6 == 1) {   /* a part of it */
+			u0 = 3.0f; u1 = 12.0f; v0 = 5.0f; v1 = 16.0f;
+		} else if (i % 6 == 4) {   /* past its edges: wrapped */
+			u0 = i % 12 == 4 ? -8.0f : 0.0f; u1 = i % 12 == 4 ? 8.0f : 40.0f; v1 = i % 12 == 4 ? 16.0f : 24.0f;
+		}
+		bool const flip_u = (i & 4) != 0, flip_v = (i & 8) != 0;
+		q.u[0] = q.u[3] = flip_u ? u1 : u0; q.u[1] = q.u[2] = flip_u ? u0 : u1;
+		q.v[0] = q.v[1] = flip_v ? v1 : v0; q.v[2] = q.v[3] = flip_v ? v0 : v1;
+		q.texture = i % 9 == 8 ? 0 : id;
+		q.nverts = i % 7 == 6 ? 3 : 4;
+		q.blend = (bust_blend)(i % 3 == 1 ? blends[i % 5] : 0);
+		q.zgroup = mode && (i & 2);
+		bust_gfx_submit(hw, &q);
+	}
+	bust_gfx_set_scene(hw, false);
+	bust_gfx_end(hw);
+}
+
+/* the frame of the "texels stored" check: quads and triangles of the three textures `id` under their two palette rows,
+ * whole or, with `parts`, the texels 3..12 x 5..16 of each alone; some past their edges, untextured and blended ones;
+ * and one of `big` where it is given */
+static void stored_scene(bust_renderer *const hw, int const mode, u32 const *const id, u32 const big, bool const parts)
+{
+	bust_gfx_begin(hw, 0x00102030u);
+	bust_gfx_draw_rect(hw, 0, 40, W, 30, 0x00406080u);
+	bust_gfx_set_scene(hw, mode != 0);
+	static int const blends[5] = { 0, 1, 2, 3, 5 };
+	for (int i = 0; i < 60 + (big != 0); i++) {
+		int const x0 = 2 + (i * 29) % (W - 44), y0 = 2 + (i * 17) % (H - 36);
+		bust_poly q = quad(x0, y0, x0 + 16 + i % 23, y0 + 16 + i % 13, (u32)(7000 - i * 100));
+		f32 const half = i % 2 ? 0.5f : 0.0f;
+		for (int c = 0; c < 4; c++) {
+			q.x[c] += half; q.y[c] += half;
+			q.r[c] = (u8)(100 + i * 2 + c * 9); q.g[c] = (u8)(128 - c * 11); q.b[c] = (u8)(70 + i * 2);
+			q.zdist[c] = 800.0f + (f32)((i * 53) % 400) + (f32)c * 20.0f;
+		}
+		f32 u0 = 0.0f, u1 = 16.0f, v0 = 0.0f, v1 = 16.0f;
+		if (i == 60) {
+			u1 = v1 = 128.0f;
+		} else if (parts || i % 6 == 1) {
+			u0 = 3.0f; u1 = 12.0f; v0 = 5.0f; v1 = 16.0f;
+		} else if (i % 6 == 4) {   /* past its edges: wrapped, never the store's */
+			u0 = i % 12 == 4 ? -8.0f : 0.0f; u1 = i % 12 == 4 ? 8.0f : 40.0f; v1 = i % 12 == 4 ? 16.0f : 24.0f;
+		}
+		bool const flip_u = (i & 4) != 0, flip_v = (i & 8) != 0;
+		q.u[0] = q.u[3] = flip_u ? u1 : u0; q.u[1] = q.u[2] = flip_u ? u0 : u1;
+		q.v[0] = q.v[1] = flip_v ? v1 : v0; q.v[2] = q.v[3] = flip_v ? v0 : v1;
+		q.texture = i == 60 ? big : i % 9 == 8 ? 0 : id[i % 3];
+		q.clut_row = i == 60 ? 0 : (u32)(i / 3 % 2);
+		q.nverts = i % 7 == 6 ? 3 : 4;
+		q.blend = (bust_blend)(i % 3 == 1 ? blends[i % 5] : 0);
+		q.zgroup = mode && (i & 2);
+		bust_gfx_submit(hw, &q);
+	}
+	bust_gfx_set_scene(hw, false);
+	bust_gfx_end(hw);
+}
+
+/* the frame of "the frame in 16 bits": a band and 40 quads over a clear, textured, untextured and shaded from corner to
+ * corner; with `blended`, quads of each blend in a row of their own cells (none over another blended one); with `last`, a
+ * quad that shows the frame before over the top left */
+static void frame16_scene(bust_renderer *const hw, int const mode, u32 const id, bool const blended, bool const last, int const tick)
+{
+	bust_gfx_begin(hw, 0x00102030u);
+	bust_gfx_draw_rect(hw, 0, 40, W, 30, 0x00406080u);
+	bust_gfx_set_scene(hw, mode != 0);
+	for (int i = 0; i < 40; i++) {
+		int const x0 = 2 + (i * 29 + tick * 5) % (W - 44), y0 = 2 + (i * 17) % (H - 36);
+		bust_poly q = quad(x0, y0, x0 + 16 + i % 23, y0 + 16 + i % 13, (u32)(6000 - i * 100));
+		for (int c = 0; c < 4; c++) {
+			q.r[c] = (u8)(60 + i * 4 + c * 23); q.g[c] = (u8)(150 - c * 31 + i); q.b[c] = (u8)(40 + i * 5 - c * 7);
+			q.zdist[c] = 800.0f + (f32)((i * 53) % 400) + (f32)c * 20.0f;
+		}
+		q.u[0] = q.u[3] = 0.0f; q.u[1] = q.u[2] = 16.0f; q.v[0] = q.v[1] = 0.0f; q.v[2] = q.v[3] = 16.0f;
+		q.texture = i % 3 == 2 ? 0 : id;
+		q.nverts = i % 7 == 6 ? 3 : 4;
+		bust_gfx_submit(hw, &q);
+	}
+	static int const blends[4] = { 1, 2, 3, 5 };
+	for (int i = 0; blended && i < 12; i++) {
+		bust_poly q = quad(4 + i * 10, 30 + i % 3 * 20, 12 + i * 10, 44 + i % 3 * 20, (u32)(1000 - i));
+		for (int c = 0; c < 4; c++) {
+			q.r[c] = (u8)(90 + i * 9); q.g[c] = (u8)(200 - i * 11 - c * 9); q.b[c] = (u8)(30 + c * 40);
+			q.zdist[c] = 100.0f + (f32)i;
+		}
+		q.u[0] = q.u[3] = 0.0f; q.u[1] = q.u[2] = 16.0f; q.v[0] = q.v[1] = 0.0f; q.v[2] = q.v[3] = 16.0f;
+		q.texture = i % 2 ? id : 0;
+		q.blend = (bust_blend)blends[i % 4];
+		bust_gfx_submit(hw, &q);
+	}
+	bust_gfx_set_scene(hw, false);
+	if (last) {
+		bust_poly q;
+		memset(&q, 0, sizeof q);
+		q.nverts = 4; q.double_sided = true; q.texture = BUST_GFX_FRAME_TEXTURE;
+		q.x[0] = q.x[3] = 6; q.x[1] = q.x[2] = 70; q.y[0] = q.y[1] = 4; q.y[2] = q.y[3] = 52;
+		q.u[0] = q.u[3] = 20; q.u[1] = q.u[2] = 84; q.v[0] = q.v[1] = 30; q.v[2] = q.v[3] = 78;
+		for (int c = 0; c < 4; c++) {
+			q.r[c] = q.g[c] = q.b[c] = 0x80;
+		}
+		bust_gfx_submit(hw, &q);
+	}
+	bust_gfx_end(hw);
+}
+
+/* The pixels of `got`, read from a 16-bit frame, that do not hold `want`'s colours: a channel of n / 255 is held at a level
+ * l of its 31 or 63, and l x 255 is within `slack` of n x 31 or 63. 127: the nearest level (a picture the engine stores
+ * itself); 254: one of the two levels the colour lies between, which is what a GPU owes a colour it stores (it should take
+ * the nearest and need not: one here takes the lower for a green of 249, 61.52 levels); 509: a level more, a blend of stored
+ * colours stored again. The last such pixel in `at`. */
+static int frame16_differ(u32 const *const want, u32 const *const got, int const slack, int *const at)
+{
+	static int const levels[3] = { 31, 63, 31 };   /* blue, green, red: the bytes from the low one */
+	int bad = 0;
+	for (int i = 0; i < W * H; i++) {
+		for (int c = 0; c < 3; c++) {
+			int const m = levels[c], n = (int)((want[i] >> (c * 8)) & 0xffu), l = ((int)((got[i] >> (c * 8)) & 0xffu) * m + 127) / 255;
+			if (abs(l * 255 - n * m) > slack) {
+				bad++; *at = i;
+				break;
+			}
+		}
+	}
+	return bad;
+}
+
+/* what a "texels stored" run draws and what it has counted */
+typedef struct {
+	bust_vk *vk;
+	bust_renderer *hw;
+	int mode;
+	bool scaled;
+	u32 id[3], big;
+	bool parts;
+	char const *what;   /* the run's name */
+	u32 *shot;          /* two frames */
+	int frames, bad;    /* the frames compared and the pixels that differed */
+	u32 draws, resolved;
+} stored_run;
+
+/* One frame with the store and the same without it (no polygon asks it: each is drawn by a pipeline that reads the atlas),
+ * compared; the views ready after it. */
+static int stored_pair(stored_run *const s, char const *const step)
+{
+	u32 draws = 0, resolved = 0;
+	stored_scene(s->hw, s->mode, s->id, s->big, s->parts);
+	bust_vk_warm_wait(s->vk);
+	memcpy(s->shot, bust_gfx_pixels(s->hw), (size_t)W * H * sizeof(u32));
+	bust_vk_take_stored(s->vk, &draws, &resolved);
+	s->draws += draws;
+	s->resolved += resolved;
+	bust_vk_base(s->vk)->f.inside_on = false;
+	stored_scene(s->hw, s->mode, s->id, s->big, s->parts);
+	bust_vk_base(s->vk)->f.inside_on = true;
+	u32 const *const ref = bust_gfx_pixels(s->hw);
+	int bad = 0, at = -1;
+	for (int i = 0; i < W * H; i++) {
+		if ((s->shot[i] & 0xffffffu) != (ref[i] & 0xffffffu)) {
+			bad++; at = i;
+		}
+	}
+	bust_vk_take_stored(s->vk, &draws, &resolved);
+	CHECK(draws == 0, "%s, %s: a frame whose polygons ask for no view draws none from the store (%u)", s->what, step, draws);
+	s->resolved += resolved;
+	if (bad && !s->bad) {
+		CHECK(false, "%s, %s: frame %d has %d pixels that differ from the atlas's (the last at %d, %d: %06x, %06x)", s->what, step, s->frames, bad,
+			at % W, at / W, s->shot[at] & 0xffffffu, ref[at] & 0xffffffu);
+	}
+	s->frames++;
+	s->bad += bad;
+	int w, h, views = 0;
+	long used, lost;
+	(void)bust_vk_store_info(s->vk, &w, &h, &used, &lost, &views);
+	return views;
+}
+
+/* Frames, each compared, until the store has stood still with `want` views ready for longer than a view or a reset waits
+ * (gpu_draw.h BUST_GPU_STORE_QUIET; a view written twice waits four times that); `first`: the views ready after the first. */
+static void stored_settle(stored_run *const s, char const *const step, int const want, int *const first)
+{
+	if (s->scaled) {   /* the scaled planes of what was written, before the frames compared (they come from threads) */
+		stored_scene(s->hw, s->mode, s->id, s->big, s->parts);
+		bust_gfx_upscale_finish(s->hw);
+	}
+	int const bad = s->bad, from = s->frames;
+	u32 const draws = s->draws, resolved = s->resolved;
+	int views = -1, still = 0, w = 0, h = 0;
+	long used = 0, lost = 0;
+	u32 last = 0;
+	for (int n = 0; n < 1200 && (views != want || still < 3 * BUST_GPU_STORE_QUIET); n++) {
+		int const w0 = w, h0 = h, v0 = views;
+		long const used0 = used, lost0 = lost;
+		u32 const before = s->draws;
+		views = stored_pair(s, step);
+		(void)bust_vk_store_info(s->vk, &w, &h, &used, &lost, &views);
+		still = w == w0 && h == h0 && views == v0 && used == used0 && lost == lost0 && s->draws - before == last ? still + 1 : 0;
+		last = s->draws - before;
+		if (!n && first) {
+			*first = views;
+		}
+	}
+	printf("  %s, %s: %d frames, %d pixels differ; %d views ready in %ld texels of %d x %d (%ld left behind), %u draws from the store in the last, %u rectangles resolved\n",
+		s->what, step, s->frames - from, s->bad - bad, views, used, w, h, lost, last, s->resolved - resolved);
+	CHECK(views == want, "%s, %s: %d views are ready (%d)", s->what, step, want, views);
+	CHECK(last > 0 && s->draws > draws, "%s, %s: polygons are drawn from the store", s->what, step);
+}
+
 static void attach_order_check(bust_vk *const vk)
 {
 	static u32 after[PART_VIEWS * W * H], before[PART_VIEWS * W * H], weak[PART_VIEWS * W * H];
@@ -374,6 +598,343 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* The untextured polygons' pipelines (gfx_vk.c PIPE_FLAT): an ordered frame draws them from a list of their own and
+	 * by a shader that reads no texel, and its pixels are the ones the palette pipelines give off the neutral texel,
+	 * each of them. Under both orders (the painter's through the depth buffer, the scene's depth): untextured polygons
+	 * with a colour a corner, unblended and in each blend, tested and not, among textured ones and over a rectangle under
+	 * the polygons. */
+	for (int mode = 0; mode < 2; mode++) {
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		bust_gfx_set_depth_mode(hw, mode ? BUST_DEPTH_SCENE : BUST_DEPTH_SORT);
+		bust_texture t;
+		memset(&t, 0, sizeof t);
+		t.w = t.h = 16;
+		t.index = calloc(256, 1);
+		t.clut_count = 1;
+		t.clut = calloc(256, sizeof(u16));
+		for (int i = 0; i < 256; i++) {
+			t.index[i] = (u8)(1 + (i & 1));
+		}
+		t.clut[1] = 0x2e5f; t.clut[2] = 0xfd08;
+		u32 const id = bust_gfx_upload_texture(hw, &t);
+		free(t.index); free(t.clut);
+		CHECK(id != 0, "untextured polygons: the texture among them is uploaded");
+		u32 *const shot = malloc((size_t)W * H * 2 * sizeof(u32));
+		int lists[2] = { 0, 0 };
+		for (int on = 0; shot && on < 2; on++) {
+			bust_vk_base(vk)->f.plain_on = on != 0;
+			bust_gfx_begin(hw, 0x00102030u);
+			bust_gfx_draw_rect(hw, 0, 40, W, 30, 0x00406080u);
+			bust_gfx_set_scene(hw, mode != 0);
+			static int const blends[5] = { 0, 1, 2, 3, 5 };
+			for (int i = 0; i < 45; i++) {
+				int const x0 = 2 + (i * 29) % (W - 40), y0 = 2 + (i * 17) % (H - 30);
+				bust_poly q = quad(x0, y0, x0 + 14 + i % 23, y0 + 10 + i % 17, (u32)(6000 - i * 100));
+				for (int c = 0; c < 4; c++) {
+					q.r[c] = (u8)(i * 37 + c * 61); q.g[c] = (u8)(i * 91 + c * 23); q.b[c] = (u8)(255 - i * 5 - c * 40);
+					q.zdist[c] = 800.0f + (f32)((i * 53) % 400) + (f32)c * 20.0f;
+				}
+				if (i % 4 == 3) {
+					q.texture = id;
+					q.u[1] = q.u[2] = 16; q.v[2] = q.v[3] = 16;
+				}
+				q.blend = (bust_blend)(i % 3 == 1 ? blends[i % 5] : 0);
+				q.zgroup = mode && (i & 2);
+				bust_gfx_submit(hw, &q);
+			}
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_end(hw);
+			memcpy(shot + (size_t)on * W * H, bust_gfx_pixels(hw), (size_t)W * H * sizeof(u32));
+			lists[on] = bust_vk_base(vk)->f.plain.batch_count;
+		}
+		bust_vk_base(vk)->f.plain_on = true;
+		int bad = 0, at = -1;
+		for (int i = 0; shot && i < W * H; i++) {
+			if ((shot[i] & 0xffffffu) != (shot[W * H + i] & 0xffffffu)) {
+				bad++; at = i;
+			}
+		}
+		printf("  untextured polygons, %s: %d of %d pixels differ, %d batches in their list\n", mode ? "the scene's depth" : "the painter's order", bad, W * H, lists[1]);
+		CHECK(shot && bad == 0, "untextured polygons, %s: %d pixels differ from the palette pipelines' (the last at %d, %d: %06x, %06x)",
+			mode ? "the scene's depth" : "the painter's order", bad, at % W, at / W, at >= 0 ? shot[at] & 0xffffffu : 0, at >= 0 ? shot[W * H + at] & 0xffffffu : 0);
+		CHECK(lists[0] == 0 && lists[1] > 0, "untextured polygons, %s: they go to their own list when it is on alone (%d, %d batches)",
+			mode ? "the scene's depth" : "the painter's order", lists[0], lists[1]);
+		free(shot);
+		bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
+	/* The polygons drawn without the texel's wrap (gpu_draw.h BUST_GPU_INSIDE, gfx_vk.c PIPE_INSIDE): one whose corners lie
+	 * in its texture is drawn by a shader that does not wrap, and its pixels are the wrapping shader's, each of them. The
+	 * texture's texels all differ from their neighbours and from the textures beside it in the atlas, and the quads are
+	 * laid so that pixel centres fall on their edges, a corner's texel there the texture's edge itself (u = 16 on a left
+	 * edge, v = 0 on a top one, and each flipped): the texel read is then the ring's, the one the wrap gives. Among them
+	 * quads that do leave the texture (wrapped in both pictures), triangles, untextured and blended ones. Then the
+	 * texture's edge rows and columns written again (the ring follows a block written at an edge), and all of it on a
+	 * texture held at 4 times its size. Under both orders. Without the store, which would draw them (the next check). */
+	char const *const store_set = getenv("BUST_VK_STORE");
+	char *const store_kept = store_set ? strdup(store_set) : NULL;
+	unsetenv("BUST_VK_STORE");   /* the store as the renderer and these checks set it */
+	for (int run = 0; run < 4; run++) {
+		int const mode = run & 1, scaled = run >> 1;
+		setenv("BUST_WEAK_GPU", "1", 1);   /* the scaled plane drawn unfiltered */
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		if (scaled) {
+			bust_gfx_set_upscale_method(hw, BUST_UPSCALE_ADAPTIVE);
+			bust_gfx_set_upscale(hw, 4);
+		}
+		bust_gfx_attach_vk(hw, vk);
+		bust_vk_set_store(vk, false);
+		bust_gfx_set_depth_mode(hw, mode ? BUST_DEPTH_SCENE : BUST_DEPTH_SORT);
+		u32 id[3] = { 0, 0, 0 };
+		for (int k = 0; k < 3; k++) {   /* the one drawn between two others on its shelf */
+			bust_texture t;
+			memset(&t, 0, sizeof t);
+			t.w = t.h = 16;
+			t.index = calloc(256, 1);
+			t.clut_count = 1;
+			t.clut = calloc(256, sizeof(u16));
+			for (int i = 0; i < 256; i++) {
+				t.index[i] = (u8)(1 + (i % 16 * 7 + i / 16 * 11 + k * 5) % 15);
+				t.clut[i] = (u16)(0x8000u | (u32)((i * 2731 + k * 977 + 0x1234) & 0x7fff));
+			}
+			t.scene = BUST_SCENE_STAGE;   /* a part of the scene: scaled where the scale is set */
+			id[k] = bust_gfx_upload_texture(hw, &t);
+			free(t.index); free(t.clut);
+		}
+		CHECK(id[0] && id[1] && id[2], "texels unwrapped: the textures are uploaded");
+		u32 *const shot = malloc((size_t)W * H * 2 * sizeof(u32));
+		for (int step = 0; shot && step < 2; step++) {
+			if (step) {   /* the edges written again: each edge texel another index */
+				u8 edge[16];
+				for (int i = 0; i < 16; i++) {
+					edge[i] = (u8)(1 + (i * 13 + 3) % 15);
+				}
+				CHECK(bust_gfx_texture_write_block(hw, id[1], 0, 0, edge, 16, 16, 1) && bust_gfx_texture_write_block(hw, id[1], 0, 15, edge + 1, 15, 15, 1)
+					&& bust_gfx_texture_write_block(hw, id[1], 0, 1, edge + 2, 1, 1, 14) && bust_gfx_texture_write_block(hw, id[1], 15, 0, edge, 1, 1, 16),
+					"texels unwrapped: the edges are written again");
+			}
+			if (scaled) {   /* the planes made by the rows the frame draws them with, before the pictures */
+				unwrapped_scene(hw, mode, id[1]);
+				bust_gfx_upscale_finish(hw);
+				bust_gpu_tex const *const e = bust_gpu_tex_of(bust_vk_base(vk), id[1]);
+				CHECK(e && e->scale == 4 && e->atlas && !e->filter, "texels unwrapped: the texture is held at 4X in the atlas, unfiltered (%d)", e ? e->scale : 0);
+			}
+			u32 unwrapped = 0;
+			int marked = 0, unmarked = 0;
+			for (int on = 0; on < 2; on++) {
+				bust_vk_base(vk)->f.inside_on = on != 0;
+				(void)bust_vk_take_unwrapped(vk);
+				/* an unwrapped pipeline is made behind the draws, one at a time: the frame again until none is asked for */
+				for (int again = 0; again < (on ? 24 : 1); again++) {
+					unwrapped_scene(hw, mode, id[1]);
+					if (!on) {
+						break;
+					}
+					bust_gpu_frame const *const f = &bust_vk_base(vk)->f;
+					bust_gpu_list const main_list = { f->st.idx, f->st.idx_count, f->st.idx_cap, f->st.batches, f->st.batch_count, f->st.batch_cap };
+					bust_gpu_list const *const lists[4] = { &main_list, &f->plain, &f->cut, &f->blended };
+					marked = unmarked = 0;
+					for (int li = 0; li < 4; li++) {
+						for (int b = 0; b < lists[li]->batch_count; b++) {
+							*(lists[li]->batches[b].blend & BUST_GPU_INSIDE ? &marked : &unmarked) += 1;
+						}
+					}
+					/* each frame asks for one more of the pipelines it has not: a frame with no more draws by them than the
+					 * one before it had them all */
+					bust_vk_warm_wait(vk);
+					u32 const n = bust_vk_take_unwrapped(vk);
+					if (again && n == unwrapped) {
+						break;
+					}
+					unwrapped = n;
+				}
+				memcpy(shot + (size_t)on * W * H, bust_gfx_pixels(hw), (size_t)W * H * sizeof(u32));
+			}
+			bust_vk_base(vk)->f.inside_on = true;
+			int bad = 0, at = -1;
+			for (int i = 0; i < W * H; i++) {
+				if ((shot[i] & 0xffffffu) != (shot[W * H + i] & 0xffffffu)) {
+					bad++; at = i;
+				}
+			}
+			char what[96];
+			snprintf(what, sizeof what, "texels unwrapped, %s%s%s", mode ? "the scene's depth" : "the painter's order", scaled ? ", at 4X" : "", step ? ", the edges written again" : "");
+			printf("  %s: %d of %d pixels differ, %d batches unwrapped in %u draws, %d wrapped\n", what, bad, W * H, marked, unwrapped, unmarked);
+			CHECK(bad == 0, "%s: %d pixels differ from the wrapping pipelines' (the last at %d, %d: %06x, %06x)", what, bad, at % W, at / W,
+				at >= 0 ? shot[at] & 0xffffffu : 0, at >= 0 ? shot[W * H + at] & 0xffffffu : 0);
+			CHECK(marked > 0 && unwrapped > 0 && unmarked > 0, "%s: polygons inside their texture are drawn unwrapped, the others wrapped (%d batches in %u draws, %d)",
+				what, marked, unwrapped, unmarked);
+		}
+		free(shot);
+		bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
+		setenv("BUST_WEAK_GPU", "0", 1);
+	}
+
+	/* The store (gpu_draw.h bust_gpu_store, gfx_vk.c PIPE_STORE): a polygon inside its texture whose view is ready reads its
+	 * texels resolved, and each frame's pixels are those of the same frame drawn from the atlas, through what moves the
+	 * store: the views made, their boxes grown (first a part of each texture drawn, then all of it), texels written at the
+	 * edges and inside (the frame of the write itself is the one that tells: its polygons were placed by the view), one
+	 * palette row changed and a texture written whole (their views resolved again, and left only where they are larger than
+	 * a frame's share of written texels), a texture too large for the store's first image (at 4X: the image
+	 * made anew, larger), the console's colours (other pipelines), a texture freed and another in its place. Every frame
+	 * on the way is compared, under both orders, at the textures' size and at 4X. */
+	{
+		for (int run = 0; run < 4; run++) {
+			stored_run s;
+			memset(&s, 0, sizeof s);
+			char what[80];
+			s.vk = vk;
+			s.mode = run & 1;
+			s.scaled = run >> 1;
+			snprintf(what, sizeof what, "texels stored, %s%s", s.mode ? "the scene's depth" : "the painter's order", s.scaled ? ", at 4X" : "");
+			s.what = what;
+			int w = 0, h = 0, views = 0;
+			long used = 0, lost = 0;
+			setenv("BUST_WEAK_GPU", "0", 1);
+			bust_renderer *const strong = bust_gfx_create(W, H);
+			bust_gfx_attach_vk(strong, vk);
+			CHECK(!bust_vk_store_info(vk, &w, &h, &used, &lost, &views), "%s: no store on a GPU that is not weak", what);
+			bust_gfx_attach_vk(strong, NULL);
+			bust_gfx_destroy(strong);
+			setenv("BUST_WEAK_GPU", "1", 1);
+			bust_renderer *const hw = s.hw = bust_gfx_create(W, H);
+			if (s.scaled) {
+				bust_gfx_set_upscale_method(hw, BUST_UPSCALE_ADAPTIVE);
+				bust_gfx_set_upscale(hw, 4);
+			}
+			bust_gfx_attach_vk(hw, vk);
+			bust_gfx_set_depth_mode(hw, s.mode ? BUST_DEPTH_SCENE : BUST_DEPTH_SORT);
+			CHECK(bust_vk_store_info(vk, &w, &h, &used, &lost, &views) && !views, "%s: a weak GPU's back end has the store, empty", what);
+			for (int k = 0; k < 5; k++) {   /* three of 16 x 16 with two palette rows, a large one among them, and the one that takes a freed one's place */
+				int const side = k == 2 ? 128 : 16;
+				bust_texture t;
+				memset(&t, 0, sizeof t);
+				t.w = t.h = (u32)side;
+				t.index = calloc((size_t)side * side, 1);
+				t.clut_count = k == 2 ? 1 : 2;
+				t.clut = calloc(512, sizeof(u16));
+				for (int i = 0; i < side * side; i++) {
+					t.index[i] = (u8)(1 + (i % side * 7 + i / side * 11 + k * 5) % 15);
+				}
+				for (int i = 0; i < 512; i++) {
+					t.clut[i] = (u16)(0x8000u | (u32)((i * 2731 + k * 977 + 0x1234) & 0x7fff));
+				}
+				t.scene = BUST_SCENE_STAGE;
+				if (k == 4) {
+					bust_gfx_free_texture(hw, s.id[2]);
+				}
+				u32 const id = bust_gfx_upload_texture(hw, &t);
+				free(t.index); free(t.clut);
+				CHECK(id != 0, "%s: texture %d is uploaded", what, k);
+				if (k == 2) {
+					s.big = id;
+					continue;
+				}
+				if (k < 4) {
+					s.id[k < 2 ? k : 2] = id;
+				}
+				if (k < 3) {
+					continue;
+				}
+				s.shot = s.shot ? s.shot : malloc((size_t)W * H * sizeof(u32));
+				if (!s.shot) {
+					break;
+				}
+				if (k == 4) {   /* the views of the freed one are gone with it; the new one's are made in their turn */
+					s.id[2] = id;
+					stored_settle(&s, "a texture in a freed one's place", 7, &views);
+					CHECK(views == 5, "%s: the freed texture's views are gone, the others stay (%d of 5)", what, views);
+					continue;
+				}
+				u32 const big = s.big;
+				s.big = 0;
+				s.parts = true;
+				if (s.scaled) {
+					stored_scene(hw, s.mode, s.id, 0, true);
+					bust_gfx_upscale_finish(hw);
+					bust_gpu_tex const *const e = bust_gpu_tex_of(bust_vk_base(vk), s.id[1]);
+					CHECK(e && e->scale == 4 && e->atlas && !e->filter, "%s: the texture is held at 4X in the atlas, unfiltered (%d)", what, e ? e->scale : 0);
+				}
+				stored_settle(&s, "a part of each texture", 6, NULL);
+				(void)bust_vk_store_info(vk, &w, &h, &used, &lost, &views);
+				long const part = used;
+				CHECK(w == 1024 && h == 512 && lost == 0, "%s: the store's first image is the smallest (%d x %d, %ld texels left behind)", what, w, h, lost);
+				s.parts = false;
+				stored_settle(&s, "the textures whole", 6, &views);
+				CHECK(views == 6, "%s: a view whose box grows stays ready for the polygons it holds (%d of 6)", what, views);
+				(void)bust_vk_store_info(vk, &w, &h, &used, &lost, &views);
+				/* the second texture is only ever drawn in part: the other two's views, of both rows, grow */
+				CHECK(used > part && lost == part / 6 * 4, "%s: the grown views are placed again, their first places left behind (%ld texels, %ld before, %ld left)",
+					what, used, part, lost);
+
+				u8 edge[16];
+				for (int i = 0; i < 16; i++) {
+					edge[i] = (u8)(1 + (i * 13 + 3) % 15);
+				}
+				CHECK(bust_gfx_texture_write_block(hw, s.id[1], 0, 0, edge, 16, 16, 1) && bust_gfx_texture_write_block(hw, s.id[1], 0, 15, edge + 1, 15, 15, 1)
+					&& bust_gfx_texture_write_block(hw, s.id[1], 0, 1, edge + 2, 1, 1, 14) && bust_gfx_texture_write_block(hw, s.id[1], 15, 0, edge, 1, 1, 16)
+					&& bust_gfx_texture_write_block(hw, s.id[0], 5, 6, edge, 4, 4, 4), "%s: texels are written", what);
+				u32 const resolved = s.resolved;
+				stored_settle(&s, "texels written", 6, &views);
+				CHECK(views == 6, "%s: a view written in part stays ready (%d of 6)", what, views);
+				CHECK(s.resolved >= resolved + 5, "%s: the written texels are resolved (%u rectangles)", what, s.resolved - resolved);
+
+				u16 row[256];
+				for (int i = 0; i < 256; i++) {
+					row[i] = (u16)(0x8000u | (u32)((i * 1237 + 0x2345) & 0x7fff));
+				}
+				CHECK(bust_gfx_texture_set_clut_row(hw, s.id[0], 1, row, 256), "%s: a palette row is written", what);
+				u32 rects = s.resolved;
+				stored_settle(&s, "a palette row written", 6, &views);
+				CHECK(views == 6 && s.resolved > rects, "%s: the view of a row written is resolved again and stays (%d of 6, %u rectangles)", what, views, s.resolved - rects);
+
+				CHECK(bust_gfx_texture_revert(hw, s.id[0]), "%s: a texture is put back as it was uploaded", what);
+				rects = s.resolved;
+				stored_settle(&s, "a texture put back", 6, &views);
+				CHECK(views == 6 && s.resolved > rects + 1, "%s: the views of a texture written whole are resolved again and stay (%d of 6, %u rectangles)", what,
+					views, s.resolved - rects);
+
+				s.big = big;
+				/* frames nobody reads back: the image is made anew while the frames before it are still the GPU's, which
+				 * read the old one (the validation layer tells an image or a set freed under them) */
+				for (int f = 0; f < 3 * BUST_GPU_STORE_QUIET; f++) {
+					stored_scene(hw, s.mode, s.id, s.big, s.parts);
+				}
+				stored_settle(&s, "a large texture", 7, NULL);
+				(void)bust_vk_store_info(vk, &w, &h, &used, &lost, &views);
+				CHECK(s.scaled ? w == 2048 && h == 1024 && lost == 0 : w == 1024 && h == 512,
+					"%s: the store %s (%d x %d, %ld texels left behind)", what, s.scaled ? "is made anew for a view its image cannot take" : "keeps its image", w, h, lost);
+
+				/* the large texture's row written: at 4X its view is more texels than a frame resolves for what is written
+				 * (BUST_GPU_STORE_LIVE), so it is left until the row stands still; at the texture's size it stays */
+				CHECK(bust_gfx_texture_set_clut_row(hw, s.big, 0, row, 256), "%s: the large texture's palette row is written", what);
+				stored_settle(&s, "the large texture's row written", 7, &views);
+				CHECK(views == (s.scaled ? 6 : 7), "%s: a view larger than a frame's share of written texels is left, a smaller one stays (%d)", what, views);
+
+				bust_gfx_set_ps1_colour(hw, true);
+				stored_settle(&s, "the console's colours", 7, &views);
+				CHECK(views == 0, "%s: no view is ready before the colour mode's pipelines are (%d)", what, views);
+				bust_gfx_set_ps1_colour(hw, false);
+				stored_settle(&s, "24-bit colours again", 7, NULL);
+			}
+			CHECK(s.frames > 300 && s.bad == 0, "%s: %d pixels differ from the atlas's in %d frames", what, s.bad, s.frames);
+			free(s.shot);
+			bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+			bust_gfx_attach_vk(hw, NULL);
+			bust_gfx_destroy(hw);
+			setenv("BUST_WEAK_GPU", "0", 1);
+		}
+		if (store_kept) {
+			setenv("BUST_VK_STORE", store_kept, 1);
+			free(store_kept);
+		}
+	}
+
 	/* The flat layer (gfx.h): off screen there is no window to draw it on, so the check is the read-back, which draws the
 	 * layer into the frame at the frame's resolution; a frame with nothing in the layer has none. */
 	{
@@ -403,6 +964,80 @@ int main(void)
 		bust_gfx_destroy(hw);
 	}
 
+	/* A blended textured polygon's passes under the scene's depth (gpu_draw.c scene_indices): an untested one is painted in
+	 * two passes (its texels without the STP bit unblended, then those with it blended) only where it spans a texel
+	 * without the bit; with STP-set texels alone it has the blended pass and no other. The picture is the painter's
+	 * order's, which splits the passes by list (order_indices): no polygon here is tested, so the two orders paint the
+	 * same frame. A 16 x 16 texture: STP-set texels at u < 8, STP-clear from there, transparent at v >= 12 (the kinds are
+	 * kept by cells of 4 x 4 texels, texels.h, and a span counts the texel its last corner names). Each polygon's blend
+	 * is another than the one before it, so no two share a batch. */
+	{
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		bust_texture t;
+		memset(&t, 0, sizeof t);
+		t.w = t.h = 16;
+		t.index = calloc(256, 1);
+		t.clut_count = 1;
+		t.clut = calloc(256, sizeof(u16));
+		for (int i = 0; i < 256; i++) {
+			t.index[i] = (u8)(i / 16 >= 12 ? 0 : i % 16 < 8 ? 1 : 2);
+		}
+		t.clut[1] = 0xfd08; t.clut[2] = 0x2e5f;
+		u32 const id = bust_gfx_upload_texture(hw, &t);
+		free(t.index); free(t.clut);
+		CHECK(id != 0, "blended passes: the texture is uploaded");
+		/* u0, u1, v1 of each kind of span: STP-set alone, STP-clear alone, both, both and transparent, STP-set and transparent */
+		static int const span[5][3] = { { 0, 7, 11 }, { 8, 15, 11 }, { 0, 15, 11 }, { 0, 15, 15 }, { 0, 7, 15 } };
+		static int const blends[4] = { 1, 2, 3, 5 };
+		u32 *const shot = malloc((size_t)W * H * 2 * sizeof(u32));
+		int whole = 0, single = 0;
+		for (int mode = 0; shot && mode < 2; mode++) {
+			bust_gfx_set_depth_mode(hw, mode ? BUST_DEPTH_SCENE : BUST_DEPTH_SORT);
+			bust_gfx_begin(hw, 0x00102030u);
+			bust_gfx_draw_rect(hw, 0, 30, W, 40, 0x00406080u);
+			bust_gfx_set_scene(hw, mode != 0);
+			for (int i = 0; i < 40; i++) {
+				int const x0 = 2 + (i * 31) % (W - 36), y0 = 2 + (i * 19) % (H - 28), kind = i % 5;
+				bust_poly q = quad(x0, y0, x0 + 16 + i % 19, y0 + 12 + i % 13, (u32)(6000 - i * 100));
+				for (int c = 0; c < 4; c++) {
+					q.r[c] = (u8)(90 + i * 3 + c * 9); q.g[c] = (u8)(128 - c * 11); q.b[c] = (u8)(60 + i * 4);
+				}
+				q.texture = id;
+				q.u[0] = q.u[3] = (s16)span[kind][0]; q.u[1] = q.u[2] = (s16)span[kind][1];
+				q.v[2] = q.v[3] = (s16)span[kind][2];
+				q.blend = (bust_blend)(i % 8 == 7 ? 0 : blends[i % 4]);
+				bust_gfx_submit(hw, &q);
+			}
+			bust_gfx_set_scene(hw, false);
+			bust_gfx_end(hw);
+			memcpy(shot + (size_t)mode * W * H, bust_gfx_pixels(hw), (size_t)W * H * sizeof(u32));
+			if (mode) {
+				bust_gpu_list const *const l = &bust_vk_base(vk)->f.blended;
+				for (int b = 0; b < l->batch_count; b++) {
+					if (l->batches[b].mode && (l->batches[b].blend & 0xff) != BUST_BLEND_OPAQUE) {
+						*(l->batches[b].blend & BUST_GPU_WHOLE ? &whole : &single) += l->batches[b].count / 6;
+					}
+				}
+			}
+		}
+		int bad = 0, at = -1;
+		for (int i = 0; shot && i < W * H; i++) {
+			if ((shot[i] & 0xffffffu) != (shot[W * H + i] & 0xffffffu)) {
+				bad++; at = i;
+			}
+		}
+		printf("  blended passes: %d of %d pixels differ from the painter's order, %d polygons in two passes, %d in one\n", bad, W * H, whole, single);
+		CHECK(shot && bad == 0, "blended passes: %d pixels differ from the painter's order (the last at %d, %d: %06x, %06x)",
+			bad, at % W, at / W, at >= 0 ? shot[at] & 0xffffffu : 0, at >= 0 ? shot[W * H + at] & 0xffffffu : 0);
+		/* of 40 polygons 35 are blended: 14 span STP-set texels alone (kinds 0 and 4), 21 a texel without the bit */
+		CHECK(whole == 21 && single == 14, "blended passes: two passes where a texel without the STP bit is spanned alone (%d in two, %d in one)", whole, single);
+		free(shot);
+		bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
+	}
+
 	/* The lettering's edges blended with the picture under the layer (gfx_scene.h letter_check) */
 	{
 		bust_renderer *const hw = bust_gfx_create(W, H);
@@ -421,6 +1056,104 @@ int main(void)
 		}
 		bust_gfx_attach_vk(hw, NULL);
 		bust_gfx_destroy(hw);
+	}
+
+	/* The frame in 16 bits (bust_gfx_set_frame16, gfx_vk.c target_want): the colour target R5G6B5. An opaque pixel is the
+	 * 24-bit frame's, each channel at one of the two of its 31, 63 and 31 levels the colour lies between (frame16_differ); a blended one is the blend of the stored colours,
+	 * stored again (one such step over an opaque pixel: a level more); a polygon that shows the last
+	 * frame shows those stored colours; a picture put into the target (bust_vk_upload_frame) is stored so too. The store's
+	 * polygons are drawn by pipelines of the target's format, made again with it. A shader effect keeps the 24-bit target
+	 * (its marks are the target's alpha), and the 16-bit one returns when it goes; the setting off, the frame is the 24-bit
+	 * one again, pixel for pixel. Under both orders. */
+	for (int mode = 0; mode < 2; mode++) {
+		setenv("BUST_WEAK_GPU", "1", 1);
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		bust_vk_set_store(vk, true);
+		bust_gfx_set_depth_mode(hw, mode ? BUST_DEPTH_SCENE : BUST_DEPTH_SORT);
+		bust_texture t;
+		memset(&t, 0, sizeof t);
+		t.w = t.h = 16;
+		t.index = calloc(256, 1);
+		t.clut_count = 1;
+		t.clut = calloc(256, sizeof(u16));
+		for (int i = 0; i < 256; i++) {
+			t.index[i] = (u8)(1 + (i % 16 * 7 + i / 16 * 11) % 15);
+			t.clut[i] = (u16)(0x8000u | (u32)((i * 2731 + 0x1234) & 0x7fff));
+		}
+		u32 const id = bust_gfx_upload_texture(hw, &t);
+		free(t.index); free(t.clut);
+		CHECK(id, "16-bit frame: the texture is uploaded");
+		enum { PICTURES = 3, FRAMES = 4 };   /* opaque, the last frame shown (the first of them shows an opaque one), blended; the frames of a picture, each moved */
+		u32 *const ref = malloc((size_t)W * H * PICTURES * FRAMES * sizeof(u32)), *const got = malloc((size_t)W * H * sizeof(u32));
+		char const *const order = mode ? "the scene's depth" : "the painter's order";
+		for (int k = 0; ref && got && k < PICTURES * FRAMES; k++) {
+			frame16_scene(hw, mode, id, k / FRAMES == 2, k / FRAMES == 1, k % FRAMES);
+			memcpy(ref + (size_t)k * W * H, bust_gfx_pixels(hw), (size_t)W * H * sizeof(u32));
+		}
+		CHECK(!bust_gfx_frame16(hw), "16-bit frame, %s: the frame is 24-bit until asked", order);
+		bust_gfx_set_frame16(hw, true);
+		frame16_scene(hw, mode, id, false, false, 0);
+		if (!ref || !got || !bust_gfx_frame16(hw)) {
+			printf("  the frame in 16 bits, %s: SKIP (the device draws into no such image)\n", order);
+		} else {
+			/* the store's pipelines of the new format are made behind the draws, and its views after them: frames until
+			 * polygons are drawn from it */
+			u32 stored = 0, resolved = 0;
+			for (int f = 0; f < 6 * BUST_GPU_STORE_QUIET && !stored; f++) {
+				frame16_scene(hw, mode, id, false, false, 0);
+				bust_vk_warm_wait(vk);
+				bust_vk_take_stored(vk, &stored, &resolved);
+			}
+			CHECK(stored > 0, "16-bit frame, %s: the store's polygons are drawn in the new format", order);
+			int bad[PICTURES] = { 0, 0, 0 }, at = -1;
+			for (int k = 0; k < PICTURES * FRAMES; k++) {
+				frame16_scene(hw, mode, id, k / FRAMES == 2, k / FRAMES == 1, k % FRAMES);
+				bad[k / FRAMES] += frame16_differ(ref + (size_t)k * W * H, bust_gfx_pixels(hw), k / FRAMES == 2 ? 509 : 254, &at);
+			}
+			CHECK(bad[0] == 0, "16-bit frame, %s: %d opaque pixels are not the 24-bit frame's at a level beside it (the last at %d, %d)", order, bad[0], at % W, at / W);
+			CHECK(bad[1] == 0, "16-bit frame, %s: %d pixels differ where a polygon shows the last frame (the last at %d, %d)", order, bad[1], at % W, at / W);
+			CHECK(bad[2] == 0, "16-bit frame, %s: %d pixels of the blended frames are two levels from the 24-bit frame's (the last at %d, %d)", order, bad[2], at % W, at / W);
+			/* a picture put into the target */
+			u32 *const pic = malloc((size_t)W * H * sizeof(u32));
+			for (int i = 0; pic && i < W * H; i++) {
+				pic[i] = 0xff000000u | (u32)((i * 2654435761u) >> 8);
+			}
+			int soft = -1;
+			if (pic) {
+				bust_vk_upload_frame(vk, pic, W, H);
+				bust_vk_read(vk, got);
+				soft = frame16_differ(pic, got, 127, &at);
+			}
+			CHECK(soft == 0, "16-bit frame, %s: %d pixels of a picture put into the target are not its colours at the nearest level", order, soft);
+			free(pic);
+			/* a shader effect: the 24-bit target while it is on */
+			bust_vk_effect fx = { .shade = "vec3 fx_shade(vec3 c, vec3 sh, vec3 tx) { return c; }\n" };
+			CHECK(bust_vk_set_effect(vk, &fx, err, sizeof err), "16-bit frame: the effect loads: %s", err);
+			frame16_scene(hw, mode, id, false, false, 0);
+			bool const fx24 = !bust_gfx_frame16(hw);
+			bust_vk_set_effect(vk, NULL, NULL, 0);
+			frame16_scene(hw, mode, id, false, false, 0);
+			CHECK(fx24 && bust_gfx_frame16(hw), "16-bit frame, %s: 24-bit under a shader effect (%d), 16-bit again after it (%d)", order, fx24, bust_gfx_frame16(hw));
+			int const again = frame16_differ(ref, bust_gfx_pixels(hw), 254, &at);
+			CHECK(again == 0, "16-bit frame, %s: %d pixels differ after the effect", order, again);
+			/* the setting off */
+			bust_gfx_set_frame16(hw, false);
+			int back = 0;
+			for (int k = 0; k < FRAMES; k++) {
+				frame16_scene(hw, mode, id, false, false, k);
+				back += memcmp(ref + (size_t)k * W * H, bust_gfx_pixels(hw), (size_t)W * H * sizeof(u32)) != 0;
+			}
+			CHECK(!bust_gfx_frame16(hw) && back == 0, "16-bit frame, %s: the 24-bit frame again, %d of %d frames differ", order, back, FRAMES);
+			printf("  the frame in 16 bits, %s: %d opaque pixels off the levels beside their colour, %d blended ones two levels away, %d wrong where the last frame shows, %d in a picture put there; %u draws from the store\n",
+				order, bad[0], bad[2], bad[1], soft, stored);
+		}
+		free(ref); free(got);
+		bust_gfx_set_frame16(hw, false);
+		bust_gfx_set_depth_mode(hw, BUST_DEPTH_SORT);
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
+		setenv("BUST_WEAK_GPU", "0", 1);
 	}
 
 	/* Shader effects (bust_vk_set_effect, bust_vk_set_screen_effect), their GLSL compiled by the back end (vk_fx.h), as
@@ -828,6 +1561,49 @@ int main(void)
 			bust_gfx_attach_vk(hw, NULL);
 			bust_gfx_destroy(hw);
 		}
+	}
+
+	/* The present of a frame twice the picture's sides (picture.frag at 2:1): nearest shows the texel before each pixel's
+	 * centre, (2x, 2y), and no other texel of the 2 x 2 cell; linear shows the cell's mean. A frame of small rectangles,
+	 * about a quarter of its cells holding texels that differ. */
+	{
+		bust_renderer *const hw = bust_gfx_create(W, H);
+		bust_gfx_attach_vk(hw, vk);
+		bust_gfx_begin(hw, 0x00102030u);
+		for (int i = 0; i < W * H / 4; i++) {
+			bust_gfx_draw_rect(hw, (i * 7) % W, (i * 13) % H, 1 + i % 3, 1 + i % 2, (u32)((u32)i * 2654435761u) & 0xffffffu);
+		}
+		bust_gfx_end(hw);
+		u32 const *const fr = bust_gfx_pixels(hw);
+		static u32 win[(W / 2) * (H / 2)];
+		for (int lin = 0; lin < 2; lin++) {
+			CHECK(bust_vk_present_read(vk, W / 2, H / 2, lin != 0, 0, 0, W / 2, H / 2, win), "present at 2:1: the present is read");
+			int first = 0, mean = 0, mixed = 0;
+			for (int y = 0; y < H / 2; y++) {
+				for (int x = 0; x < W / 2; x++) {
+					u32 const p = win[y * (W / 2) + x] & 0xffffffu;
+					u32 const c[4] = { fr[2 * y * W + 2 * x] & 0xffffffu, fr[2 * y * W + 2 * x + 1] & 0xffffffu, fr[(2 * y + 1) * W + 2 * x] & 0xffffffu,
+						fr[(2 * y + 1) * W + 2 * x + 1] & 0xffffffu };
+					mixed += c[0] != c[1] || c[0] != c[2] || c[0] != c[3];
+					first += p == c[0];
+					bool near = true;
+					for (int sh = 0; sh < 24; sh += 8) {
+						int const sum = (int)(((c[0] >> sh) & 0xff) + ((c[1] >> sh) & 0xff) + ((c[2] >> sh) & 0xff) + ((c[3] >> sh) & 0xff));
+						near = near && abs(4 * (int)((p >> sh) & 0xff) - sum) <= 4;
+					}
+					mean += near;
+				}
+			}
+			printf("  present at 2:1, %s: of %d pixels %d show the texel (2x, 2y), %d the cell's mean; %d cells hold texels that differ\n",
+				lin ? "linear" : "nearest", (W / 2) * (H / 2), first, mean, mixed);
+			CHECK(mixed > (W / 2) * (H / 2) / 8, "present at 2:1: the frame has cells whose texels differ (%d)", mixed);
+			CHECK(lin ? mean == (W / 2) * (H / 2) : first == (W / 2) * (H / 2), "present at 2:1, %s: %d pixels show the texel (2x, 2y), %d the cell's mean",
+				lin ? "linear" : "nearest", first, mean);
+			CHECK(lin ? first == (W / 2) * (H / 2) - mixed : mean == (W / 2) * (H / 2) - mixed, "present at 2:1, %s: a cell whose texels differ shows %s (%d, %d)",
+				lin ? "linear" : "nearest", lin ? "no one texel" : "no mean", first, mean);
+		}
+		bust_gfx_attach_vk(hw, NULL);
+		bust_gfx_destroy(hw);
 	}
 
 	/* a resize keeps working */

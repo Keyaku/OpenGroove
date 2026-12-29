@@ -344,6 +344,9 @@ void bust_scene_render(bust_scene *s, bust_renderer *r);
 void bust_scene_colour_quad(bust_scene const *s, bust_renderer *r, mat4 const *view, vec3 const p[4], u8 const rgb[4][3], int blend);
 void bust_scene_world_quad(bust_scene const *s, bust_renderer *r, mat4 const *view, vec3 const p[4], f32 const u[4], f32 const v[4],
 	int tim, int row, int blend, u8 shade, int bins);
+/* The same quad from its corners as projected (bust_scene_project_im): for a view bust_scene_view_im gives a matrix of. */
+void bust_scene_world_quad_projected(bust_scene const *s, bust_renderer *r, bust_projected const pr[4], f32 const u[4], f32 const v[4],
+	int tim, int row, int blend, u8 shade, int bins);
 /* A screen quad anchored at world point `at`: corner j at its projection + (ox[j], oy[j]) (in that order), its depth
  * `nearer` OT bins nearer (0: the point's). */
 void bust_scene_sprite(bust_scene const *s, bust_renderer *r, mat4 const *view, vec3 at, s32 const ox[4], s32 const oy[4],
@@ -354,6 +357,11 @@ void bust_scene_screen_poly(bust_scene const *s, bust_renderer *r, int n, f32 co
 	u8 const rgb[4][3], s32 const depth[4], int tim, u32 texture, int row, int blend);
 /* A world point through the overlay projection. */
 void bust_scene_project(bust_scene const *s, mat4 const *view, vec3 at, bust_projected *out);
+/* For a run of points under one view: the view's matrix in the projection's integers, once (false: the projection keeps
+ * none, or clips in the view, and bust_scene_project is the way), then each point under it, with bust_scene_project's
+ * result exactly. */
+bool bust_scene_view_im(bust_scene const *s, mat4 const *view, s32 im[3][4]);
+void bust_scene_project_im(bust_scene const *s, s32 const im[3][4], vec3 at, bust_projected *out);
 /* The view z of a world point / 4 (the overlay's otz). */
 f32 bust_scene_view_otz(mat4 const *view, vec3 at);
 

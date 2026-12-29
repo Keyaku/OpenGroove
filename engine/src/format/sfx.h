@@ -66,6 +66,13 @@ typedef void (*bust_sfx_play_ex_fn)(void *user, int slot, s16 const *pcm, u32 fr
 void bust_sfx_set_player_ex(bust_sfx *m, bust_sfx_play_ex_fn fn, void *user);
 bool bust_sfx_play_cue_ex(bust_sfx *m, u16 cue, int side, int slot, int vol_l, int vol_r);
 
+/* A clip handed over as the bank keeps it (SPU-ADPCM blocks: format/audio.h bust_sound `src`), for a player that decodes
+ * it as it plays: with this player set, a cue or a clip kept that way goes here and nothing is decoded when it starts;
+ * every other clip goes to the players of samples. `vol_l` / `vol_r` and `loop_start` as bust_sfx_play_ex_fn's. */
+typedef void (*bust_sfx_play_vag_fn)(void *user, int slot, u8 const *vag, u32 size, u32 frames, u32 rate,
+	s32 loop_start, int vol_l, int vol_r);
+void bust_sfx_set_player_vag(bust_sfx *m, bust_sfx_play_vag_fn fn, void *user);
+
 /* A cue's volume is libsnd's: its own (0..127) times the VAB's master, the program's and the tone's volumes over 127
  * each, with the tone's and the program's pans (format/audio.h bust_sound_cue gain, pan_tone, pan_prog). A named slot
  * (0..BUST_SFX_SLOTS-1) keeps the factors of the cue last started on it: a later volume for that slot (a fade, the

@@ -301,7 +301,7 @@ available = not two_pads
 - A list is a `[menu]` section (`title`, `back = false | TEXT`) and its `[row]` sections in order, each with `action`, `label`, `menu`, `page`, `available`, `visible`.
 - Actions: `ladder`, `versus`, `practice`, `dance_view`, `option`, `menu` (the list named by `menu`), `page` (a settings page), `back`, `sound`, `game`, `saves`, `pc_settings`, `controls`, and `script`.
 - A `script` row names a Lua module returning a function. It is called with a `ctx` holding `two_pads`, `any_cleared` and `has_rows(name)`, and answers with an action name or `{ menu = "<list>" }`.
-- Conditions: `[not] two_pads`, `any_cleared`, `all_unlocked`, `disc_options` (the content holds the disc's option screen), `has_rows <list>`. A row not available is dimmed and skipped; a row not visible is not listed.
+- Conditions: `[not] two_pads`, `any_cleared`, `all_unlocked`, `disc_options` (the content holds the disc's option screen), `retroachievements` (the build has them), `network` (the build has netplay), `shaders` (the machine's renderer takes shader effects), `tells_bluetooth`, `bluetooth`, `has_rows <list>`. A row not available is dimmed and skipped; a row not visible is not listed.
 - A list gets a BACK row only with `back = TEXT`; otherwise the bottom bar's button goes back.
 - A settings page has `[header] label = TEXT` headings, `[row] label option choices` rows for a setting and its values, and `[row] label action` rows (`unlock_all`, `back`; `confirm = TITLE LINE LINE` asks NO / YES first).
 - `data/menus/help.bdat` is `[help: screen row text]`, checked at build time against the help box.

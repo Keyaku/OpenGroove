@@ -43,6 +43,7 @@ int main(void)
 		{ "ps3", 0x054c, 0x0268, "PS3 Controller", BUST_PAD_LABEL_CROSS, "dualshock3" },
 		{ "ps4", 0x054c, 0x09cc, "PS4 Controller", BUST_PAD_LABEL_CROSS, "dualshock4" },
 		{ "ps5", 0x054c, 0x0ce6, "DualSense Wireless Controller", BUST_PAD_LABEL_CROSS, "dualsense" },
+		{ "standard", 0, 0, "PSP builtin joypad", BUST_PAD_LABEL_A, "dualshock3" },
 		{ "xbox360", 0x045e, 0x028e, "Xbox 360 Controller", BUST_PAD_LABEL_A, "xbox360" },
 		{ "xboxone", 0x045e, 0x0b12, "Xbox Series X Controller", BUST_PAD_LABEL_A, "xboxone" },
 		{ "switch_pro", 0x057e, 0x2009, "Nintendo Switch Pro Controller", BUST_PAD_LABEL_B, "switch" },
@@ -158,6 +159,29 @@ int main(void)
 		}
 		CHECK(th[0] >= 11 && th[0] < 24, "in the frame the icon's smallest level (%u lines)", th[0]);
 		CHECK(th[1] >= 44, "in the layer its full picture (%u lines)", th[1]);
+		bust_gfx_destroy(r);
+	}
+	/* an icon made ready ahead: its texture is there before a draw, and the draw makes no other */
+	{
+		bust_renderer *const r = bust_gfx_create(512, 256);
+		int made[3] = { 0, 0, 0 };
+		for (int step = 0; step < 3; step++) {
+			if (step == 1) {
+				bust_padicons_warm(r, sw, BUST_BTN_BOTTOM, true, 13);
+			} else if (step == 2) {
+				bust_gfx_begin(r, 0);
+				bust_padicons_draw(r, sw, BUST_BTN_BOTTOM, true, 10, 10, 13, 0, 0x80, true);
+				bust_gfx_end(r);
+			}
+			for (u32 id = 1; id < 64; id++) {
+				bust_texture const *const t = bust_gfx_texture(r, id);
+				made[step] += t && t->h > 0;
+			}
+		}
+		CHECK(made[0] == 0 && made[1] == 1 && made[2] == 1, "an icon asked for ahead has its texture before its draw (%d, %d, %d)", made[0], made[1], made[2]);
+		bust_padicons_warm(r, sw, BUST_BTN_COUNT, true, 13);
+		bust_padicons_warm(r, sw, BUST_BTN_BOTTOM, true, 0);
+		bust_padicons_warm(NULL, sw, BUST_BTN_BOTTOM, true, 13);
 		bust_gfx_destroy(r);
 	}
 

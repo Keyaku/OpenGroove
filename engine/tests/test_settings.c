@@ -220,6 +220,40 @@ int main(void)
 	CHECK(bust_settings_filter(s) == BUST_FILTER_NEAREST, "CUSTOM presents nearest (the upscale filter is the PS1 types' alone)");
 	CHECK(bust_settings_ps1_colour(s) == 0, "CUSTOM restores the colour");
 
+	/* COLOUR DEPTH's third value, the frame in 16 bits: no type's own, not the console's colour, kept by the file and by
+	 * PS1 (CUSTOM)'s values */
+	{
+		bust_settings *const cd = bust_settings_create();
+		bust_settings_set_preset(cd, BUST_PRESET_ENHANCED);
+		bust_settings_set_colour_depth(cd, BUST_COLOUR_16);
+		CHECK(bust_settings_colour_depth(cd) == BUST_COLOUR_16 && !bust_settings_ps1_colour(cd) && bust_settings_preset(cd) == BUST_PRESET_CUSTOM,
+			"16-bit leaves ENHANCED and is not the console's colour");
+		bust_settings_set_colour_depth(cd, BUST_COLOUR_COUNT);
+		CHECK(bust_settings_colour_depth(cd) == BUST_COLOUR_16, "a depth past the last is not taken");
+		char const *const cp = "/tmp/bust-test-settings-depth.txt";
+		CHECK(bust_settings_save(cd, cp), "the save");
+		bust_settings *const cl = bust_settings_create();
+		bust_settings_load(cl, cp);
+		CHECK(bust_settings_colour_depth(cl) == BUST_COLOUR_16 && bust_settings_preset(cl) == BUST_PRESET_CUSTOM, "16-bit survives the file (%d)", bust_settings_colour_depth(cl));
+		FILE *const cf = fopen(cp, "a");
+		if (cf) {
+			fputs("ps1_colour 7\n", cf); fclose(cf);
+		}
+		bust_settings_load(cl, cp);
+		CHECK(bust_settings_colour_depth(cl) == BUST_COLOUR_16, "a file's depth past the last is not taken (%d)", bust_settings_colour_depth(cl));
+		remove(cp);
+		bust_settings_destroy(cl);
+		bust_settings_set_preset(cd, BUST_PRESET_PS1_CUSTOM);
+		CHECK(bust_settings_colour_depth(cd) == BUST_COLOUR_PS1, "PS1 (CUSTOM) starts with the console's colour");
+		bust_settings_set_colour_depth(cd, BUST_COLOUR_16);
+		CHECK(bust_settings_preset(cd) == BUST_PRESET_PS1_CUSTOM, "16-bit by hand keeps PS1 (CUSTOM)");
+		bust_settings_set_preset(cd, BUST_PRESET_ENHANCED);
+		CHECK(bust_settings_colour_depth(cd) == BUST_COLOUR_24, "ENHANCED is 24-bit");
+		bust_settings_set_preset(cd, BUST_PRESET_PS1_CUSTOM);
+		CHECK(bust_settings_colour_depth(cd) == BUST_COLOUR_16, "PS1 (CUSTOM) brings its 16-bit back (%d)", bust_settings_colour_depth(cd));
+		bust_settings_destroy(cd);
+	}
+
 	/* PS1 (CUSTOM): ORIGINAL's values, a hand change keeps the type, and its values come back after another type */
 	{
 		bust_settings *const pc = bust_settings_create();
@@ -637,6 +671,123 @@ int main(void)
 		bust_settings_set_preset(ph, BUST_PRESET_ORIGINAL);
 		CHECK(bust_settings_dither(ph) == 1, "a phone under PS1 ORIGINAL: dithered");
 		bust_settings_destroy(ph);
+	}
+
+	/* A machine of one graphics set: the PS1 look's values on the engine's rasteriser, the console's colour and the frame
+	 * for its screen, whatever the settings held, a graphics type or a file says; RENDER ASPECT and DITHERING stay the
+	 * player's, through a file and a reset */
+	{
+		bust_settings *const d = bust_settings_create();
+		bust_settings_set_preset(d, BUST_PRESET_ENHANCED);
+		bust_settings_set_tex_upscale(d, 3);
+		bust_settings_set_font_smooth(d, BUST_FONT_SMOOTH_ON);
+		bust_settings_set_vsync(d, 0);
+		char const *const fp = "/tmp/bust-test-settings-fixed.txt";
+		CHECK(bust_settings_save(d, fp), "the save");
+		bust_display_mode const m = { 480, 272, 60 };
+		bust_settings_set_display_modes(d, &m, 1, 480, 272);
+		CHECK(!bust_settings_fixed_set(d), "no fixed set unless told");
+		bust_settings_set_fixed_set(d, true);
+		#define FIXED(S) (bust_settings_fixed_set(S) && bust_settings_ps1_look(S) && bust_settings_ps1_colour(S) && bust_settings_render_scale(S) == 1 \
+			&& bust_settings_projection(S) == BUST_PROJECTION_ORIGINAL && bust_settings_depth(S) == BUST_DEPTH_KIND_SORT \
+			&& bust_settings_texturing(S) == BUST_TEXTURING_AFFINE && bust_settings_lighting(S) == BUST_LIGHTING_ORIGINAL \
+			&& bust_settings_fog(S) == BUST_FOG_ORIGINAL && bust_settings_renderer(S) == BUST_RENDERER_SOFTWARE \
+			&& bust_settings_filter(S) == BUST_FILTER_NEAREST && bust_settings_present_mode(S) == BUST_PRESENT_FIT \
+			&& bust_settings_tex_upscale(S) == BUST_TEX_UPSCALE_OFF && bust_settings_font_smooth(S) == BUST_FONT_SMOOTH_OFF && bust_settings_vsync(S) == 1)
+		CHECK(FIXED(d), "the set over ENHANCED's values (type %d, depth %d, scale %d)", bust_settings_preset(d), bust_settings_colour_depth(d), bust_settings_render_scale(d));
+		CHECK(bust_settings_aspect(d) == BUST_ASPECT_FILL && !bust_settings_dither(d), "the aspect and the dither as they stood (%d, %d)", bust_settings_aspect(d), bust_settings_dither(d));
+		int w = 0, h = 0;
+		bust_settings_resolution(d, &w, &h);
+		CHECK(w == 452 && h == 256, "the frame for a 480 x 272 screen, whatever the window's size held: %d x %d", w, h);
+		bust_settings_set_aspect(d, BUST_ASPECT_4_3);
+		bust_settings_resolution(d, &w, &h);
+		CHECK(FIXED(d) && bust_settings_aspect(d) == BUST_ASPECT_4_3 && w == 512 && h == 256, "4:3 chosen: the set stays, the console's frame (%d x %d)", w, h);
+		bust_settings_set_dither(d, 1);
+		CHECK(FIXED(d) && bust_settings_dither(d) == 1, "the dither turned on: the set stays");
+		bust_settings_set_preset(d, BUST_PRESET_ENHANCED);
+		CHECK(FIXED(d) && bust_settings_dither(d) == 1 && bust_settings_aspect(d) == BUST_ASPECT_4_3, "a graphics type is not taken");
+		bust_settings *const r = bust_settings_defaults(d);
+		CHECK(r && FIXED(r) && !bust_settings_dither(r) && bust_settings_aspect(r) == BUST_ASPECT_FILL, "a reset: the set, a fresh file's aspect and no dither");
+		bust_settings_destroy(r);
+		CHECK(bust_settings_load(d, fp), "ENHANCED's file read");
+		CHECK(FIXED(d) && bust_settings_aspect(d) == BUST_ASPECT_FILL && !bust_settings_dither(d), "a file of other values: the set, the file's aspect and dither");
+		bust_settings_set_aspect(d, BUST_ASPECT_4_3);
+		bust_settings_set_dither(d, 1);
+		CHECK(bust_settings_save(d, fp), "the save");
+		bust_settings *const l = bust_settings_create();
+		bust_settings_set_fixed_set(l, true);
+		CHECK(bust_settings_load(l, fp) && FIXED(l) && bust_settings_aspect(l) == BUST_ASPECT_4_3 && bust_settings_dither(l) == 1, "the player's two rows survive the file");
+		/* its FRAME RATE is the round's: 30 keeps the console's pictures, the screen's 60 draws every pass */
+		int hz[BUST_RENDER_RATES_MAX];
+		bust_settings_set_display_modes(l, &m, 1, 480, 272);
+		int const rates = bust_settings_rate_choices(l, hz, BUST_RENDER_RATES_MAX);
+		CHECK(rates == 2 && hz[0] == BUST_RENDER_RATE_HALF && hz[1] == 60, "the set's rates on a 60 Hz screen: 30 and 60 (%d: %d, %d)", rates, hz[0], rates > 1 ? hz[1] : 0);
+		CHECK(bust_settings_render_hz(l) == 60 && !bust_settings_console_pace(l), "at 60 the round is drawn every pass");
+		bust_settings_set_render_rate(l, BUST_RENDER_RATE_HALF);
+		CHECK(FIXED(l) && bust_settings_render_hz(l) == BUST_RENDER_RATE_HALF && bust_settings_console_pace(l), "at 30 the console's pictures");
+		bust_settings_set_render_rate(l, 60);
+		CHECK(FIXED(l) && !bust_settings_console_pace(l), "and back");
+		bust_settings_set_fixed_set(l, false);
+		bust_settings_set_preset(l, BUST_PRESET_ORIGINAL);
+		CHECK(bust_settings_render_hz(l) == 60 && bust_settings_console_pace(l), "without the set the PS1 type keeps the console's pictures at 60");
+		bust_settings_set_preset(l, BUST_PRESET_PERFORMANCE);
+		CHECK(!bust_settings_console_pace(l), "and another type never has them");
+		#undef FIXED
+		remove(fp);
+		bust_settings_destroy(l);
+		bust_settings_destroy(d);
+	}
+
+	/* A machine whose processor's clock the system grants: no row and nothing in the file; under the lowest clock that
+	 * keeps a round's FRAME RATE a round is drawn at 30 and the menus at FRAME RATE */
+	{
+		char const *const fp = "/tmp/bust-test-settings-clock.txt";
+		bust_display_mode const m = { 480, 272, 60 };
+		bust_settings *const l = bust_settings_create();
+		CHECK(bust_settings_clock(l) == 0 && !bust_settings_round_slowed(l) && bust_settings_round_hz(l) == bust_settings_render_hz(l),
+			"no clock unless told: no round slowed");
+		bust_settings_set_fixed_set(l, true);
+		bust_settings_set_display_modes(l, &m, 1, 480, 272);
+		bust_settings_set_clock(l, 333, 266);
+		CHECK(bust_settings_clock(l) == 333, "the clock told (%d)", bust_settings_clock(l));
+		CHECK(bust_settings_render_hz(l) == 60 && bust_settings_round_hz(l) == 60 && !bust_settings_round_slowed(l) && !bust_settings_console_pace(l),
+			"at it a round is drawn at FRAME RATE");
+		bust_settings_set_clock(l, 266, 266);
+		CHECK(bust_settings_clock(l) == 266 && bust_settings_round_hz(l) == 60 && !bust_settings_console_pace(l), "and at the lowest that keeps a round's rate");
+		bust_settings_set_clock(l, 222, 266);
+		CHECK(bust_settings_clock(l) == 222 && bust_settings_round_slowed(l) && bust_settings_round_hz(l) == BUST_ROUND_HZ_SLOW
+			&& bust_settings_render_hz(l) == 60 && bust_settings_console_pace(l) && !bust_settings_console_pace_menus(l),
+			"under it: a round at 30, the console's pictures, FRAME RATE still 60 and the menus drawn every pass");
+		bust_settings_set_render_rate(l, BUST_RENDER_RATE_HALF);
+		CHECK(!bust_settings_round_slowed(l) && bust_settings_round_hz(l) == BUST_RENDER_RATE_HALF && bust_settings_console_pace(l), "FRAME RATE 30: nothing to slow");
+		bust_settings_set_render_rate(l, 60);
+		bust_settings_set_clock(l, 222, 222);
+		CHECK(!bust_settings_round_slowed(l) && bust_settings_round_hz(l) == 60, "a round that holds FRAME RATE at this clock is not slowed");
+		bust_settings_set_clock(l, 222, 266);
+		CHECK(bust_settings_save(l, fp), "the save");
+		{
+			char line[256];
+			bool named = false;
+			FILE *const in = fopen(fp, "r");
+			while (in && fgets(line, sizeof line, in)) {
+				named = named || strstr(line, "clock") != NULL;
+			}
+			if (in) {
+				fclose(in);
+			}
+			CHECK(in && !named, "the file names no clock");
+		}
+		bust_settings *const f = bust_settings_create();
+		CHECK(bust_settings_load(f, fp) && bust_settings_clock(f) == 0 && !bust_settings_round_slowed(f), "and a loaded file sets none");
+		bust_settings_set_clock(f, 222, 266);
+		bust_settings *const r = bust_settings_defaults(f);
+		CHECK(r && bust_settings_clock(r) == 222 && bust_settings_round_slowed(r), "a reset keeps the machine's clock");
+		bust_settings_destroy(r);
+		bust_settings_set_clock(f, 0, 0);
+		CHECK(bust_settings_clock(f) == 0 && !bust_settings_round_slowed(f), "the clock taken back");
+		bust_settings_destroy(f);
+		remove(fp);
+		bust_settings_destroy(l);
 	}
 
 	/* TEXTURE UPSCALING follows the graphics type: OFF on a fresh file (a phone's too), AUTO under ENHANCED, OFF under the

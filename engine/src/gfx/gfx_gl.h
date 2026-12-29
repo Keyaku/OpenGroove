@@ -66,6 +66,21 @@ bool bust_gl_texture_palette(bust_gl *g, u32 id, bust_texture const *t);
  * or w * h * 4 bytes of a direct one. Not under OpenGL ES 2.0 (bust_gl_reads_textures). */
 bool bust_gl_reads_textures(bust_gl const *g);
 bool bust_gl_texture_read(bust_gl *g, u32 id, u8 *out);
+/* The lite pipeline (gfx_gl.c "the lite pipeline's shaders"): what an OpenGL ES 2.0 context is drawn by where a fragment
+ * shader has no highp floats, and under BUST_GL_LITE=1. It holds no index plane and no palette: an indexed texture goes
+ * up resolved, a texture of 16-bit texels for each palette row a frame draws it under, made and kept up to date from the
+ * texture as the caller holds it, which bust_gl_set_texels_source names (`of`: the texture `id`, its index plane and
+ * palette in memory; NULL when there is none). bust_gl_texture, _rect and _palette then only mark what was written.
+ * bust_gl_lite_stats: the views held and their texels, and since the back end was made the views made and the texels
+ * resolved. */
+bool bust_gl_is_lite(bust_gl const *g);
+void bust_gl_set_texels_source(bust_gl *g, bust_texture const *(*of)(void *user, u32 id), void *user);
+void bust_gl_lite_stats(bust_gl const *g, int *views, long *texels, u32 *made, u32 *resolved);
+/* The lite pipeline's store, where the GPU's varyings place a texel in a texture wider than a view's (`reach`: that width,
+ * measured when the back end is made; 0, no store): the views' texels in one texture, which a frame's unblended polygons
+ * inside their textures are drawn from in one batch with the untextured ones (gpu_draw.h bust_gpu_store). Its image's
+ * size (0: none yet), the views ready in it, and the texels resolved into it since the back end was made. */
+void bust_gl_lite_store(bust_gl const *g, int *reach, int *w, int *h, int *views, u32 *resolved);
 /* Whether the context is an OpenGL ES one (the shaders are GLSL ES 3.00 then). */
 bool bust_gl_is_es(bust_gl const *g);
 /* An OpenGL ES 2.0 context (no shader effects there), and the context's kind by name for the log. */

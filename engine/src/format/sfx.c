@@ -18,6 +18,8 @@ struct bust_sfx {
 	void *user;
 	bust_sfx_play_ex_fn play_ex;
 	void *user_ex;
+	bust_sfx_play_vag_fn play_vag;
+	void *user_vag;
 	int master_num, master_den;            /* the stage's master volume (SPU main volume), 1 / 1 by default */
 	f32 slot_l[BUST_SFX_SLOTS], slot_r[BUST_SFX_SLOTS];   /* the factors of the cue last started on each named slot */
 };
@@ -44,24 +46,51 @@ static void cue_factors(bust_sound_cue const *const c, f32 *const l, f32 *const 
 
 static int times(int const v, f32 const f) { return (int)((f32)v * f + 0.5f); }
 
+/* Hands clip `s` to a player at `rate` and mixer volumes l / r (to 128): as its stored blocks when the player of those is
+ * set and the clip is kept that way, else as samples (decoded here when not resident), through the stereo player when
+ * `ex`, else the mono one at the louder side. False when the clip has no samples. */
+static bool start_clip(bust_sfx *const m, bust_sound const *const s, int const slot, u32 const rate, bool const ex, s32 const loop_start,
+	int const l, int const r)
+{
+	if (!s->frames) {
+		return false;
+	}
+	int const mono = l > r ? l : r;
+	if (m->play_vag && !s->pcm && s->src && s->src_kind == BUST_SOUND_VAG) {
+		m->play_vag(m->user_vag, slot, s->src, s->src_size, s->frames, rate, ex ? loop_start : -1, ex ? l : mono, ex ? r : mono);
+		return true;
+	}
+	s16 *owned;
+	s16 const *const pcm = bust_sound_samples(s, &owned);
+	if (!pcm) {
+		return false;
+	}
+	if (ex) {
+		m->play_ex(m->user_ex, slot, pcm, s->frames, rate, loop_start, l, r);
+	} else {
+		m->play(m->user, slot, pcm, s->frames, rate, mono);
+	}
+	bust_free(owned);
+	return true;
+}
+
 /* Starts a cue's clip at mixer volumes vl / vr (to 128) times its factors; a named slot keeps the factors for
  * bust_sfx_slot_volume. A looping clip on a named slot, or a side louder than the other, goes through the stereo
  * player. */
-static void start_cue(bust_sfx *const m, bust_sound_cue const *c, bust_sound const *s, s16 const *pcm, int const slot, bool const loop, int const vl,
+static bool start_cue(bust_sfx *const m, bust_sound_cue const *c, bust_sound const *s, int const slot, bool const loop, int const vl,
 	int const vr)
 {
 	f32 fl, fr;
 	cue_factors(c, &fl, &fr);
+	int const l = times(vl, fl), r = times(vr, fr);
+	bool const ex = m->play_ex && (loop || l != r);
+	if (!start_clip(m, s, slot, c->rate ? c->rate : s->rate, ex, loop ? s->loop_start : -1, l, r)) {
+		return false;
+	}
 	if (slot >= 0 && slot < BUST_SFX_SLOTS) {
 		m->slot_l[slot] = fl; m->slot_r[slot] = fr;
 	}
-	int const l = times(vl, fl), r = times(vr, fr);
-	u32 const rate = c->rate ? c->rate : s->rate;
-	if (m->play_ex && (loop || l != r)) {
-		m->play_ex(m->user_ex, slot, pcm, s->frames, rate, loop ? s->loop_start : -1, l, r);
-	} else {
-		m->play(m->user, slot, pcm, s->frames, rate, l > r ? l : r);
-	}
+	return true;
 }
 
 void bust_sfx_slot_volume(bust_sfx const *const m, int const slot, int *const vol_l, int *const vol_r)
@@ -162,10 +191,9 @@ void bust_sfx_mute_cue(u16 const cue, bool const mute)
 	}
 }
 
-/* A cue's clip: the side's own banks first, then the rest in registration order. True with its cue, sound and samples
- * (`owned` to free after); false when no bank has the cue, its sound is out of range or has no samples. */
-static bool resolve_cue(bust_sfx const *const m, u16 const cue, int const side, bust_sound_cue const **const cp, bust_sound const **const sp,
-	s16 const **const pcmp, s16 **owned)
+/* A cue's clip: the side's own banks first, then the rest in registration order. True with its cue and sound; false
+ * when no bank has the cue or its sound is out of range. */
+static bool resolve_cue(bust_sfx const *const m, u16 const cue, int const side, bust_sound_cue const **const cp, bust_sound const **const sp)
 {
 	for (int pass = 0; pass < 2; pass++) {
 		for (int i = 0; i < m->bank_count; i++) {
@@ -184,12 +212,7 @@ static bool resolve_cue(bust_sfx const *const m, u16 const cue, int const side, 
 			if (c->sound < 0 || c->sound >= b->count) {
 				return false;
 			}
-			bust_sound const *s = &b->sounds[c->sound];
-			s16 const *pcm = s->frames ? bust_sound_samples(s, owned) : NULL;
-			if (!pcm) {
-				return false;
-			}
-			*cp = c; *sp = s; *pcmp = pcm;
+			*cp = c; *sp = &b->sounds[c->sound];
 			return true;
 		}
 	}
@@ -206,41 +229,43 @@ bool bust_sfx_play_cue(bust_sfx *m, u16 cue, int const side, int const slot, int
 	}
 	bust_sound_cue const *c;
 	bust_sound const *s;
-	s16 const *pcm;
-	s16 *owned;
-	if (!resolve_cue(m, cue, side, &c, &s, &pcm, &owned)) {
+	if (!resolve_cue(m, cue, side, &c, &s)) {
 		return false;
 	}
 	int const v = volume >= 0 ? volume : c->volume;
 	/* a sample with VAG loop flags on a named voice slot repeats until that slot is stopped, as the SPU plays it (ROBO's
 	 * shots, 0x1b02: 0.27 s looping from sample 616 until the eighth shot fades); on any slot it plays once, as nothing
 	 * would stop it (SHOP's clip cue 0x1d03: what stops it in the original is not read). The mixer's volume runs to
-	 * 128. The players copy the samples. */
+	 * 128. The players copy the clip. */
 	int const mv = SCALE(m, v) * 128 / 127;
-	start_cue(m, c, s, pcm, slot, s->loop_start >= 0 && slot >= 0 && m->play_ex, mv, mv);
-	bust_free(owned);
-	return true;
+	return start_cue(m, c, s, slot, s->loop_start >= 0 && slot >= 0 && m->play_ex, mv, mv);
 }
 
 s16 *bust_sfx_cue_clip(bust_sfx const *m, u16 cue, u32 *const frames, u32 *const rate, int *const volume)
 {
 	bust_sound_cue const *c;
 	bust_sound const *s;
-	s16 const *pcm;
-	s16 *owned = NULL;
-	if (!m || !resolve_cue(m, cue, BUST_SFX_SIDE_ANY, &c, &s, &pcm, &owned)) {
+	if (!m || !resolve_cue(m, cue, BUST_SFX_SIDE_ANY, &c, &s) || !s->frames) {
 		return NULL;
 	}
-	s16 *const out = bust_alloc((size_t)s->frames * sizeof(s16));
-	if (out) {
-		f32 l, r;
-		cue_factors(c, &l, &r);
-		memcpy(out, pcm, (size_t)s->frames * sizeof(s16));
-		*frames = s->frames;
-		*rate = c->rate ? c->rate : s->rate;
-		*volume = times(SCALE(m, c->volume) * 128 / 127, l > r ? l : r);
+	s16 *owned = NULL;
+	s16 const *const pcm = bust_sound_samples(s, &owned);
+	if (!pcm) {
+		return NULL;
 	}
-	bust_free(owned);
+	s16 *out = owned;   /* a clip decoded here is the copy */
+	if (!out) {
+		out = bust_alloc((size_t)s->frames * sizeof(s16));
+		if (!out) {
+			return NULL;
+		}
+		memcpy(out, pcm, (size_t)s->frames * sizeof(s16));
+	}
+	f32 l, r;
+	cue_factors(c, &l, &r);
+	*frames = s->frames;
+	*rate = c->rate ? c->rate : s->rate;
+	*volume = times(SCALE(m, c->volume) * 128 / 127, l > r ? l : r);
 	return out;
 }
 
@@ -254,21 +279,29 @@ bool bust_sfx_play_cue_ex(bust_sfx *const m, u16 const cue, int const side, int 
 	}
 	bust_sound_cue const *c;
 	bust_sound const *s;
-	s16 const *pcm;
-	s16 *owned;
-	if (!resolve_cue(m, cue, side, &c, &s, &pcm, &owned)) {
+	if (!resolve_cue(m, cue, side, &c, &s)) {
 		return false;
 	}
 	f32 fl, fr;
 	cue_factors(c, &fl, &fr);
+	/* a looping clip repeats on a named slot alone, as bust_sfx_play_cue's (nothing would stop it elsewhere) */
+	if (!start_clip(m, s, slot, c->rate ? c->rate : s->rate, true, slot >= 0 ? s->loop_start : -1,
+			times(SCALE(m, vol_l) * 128 / 127, fl), times(SCALE(m, vol_r) * 128 / 127, fr))) {
+		return false;
+	}
 	if (slot >= 0 && slot < BUST_SFX_SLOTS) {
 		m->slot_l[slot] = fl; m->slot_r[slot] = fr;
 	}
-	/* a looping clip repeats on a named slot alone, as bust_sfx_play_cue's (nothing would stop it elsewhere) */
-	m->play_ex(m->user_ex, slot, pcm, s->frames, c->rate ? c->rate : s->rate, slot >= 0 ? s->loop_start : -1,
-		times(SCALE(m, vol_l) * 128 / 127, fl), times(SCALE(m, vol_r) * 128 / 127, fr));
-	bust_free(owned);
 	return true;
+}
+
+void bust_sfx_set_player_vag(bust_sfx *const m, bust_sfx_play_vag_fn const fn, void *const user)
+{
+	if (!m) {
+		return;
+	}
+	m->play_vag = fn;
+	m->user_vag = user;
 }
 
 void bust_sfx_set_player_ex(bust_sfx *const m, bust_sfx_play_ex_fn const fn, void *const user)
@@ -303,15 +336,8 @@ bool bust_sfx_play(bust_sfx *const m, int const vag, int const volume)
 	if (vag < 1 || vag > m->bank->count) {
 		return false;
 	}
-	bust_sound const *const s = &m->bank->sounds[vag - 1];
-	s16 *owned;
-	s16 const *const pcm = s->frames ? bust_sound_samples(s, &owned) : NULL;
-	if (!pcm) {
-		return false;
-	}
-	m->play(m->user, -1, pcm, s->frames, s->rate, SCALE(m, volume) * 128 / 127);
-	bust_free(owned);
-	return true;
+	int const v = SCALE(m, volume) * 128 / 127;
+	return start_clip(m, &m->bank->sounds[vag - 1], -1, m->bank->sounds[vag - 1].rate, false, -1, v, v);
 }
 
 int bust_sfx_count(bust_sfx const *const m)

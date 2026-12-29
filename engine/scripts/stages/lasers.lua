@@ -19,8 +19,7 @@ local M = {}
 local SPARKS, SPRITES = 128, 128
 
 
-local function lround(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
-local function rsin(a) return lround(math.sin((a & 0xfff) * math.pi / 2048.0) * 4096.0) end
+local rsin = bust.math.sin   -- the EXE's table: the rounded sine of a 4096th of a turn, x 4096
 local function rcos(a) return rsin(a + 0x400) end
 local function trunc(x) return x >= 0 and math.floor(x) or -math.floor(-x) end
 
@@ -30,6 +29,8 @@ local function urand(self, n) if n == 0 then return 0 end local r = self.rng:nex
 
 local function u8at(t, i) return t[i + 1] or 0 end
 local function s16at(t, i) return s16((t[i + 1] or 0) | ((t[i + 2] or 0) << 8)) end
+-- the cell at byte o of a table of cells: u, v, w, h
+local function cell_at(t, o) return u8at(t, o), u8at(t, o + 2), s16at(t, o + 4), s16at(t, o + 6) end
 
 function M.init(self, ctx)
 	self.rng = bust.math.shared_rng() or bust.math.rng(1)
@@ -37,8 +38,18 @@ function M.init(self, ctx)
 	self.prev = { { 0, 0, 0 }, { 0, 0, 0 } }
 	self.beams = {}
 	self.sparks, self.sprites = {}, {}
-	for i = 0, SPARKS - 1 do self.sparks[i] = { alive = false } end
-	for i = 0, SPRITES - 1 do self.sprites[i] = { alive = false } end
+	-- the records are made once with every field (a table that gains fields later is laid out again each time)
+	for i = 0, SPARKS - 1 do
+		self.sparks[i] = { alive = false, on = false, cell = 0, fade = 0, scale = 0, timer = 0, dur = 0, marks = 0, pos = { 0, 0, 0 }, vel = { 0, 0, 0 } }
+	end
+	for i = 0, SPRITES - 1 do
+		self.sprites[i] = { alive = false, fade = 0, age = 0, kind = 0, row = 0, scale = 0, spin = 0, ax = 0, az = 0, dax = 0, daz = 0, rx = 0, rz = 0,
+			cx = 0, y = 0, cz = 0 }
+	end
+	-- what the sets show: a record is taken off once, when its spark, sprite or beam ends
+	self.beam_on, self.spark_on, self.sprite_on = {}, {}, {}
+	-- each beam's three points, written a frame of a sweep (self.beams lists the ones to draw)
+	self.beam_pts = { { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } }, { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } } }
 	local p = self.params
 	self.sheet = bust.vram.texture(p.sheet[1], p.sheet[2])
 	self.sprite_tex = bust.vram.composed_texture(p.image_tim, p.clut_tim)
@@ -67,51 +78,68 @@ local function spark(self, x, z, scale, delay, dur, vx, vy, vz)
 	local s = new_spark(self)
 	if not s then return end
 	s.scale, s.timer, s.dur = scale, delay, dur
-	s.pos = { x, 0, z }
-	s.vel = { vx, vy, vz }
+	local pos, vel = s.pos, s.vel
+	pos[1], pos[2], pos[3], vel[1], vel[2], vel[3] = x, 0, z, vx, vy, vz
 	s.marks = 0
 end
 
 local function show(self)
-	local p = self.params
+	local p, scene = self.params, bust.scene
+	local beam_set, beam_on = self.beam_set, self.beam_on
 	for b = 1, 2 do
 		local q = self.beams[b]
 		if q then
-			bust.scene.tri(self.beam_set, b, q[1][1], q[1][2], q[1][3], q[2][1], q[2][2], q[2][3], q[3][1], q[3][2], q[3][3], "additive",
+			scene.tri(beam_set, b, q[1][1], q[1][2], q[1][3], q[2][1], q[2][2], q[2][3], q[3][1], q[3][2], q[3][3], "additive",
 				0, 0, 0x80, 0, 0, 0x20, 0, 0, 0, 0, 0x80, 0xff)
-		else bust.scene.tri_off(self.beam_set, b) end
+			beam_on[b] = true
+		elseif beam_on[b] then
+			scene.tri_off(beam_set, b)
+			beam_on[b] = false
+		end
 	end
+	local set, on, sheet, cells = self.spark_set, self.spark_on, self.sheet, p.cells
 	for i = 0, SPARKS - 1 do
-		local s = self.sparks[i]
-		if self.sheet ~= 0 and s.alive and s.on then
-			local o = s.cell * 8
-			local u, v, w, h = u8at(p.cells, o), u8at(p.cells, o + 2), s16at(p.cells, o + 4), s16at(p.cells, o + 6)
+		local s, n = self.sparks[i], i + 1
+		if sheet ~= 0 and s.alive and s.on then
+			local u, v, w, h = cell_at(cells, s.cell * 8)
+			local pos, fade = s.pos, s.fade & 0xff
 			if (s.marks or 0) <= 1 then   -- placed anew until its second move (a spawn: not blended before it)
-				bust.scene.billboard(self.spark_set, i + 1, s.pos[1], s.pos[2], s.pos[3], u, v, w, h, s.scale, s.cell, -1, self.sheet, "additive")
+				scene.billboard(set, n, pos[1], pos[2], pos[3], u, v, w, h, s.scale, s.cell, -1, sheet, "additive")
 			else
-				bust.scene.billboard_at(self.spark_set, i + 1, s.pos[1], s.pos[2], s.pos[3])
-				bust.scene.billboard_cell(self.spark_set, i + 1, u, v, w, h)
-				bust.scene.billboard_row(self.spark_set, i + 1, s.cell)
+				scene.billboard_at(set, n, pos[1], pos[2], pos[3])
+				scene.billboard_cell(set, n, u, v, w, h)
+				scene.billboard_row(set, n, s.cell)
 			end
-			bust.scene.billboard_colour(self.spark_set, i + 1, s.fade & 0xff, s.fade & 0xff, s.fade & 0xff)
-		else bust.scene.billboard_off(self.spark_set, i + 1) end
+			scene.billboard_colour(set, n, fade, fade, fade)
+			on[i] = true
+		elseif on[i] then
+			scene.billboard_off(set, n)
+			on[i] = false
+		end
 	end
+	set, on, cells = self.sprite_set, self.sprite_on, p.sprites
+	local tex = self.sprite_tex
 	for i = 0, SPRITES - 1 do
-		local f = self.sprites[i]
-		if self.sprite_tex ~= 0 and f.alive then
-			local o = u8at(p.sprites, 0x20 + (f.age >> 4) + f.kind * 2) * 8
-			local u, v, w, h = u8at(p.sprites, o), u8at(p.sprites, o + 2), s16at(p.sprites, o + 4), s16at(p.sprites, o + 6)
-			bust.scene.billboard_at(self.sprite_set, i + 1, 0, f.y, 0, f.spin, f.ax, f.az)
-			bust.scene.billboard_cell(self.sprite_set, i + 1, u, v, w, h)
-			bust.scene.billboard_colour(self.sprite_set, i + 1, f.fade & 0xff, f.fade & 0xff, f.fade & 0xff)
-			bust.scene.billboard_show(self.sprite_set, i + 1, true)
-		else bust.scene.billboard_off(self.sprite_set, i + 1) end
+		local f, n = self.sprites[i], i + 1
+		if tex ~= 0 and f.alive then
+			local u, v, w, h = cell_at(cells, u8at(cells, 0x20 + (f.age >> 4) + f.kind * 2) * 8)
+			local fade = f.fade & 0xff
+			scene.billboard_at(set, n, 0, f.y, 0, f.spin, f.ax, f.az)
+			scene.billboard_cell(set, n, u, v, w, h)
+			scene.billboard_colour(set, n, fade, fade, fade)
+			scene.billboard_show(set, n, true)
+			on[i] = true
+		elseif on[i] then
+			scene.billboard_off(set, n)
+			on[i] = false
+		end
 	end
 end
 
 function M.frame(self, ctx, dt)
 	if dt == 0 then return end
-	self.beams = {}
+	local beams = self.beams
+	beams[1], beams[2] = nil, nil
 	if self.state == 0 then
 		if ctx.tier ~= 0 then self.state, self.angle = 1, 0x500 end
 	elseif self.state < 3 then
@@ -120,11 +148,14 @@ function M.frame(self, ctx, dt)
 		local tx = trunc(rsin(self.angle) * 2000 / 4096)
 		local tz = trunc(rcos(self.angle) * -3000 / 4096)
 		for b = 0, 1 do
-			local p0 = { b == 0 and 600 or -600, 0x898, -5100 }
-			local p1 = { b == 0 and tx or -tx, 0, tz }
-			local p2 = self.state == 1 and p1 or self.prev[b + 1]
-			self.beams[#self.beams + 1] = { p0, p1, p2 }
-			self.prev[b + 1] = p1
+			local q, prev, x = self.beam_pts[b + 1], self.prev[b + 1], b == 0 and tx or -tx
+			local p0, p1, p2 = q[1], q[2], q[3]
+			p0[1], p0[2], p0[3] = b == 0 and 600 or -600, 0x898, -5100
+			p1[1], p1[2], p1[3] = x, 0, tz
+			-- the third point is the second of the frame before (the second itself at a sweep's first frame)
+			if self.state == 1 then p2[1], p2[2], p2[3] = x, 0, tz else p2[1], p2[2], p2[3] = prev[1], prev[2], prev[3] end
+			prev[1], prev[2], prev[3] = x, 0, tz
+			beams[b + 1] = q
 		end
 		if self.state == 1 then self.state = 2 end
 		if not self.done then
@@ -160,7 +191,8 @@ function M.frame(self, ctx, dt)
 				if s.timer < 0 then s.on, s.cell, s.fade, s.timer = true, 0, 0x80, s.dur end
 			else
 				s.marks = (s.marks or 0) + 1
-				for c = 1, 3 do s.pos[c] = s16(s.pos[c] + s.vel[c]) end
+				local pos, vel = s.pos, s.vel
+				pos[1], pos[2], pos[3] = s16(pos[1] + vel[1]), s16(pos[2] + vel[2]), s16(pos[3] + vel[3])
 				if s.cell < 15 then
 					local c = idiv((s.dur - s.timer) * 15, s.dur)
 					s.cell = c < 0 and 0 or c > 15 and 15 or c

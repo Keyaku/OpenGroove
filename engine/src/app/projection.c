@@ -27,40 +27,6 @@ enum {
  * a sum of two of these, shifted right by 3. */
 enum { ORIG_ZSF = 0x155 };
 
-/* The GTE's perspective divide (RTPS/RTPT): n = min(0x1ffff, H / SZ3 * 0x10000),
- * computed by the hardware's Newton-Raphson on the UNR table rather than an
- * exact quotient. unr[i] = max(0, (0x40000 / (i + 0x100) + 1) / 2 - 0x101),
- * i = 0..0x100 (the formula the emulator's table also uses). The divide
- * saturates to 0x1ffff when H >= 2 * SZ3 (SZ3 = 0 included). */
-static u8 unr_tab[257];
-static int unr_ready;
-
-s32 bust_gte_div(u32 const h, u32 sz3)
-{
-	if (!unr_ready) {
-		for (int i = 0; i <= 0x100; i++) {
-			s32 const v = (0x40000 / (i + 0x100) + 1) / 2 - 0x101;
-			unr_tab[i] = (u8)(v < 0 ? 0 : v);
-		}
-		unr_ready = 1;
-	}
-	sz3 &= 0xffff;
-	if (h >= sz3 * 2) {
-		return 0x1ffff;
-	}
-	int z = 0;
-	while (!(sz3 & (0x8000u >> z))) {
-		z++;   /* count_leading_zeros16 */
-	}
-	u32 const n = h << z;
-	s32 const d = (s32)(sz3 << z);               /* 0x8000..0xffff */
-	s32 const u = unr_tab[((d & 0x7fff) + 0x40) >> 7] + 0x101;
-	s32 const r = ((0x80 - u * d) >> 8) & 0x1ffff;
-	u32 const recip = (u32)((u * r + 0x80) >> 8);
-	u64 const res = ((u64)recip * n + 0x8000) >> 16;
-	return res > 0x1ffff ? 0x1ffff : (s32)res;
-}
-
 static s32 orig_div_at(s32 sz3, s32 const h) { return bust_gte_div((u32)h, (u32)sz3); }
 
 
@@ -82,7 +48,7 @@ static void orig_matrix(mat4 const *const world, s32 im[3][4])
 {
 	for (int i = 0; i < 3; i++) {
 		for (int j = 0; j < 4; j++) {
-			im[i][j] = (s32)lrintf(world->m[i][j] * 4096.0f);
+			im[i][j] = bust_lrintf(world->m[i][j] * 4096.0f);
 		}
 	}
 }
@@ -212,11 +178,20 @@ static void overlay_project(bust_projection const *const p, mat4 const *const wo
 	orig_finish(p, mac, 1, out);
 }
 
+static void overlay_project_im(bust_projection const *const p, s32 const im[3][4], vec3 const vertex, bust_projected *const out)
+{
+	s32 mac[3];
+	orig_mac_im(im, vertex, mac);
+	orig_finish(p, mac, 1, out);
+}
+
 bust_projection bust_projection_overlay(void)
 {
 	bust_projection p;
 	memset(&p, 0, sizeof p);
 	p.project = overlay_project;
+	p.matrix = orig_matrix;
+	p.project_im = overlay_project_im;
 	p.destroy = NULL;
 	p.user = NULL;
 	p.x_shift = 0;

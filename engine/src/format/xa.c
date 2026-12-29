@@ -130,13 +130,13 @@ static void decode_group(bust_xa_decoder *const d, int const ch, u8 const *const
 				s -= 16;
 			}
 
+			/* within 32 bits: the history is 16 bits, the filters' gains under 128, the nibble's term 16 bits */
 			s32 const shifted = (s * 4096) >> range;
-			s64 const v = (s64)shifted
-				+ ((((s64)k0 * p1[0]) + ((s64)k1 * p2[0]) + 32) >> 6);
+			s32 const v = shifted + ((k0 * p1[0] + k1 * p2[0] + 32) >> 6);
 
 			/* The output and the history are both the value clipped to
 			 * 16 bits, as the hardware's and ffmpeg's adpcm_xa. */
-			s64 o = v;
+			s32 o = v;
 			if (o > 32767) {
 				o = 32767;
 			}

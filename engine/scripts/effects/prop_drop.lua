@@ -219,8 +219,9 @@ end
 -- 11): sets in that order (the attack draw pairs its quads by their place), written after the hooks that change them
 -- (.claude/docs/engine/CONTENT.md "Retained objects")
 local ART = {}   -- the effect texture's origin and cells by side, from the event's art (not the state: the look-ahead copies that)
+local NO_ART = { tex_u = 0, tex_v = 0, cells = {} }
 local function show(self)
-	local art = ART[self.side] or { tex_u = 0, tex_v = 0, cells = {} }
+	local art = ART[self.side] or NO_ART
 	for rr = 1, 2 do
 		local rc, ring, bub = self.rec[rr], self.rings[rr], self.bubs[rr]
 		local on = rr <= self.recs

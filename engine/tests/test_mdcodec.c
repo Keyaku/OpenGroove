@@ -262,6 +262,91 @@ static void test_damaged(void)
 
 /* ── a movie's file ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
+/* Bytes in memory as a source of reads (pack/pack.h bust_io). */
+typedef struct { u8 const *d; size_t n; } mem_src;
+
+static size_t mem_read_at(void *const user, u64 const offset, void *const buf, size_t const n)
+{
+	mem_src const *const m = user;
+	if (offset >= m->n) {
+		return 0;
+	}
+	size_t const k = n < m->n - (size_t)offset ? n : m->n - (size_t)offset;
+	memcpy(buf, m->d + offset, k);
+	return k;
+}
+
+/* The sound of `a` up to `upto` frames in all (`*na` so far) into pa, in blocks as a mixer asks for them; a movie read as
+ * it plays gives nothing until its thread has the sector, so the pull waits, a second at most. */
+static bool pull_sound(bust_str *const a, s16 *const pa, u32 *const na, u32 const upto, bool *const end)
+{
+	struct timespec const nap = { 0, 100000 };
+	for (int idle = 0; *na < upto && !*end; ) {
+		u32 const want = upto - *na < 1000 ? upto - *na : 1000;
+		u32 const got = bust_str_read_audio(a, pa + (size_t)*na * 2, want, end);
+		*na += got;
+		if (!got && !*end) {
+			if (++idle > 10000) {
+				return false;
+			}
+			nanosleep(&nap, NULL);
+		}
+	}
+	return true;
+}
+
+/* A reader that takes the movie as it plays, from `src` (a chunked entry, or the raw sectors as a tree's file holds
+ * them), beside one over the sectors in memory: the same frames in the same places, and (`sound`) the same sound when
+ * it is pulled as the frames go. A reader keeps the sound of the frames' chunk and the one before: with chunks shorter
+ * than a frame the sound cannot follow the frames a frame at a time, and is not compared. */
+static bool same_streamed(u8 const *const src, size_t const src_n, u8 const *const raw, size_t const raw_n, bool const sound)
+{
+	mem_src m = { src, src_n };
+	bust_io const io = { &m, mem_read_at, NULL, src_n };
+	u8 *const copy = bust_alloc(raw_n), *const copy2 = bust_alloc(raw_n);
+	memcpy(copy, raw, raw_n);
+	memcpy(copy2, raw, raw_n);
+	bust_str *a = bust_str_open_stream(&io), *b = bust_str_open_owned(copy, raw_n), *c = bust_str_open_owned(copy2, raw_n);
+	bool same = a && b && c && bust_str_sector_count(a) == bust_str_sector_count(b);
+	u32 nb = 0, rb = 0, na = 0, nc = 0;
+	s16 *const pb = b ? bust_str_decode_audio(b, &nb, &rb) : NULL;
+	s16 *const pa = bust_alloc(((size_t)nb + 1) * 2 * sizeof(s16)), *const pc = bust_alloc(((size_t)nb + 1) * 2 * sizeof(s16));
+	u32 none = 0;
+	same = same && (!sound || bust_str_audio_rate(a) == (pb ? rb : 0)) && bust_str_audio_rate(b) == (pb ? rb : 0) && !bust_str_decode_audio(a, &nc, &none);
+	/* the sound sectors, each of which holds as many frames as the others */
+	u32 const sectors = (u32)(raw_n / BUST_CD_SECTOR);
+	u32 sounds = 0, before = 0, at = 0;
+	for (u32 i = 0; i < sectors; i++) {
+		sounds += (raw[(size_t)i * BUST_CD_SECTOR + 18] & 0x04) != 0;
+	}
+	bool end = false;
+	bust_str_frame fa, fb;
+	u32 frames = 0;
+	while (same && bust_str_next_frame(b, &fb)) {
+		same = bust_str_next_frame(a, &fa) && fa.number == fb.number && fa.first_sector == fb.first_sector && fa.width == fb.width
+			&& fa.height == fb.height && fa.size == fb.size && !memcmp(fa.bits, fb.bits, fa.size);
+		/* the sound of the sectors before the frame's first, as a player's mixer has pulled it by then */
+		for (; at < fb.first_sector; at++) {
+			before += (raw[(size_t)at * BUST_CD_SECTOR + 18] & 0x04) != 0;
+		}
+		same = same && (!sound || !sounds || pull_sound(a, pa, &na, (u32)((u64)nb * before / sounds), &end));
+		frames++;
+	}
+	same = same && frames > 0 && !bust_str_next_frame(a, &fa);
+	same = same && (!sound || (pull_sound(a, pa, &na, nb + 1, &end) && end && na == nb && (!nb || !memcmp(pa, pb, (size_t)nb * 2 * sizeof(s16)))));
+	/* the sectors in memory give the same sound to a pull */
+	end = false;
+	nc = 0;
+	same = same && pull_sound(c, pc, &nc, nb + 1, &end) && end && nc == nb && (!nb || !memcmp(pc, pb, (size_t)nb * 2 * sizeof(s16)));
+	bust_free(pa);
+	bust_free(pb);
+	bust_free(pc);
+	bust_str_close(a);
+	bust_str_close(b);
+	bust_str_close(c);
+	return same;
+}
+
 /* Sectors by the rule from a hand-written packed form (as test_cdsector.c): `kinds` says each one's form (0: Form 1). */
 static u8 *sectors_make(u8 const *kinds, u32 n)
 {
@@ -310,6 +395,93 @@ static void chunk_write(u8 *sector, u32 const chunk, u32 const chunks, u32 frame
 	size_t const from = (size_t)chunk * 2016, n = size > from ? (size - from > 2016 ? 2016 : size - from) : 0;
 	memcpy(d + 32, bits + from, n);
 	sums_again(sector);
+}
+
+/* The chunked entry of the file built in test_movie (`whole`: its whole entry's length): every chunk length, with the
+ * coder and without, whole and a chunk at a time; then damage. */
+static void test_chunks(u8 const *const raw, u32 const n, size_t const whole)
+{
+	static u32 const pers[] = { 1, 2, 4, 7, 150 };
+	size_t const raw_n = (size_t)n * BUST_CD_SECTOR;
+	for (int coded = 0; coded < 2; coded++) {
+		for (size_t p = 0; p < sizeof pers / sizeof pers[0]; p++) {
+			u32 const per = pers[p], chunks = (n + per - 1) / per;
+			size_t mn = 0, bn = 0;
+			u8 *const mov = bust_movie_pack_chunks(raw, n, per, coded != 0, &mn);
+			bust_movie_head h;
+			CHECK(mov && bust_movie_is(mov, mn) && bust_movie_head_read(mov, mn, &h) && h.sectors == n && h.per == per && h.chunks == chunks,
+				"%u sectors a chunk%s: the file packs in chunks", per, coded ? "" : ", no coder");
+			if (!mov) {
+				continue;
+			}
+			if (coded && per == 150) {
+				CHECK(mn < whole + 256, "one chunk is the whole entry's size or near it (%u bytes, %u)", (unsigned)mn, (unsigned)whole);
+			}
+			u8 *back = bust_movie_unpack(mov, mn, true, &bn);
+			CHECK(back && bn == raw_n && !memcmp(back, raw, bn), "%u a chunk: the file comes back byte for byte", per);
+			bust_free(back);
+			/* a chunk at a time, as a player reads it */
+			bust_movie_stream *st = bust_movie_stream_new(&h, mov + BUST_MOVIE_HEAD, mn, true);
+			u8 *const win = bust_alloc((size_t)per * BUST_CD_SECTOR);
+			bool same = st && win;
+			u32 off = 0, len = 0, got = 0;
+			for (u32 k = 0; same && k < chunks; k++) {
+				same = bust_movie_stream_place(st, k, &off, &len) && bust_movie_stream_next(st, mov + off, len, win, &got)
+					&& got == (n - k * per < per ? n - k * per : per) && !memcmp(win, raw + (size_t)k * per * BUST_CD_SECTOR, (size_t)got * BUST_CD_SECTOR);
+			}
+			CHECK(same, "%u a chunk: each chunk gives its sectors", per);
+			CHECK(!st || !bust_movie_stream_next(st, mov + off, len, win, &got), "nothing after the last chunk");
+			bust_movie_stream_free(st);
+			if (chunks > 1) {
+				/* a chunk out of its turn, and a chunk with a bit off */
+				st = bust_movie_stream_new(&h, mov + BUST_MOVIE_HEAD, mn, true);
+				CHECK(st && bust_movie_stream_place(st, 1, &off, &len) && !bust_movie_stream_next(st, mov + off, len, win, &got),
+					"%u a chunk: the second chunk first is refused", per);
+				bust_movie_stream_free(st);
+				st = bust_movie_stream_new(&h, mov + BUST_MOVIE_HEAD, mn, true);
+				bust_movie_stream_place(st, 0, &off, &len);
+				mov[off + len - 1] ^= 4;
+				CHECK(st && !bust_movie_stream_next(st, mov + off, len, win, &got), "%u a chunk: a chunk with a bit off is refused", per);
+				mov[off + len - 1] ^= 4;
+				CHECK(st && !bust_movie_stream_next(st, mov + off, len, win, &got), "and its reader gives nothing more");
+				bust_movie_stream_free(st);
+			}
+			bust_free(win);
+			CHECK(same_streamed(mov, mn, raw, raw_n, per >= 7), "%u a chunk: a reader that takes it as it plays gives the file's frames%s", per, per >= 7 ? " and sound" : "");
+			{   /* shut while its thread is at work, and before anything was asked of it */
+				mem_src m = { mov, mn };
+				bust_io const io = { &m, mem_read_at, NULL, mn };
+				bust_str_close(bust_str_open_stream(&io));
+			}
+			CHECK(!bust_movie_unpack(mov, mn - 1, true, &bn), "%u a chunk: an entry cut short is refused", per);
+			CHECK(!bust_movie_unpack(mov, BUST_MOVIE_HEAD - 1, true, &bn), "an entry shorter than its header is refused");
+			/* damage anywhere: a refusal, or (a length that only sizes a buffer, grown) the same sectors */
+			size_t rn = 0;
+			u8 *const ref = bust_movie_unpack(mov, mn, false, &rn);
+			for (int round = 0; ref && round < 200; round++) {
+				u8 *const copy = bust_alloc(mn);
+				memcpy(copy, mov, mn);
+				size_t const from = round < 100 ? 4 : BUST_MOVIE_HEAD, span = round < 100 ? BUST_MOVIE_HEAD + (size_t)chunks * BUST_MOVIE_INDEX - 4 : mn - BUST_MOVIE_HEAD;
+				for (int k = 0; k < 3; k++) {
+					copy[from + rnd() % span] ^= (u8)(1 << (rnd() & 7));
+				}
+				back = bust_movie_unpack(copy, mn, false, &bn);
+				CHECK(!back || (bn == rn && !memcmp(back, ref, rn)), "%u a chunk: a damaged entry is refused", per);
+				bust_free(back);
+				bust_free(copy);
+			}
+			bust_free(ref);
+			bust_free(mov);
+		}
+	}
+	CHECK(same_streamed(raw, raw_n, raw, raw_n, true), "the raw sectors read as they play give the same");
+	{
+		mem_src m = { raw, raw_n - 1 };
+		bust_io const io = { &m, mem_read_at, NULL, raw_n - 1 };
+		CHECK(!bust_str_open_stream(&io), "a source that is neither is refused");
+	}
+	size_t zn = 0;
+	CHECK(!bust_movie_pack_chunks(raw, 0, 150, true, &zn) && !bust_movie_pack_chunks(raw, n, 0, true, &zn), "no sectors or no chunk length: no entry");
 }
 
 static void test_movie(void)
@@ -392,6 +564,7 @@ static void test_movie(void)
 			bust_free(copy);
 		}
 	}
+	test_chunks(raw, n, mn);
 	/* a file with no frame the coder takes is the packed form */
 	for (u32 k = 0; k < n; k++) {
 		if (!kinds[k]) {
@@ -459,8 +632,8 @@ static void test_disc(char const *const disc)
 	if (!dir) {
 		printf("skip: no %s\n", path); return;
 	}
-	unsigned long long raw_total = 0, old_total = 0, new_total = 0;
-	double pack_ms = 0, unpack_ms = 0, worst_ms = 0, first_ms = 0;
+	unsigned long long raw_total = 0, old_total = 0, new_total = 0, chunk_total = 0, quick_total = 0;
+	double pack_ms = 0, unpack_ms = 0, worst_ms = 0, first_ms = 0, chunk_ms = 0, stream_ms = 0;
 	int files = 0;
 	for (struct dirent *e; (e = readdir(dir)) != NULL; ) {
 		if (e->d_name[0] == '.') {
@@ -502,6 +675,28 @@ static void test_disc(char const *const disc)
 				worst_ms = ms;
 			}
 			bust_free(back);
+			{   /* the entry a pack stores: in chunks, read as it plays */
+				size_t kn = 0, qn = 0;
+				t = now_ms();
+				u8 *const chunked = bust_movie_pack_chunks(raw, sectors, BUST_MOVIE_CHUNK, true, &kn);
+				chunk_ms += now_ms() - t;
+				u8 *const quick = bust_movie_pack_chunks(raw, sectors, BUST_MOVIE_CHUNK, false, &qn);
+				chunk_total += kn;
+				quick_total += qn;
+				back = chunked ? bust_movie_unpack(chunked, kn, true, &bn) : NULL;
+				CHECK(back && bn == (size_t)n && !memcmp(back, raw, bn), "movie %d in chunks comes back byte for byte", files);
+				bust_free(back);
+				back = quick ? bust_movie_unpack(quick, qn, true, &bn) : NULL;
+				CHECK(back && bn == (size_t)n && !memcmp(back, raw, bn), "movie %d in chunks without the coder comes back byte for byte", files);
+				bust_free(back);
+				t = now_ms();
+				CHECK(chunked && same_streamed(chunked, kn, raw, (size_t)n, true), "movie %d: read as it plays from its chunks, the file's frames and sound", files);
+				stream_ms += now_ms() - t;
+				CHECK(quick && same_streamed(quick, qn, raw, (size_t)n, true), "movie %d: the same without the coder", files);
+				CHECK(same_streamed(raw, (size_t)n, raw, (size_t)n, true), "movie %d: the same from the raw sectors", files);
+				bust_free(chunked);
+				bust_free(quick);
+			}
 			if (mov) {
 				/* a reader opened and shut at once, its thread still at work; then one read to the end */
 				u8 *const copy = bust_alloc(mn);
@@ -527,7 +722,11 @@ static void test_disc(char const *const disc)
 	printf("  %d movies, %.1f MB of sectors: %.2f MB deflated as packed forms, %.2f MB with the frames coded\n", files,
 		(double)raw_total / 1e6, (double)old_total / 1e6, (double)new_total / 1e6);
 	printf("  packing %.0f ms, unpacking %.0f ms (the longest movie %.0f ms); a player's first frame after %.1f ms at most\n", pack_ms, unpack_ms, worst_ms, first_ms);
+	printf("  in chunks: %.2f MB with the frames coded, %.2f MB without; packing %.0f ms, read as they play %.0f ms\n",
+		(double)chunk_total / 1e6, (double)quick_total / 1e6, chunk_ms, stream_ms);
 	CHECK(files == 0 || new_total * 4 < old_total * 3, "the movies are a quarter smaller at least");
+	CHECK(files == 0 || chunk_total * 100 < new_total * 101, "the chunks cost under a hundredth beside the whole entry (%.2f MB, %.2f MB)",
+		(double)chunk_total / 1e6, (double)new_total / 1e6);
 }
 
 int main(int const argc, char **const argv)

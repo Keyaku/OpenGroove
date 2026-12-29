@@ -24,6 +24,7 @@
 
 #include "../format/texture.h"
 #include "../util/bust_a_groove.h"
+#include "../util/gte.h"
 #include "../util/math.h"
 
 enum {
@@ -31,12 +32,9 @@ enum {
 	BUST_GFX_HEIGHT = 256,
 };
 
-/* The projection's scale and its screen origin, in the units the original's
- * transform uses. */
+/* The projection's scale, in the units the original's transform uses (its screen origin: util/gte.h). */
 enum {
 	BUST_GTE_H = 256,
-	BUST_GTE_OFX = 256,
-	BUST_GTE_OFY = 128,
 };
 
 typedef struct bust_renderer bust_renderer;
@@ -82,6 +80,21 @@ bool bust_gfx_texture_keep(bust_renderer *r, u32 id);
  * a POLY_FT4 on a 15-bit page over it). A poly with this texture id samples the last frame; its u / v are in the drawing
  * space (bust_gfx_width x bust_gfx_height). The first frame that asks for it sees black. */
 #define BUST_GFX_FRAME_TEXTURE 0xfffffff0u
+
+/* The fixed-function pipeline (ff.h) attached: the frame's polygons go to its driver, in the order the software rasteriser
+ * would draw them, and the textures' changes with them (the ones held are sent at once). The 2D parts are then the frame's
+ * own (no flat layer). NULL detaches. A software renderer's alone (no GPU back end). */
+struct bust_ff;
+void bust_gfx_attach_ff(bust_renderer *r, struct bust_ff *ff);
+struct bust_ff *bust_gfx_ff(bust_renderer const *r);
+/* The pipeline over its reference driver, made and attached (the renderer's: freed with it or when another is attached):
+ * each run is drawn by the software rasteriser into the renderer's own frame, so the picture is the software path's.
+ * `texel_kinds`: the driver's cap of that name (false: a semi-transparent polygon over both kinds of texel comes as two
+ * runs, as a chip takes it). NULL under a GPU back end or out of memory. */
+struct bust_ff *bust_gfx_ff_reference(bust_renderer *r, bool texel_kinds);
+/* The same, as a chip that holds the corners it is given: it takes kept corners in the direct form and ready states,
+ * so the renderer walks a frame as it does over such a chip (held faces, a state's number a run). */
+struct bust_ff *bust_gfx_ff_reference_held(bust_renderer *r, bool texel_kinds);
 
 /* ── Primitives ────────────────────────────────────────────────────────────── */
 
@@ -296,6 +309,14 @@ typedef struct {
 	u8 blend;      /* bust_blend */
 	u8 nverts;
 	bool zgroup;
+	/* The three below are read where bust_gfx_mesh_layers is true, and nowhere else. */
+	bool layer;    /* a layer's face: the mesh's faces of a frame share one place in its order (the depth of the first
+	                * one submitted) and none of them hides another, so they may be drawn together in any order: a
+	                * floor's tiles, a shadow's pieces. All of a mesh's faces, or none */
+	bool mask;     /* drawn under the console's mask bit (bust_poly.mask): a pixel a masked face drew is skipped */
+	bool chip;     /* a face of a mesh the chip transforms whatever its faces' zgroup (a stage's, gfx/mesh_chip.h): a
+	                * zgroup one is drawn with the mesh's others, tested and writing its depth, another at its own turn
+	                * in the frame's order, tested. All of a mesh's faces, or none */
 } bust_mesh_gface;
 
 /* A frame's state of one mesh. */
@@ -309,6 +330,8 @@ typedef struct {
 	s16 lcm[3][3];        /* the light's colour matrix and back colour */
 	u8 bk[3];
 	u8 colour[3];         /* the BUST_MVTX_MESH_COLOUR faces' colour */
+	int deeper;           /* where a chip tests the mesh's corners (ff.h bust_ff_depth): this much past their distance, as
+	                       * the sort has them (a stage's faces: its shift of the ordering table) */
 } bust_mesh_frame;
 
 /* A node's state in a frame: its matrix (the projection's integers for BUST_MESH_PROJ_INT, bust_projection.matrix; the
@@ -322,6 +345,15 @@ typedef struct {
 
 /* Whether the attached back end draws meshes itself. */
 bool bust_gfx_mesh_capable(bust_renderer const *r);
+/* Whether a mesh of layer faces (bust_mesh_gface.layer) is drawn as one, its faces' mask bits kept: a chip that
+ * transforms meshes itself (mesh_chip.h). Elsewhere what would be a layer stays the caller's polygons. */
+bool bust_gfx_mesh_layers(bust_renderer const *r);
+/* Whether `mesh` was made as such a layer. */
+bool bust_gfx_mesh_layer(bust_renderer const *r, int mesh);
+/* Whether they are the renderer's own work on the processor (the fixed-function pipeline's: mesh_soft.h): the original's
+ * projection alone (BUST_MESH_PROJ_INT), the picture the caller's own pass's to the pixel, and the draw groups' boxes
+ * measured from them as from polygons. */
+bool bust_gfx_mesh_soft(bust_renderer const *r);
 /* The largest side of a frame the GPU back end's device can hold (its largest texture or image); 0 without one. */
 int bust_gfx_max_frame(bust_renderer const *r);
 /* Uploads a mesh: `nfaces` faces (a triangle's fourth corner unused) in `v`, whose node numbers are below
@@ -332,11 +364,30 @@ int bust_gfx_mesh_create(bust_renderer *r, bust_mesh_rec const *v, bust_mesh_gfa
 void bust_gfx_mesh_reset(bust_renderer *r);
 /* The mesh faces the last ended frame drew through the GPU (0: every mesh was projected by its caller). */
 int bust_gfx_mesh_drawn(bust_renderer const *r);
+/* A mesh transformed by the processor (bust_gfx_mesh_soft) leaves a node's points unprojected where they all lie off
+ * one side of the screen (mesh_soft.h bust_msoft_frame.skip): the same faces are drawn. On by default; and how many
+ * points the frame since its begin left so. */
+void bust_gfx_set_mesh_skip(bust_renderer *r, bool on);
+int bust_gfx_mesh_skipped(bust_renderer const *r);
 /* Raised by every bust_gfx_mesh_reset, and when the back end changes: a handle made under another value is void. */
 u32 bust_gfx_mesh_epoch(bust_renderer const *r);
 /* This frame's state of mesh `mesh` (between bust_gfx_begin and bust_gfx_end, before its faces): `node` holds its
  * `nodes` entries. The drawing space's scale is the one in force now. */
 void bust_gfx_mesh_frame(bust_renderer *r, int mesh, bust_mesh_frame const *f, bust_mesh_node const *node);
+/* Where the mesh is transformed by a chip that orders its opaque faces itself, the count
+ * of the faces that take a place of their own in the frame's order (the semi-transparent ones) and their numbers, after
+ * bust_gfx_mesh_frame: a depth is wanted for those alone. -1 for any other mesh. */
+int bust_gfx_mesh_chip(bust_renderer const *r, int mesh, u32 const **own);
+/* Where the renderer transforms the mesh itself (bust_gfx_mesh_soft): each of its points' SZ3 of the frame begun
+ * (bust_gfx_mesh_frame; 0..0xffff, what a face is bucketed on), by the point's number, and the number of the point at
+ * a face's corner. NULL and -1 for any other mesh, and -1 for a face or a corner it has none of. */
+u16 const *bust_gfx_mesh_points_sz(bust_renderer const *r, int mesh);
+int bust_gfx_mesh_face_point(bust_renderer const *r, int mesh, int face, int corner);
+/* The faces a frame draws, of the n numbered in `face`, for a caller that works a face's depth out: where the renderer
+ * tests the faces itself (bust_gfx_mesh_soft) they are moved to the front of `face` in their order, counted in the draw
+ * group's box, and their count returned; given as they are to bust_gfx_mesh_faces next, they are not tested again.
+ * Another back end tests a face as it draws it: n, the list untouched. */
+int bust_gfx_mesh_visible(bust_renderer *r, int mesh, u32 *face, int n);
 /* Submits `n` faces of the mesh, in this order: face[i] is a face's number, depth[i] its sort depth (as
  * bust_poly.sort_depth). */
 void bust_gfx_mesh_faces(bust_renderer *r, int mesh, u32 const *face, f32 const *depth, u8 const *zgroup, int n);
@@ -448,6 +499,12 @@ bust_depth_mode bust_gfx_depth_mode(bust_renderer const *r);
  * position in the framebuffer, so it is the console's pattern only at the
  * console's own 512x256. */
 void bust_gfx_set_ps1_colour(bust_renderer *r, bool on);
+/* The frame in 16 bits: under the Vulkan back end the scene is drawn into an image of 5, 6 and 5 bits a colour in place of
+ * 8 each (half the bytes a pixel for the GPU to write and to read at the present), each colour stored to the nearest level,
+ * undithered; 24 bits again while a shader effect is on. The other back ends, and a device without such an image, keep the
+ * 24-bit frame. bust_gfx_frame16: the frame is drawn so now. Off by default. */
+void bust_gfx_set_frame16(bust_renderer *r, bool on);
+bool bust_gfx_frame16(bust_renderer const *r);
 /* Whether a polygon is a back face the frame would drop (its winding against cull_cw, in the framebuffer's pixels as the
  * frame's end tests it); a double-sided one never is. bust_gfx_submit drops these itself; a caller may test first to skip
  * work on a face that will not be drawn. */
@@ -499,9 +556,10 @@ int bust_gfx_upscale_cap(bust_renderer const *r);
  * PowerVR Rogue and older, the small and the older Mali and Adreno, the VideoCore, and a driver that draws on the CPU. A
  * name it does not know is not weak. */
 bool bust_gpu_name_weak(char const *name);
-/* The same of the GPU r draws with, asked once (BUST_WEAK_GPU=0 or 1 answers for it); false under the software renderer.
- * The scene's
- * scaled planes are drawn unfiltered on a weak one, as under OpenGL ES; the lettering's keep their filter. */
+/* The same of the GPU r draws with, asked once (BUST_WEAK_GPU=0 or 1 answers for it), and true of one the OpenGL back
+ * end draws by the lite pipeline whatever its name (no fragment highp: TEXTURE UPSCALING does not apply there); false
+ * under the software renderer. The scene's scaled planes are drawn unfiltered on a weak one, as under OpenGL ES; the
+ * lettering's keep their filter. */
 bool bust_gfx_gpu_weak(bust_renderer *r);
 bool bust_gfx_ps1_colour(bust_renderer const *r);
 
@@ -534,6 +592,9 @@ typedef enum {
 typedef struct { int count; f32 x0, y0, x1, y1; f64 sx, sy; } bust_gfx_measure;   /* sx, sy: the corners' sums (their mean is the centroid) */
 extern char const *const bust_gfx_group_names[BUST_GROUP_COUNT];
 void bust_gfx_set_group(bust_renderer *r, int group);
+/* Whether the groups' boxes are made (they are, until told otherwise): off, a frame's polygons are not measured and
+ * bust_gfx_measured has none. For a game that nothing reads them from (no script, no trace): a box costs every polygon. */
+void bust_gfx_set_measuring(bust_renderer *r, bool on);
 /* While on, bust_gfx_submit only measures: a polygon widens its group's box as ever and goes no further. For a caller
  * whose polygons the GPU makes itself (the GPU meshes) and whose boxes are wanted all the same. */
 void bust_gfx_set_measure_only(bust_renderer *r, bool on);

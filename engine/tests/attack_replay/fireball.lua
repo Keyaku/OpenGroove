@@ -30,9 +30,21 @@ local function all()
 	return b, r, f
 end
 
+-- the effect keeps its records and writes them in place: the capture's fields go into them
+local function into(rec, cap)
+	for k, v in pairs(cap) do
+		if type(v) == "table" then
+			for j = 1, #v do rec[k][j] = v[j] end
+		else
+			rec[k] = v
+		end
+	end
+end
+
 local function load(self)
-	self.ball, self.ring, self.spark = all()
-	for i = 1, 3 do self.ball_drawn[i] = { on = false } end
+	local b, r, f = all()
+	for i = 1, 3 do into(self.ball[i], b[i]); into(self.ring[i], r[i]); self.ball_drawn[i].on = false end
+	for i = 1, 72 do into(self.spark[i], f[i]) end
 end
 
 local function cmp(what, want, have)

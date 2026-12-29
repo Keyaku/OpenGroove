@@ -30,8 +30,9 @@ bool bust_packs_page_help(char const *key, char *text, int size);
 u32 bust_packs_page_fold(u32 h);
 /* What the system allows: an import from the page (IMPORT GAME DATA listed), the program started again by itself on a
  * chosen pack (else the question says the game closes), packs brought by the system's file manager and no folder to
- * choose (iOS), a desktop (the import is the disc window's; the help names the game's own folder). */
-void bust_packs_page_set_system(bool imports, bool restarts, bool files_app, bool desktop);
+ * choose (iOS), a desktop (the import is the disc window's; the help names the game's own folder), a folder of packs
+ * to choose or the file manager's (false: no PACKS FOLDER rows, on a machine without a dialog for it). */
+void bust_packs_page_set_system(bool imports, bool restarts, bool files_app, bool desktop, bool folder);
 /* The chosen folder as shown ("" none): FOLDER's value. */
 void bust_packs_page_set_folder(char const *name);
 

@@ -17,6 +17,13 @@ void bust_attack_init(bust_attack *const a, int const dancer, int const side)
 	}
 }
 
+void bust_attack_warm(bust_attack const *const a, bust_attack_art const *const art)
+{
+	if (a->scripted) {
+		bust_effect_warm_art(art);
+	}
+}
+
 bool bust_attack_active(bust_attack const *const a) { return a->scripted && bust_effect_active(a); }
 
 int bust_attack_event(bust_attack *const a, bust_attack_art const *const art, int const arg, s32 const timer, s32 const own[3], s32 const other[3],

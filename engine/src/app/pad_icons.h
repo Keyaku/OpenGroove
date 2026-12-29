@@ -86,5 +86,9 @@ int bust_padicons_button_of(u32 pad_bit, bust_rebind const *rb);
  * draws the text); `draw` false measures only. `depth` is the sort depth the screens draw at, `shade` the colour scale
  * (0x80 as it is). */
 int bust_padicons_draw(bust_renderer *r, int layout, int btn, bool symbol, int x, int y, int h, u16 depth, int shade, bool draw);
+/* The same picture made ready for a draw `h` units high and nothing drawn: its file read and decoded, its texture sent.
+ * A picture's first draw does that work itself (a file's read in the middle of a pass); a screen that knows its icons
+ * asks for them where a wait is not seen. */
+void bust_padicons_warm(bust_renderer *r, int layout, int btn, bool symbol, int h);
 
 #endif

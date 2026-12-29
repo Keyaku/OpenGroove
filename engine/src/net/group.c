@@ -8,7 +8,7 @@
 #include <string.h>
 
 /* getifaddrs: as in discover.c; without it the system's default interface alone is used */
-#if !defined(_WIN32) && (!defined(__ANDROID__) || __ANDROID_API__ >= 24)
+#if !defined(_WIN32) && !BUST_NET_NONE && (!defined(__ANDROID__) || __ANDROID_API__ >= 24)
 #define HAVE_IFADDRS 1
 #include <ifaddrs.h>
 #include <net/if.h>

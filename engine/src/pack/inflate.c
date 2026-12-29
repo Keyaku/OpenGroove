@@ -13,10 +13,27 @@ enum {
 	FASTBITS = 10,   /* the codes up to this length are read by one table lookup */
 };
 
+/* The bit buffer is a word of the machine's: on a 32-bit processor a 64-bit shift by a count is a dozen instructions,
+ * and the buffer is shifted for every code. BUST_INFLATE_BITS (32 or 64) says it for a test of the other width. No read
+ * asks for more than MAXBITS bits, and a refill leaves at least 25. */
+#ifndef BUST_INFLATE_BITS
+#if UINTPTR_MAX > 0xffffffffu
+#define BUST_INFLATE_BITS 64
+#else
+#define BUST_INFLATE_BITS 32
+#endif
+#endif
+#if BUST_INFLATE_BITS == 64
+typedef u64 bit_word;
+#else
+typedef u32 bit_word;
+#endif
+enum { BITBUF_ROOM = BUST_INFLATE_BITS - 8 };   /* a byte goes in while the buffer holds this many bits or fewer */
+
 typedef struct {
 	u8 const *in;
 	size_t n, pos;
-	u64 bitbuf;   /* the input's next bits, the first in bit 0; whole bytes are read ahead into it */
+	bit_word bitbuf;   /* the input's next bits, the first in bit 0; whole bytes are read ahead into it */
 	int bitcnt;
 	u8 *out;
 	size_t cap, len;
@@ -34,8 +51,8 @@ typedef struct {
 /* As many whole bytes as fit into the bit buffer. */
 static inline void refill(state *const s)
 {
-	while (s->bitcnt <= 56 && s->pos < s->n) {
-		s->bitbuf |= (u64)s->in[s->pos++] << s->bitcnt;
+	while (s->bitcnt <= BITBUF_ROOM && s->pos < s->n) {
+		s->bitbuf |= (bit_word)s->in[s->pos++] << s->bitcnt;
 		s->bitcnt += 8;
 	}
 }
@@ -123,7 +140,7 @@ static inline int decode(state *const s, huffman const *const h)
 		return (int)(e >> 4);
 	}
 	/* a longer code (or none): bit by bit through the lengths */
-	u64 bits = s->bitbuf;
+	bit_word bits = s->bitbuf;
 	int code = 0, first = 0, index = 0;
 	for (int len = 1; len <= MAXBITS; len++) {
 		if (len > s->bitcnt) {
@@ -154,7 +171,7 @@ static u16 const dbase[30] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 
 static u16 const dext[30] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
 	7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 };
 
-static bool codes(state *const s, huffman const *const lencode, huffman const *const distcode)
+static inline bool codes_of(state *const s, huffman const *const lencode, huffman const *const distcode)
 {
 	for (;;) {
 		int sym = decode(s, lencode);
@@ -195,6 +212,17 @@ static bool codes(state *const s, huffman const *const lencode, huffman const *c
 		}
 		s->len += len;
 	}
+}
+
+/* A block's codes, read on a copy of the state: the output's bytes are written through a pointer that may point at
+ * anything, the state's fields too, so a compiler reads them again after every byte written; a copy whose address goes
+ * nowhere stays in the registers. */
+static bool codes(state *const s, huffman const *const lencode, huffman const *const distcode)
+{
+	state now = *s;
+	bool const ok = codes_of(&now, lencode, distcode);
+	*s = now;
+	return ok;
 }
 
 static bool stored(state *const s)

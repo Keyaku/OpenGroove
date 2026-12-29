@@ -34,12 +34,20 @@ typedef struct {
 /* The content runtime's Lua state (NULL before the content loads). */
 lua_State *bust_host_state(void);
 
+/* A whole collection of that state, for a moment where its time does not show (a round's load, once the round's instances
+ * are made). The generational collector's next whole pass is due when the heap has doubled since the last one: after
+ * this, in a round whose hooks make next to nothing (RESOURCES.md mechanism 7), none falls in play. */
+void bust_host_collect(void);
+
 /* Makes instance `key` from module `script`: self = { params = the value at stack index `params` (0: none) }, the entry
  * kept until bust_host_free; the caller adds its kind's self fields and calls init(self, ctx). False (and no instance) when
  * the module does not load. */
 bool bust_host_make(void const *key, char const *script, int params);
 void bust_host_free(void const *key);
-/* `dst` becomes a copy of `src`: the same module and a deep copy of its state (tables copied, anything else shared). */
+/* `dst` becomes a copy of `src`: the same module and a deep copy of its state (tables copied, anything else shared).
+ * A `dst` that was a copy already keeps the table it made for each of the source's tables and has it made equal to it
+ * again (table_copy.h); a table the copy did not make itself (a module's, one its own frame put there) is never
+ * written. */
 bool bust_host_copy(void const *dst, void const *src);
 /* Pushes the instance's entry { module, self, name }; false (nothing pushed) without one. */
 bool bust_host_push_entry(lua_State *L, void const *key);

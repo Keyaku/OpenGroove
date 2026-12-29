@@ -23,6 +23,7 @@
 #ifndef BUST_FORMAT_STR_H
 #define BUST_FORMAT_STR_H
 
+#include "../pack/pack.h"
 #include "../util/bust_a_groove.h"
 
 enum {
@@ -49,6 +50,12 @@ bust_str *bust_str_open_owned(u8 *data, size_t size);
  * headers are there at once; the frames are decoded by a thread of the movie's own, and bust_str_next_frame waits for
  * the one it wants when the thread has not reached it. */
 bust_str *bust_str_open_entry(u8 *entry, size_t size);
+/* A movie read as it plays, from a source of reads at any place (pack/pack.h bust_io): a file of raw sectors, or a pack's
+ * chunked entry (pack/movie.h). Takes the source (closed by bust_str_close, or here on failure). A thread of the
+ * movie's own reads and unpacks a second of it at a time, one second ahead of the frames and the sound, and three
+ * seconds of sectors are held at most. It is played once, from its start. NULL when the source is neither, or without
+ * memory or a thread. */
+bust_str *bust_str_open_stream(bust_io const *io);
 void bust_str_close(bust_str *s);
 
 u32 bust_str_sector_count(bust_str const *s);
@@ -56,11 +63,21 @@ u32 bust_str_sector_count(bust_str const *s);
 /* The next frame, from the cursor (which starts at the first sector). False at
  * the end of the movie. */
 bool bust_str_next_frame(bust_str *s, bust_str_frame *f);
+/* The cursor back at the first sector (a movie read as it plays: only before its first frame is asked for). */
 void bust_str_rewind(bust_str *s);
+
+/* The movie's sound as it plays: up to `frames` stereo frames into out, from where the call before ended; fewer when
+ * the next sound sector is not there yet (a movie read as it plays whose thread is behind), `*end` set once the last
+ * sector's sound was given. For one thread at a time beside the frames' reader (the mixer's: bust_mixer_stream_fn). A
+ * second of sound the frames' reader has left behind is dropped. */
+u32 bust_str_read_audio(bust_str *s, s16 *out, u32 frames, bool *end);
+/* The sound's rate (37800 or 18900 Hz), from the first sound sector of the movie's first second; 0 when it has none.
+ * Waits for that second when the movie is read as it plays. */
+u32 bust_str_audio_rate(bust_str *s);
 
 /* Decodes the movie's whole audio track (every audio sector, in order) into
  * stereo 16-bit frames at `rate` (37800 or 18900 Hz). The buffer is the
- * caller's to free with `bust_free`; NULL when the movie has no audio. */
+ * caller's to free with `bust_free`; NULL when the movie has no audio, or is read as it plays. */
 s16 *bust_str_decode_audio(bust_str const *s, u32 *frames, u32 *rate);
 
 #endif

@@ -19,6 +19,11 @@
 
 #include "../app/bundled_pack.h"
 #include "../app/paths.h"
+#include "../util/machine.h"
+
+#if !BUST_MACHINE_PHONE
+#error "the build names ports/ios/src/ios_machine.h as BUST_MACHINE_H (util/machine.h)"
+#endif
 
 static bool is_dir(char const *const path)
 {
@@ -101,7 +106,7 @@ void bust_ios_setup(void)
 	/* the content scripts extracted from the disc (CONTENT.md); the default is disc/../scripts, inside Documents */
 	snprintf(buf, sizeof buf, "%s/scripts", own);
 	setenv("BUST_SCRIPTS", buf, 0);
-	/* engine/scripts, copied into the bundle by ios/build.sh: read in place */
+	/* engine/scripts, copied into the bundle by ports/ios/build.sh: read in place */
 	char const *const base = SDL_GetBasePath();
 	if (base) {
 		snprintf(buf, sizeof buf, "%sscripts", base);

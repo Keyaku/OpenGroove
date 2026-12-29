@@ -8,6 +8,8 @@
 
 #include "../util/bust_a_groove.h"
 
+/* A system whose sockets the links cannot use (BUST_NET_NONE, util/machine.h): sock_none.c, where nothing opens. */
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>

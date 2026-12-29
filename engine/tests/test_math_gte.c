@@ -1,10 +1,12 @@
 /* test_math_gte.c — the PS1 integer math (util/math.h) beyond the float matrices: the sine table's symmetries, the GTE-style
- * matrix products and scales, ApplyMatrixLV, SquareRoot0's error bound, VectorNormalS, the angle functions. */
+ * matrix products and scales, ApplyMatrixLV, SquareRoot0's error bound, VectorNormalS, the angle functions; and the
+ * coprocessor's vertex sums in 32 bits (util/gte.h bust_gte_mac_narrow) against the 64-bit ones. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/util/gte.h"
 #include "../src/util/math.h"
 
 #define PI_ 3.14159265358979323846
@@ -56,6 +58,20 @@ static void test_sine(void)
 		}
 	}
 	CHECK(worst2 < 4096 * 4, "sin^2 + cos^2 within %d of 4096^2", worst2);
+	/* The table is the double sine of each angle of the turn, rounded half away from zero (what a stage script worked out
+	 * for itself before it read the table: bust.math.sin), with no value near enough to a half for a C library's last
+	 * bit to change it: the same table on every machine. */
+	int differ = 0;
+	double nearest = 1.0;
+	for (int a = -8192; a <= 16384; a++) {
+		double const x = sin((double)(a & 0xfff) * PI_ / 2048.0) * 4096.0, c = cos((double)a * PI_ / 2048.0) * 4096.0;
+		differ += bust_sin(a) != (int)(x >= 0 ? floor(x + 0.5) : -floor(-x + 0.5));
+		differ += bust_cos(a) != (int)(c >= 0 ? floor(c + 0.5) : -floor(-c + 0.5));
+		double const off = fabs(fabs(x) - floor(fabs(x)) - 0.5);
+		nearest = off < nearest ? off : nearest;
+	}
+	CHECK(differ == 0, "%d angles whose rounded double sine or cosine is not the table's", differ);
+	CHECK(nearest > 1e-6, "a sine x 4096 within %g of a half: the rounding would depend on the C library", nearest);
 }
 
 static void test_rot_gte(void)
@@ -252,6 +268,53 @@ static void test_angles(void)
 	CHECK(bad == 0, "%d ratan2 results more than 3 units from the angle", bad);
 }
 
+/* A matrix bust_gte_narrow passes gives bust_gte_mac's numbers in 32-bit sums for every vertex within the reach, the
+ * reach's own corners included; one a single term past 32 bits is refused. */
+static void test_mac_narrow(void)
+{
+	u32 seed = 77;
+	int passed = 0, bad = 0;
+	for (int t = 0; t < 20000; t++) {
+		s32 im[3][4];
+		int const scale = t % 5;   /* rotations of 1.0, larger ones, and entries near the limit */
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) {
+				seed = seed * 1664525u + 1013904223u;
+				s32 const span = scale == 0 ? 4097 : scale == 1 ? 20000 : scale == 2 ? 40000 : scale == 3 ? 70000 : 300000;
+				im[i][j] = (s32)((seed >> 8) % (u32)(2 * span + 1)) - span;
+			}
+			seed = seed * 1664525u + 1013904223u;
+			im[i][3] = (s32)(seed >> (t % 3 == 0 ? 2 : 6)) - (s32)(0x80000000u >> (t % 3 == 0 ? 2 : 6));
+		}
+		seed = seed * 1664525u + 1013904223u;
+		s32 const reach = 1 + (s32)((seed >> 8) % 32768u);
+		if (!bust_gte_narrow(im, reach)) {
+			continue;
+		}
+		passed++;
+		for (int k = 0; k < 24; k++) {
+			s32 v[3];
+			for (int c = 0; c < 3; c++) {
+				seed = seed * 1664525u + 1013904223u;
+				v[c] = k < 8 ? ((k >> c) & 1 ? reach : -reach) : (s32)((seed >> 8) % (u32)(2 * reach + 1)) - reach;
+			}
+			s32 wide[3], narrow[3];
+			bust_gte_mac(im, v[0], v[1], v[2], wide);
+			bust_gte_mac_narrow(im, v[0], v[1], v[2], narrow);
+			if (memcmp(wide, narrow, sizeof wide) != 0) {
+				bad++;
+			}
+		}
+	}
+	CHECK(passed > 4000, "matrices whose sums stay within 32 bits (%d of 20000)", passed);
+	CHECK(bad == 0, "%d vertices whose 32-bit sums are not the 64-bit ones", bad);
+	s32 const edge[3][4] = { { 0x10000, 0, 0, 0 }, { 0, 4096, 0, 0 }, { 0, 0, 4096, 0 } };
+	CHECK(bust_gte_narrow(edge, 32767), "a term of 2^31 - 2^16 stays within 32 bits");
+	CHECK(!bust_gte_narrow(edge, 32768), "a term of 2^31 does not");
+	s32 const far[3][4] = { { 4096, 0, 0, 0x7fffffff }, { 0, 4096, 0, 0 }, { 0, 0, 4096, 0 } };
+	CHECK(!bust_gte_narrow(far, 1), "nor a translation at the top of 32 bits with any vertex");
+}
+
 int main(void)
 {
 	printf("test: the PS1 integer math\n");
@@ -261,6 +324,7 @@ int main(void)
 	test_apply_lv();
 	test_sqrt_normal();
 	test_angles();
+	test_mac_narrow();
 	if (failures) {
 		printf("%d failure(s)\n", failures); return 1;
 	}

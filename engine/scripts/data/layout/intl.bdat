@@ -636,6 +636,9 @@ box = 24 16 12 9 28 6
 unavailable = -90 200
 # SHOW FPS: the text's right end, y (the visible top right); the debug keys' state: centred, y (the visible top)
 fps = rt 508 14
+# the mark of a save being read or written (app/save_mark.h): its right end, its top (the visible top right, under SHOW
+# FPS's line and a page's title, over its tabs; the same place on every screen)
+save = rt 508 24
 debug_keys = t 256 2
 # netplay's connection meter in a network round: the text's right end, y (the visible bottom right)
 net_meter = rb 508 246

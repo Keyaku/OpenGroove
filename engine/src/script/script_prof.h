@@ -23,8 +23,8 @@ void bust_script_prof_reset(void);
 bust_prof_mark bust_script_prof_begin(void);
 void bust_script_prof_end(bust_prof_mark const *m, char const *module, char const *hook);
 
-/* The table as text, the costliest first: module, hook, calls, total and per-call time, bytes per call. The length
- * written (cut to n - 1). */
+/* The table as text, the costliest first: module, hook, calls, total and per-call time, the longest call, bytes per call
+ * and the most a call allocated. The length written (cut to n - 1). */
 size_t bust_script_prof_report(char *out, size_t n);
 
 #endif

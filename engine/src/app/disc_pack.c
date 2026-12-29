@@ -410,10 +410,11 @@ static void add_songs(pack_ctx *c, char const *const disc)
 }
 
 /* Adds every file under dir/rel as content/rel (deflated) and removes it, then the directories. */
-/* STR: a movie's raw sectors without their sync, address and sums, its frames through their coder (pack/movie.h),
- * deflated: the chunk headers and the sound sectors' zeros still give. The coder is the work, so the movies are packed
- * MOVIE_BATCH at a time on the machine's processors (a batch's sectors are in memory together: 54 MB at most). A file
- * that is not whole sectors is stored as it is. */
+/* STR: a movie's raw sectors without their sync, address and sums, in chunks of a second for a player that reads it as
+ * it plays (pack/movie.h's chunked entry, stored: each chunk's sectors are deflated in it), its frames through their
+ * coder unless the pack is made quickly. The coder is the work, so the movies are packed MOVIE_BATCH at a time on the
+ * machine's processors (a batch's sectors are in memory together: 54 MB at most). A file that is not whole sectors is
+ * stored as it is. */
 enum { MOVIE_BATCH = 6 };
 
 typedef struct { u8 *raw[MOVIE_BATCH], *out[MOVIE_BATCH]; size_t n[MOVIE_BATCH], out_n[MOVIE_BATCH]; bool quick; } movie_batch;
@@ -425,7 +426,7 @@ static void movie_job(void *const ctx, int i)
 		return;
 	}
 	u32 const sectors = (u32)(b->n[i] / BUST_CD_SECTOR);
-	b->out[i] = b->quick ? bust_cds_pack(b->raw[i], sectors, &b->out_n[i]) : bust_movie_pack(b->raw[i], sectors, &b->out_n[i]);
+	b->out[i] = bust_movie_pack_chunks(b->raw[i], sectors, BUST_MOVIE_CHUNK, !b->quick, &b->out_n[i]);
 }
 
 static void add_movies(pack_ctx *c, bust_assets *a, char **names, int n)
@@ -456,7 +457,7 @@ static void add_movies(pack_ctx *c, bust_assets *a, char **names, int n)
 			}
 			if (b.out[i]) {
 				snprintf(pname, sizeof(pname), "cds/%.299s", rel[i]);
-				add(c, pname, BUST_PACK_DATA, b.out[i], b.out_n[i], true);
+				add(c, pname, BUST_PACK_DATA, b.out[i], b.out_n[i], false);   /* stored: read in parts */
 				c->files++;
 			} else if (b.n[i] && b.n[i] % BUST_CD_SECTOR == 0) {
 				c->fail = true;   /* no memory */

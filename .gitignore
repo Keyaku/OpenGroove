@@ -14,7 +14,7 @@ proprietary/
 __pycache__/
 *.pyc
 
-# Python venv (created by ./setup-venv.sh)
+# Python venv (created by tools/setup-venv.sh)
 .venv/
 
 # Autonomous workflow

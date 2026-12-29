@@ -100,6 +100,60 @@ u8 *bust_assets_read_movie(bust_assets *const a, char const *rel_path, size_t *c
 	return bust_assets_read(a, rel_path, size_out);
 }
 
+/* A tree's file as a source of reads, for one reader. */
+static size_t file_read_at(void *const user, u64 const offset, void *const buf, size_t const n)
+{
+	FILE *const f = user;
+	return fseek(f, (long)offset, SEEK_SET) == 0 ? fread(buf, 1, n, f) : 0;
+}
+
+static void file_close(void *const user) { fclose((FILE *)user); }
+
+/* A pack's stored entry as a source of reads. */
+typedef struct { bust_pack const *pack; u64 base; } pack_part;
+
+static size_t part_read_at(void *const user, u64 const offset, void *const buf, size_t const n)
+{
+	pack_part const *const p = user;
+	return bust_pack_read_at(p->pack, p->base + offset, buf, n);
+}
+
+bool bust_assets_movie_io(bust_assets *const a, char const *rel_path, bust_io *const io)
+{
+	if (!a || !rel_path) {
+		return false;
+	}
+	char loc[300];
+	rel_path = bust_lang_path(loc, sizeof loc, rel_path);
+	if (a->root[0]) {
+		char full[1024];
+		snprintf(full, sizeof(full), "%s/%s", a->root, rel_path);
+		FILE *const f = fopen(full, "rb");
+		long const size = f && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+		if (size > 0) {
+			*io = (bust_io){ f, file_read_at, file_close, (u64)size };
+			return true;
+		}
+		if (f) {
+			fclose(f);
+		}
+	}
+	if (!a->pack) {
+		return false;
+	}
+	char name[300];
+	snprintf(name, sizeof(name), "cds/%s", rel_path);
+	u64 off = 0, size = 0;
+	pack_part *const p = bust_pack_stored_range(a->pack, name, &off, &size) ? bust_alloc(sizeof *p) : NULL;
+	if (!p) {
+		return false;
+	}
+	*p = (pack_part){ a->pack, off };
+	bust_pack_read_ahead(a->pack, off, size);
+	*io = (bust_io){ p, part_read_at, bust_free, size };
+	return true;
+}
+
 char const *bust_assets_root(bust_assets const *const a) { return a ? a->root : ""; }
 
 bust_assets *bust_assets_open(char const *const disc_root)

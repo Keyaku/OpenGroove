@@ -21,6 +21,23 @@ static void test_checksums(void)
 	/* continuing from a partial CRC gives the CRC of the whole */
 	u32 const part = bust_crc32(0, "1234", 4);
 	CHECK(bust_crc32(part, "56789", 5) == 0xcbf43926u, "the CRC continues from a partial one");
+	/* the bit-at-a-time definition, at every length up to a few steps and from every place in a word */
+	u8 noise[64];
+	for (size_t i = 0; i < sizeof noise; i++) {
+		noise[i] = (u8)next_rand();
+	}
+	for (size_t from = 0; from < 8; from++) {
+		for (size_t n = 0; from + n <= sizeof noise; n++) {
+			u32 c = ~0x1234u;
+			for (size_t i = 0; i < n; i++) {
+				c ^= noise[from + i];
+				for (int k = 0; k < 8; k++) {
+					c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+				}
+			}
+			CHECK(bust_crc32(0x1234u, noise + from, n) == ~c, "the CRC of %zu bytes from %zu", n, from);
+		}
+	}
 	CHECK(bust_adler32(1, "Wikipedia", 9) == 0x11e60398u, "the Adler-32 of Wikipedia %08x", bust_adler32(1, "Wikipedia", 9));
 	CHECK(bust_adler32(1, "", 0) == 1, "the Adler of nothing is 1");
 	CHECK(bust_adler32(bust_adler32(1, "Wiki", 4), "pedia", 5) == 0x11e60398u, "the Adler continues");

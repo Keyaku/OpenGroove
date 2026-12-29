@@ -20,6 +20,7 @@
 #ifndef BUST_FORMAT_ASSETS_H
 #define BUST_FORMAT_ASSETS_H
 
+#include "../pack/pack.h"
 #include "../util/bust_a_groove.h"
 #include "audio.h"
 #include "formats.h"
@@ -66,6 +67,10 @@ u8 *bust_assets_read(bust_assets *a, char const *rel_path, size_t *size_out);
 /* A movie's file for its player: as bust_assets_read, or (`*entry` true) the pack's entry as it is stored, for
  * bust_str_open_entry, which does not wait for the frames' decoding. */
 u8 *bust_assets_read_movie(bust_assets *a, char const *rel_path, size_t *size_out, bool *entry);
+/* A movie's file as a source of reads, for a player that reads it as it plays (bust_str_open_stream, which takes the
+ * source): the tree's file, or the pack's entry when it is stored (a chunked one, pack/movie.h). False when neither is
+ * there: an older pack's entry is deflated, and is read whole (bust_assets_read_movie). */
+bool bust_assets_movie_io(bust_assets *a, char const *rel_path, bust_io *io);
 /* Reads a file or an archive ahead, from another thread (the round loader's), so its later open reads memory: a pack's
  * entries go to the pack's read-ahead store (bust_pack_prefetch), an unpacked tree's file is read once into the system's
  * cache. Touches nothing of the assets' own state. */

@@ -339,8 +339,8 @@ int main(int const argc, char **const argv)
 		if (blob_read_file(&ub, up && *up ? up : "../proprietary/re/floor/FRIE_under.bin")) {
 			static bust_stage st;
 			static packet pk[MAX_PKT];
-			u16 tp;
-			int cy;
+			u16 tp = 0;
+			int cy = 0;
 			s32 const eye_y = (s32)R32(&ub, 0x80061474u);
 			printf("test: FRIE with the eye under the floor (y %d)\n", eye_y);
 			CHECK(load_stage(a, "FRIE", &st) && tim_place(&st, bust_floor_tiles_for("FRIE")->tim, &tp, &cy), "FRIE loads");

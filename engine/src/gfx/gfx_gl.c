@@ -133,14 +133,15 @@ static char const *scene_fs =
 	/* The Gouraud colour, rounded to 8 bits as the GPU does. */
 	"\tvec3 sh = floor(vCol * 255.0 + 0.5);\n"
 	/* The texel, wrapped into the texture: in floats (an integer modulo is a divide the small GPUs emulate), with the
-	 * size's reciprocal from the vertex shader; exact for these sizes, the two selects catching a quotient rounded
-	 * across an integer. No test for a texel already inside: a GPU that runs both sides of a branch pays the test and
-	 * the wrap. Then the texel's place in its plane, one conversion to integers for the fetch. */
+	 * size's reciprocal from the vertex shader. The quotient is taken half a texel in: a whole texel over a whole size
+	 * is then at least half a size's reciprocal from a whole number, far more than the reciprocal's rounding moves it,
+	 * so its floor is the exact one and nothing is left to set right (two selects a pixel did that before: a fifth of
+	 * the scene's fragment time on a tile-based phone GPU). No test for a texel already inside: a GPU that runs both
+	 * sides of a branch pays the test and the wrap. Then the texel's place in its plane, one conversion to integers
+	 * for the fetch. */
 	"\tvec2 size = vTexF.zw;\n"
 	"\tvec2 tf = floor(vUV);\n"
-	"\ttf -= size * floor(tf * vPalF.xy);\n"
-	"\ttf -= size * step(size, tf);\n"
-	"\ttf += size * (1.0 - step(0.0, tf));\n"
+	"\ttf -= size * floor((tf + 0.5) * vPalF.xy);\n"
 	"\tivec2 t = ivec2(tf + vTexF.xy);\n"
 	"\tfloat ink = 1.0;\n"
 	"\tbool letter = false;\n"
@@ -209,7 +210,8 @@ static char const *const scene_defines[2][2] = {   /* [direct][ps1] */
  * the same picture is made with what it has: the index plane is a LUMINANCE texture read at a texel's centre, the palette
  * row a second read at the entry's centre, the polygon's constants (the texture's place, the palette) ordinary varyings
  * rounded back to their integers (every corner carries the same value), the dither's matrix arithmetic. The fragment
- * shader needs highp floats (an atlas texel's address, a pixel's place): a GPU without them does not get this back end. */
+ * shader needs highp floats (an atlas texel's address, a pixel's place): a GPU without them is drawn by the lite pipeline
+ * (lite_fs below). */
 static char const *const glsl_header_es2 = "#version 100\nprecision highp float;\nprecision highp int;\n";
 
 static char const *scene_vs_es2 =
@@ -316,6 +318,154 @@ static char const *blit_fs_es2 =
 	"\tgl_FragColor = vec4(c.rgb, 1.0);\n"
 	"}\n";
 
+/* ── the lite pipeline's shaders ───────────────────────────────────────────── */
+
+/* For a GPU whose fragment shaders have no highp floats (GLSL ES 1.00 asks for mediump alone there: 10 bits of a float
+ * and 11 of an integer, a 16-bit float in practice), where scene_fs_es2 cannot address an atlas texel or a palette row.
+ * The fragment shader computes no texel's place at all: a texture is held resolved, a palette row a texture of 16-bit
+ * texels (lite_view), read once at the coordinate the vertex shader divided, which a driver hands the texture unit as it
+ * interpolated it. That coordinate is the texel's number times a power of two (uTexel: the scale, and the texel the
+ * texture's first one is held at), never a division by the texture's size: a scale by a power of two commutes with every
+ * rounding of the interpolation, so a pixel whose centre falls on the edge of two texels takes the one scene_fs_es2's
+ * floor() takes. A texture whose sizes are powers of two wraps in the sampler (GL_REPEAT). Any other is held in a texture
+ * of the next powers of two, a ring of its wrapped texels around it (lite_view), and twice each way once a polygon leaves
+ * it, which a polygon that reads no further than its second period needs (BUST_GPU_NEAR: its texels are counted from the
+ * period of its least corner); one that does is wrapped by fract() in the shader (WRAP: uPeriod the texture's size and
+ * its first texel's place, uInv the scale), to the fraction's 10 bits. What the fragment shader does compute stays
+ * within 11 bits: the modulation's product of two bytes is made of their halves, and a corner's colour comes as the
+ * polygon's least one, the same at every corner (vLow, from aPal: gpu_draw.h row_keys), and what the corner adds to it
+ * (vCol, in levels), so the interpolated part is as small as the polygon's shading is even and its rounding to a level
+ * has the bits a whole colour would not leave it. The vertex shader keeps highp, which GLSL ES 1.00 guarantees it.
+ *
+ * STORE: the texture is the store's (gpu_draw.h bust_gpu_store: every view's texels in one image), the vertex shader adds
+ * the view's origin (aTex, less its bias) to the texel, and an untextured polygon shares the batch (aPal's fourth 1). It
+ * is linked only to be used where a varying carries a texel's place that far (lite_reach). */
+static char const *const glsl_header_lite_fs = "#version 100\nprecision mediump float;\nprecision mediump int;\n";
+
+/* [kind][ps1]: KIND 0 untextured, 1 a resolved view (5551: the console's own texel, colour 0 without the bit transparent),
+ * 2 a direct texture or the last frame (RGBA8, the alpha's 0 / 128 / 255 as scene_fs reads it); WRAP the texel wrapped
+ * in the shader. */
+enum { LITE_FLAT, LITE_VIEW, LITE_VIEW_WRAP, LITE_DIRECT, LITE_DIRECT_WRAP, LITE_STORE, LITE_KINDS };
+static char const *const lite_defines[LITE_KINDS][2] = {
+	{ "#define KIND 0\n#define WRAP 0\n#define PS1 0\n", "#define KIND 0\n#define WRAP 0\n#define PS1 1\n" },
+	{ "#define KIND 1\n#define WRAP 0\n#define PS1 0\n", "#define KIND 1\n#define WRAP 0\n#define PS1 1\n" },
+	{ "#define KIND 1\n#define WRAP 1\n#define PS1 0\n", "#define KIND 1\n#define WRAP 1\n#define PS1 1\n" },
+	{ "#define KIND 2\n#define WRAP 0\n#define PS1 0\n", "#define KIND 2\n#define WRAP 0\n#define PS1 1\n" },
+	{ "#define KIND 2\n#define WRAP 1\n#define PS1 0\n", "#define KIND 2\n#define WRAP 1\n#define PS1 1\n" },
+	{ "#define KIND 1\n#define WRAP 0\n#define STORE 1\n#define PS1 0\n", "#define KIND 1\n#define WRAP 0\n#define STORE 1\n#define PS1 1\n" },
+};
+static char const *const lite_store_define = "#define STORE 1\n";   /* the vertex shader's */
+
+static char const *lite_vs =
+	"#ifndef STORE\n"
+	"#define STORE 0\n"
+	"#endif\n"
+	"attribute vec3 aPos;\n"
+	"attribute vec2 aUV;\n"
+	"attribute vec4 aCol;\n"
+	"attribute float aW;\n"
+	"attribute vec4 aTex;\n"
+	"attribute vec4 aPal;\n"
+	"uniform vec2 uSize;\n"
+	"uniform vec3 uTexel;\n"
+	"varying vec2 vST;\n"
+	"varying vec3 vCol;\n"
+	"#if STORE\n"
+	"varying vec4 vLow;\n"
+	"#else\n"
+	"varying vec3 vLow;\n"
+	"#endif\n"
+	"varying float vShaded;\n"
+	"void main() {\n"
+	"\tvec3 ndc = vec3(aPos.x / uSize.x * 2.0 - 1.0, 1.0 - aPos.y / uSize.y * 2.0,\n"
+	"\t\taPos.z * 2.0 - 1.0);\n"
+	"\tfloat w = aW > 0.0 ? aW : 1.0;\n"
+	"\tgl_Position = vec4(ndc * w, w);\n"
+	"\tvCol = aCol.rgb * 255.0 - aPal.rgb;\n"
+	"\tvShaded = aCol.a;\n"
+	"#if STORE\n"
+	"\tvLow = aPal;\n"
+	"\tvST = (aUV + aTex.xy - 4096.0) * uTexel.xy;\n"
+	"#else\n"
+	"\tvLow = aPal.rgb;\n"
+	"\tvST = (aUV + uTexel.z) * uTexel.xy;\n"
+	"#endif\n"
+	"}\n";
+_Static_assert(BUST_GPU_STORE_BIAS == 4096, "lite_vs takes the bias off a view's origin");
+
+/* scene_fs_es2's steps on what a 16-bit float holds exactly. uFlip is the picture's last row's number's two low bits: the
+ * dither's row counts from the top, and gl_FragCoord past 1024 has no half left to floor (a picture wider or taller than
+ * that dithers by a pattern of its own there). */
+static char const *lite_fs =
+	"#ifndef STORE\n"
+	"#define STORE 0\n"
+	"#endif\n"
+	"varying vec2 vST;\n"
+	"varying vec3 vCol;\n"
+	"#if STORE\n"
+	"varying vec4 vLow;\n"
+	"#else\n"
+	"varying vec3 vLow;\n"
+	"#endif\n"
+	"varying float vShaded;\n"
+	"uniform sampler2D uTex;\n"
+	"uniform int uPass;\n"
+	"uniform int uDither;\n"
+	"uniform float uFlip;\n"
+	"uniform vec3 uPeriod;\n"
+	"uniform vec2 uInv;\n"
+	"void main() {\n"
+	"#if STORE\n"
+	"\tvec4 low = floor(vLow + 0.5);\n"
+	"\tvec3 sh = min(low.rgb + floor(vCol + 0.5), vec3(255.0));\n"
+	"#else\n"
+	"\tvec3 sh = min(floor(vLow + 0.5) + floor(vCol + 0.5), vec3(255.0));\n"
+	"#endif\n"
+	"#if KIND == 0\n"
+	"\tvec3 c = sh;\n"
+	"#else\n"
+	"#if WRAP\n"
+	"\tvec4 tx = texture2D(uTex, (fract(vST) * uPeriod.xy + uPeriod.z) * uInv);\n"
+	"#else\n"
+	"\tvec4 tx = texture2D(uTex, vST);\n"
+	"#endif\n"
+	"\tbool stp = tx.a > 0.75;\n"
+	"#if STORE\n"
+	/* low.a: 1 on an untextured polygon, whose texel is then no texel's: never transparent, and the level that leaves the
+	 * shade as it is */
+	"\tvec3 c5 = floor(tx.rgb * 31.0 + 0.5);\n"
+	"\tif (!stp && c5.r + c5.g + c5.b + low.a < 0.5) discard;\n"
+	"\tvec3 t8 = c5 * 8.0 + floor(c5 / 4.0);\n"
+	"\tt8 += low.a * (128.0 - t8);\n"
+	"#elif KIND == 1\n"
+	"\tvec3 c5 = floor(tx.rgb * 31.0 + 0.5);\n"
+	"\tif (!stp && c5.r + c5.g + c5.b < 0.5) discard;\n"
+	"\tvec3 t8 = c5 * 8.0 + floor(c5 / 4.0);\n"
+	"#else\n"
+	"\tif (tx.a < 0.25) discard;\n"
+	"\tvec3 t8 = floor(tx.rgb * 255.0 + 0.5);\n"
+	"#endif\n"
+	"\tif ((uPass == 1 && stp) || (uPass == 2 && !stp)) discard;\n"
+	/* floor(t8 * sh / 128) from the bytes' halves: (16 a + b)(16 e + d) / 128 = 2 a e + (a d + b e + b d / 16) / 8 */
+	"\tvec3 a = floor(t8 / 16.0);\n"
+	"\tvec3 b = t8 - a * 16.0;\n"
+	"\tvec3 e = floor(sh / 16.0);\n"
+	"\tvec3 d = sh - e * 16.0;\n"
+	"\tvec3 c = min(2.0 * a * e + floor((a * d + b * e + floor(b * d / 16.0)) / 8.0), vec3(255.0));\n"
+	"#endif\n"
+	"#if PS1\n"
+	"\tvec2 pp = floor(gl_FragCoord.xy);\n"
+	"\tvec2 q = vec2(mod(pp.x, 4.0), mod(uFlip - pp.y, 4.0));\n"
+	"\tvec2 lo = mod(q, 2.0);\n"
+	"\tvec2 hi = floor(q / 2.0);\n"
+	"\tfloat m = 4.0 * (2.0 * lo.x + 3.0 * lo.y - 4.0 * lo.x * lo.y) + (2.0 * hi.x + 3.0 * hi.y - 4.0 * hi.x * hi.y);\n"
+	"\tfloat dm = (vShaded > 0.5 && uDither != 0) ? floor(m / 2.0) - 4.0 : 0.0;\n"
+	"\tvec3 o5 = floor(clamp(c + dm, 0.0, 255.0) / 8.0);\n"
+	"\tc = o5 * 8.0 + floor(o5 / 4.0);\n"
+	"#endif\n"
+	"\tgl_FragColor = vec4(c / 255.0, 1.0);\n"
+	"}\n";
+
 static char const *blit_vs =
 	"out vec2 vUV;\n"
 	"void main() {\n"
@@ -395,7 +545,29 @@ static char const *fx_screen_main =
 typedef struct {
 	bust_gpu_tex at;   /* its size, mode and place in the atlas; first (bust_gpu_tex_of) */
 	GLuint index, pal, direct;   /* its own textures (0 in the atlas) */
+	int view;          /* the lite pipeline: the first of its views, a number from 1 (0: none) */
+	bool repeat;       /* and a direct one whose sampler wraps it (its sizes powers of two) */
+	u32 *row_sum;      /* and with a store, its palette rows' hashes as the store was last told of them (lite_store_rows) */
+	int row_sums;
 } gl_tex;
+
+/* The lite pipeline's texture of one indexed texture under one palette row: its texels resolved, 16 bits each
+ * (GL_UNSIGNED_SHORT_5_5_5_1), made and brought up to date where a batch draws it (lite_view_ready). */
+typedef struct {
+	u32 id;            /* its texture; 0: a free record */
+	int row, next;     /* its palette row; the texture's next view (a number from 1, 0 the last) */
+	GLuint tex;
+	int w, h;
+	bool repeat;       /* the sampler wraps it: both sizes powers of two, its texture w x h */
+	bool tiled;        /* else, once a polygon left it: held twice each way, the second period's texels the first's */
+	int pw, ph;        /* else its texture's size: the next powers of two past its periods and a ring, its first texel at 1, 1 */
+	bool stale;        /* texels x0..x1, y0..y1 (the ends past the last) were written since it was resolved, or its row's entries */
+	int x0, y0, x1, y1;
+	u32 sum;           /* its row's 256 entries as resolved, hashed: a palette written with the same ones leaves it */
+	u32 used;          /* the frame that last drew it */
+} lite_view;
+
+typedef struct { GLuint prog; GLint size, tex, pass, dither, flip, texel, period, inv; } lite_prog;
 
 typedef struct { GLuint prog; GLint size, pass, index, pal, direct, dither, index_size, pal_h, filter, cover, ordered; GLint fx_time, fx_state, fx[BUST_GL_FX_PARAMS]; int ordered_now; } scene_prog;
 typedef struct { GLuint prog; GLint tex, soft, src_size, out_size, fx_time, fx_state, fx_view, depth, depth_on, fx[BUST_GL_FX_PARAMS], buf[BUST_GL_FX_BUFFERS]; } fx_post_prog;
@@ -415,6 +587,19 @@ struct bust_gl {
 #undef X
 	bool es;                    /* an OpenGL ES context (GLSL ES, glClearDepthf) */
 	bool es2;                   /* an OpenGL ES 2.0 one: GLSL ES 1.00, no vertex array object, LUMINANCE index planes, no shader effects */
+	bool lite;                  /* an ES 2.0 one drawn by the lite pipeline (lite_fs): no atlas, each texture and palette row a texture of its own */
+	lite_prog lite_scene[LITE_KINDS][2];
+	lite_view *views;
+	int view_count, view_cap;
+	u16 *view_px;               /* a view's texels on their way up */
+	size_t view_px_cap;
+	u32 view_frame;             /* counts the frames drawn (lite_view.used) */
+	u32 stat_views, stat_view_texels;   /* views made and texels resolved since the back end was made (bust_gl_lite_stats) */
+	int lite_reach;             /* the widest texture a varying places a texel of for the sampler (lite_reach); 0: none past a view's, no store */
+	GLuint lite_store;          /* the store's image (gpu.store): the views' texels, one texture for a frame's unblended polygons */
+	u32 stat_store_texels;      /* texels resolved into it since the back end was made (bust_gl_lite_store) */
+	bust_texture const *(*texels_of)(void *user, u32 id);   /* the texture `id` as gfx.c holds it (bust_gl_set_texels_source) */
+	void *texels_user;
 	bool discard;               /* ES 2.0 with EXT_discard_framebuffer */
 	bool idx32;                 /* 32-bit indices drawn as they are (always but on ES 2.0 without OES_element_index_uint) */
 	u16 *idx16;                 /* else a draw's indices narrowed */
@@ -636,7 +821,8 @@ static GLuint compile_parts(bust_gl const *const g, GLenum const type, char cons
 
 static GLuint compile(bust_gl const *g, GLenum const type, char const *const defines, char const *const pre, char const *src, char *err, size_t const err_size)
 {
-	char const *const parts[4] = { g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core, defines, pre ? pre : "", src };
+	char const *const head = g->lite && type == GL_FRAGMENT_SHADER ? glsl_header_lite_fs : g->es2 ? glsl_header_es2 : g->es ? glsl_header_es : glsl_header_core;
+	char const *const parts[4] = { head, defines, pre ? pre : "", src };
 	return compile_parts(g, type, parts, NULL, 4, err, err_size);
 }
 
@@ -880,6 +1066,7 @@ void bust_gl_use_aux(bust_gl *const g, bool const on)
 
 static GLuint new_texture(bust_gl const *g, GLint internal, int w, int h, GLenum format, void const *data);
 static void atlas_reserve_flat(bust_gl *g);
+static int lite_reach(bust_gl *g, int max_size);
 
 /* Every pending GL error, logged with the stage it was found after (glGetError holds one flag per kind until read): the
  * creation's stages and the first frame, so an error is pinned to its step on a driver the desktop does not show. */
@@ -985,6 +1172,20 @@ static bust_gl *gl_create(void *(*getproc)(char const *), int width, int height,
 		char const *const ext = g->es2 ? (char const *)g->glGetString(GL_EXTENSIONS) : NULL;
 		g->idx32 = !g->es2 || (ext && strstr(ext, "GL_OES_element_index_uint"));
 		g->discard = g->es2 && g->glDiscardFramebufferEXT && ext && strstr(ext, "GL_EXT_discard_framebuffer");
+		if (g->es2) {
+			/* the lite pipeline where a fragment shader has no highp floats (the format's precision is then 0); BUST_GL_LITE=1
+			 * / =0 sets it whatever the GPU (on one that has them the two pipelines draw the same picture) */
+			GLint range[2] = { 0, 0 }, bits = 0;
+			if (g->glGetShaderPrecisionFormat) {
+				g->glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &bits);
+			}
+			char const *const o = getenv("BUST_GL_LITE");
+			g->lite = o && *o ? o[0] == '1' : g->glGetShaderPrecisionFormat && bits == 0;
+			g->gpu.f.row_keys = g->lite;
+			if (g->lite) {
+				bust_log("gl: the lite pipeline (%s)", bits ? "asked for" : "no highp floats in a fragment shader");
+			}
+		}
 		if (g->es ? !g->glClearDepthf : !g->glClearDepth) {
 			snprintf(err, err_size, "missing GL function %s", g->es ? "glClearDepthf" : "glClearDepth");
 			bust_free(g);
@@ -1001,7 +1202,31 @@ static bust_gl *gl_create(void *(*getproc)(char const *), int width, int height,
 		gl_errors_after(g, "the program binaries' formats");
 	}
 	GLuint p = 0;
-	for (int v = 0; !prebuild && v < 4; v++) {
+	GLuint const store_vs = !prebuild && g->lite ? compile(g, GL_VERTEX_SHADER, lite_store_define, NULL, lite_vs, err, err_size) : 0;
+	for (int v = 0; !prebuild && g->lite && v < LITE_KINDS * 2; v++) {
+		lite_prog *const lp = &g->lite_scene[v >> 1][v & 1];
+		p = v >> 1 != LITE_STORE ? link_program(g, lite_defines[v >> 1][v & 1], NULL, lite_vs, lite_fs, err, err_size)
+			: store_vs ? link_program_vs(g, lite_defines[v >> 1][v & 1], NULL, store_vs, lite_vs, lite_fs, err, err_size) : 0;
+		if (!p) {
+			if (store_vs) {
+				g->glDeleteShader(store_vs);
+			}
+			bust_gl_destroy(g); return NULL;
+		}
+		lp->prog = p;
+		lp->size = g->glGetUniformLocation(p, "uSize");
+		lp->tex = g->glGetUniformLocation(p, "uTex");
+		lp->pass = g->glGetUniformLocation(p, "uPass");
+		lp->dither = g->glGetUniformLocation(p, "uDither");
+		lp->flip = g->glGetUniformLocation(p, "uFlip");
+		lp->texel = g->glGetUniformLocation(p, "uTexel");
+		lp->period = g->glGetUniformLocation(p, "uPeriod");
+		lp->inv = g->glGetUniformLocation(p, "uInv");
+	}
+	if (store_vs) {
+		g->glDeleteShader(store_vs);
+	}
+	for (int v = 0; !prebuild && !g->lite && v < 4; v++) {
 		scene_prog *const sp = &g->scene[v >> 1][v & 1];
 		p = link_program(g, scene_defines[v >> 1][v & 1], NULL, g->es2 ? scene_vs_es2 : scene_vs, g->es2 ? scene_fs_es2 : scene_fs, err, err_size);
 		if (!p) {
@@ -1072,10 +1297,26 @@ static bust_gl *gl_create(void *(*getproc)(char const *), int width, int height,
 	g->gpu.atlas.pal_max_h = max_size >= 2048 ? 2048 : 1024;
 	g->gpu.atlas.h = 1024;
 	g->gpu.atlas.pal_h = 512;
-	g->atlas_index = new_texture(g, INDEX_INTERNAL(g), g->gpu.atlas.w, g->gpu.atlas.h, INDEX_FORMAT(g), NULL);
-	g->atlas_pal = new_texture(g, RGBA_INTERNAL(g), 256, g->gpu.atlas.pal_h, GL_RGBA, NULL);
-	atlas_reserve_flat(g);
+	if (!g->lite) {   /* the lite pipeline holds no plane and no palette */
+		g->atlas_index = new_texture(g, INDEX_INTERNAL(g), g->gpu.atlas.w, g->gpu.atlas.h, INDEX_FORMAT(g), NULL);
+		g->atlas_pal = new_texture(g, RGBA_INTERNAL(g), 256, g->gpu.atlas.pal_h, GL_RGBA, NULL);
+		atlas_reserve_flat(g);
+	}
 	gl_errors_after(g, "the atlas");
+	if (g->lite && !prebuild) {
+		g->lite_reach = lite_reach(g, max_size);
+		if (g->lite_reach) {
+			bust_gpu_store *const st = &g->gpu.store;
+			st->on = st->any_plane = true;
+			st->max_w = g->lite_reach;
+			st->max_h = 1024;
+			st->reset = st->fresh = true;
+			st->reset_at = st->frame + BUST_GPU_STORE_QUIET;
+			g->gpu.f.store = st;
+		}
+		bust_log("gl: the lite pipeline's store: %s (a texel's place reaches the sampler in %d texels)", g->lite_reach ? "on" : "none", g->lite_reach);
+		gl_errors_after(g, "the lite pipeline's reach");
+	}
 
 	if (!make_target(g, width, height)) {
 		if (g->frame_max > 0 && (width > g->frame_max || height > g->frame_max)) {
@@ -1200,6 +1441,25 @@ void bust_gl_destroy(bust_gl *const g)
 		g->glDeleteRenderbuffers(1, &g->stencil);
 	}
 	bust_free(g->idx16);
+	for (int i = 0; i < g->view_count; i++) {
+		if (g->views[i].tex) {
+			g->glDeleteTextures(1, &g->views[i].tex);
+		}
+	}
+	bust_free(g->views);
+	bust_free(g->view_px);
+	if (g->lite_store) {
+		g->glDeleteTextures(1, &g->lite_store);
+	}
+	for (u32 i = 0; i < g->gpu.tex_cap; i++) {
+		bust_free(g->tex[i].row_sum);
+	}
+	bust_gpu_store_free(&g->gpu.store);
+	for (int v = 0; v < LITE_KINDS * 2; v++) {
+		if (g->lite_scene[v >> 1][v & 1].prog) {
+			g->glDeleteProgram(g->lite_scene[v >> 1][v & 1].prog);
+		}
+	}
 	for (int v = 0; v < 4; v++) {
 		if (g->scene[v >> 1][v & 1].prog) {
 			g->glDeleteProgram(g->scene[v >> 1][v & 1].prog);
@@ -1320,6 +1580,476 @@ static void texels_keep(bust_gl *const g, gl_tex *const e, bust_texture const *c
 	}
 }
 
+/* ── the lite pipeline's views ── */
+
+static bool pow2(int const n) { return n > 0 && !(n & (n - 1)); }
+
+/* A palette row's 256 entries hashed (FNV-1a). */
+static u32 lite_row_sum(u16 const *const row)
+{
+	u32 h = 0x811c9dc5u;
+	for (int i = 0; i < 256; i++) {
+		h = (h ^ row[i]) * 0x01000193u;
+	}
+	return h;
+}
+
+static void lite_view_free(bust_gl const *const g, lite_view *const v)
+{
+	if (v->tex) {
+		g->glDeleteTextures(1, &v->tex);
+	}
+	memset(v, 0, sizeof *v);
+}
+
+/* A texture's views given up. */
+static void lite_views_free(bust_gl const *const g, gl_tex *const e)
+{
+	for (int n = e->view; n; ) {
+		lite_view *const v = &g->views[n - 1];
+		n = v->next;
+		lite_view_free(g, v);
+	}
+	e->view = 0;
+}
+
+/* The texels x0..x1, y0..y1 of a view no longer are what it holds. */
+static void lite_view_stale(lite_view *const v, int const x0, int const y0, int const x1, int const y1)
+{
+	if (!v->stale) {
+		v->x0 = x0; v->y0 = y0; v->x1 = x1; v->y1 = y1;
+		v->stale = true;
+		return;
+	}
+	v->x0 = x0 < v->x0 ? x0 : v->x0;
+	v->y0 = y0 < v->y0 ? y0 : v->y0;
+	v->x1 = x1 > v->x1 ? x1 : v->x1;
+	v->y1 = y1 > v->y1 ? y1 : v->y1;
+}
+
+/* The texels x, y, w, h of a texture were written. */
+static void lite_views_written(bust_gl const *const g, gl_tex const *const e, int const x, int const y, int const w, int const h)
+{
+	for (int n = e->view; n; n = g->views[n - 1].next) {
+		lite_view_stale(&g->views[n - 1], x, y, x + w, y + h);
+	}
+}
+
+/* A texture's palette was written: the views whose row's entries changed. */
+static void lite_views_palette(bust_gl const *const g, gl_tex const *const e, bust_texture const *const t)
+{
+	for (int n = e->view; n; n = g->views[n - 1].next) {
+		lite_view *const v = &g->views[n - 1];
+		if (v->row < (int)t->clut_count && lite_row_sum(t->clut + (size_t)v->row * 256) != v->sum) {
+			lite_view_stale(v, 0, 0, v->w, v->h);
+		}
+	}
+}
+
+/* The view of texture `id` (e) under palette row `row`, a new record where it has none; NULL out of memory. */
+static lite_view *lite_view_of(bust_gl *const g, u32 const id, gl_tex *const e, int const row)
+{
+	for (int n = e->view; n; n = g->views[n - 1].next) {
+		if (g->views[n - 1].row == row) {
+			return &g->views[n - 1];
+		}
+	}
+	int at = 0;
+	while (at < g->view_count && g->views[at].id) {
+		at++;
+	}
+	if (at == g->view_cap) {
+		int const cap = g->view_cap ? g->view_cap * 2 : 64;
+		lite_view *const n = bust_realloc(g->views, (size_t)cap * sizeof *n);
+		if (!n) {
+			return NULL;
+		}
+		g->views = n;
+		g->view_cap = cap;
+	}
+	if (at == g->view_count) {
+		g->view_count++;
+	}
+	lite_view *const v = &g->views[at];
+	memset(v, 0, sizeof *v);
+	v->id = id;
+	v->row = row;
+	v->next = e->view;
+	v->w = e->at.w;
+	v->h = e->at.h;
+	v->repeat = pow2(v->w) && pow2(v->h);
+	lite_view_stale(v, 0, 0, v->w, v->h);
+	e->view = at + 1;
+	return v;
+}
+
+/* The console's texel as GL_UNSIGNED_SHORT_5_5_5_1 holds it: red in the top five bits, the STP bit the alpha. Colour 0
+ * without the bit, the transparent texel, stays 0. */
+static inline u16 lite_texel(u16 const c) { return (u16)((c & 0x1f) << 11 | (c >> 5 & 0x1f) << 6 | (c >> 10 & 0x1f) << 1 | c >> 15); }
+
+static int pow2_ceil(int const n)
+{
+	int p = 1;
+	while (p < n) {
+		p *= 2;
+	}
+	return p;
+}
+
+/* A view's texture with its texels as they stand, resolved here from the texture as gfx.c holds it (*bound, the texture
+ * bound to the unit, is then the view's). One the sampler wraps takes all of them the first time, then the rectangle
+ * written since; any other goes up whole each time, its periods and the ring. `twice`: a polygon that leaves the
+ * texture is drawn with it, and a view the sampler does not wrap is made again with two periods each way. False when
+ * there is nothing to draw it from. */
+static bool lite_view_ready(bust_gl *const g, lite_view *const v, GLuint *const bound, bool const twice)
+{
+	v->used = g->view_frame;
+	if (twice && !v->repeat && !v->tiled) {
+		if (v->tex) {
+			g->glDeleteTextures(1, &v->tex);
+			*bound = *bound == v->tex ? 0 : *bound;
+			v->tex = 0;
+		}
+		v->tiled = true;
+	}
+	if (v->tex && !v->stale) {
+		return true;
+	}
+	bust_texture const *const t = g->texels_of ? g->texels_of(g->texels_user, v->id) : NULL;
+	if (!t || t->direct || !t->index || !t->clut || (int)t->w != v->w || (int)t->h != v->h || v->row >= (int)t->clut_count) {
+		return false;
+	}
+	bool const whole = !v->tex || !v->repeat;
+	int const n = v->tiled ? 2 : 1, ring = v->repeat ? 0 : 1;
+	/* the texels sent: the rectangle written, or the periods with the ring */
+	int const x0 = whole ? -ring : v->x0 < 0 ? 0 : v->x0, y0 = whole ? -ring : v->y0 < 0 ? 0 : v->y0;
+	int const x1 = whole ? v->w * n + ring : v->x1 > v->w ? v->w : v->x1, y1 = whole ? v->h * n + ring : v->y1 > v->h ? v->h : v->y1;
+	int const w = x1 - x0, h = y1 - y0;
+	u16 const *const row = t->clut + (size_t)v->row * 256;
+	if (w > 0 && h > 0) {
+		size_t const count = (size_t)w * (size_t)h;
+		if (count > g->view_px_cap) {
+			u16 *const px = bust_realloc(g->view_px, count * sizeof *px);
+			if (!px) {
+				return false;
+			}
+			g->view_px = px;
+			g->view_px_cap = count;
+		}
+		u16 lut[256];
+		for (int i = 0; i < 256; i++) {
+			lut[i] = lite_texel(row[i]);
+		}
+		u16 *o = g->view_px;
+		for (int y = y0; y < y1; y++) {
+			u8 const *const in = t->index + (size_t)((y + v->h) % v->h) * t->w;
+			if (ring) {
+				for (int x = x0; x < x1; x++) {
+					*o++ = lut[in[(x + v->w) % v->w]];
+				}
+			} else {
+				for (int x = x0; x < x1; x++) {
+					*o++ = lut[in[x]];
+				}
+			}
+		}
+	}
+	g->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	if (!v->tex) {
+		v->pw = v->repeat ? v->w : pow2_ceil(v->w * n + 2);
+		v->ph = v->repeat ? v->h : pow2_ceil(v->h * n + 2);
+		g->glGenTextures(1, &v->tex);
+		g->glBindTexture(GL_TEXTURE_2D, v->tex);
+		g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, v->pw, v->ph, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, NULL);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, v->repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, v->repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+		g->stat_views++;
+	} else {
+		g->glBindTexture(GL_TEXTURE_2D, v->tex);
+	}
+	if (w > 0 && h > 0) {
+		g->glTexSubImage2D(GL_TEXTURE_2D, 0, x0 + ring, y0 + ring, w, h, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, g->view_px);
+		g->stat_view_texels += (u32)(w * h);
+	}
+	*bound = v->tex;
+	v->sum = lite_row_sum(row);
+	v->stale = false;
+	return true;
+}
+
+/* The views no frame drew for LITE_VIEW_IDLE frames are given up: a round's textures stay loaded through the next one's
+ * menus, and a row drawn once (a flash, a costume) would hold its plane for as long. */
+enum { LITE_VIEW_IDLE = 600 };
+static void lite_views_sweep(bust_gl *const g)
+{
+	for (u32 i = 0; i < g->gpu.tex_cap; i++) {
+		int *link = &g->tex[i].view;
+		while (*link) {
+			lite_view *const v = &g->views[*link - 1];
+			if (g->view_frame - v->used >= LITE_VIEW_IDLE) {
+				int const next = v->next;
+				lite_view_free(g, v);
+				*link = next;
+			} else {
+				link = &v->next;
+			}
+		}
+	}
+}
+
+void bust_gl_set_texels_source(bust_gl *const g, bust_texture const *(*const of)(void *user, u32 id), void *const user)
+{
+	if (g) {
+		g->texels_of = of;
+		g->texels_user = user;
+	}
+}
+
+bool bust_gl_is_lite(bust_gl const *const g) { return g && g->lite; }
+
+void bust_gl_lite_stats(bust_gl const *const g, int *const views, long *const texels, u32 *const made, u32 *const resolved)
+{
+	int n = 0;
+	long tx = 0;
+	for (int i = 0; g && i < g->view_count; i++) {
+		if (g->views[i].id && g->views[i].tex) {
+			n++;
+			tx += (long)g->views[i].pw * g->views[i].ph;
+		}
+	}
+	*views = n;
+	*texels = tx;
+	*made = g ? g->stat_views : 0;
+	*resolved = g ? g->stat_view_texels : 0;
+}
+
+/* ── the lite pipeline's store ── */
+
+/* Whether a texel's place in a texture `size` texels across (down, with `down`) reaches the sampler through a varying to
+ * within a sixteenth of a texel: its last eight texels drawn eight pixels each, a pixel's centre an odd sixteenth of a
+ * texel from the texel's edge, each texel holding its own number. A view's texture asks no more of a varying than a
+ * 16-bit float holds (256 texels to an eighth of one); the store is one texture for every view. */
+static bool lite_reaches(bust_gl *const g, int const size, bool const down)
+{
+	enum { SPAN = 8, EACH = 8, LONG = SPAN * EACH, SHORT = 4 };
+	u16 *const px = bust_alloc((size_t)size * sizeof *px);
+	if (!px) {
+		return false;
+	}
+	for (int i = 0; i < size; i++) {
+		px[i] = (u16)((i & 31) << 11 | (i >> 5 & 31) << 6 | (i >> 10 & 31) << 1 | 1);
+	}
+	int const tw = down ? 1 : size, th = down ? size : 1, w = down ? SHORT : LONG, h = down ? LONG : SHORT;
+	GLuint tex = 0, target = 0, fbo = 0;
+	GLint bound = 0;
+	g->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+	g->glActiveTexture(GL_TEXTURE0);
+	g->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	g->glGenTextures(1, &target);
+	g->glBindTexture(GL_TEXTURE_2D, target);
+	g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	g->glGenTextures(1, &tex);
+	g->glBindTexture(GL_TEXTURE_2D, tex);
+	g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, px);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	bust_free(px);
+	g->glGenFramebuffers(1, &fbo);
+	g->glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	g->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+	bool ok = g->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	if (ok) {
+		/* the quad's corners: the texture's last SPAN texels along the long side, the middle of its one texel across; the
+		 * shade 128, which leaves a texel's level as it is */
+		f32 const t0 = (f32)(size - SPAN), t1 = (f32)size;
+		bust_gpu_vtx v[6];
+		memset(v, 0, sizeof v);
+		static int const corner[6][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+		for (int i = 0; i < 6; i++) {
+			int const a = corner[i][0], b = corner[i][1], far = down ? b : a;
+			v[i].x = (f32)(a * w);
+			v[i].y = (f32)(b * h);
+			v[i].u = down ? 0.5f : far ? t1 : t0;
+			v[i].v = down ? (far ? t1 : t0) : 0.5f;
+			v[i].r = v[i].g = v[i].b = 128;
+		}
+		lite_prog const *const lp = &g->lite_scene[LITE_VIEW][0];
+		g->glViewport(0, 0, w, h);
+		g->glDisable(GL_SCISSOR_TEST);
+		g->glDisable(GL_CULL_FACE);
+		g->glDisable(GL_DEPTH_TEST);
+		g->glDisable(GL_STENCIL_TEST);
+		g->glDisable(GL_BLEND);
+		g->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		g->glUseProgram(lp->prog);
+		g->glUniform2f(lp->size, (GLfloat)w, (GLfloat)h);
+		g->glUniform1i(lp->tex, 0);
+		g->glUniform1i(lp->pass, 0);
+		g->glUniform1i(lp->dither, 0);
+		g->glUniform1f(lp->flip, 0.0f);
+		g->glUniform3f(lp->texel, 1.0f / (GLfloat)tw, 1.0f / (GLfloat)th, 0.0f);
+		g->glBindBuffer(GL_ARRAY_BUFFER, g->vbo);
+		g->glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof v, v, GL_STREAM_DRAW);
+		scene_layout(g);
+		g->glDrawArrays(GL_TRIANGLES, 0, 6);
+		u8 out[LONG * SHORT * 4];
+		memset(out, 0, sizeof out);
+		g->glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		g->glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+		for (int y = 0; y < h; y++) {   /* the picture's rows are the framebuffer's from its last */
+			for (int x = 0; x < w; x++) {
+				u8 const *const o = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+				int const along = down ? h - 1 - y : x;
+				ok = ok && (o[0] >> 3 | (o[1] >> 3) << 5 | (o[2] >> 3) << 10) == size - SPAN + along / EACH;
+			}
+		}
+	}
+	g->glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)bound);
+	g->glDeleteFramebuffers(1, &fbo);
+	g->glDeleteTextures(1, &tex);
+	g->glDeleteTextures(1, &target);
+	return ok;
+}
+
+/* The widest of the store's sizes a varying places a texel in for the sampler, across and down (0: none, and the views
+ * alone are drawn): a GPU that hands the sampler what it interpolated has the bits, one that cuts a varying to a 16-bit
+ * float has not. BUST_GL_LITE_STORE in the environment sets it: 0, or a width. */
+static int lite_reach(bust_gl *const g, int const max_size)
+{
+	char const *const o = getenv("BUST_GL_LITE_STORE");
+	if (o && *o) {
+		int const n = atoi(o);
+		return n >= 1024 && n <= max_size ? (n >= 4096 ? 4096 : n >= 2048 ? 2048 : 1024) : 0;
+	}
+	if (max_size < 1024 || !lite_reaches(g, 1024, true)) {
+		return 0;
+	}
+	for (int size = 4096; size >= 1024; size /= 2) {
+		if (size <= max_size && lite_reaches(g, size, false)) {
+			return size;
+		}
+	}
+	return 0;
+}
+
+/* e's palette rows as gfx.c holds them now: the store is told those whose entries changed since the last time
+ * (bust_gpu_store_row), by a hash kept of each; the views of its other rows stay as they are. */
+static void lite_store_rows(bust_gl *const g, gl_tex *const e, u32 const id, bust_texture const *const t)
+{
+	if (!g->gpu.store.on || !t->clut || e->at.rows <= 0 || e->at.rows > (int)t->clut_count) {
+		return;
+	}
+	if (e->row_sums != e->at.rows) {
+		u32 *const n = bust_realloc(e->row_sum, (size_t)e->at.rows * sizeof *n);
+		if (!n) {
+			e->row_sums = 0;
+			bust_gpu_store_written(&g->gpu.store, id);
+			return;
+		}
+		e->row_sum = n;
+		e->row_sums = 0;
+	}
+	for (int r = 0; r < e->at.rows; r++) {
+		u32 const h = lite_row_sum(t->clut + (size_t)r * 256);
+		if (r >= e->row_sums || h != e->row_sum[r]) {
+			e->row_sum[r] = h;
+			bust_gpu_store_row(&g->gpu.store, id, r);
+		}
+	}
+	e->row_sums = e->at.rows;
+}
+
+/* A rectangle of the store resolved into its bound image (gpu_draw.h bust_gpu_store_job): each texel its texture's under
+ * the job's palette row, a texel past the texture's edge the one a wrap gives there (a view's ring). */
+static void lite_store_resolve(bust_gl *const g, bust_gpu_store_job const *const j)
+{
+	bust_texture const *const t = g->texels_of ? g->texels_of(g->texels_user, j->tex) : NULL;
+	if (!t || t->direct || !t->index || !t->clut || j->row < 0 || j->row >= (int)t->clut_count || j->w <= 0 || j->h <= 0 || !t->w || !t->h) {
+		return;
+	}
+	size_t const count = (size_t)j->w * (size_t)j->h;
+	if (count > g->view_px_cap) {
+		u16 *const px = bust_realloc(g->view_px, count * sizeof *px);
+		if (!px) {
+			return;
+		}
+		g->view_px = px;
+		g->view_px_cap = count;
+	}
+	u16 const *const row = t->clut + (size_t)j->row * 256;
+	u16 lut[256];
+	for (int i = 0; i < 256; i++) {
+		lut[i] = lite_texel(row[i]);
+	}
+	int const tw = (int)t->w, th = (int)t->h;
+	int const x0 = (j->tx % tw + tw) % tw;
+	u16 *o = g->view_px;
+	for (int y = 0; y < j->h; y++) {
+		u8 const *const in = t->index + (size_t)(((j->ty + y) % th + th) % th) * t->w;
+		for (int x = 0, at = x0; x < j->w; x++) {
+			*o++ = lut[in[at]];
+			at = at + 1 == tw ? 0 : at + 1;
+		}
+	}
+	g->glTexSubImage2D(GL_TEXTURE_2D, 0, j->x, j->y, j->w, j->h, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, g->view_px);
+	g->stat_store_texels += (u32)count;
+}
+
+/* The store's step for the frame (bust_gpu_store_frame), after its last polygon and before its draws: the image made
+ * anew where the step asks, and the step's rectangles resolved. */
+static void lite_store_step(bust_gl *const g)
+{
+	bust_gpu_store *const s = &g->gpu.store;
+	if (!s->on) {
+		return;
+	}
+	bool remake, changed;
+	int const n = bust_gpu_store_frame(s, &g->gpu, false, &remake, &changed);
+	if (!n && !remake) {
+		return;
+	}
+	g->glActiveTexture(GL_TEXTURE0);
+	if (remake) {
+		if (g->lite_store) {
+			g->glDeleteTextures(1, &g->lite_store);
+		}
+		g->glGenTextures(1, &g->lite_store);
+		g->glBindTexture(GL_TEXTURE_2D, g->lite_store);
+		g->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, s->w, s->h, 0, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, NULL);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	} else {
+		g->glBindTexture(GL_TEXTURE_2D, g->lite_store);
+	}
+	g->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	for (int i = 0; i < n; i++) {
+		lite_store_resolve(g, &s->job[i]);
+	}
+}
+
+void bust_gl_lite_store(bust_gl const *const g, int *const reach, int *const w, int *const h, int *const views, u32 *const resolved)
+{
+	int n = 0;
+	for (int i = 0; g && i < g->gpu.store.view_count; i++) {
+		n += g->gpu.store.view[i].tex && g->gpu.store.view[i].ready;
+	}
+	*reach = g ? g->lite_reach : 0;
+	*w = g && g->lite_store ? g->gpu.store.w : 0;
+	*h = g && g->lite_store ? g->gpu.store.h : 0;
+	*views = n;
+	*resolved = g ? g->stat_store_texels : 0;
+}
+
 void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t)
 {
 	if (!g || id == 0) {
@@ -1344,6 +2074,14 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 		g->gpu.tex_cap = cap;
 	}
 	gl_tex *const e = &g->tex[id - 1];
+	/* the lite pipeline holds no plane: the same size again leaves its views to be resolved again where they are drawn */
+	if (g->lite && t && e->at.mode == 1 && !t->direct && e->at.w == (int)t->w && e->at.h == (int)t->h) {
+		e->at.rows = (int)t->clut_count;
+		lite_views_written(g, e, 0, 0, e->at.w, e->at.h);
+		lite_store_rows(g, e, id, t);
+		bust_gpu_store_written(&g->gpu.store, id);
+		return;
+	}
 	/* the same size again (a block copy, a palette row, the texel animation): rewritten in its place */
 	if (t && bust_gpu_tex_in_place(&e->at, t)) {
 		int const filter = bust_gpu_filtered(&g->gpu, t);
@@ -1386,6 +2124,9 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 	if (e->at.atlas) {
 		g->gpu.atlas.lost += (long)e->at.w * e->at.h * (e->at.scale > 1 ? e->at.scale * e->at.scale : 1);
 	}
+	lite_views_free(g, e);
+	bust_gpu_store_drop(&g->gpu.store, id);
+	bust_free(e->row_sum);
 	memset(e, 0, sizeof(*e));
 	if (!t || t->w == 0 || t->h == 0) {
 		return;
@@ -1402,11 +2143,24 @@ void bust_gl_texture(bust_gl *const g, u32 const id, bust_texture const *const t
 		}
 		e->direct = new_texture(g, RGBA_INTERNAL(g), e->at.w, e->at.h, GL_RGBA, px);
 		bust_free(px);
+		if (g->lite && pow2(e->at.w) && pow2(e->at.h)) {   /* the sampler's wrap, where ES 2.0 has one */
+			g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+			g->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+			e->repeat = true;
+		}
 		texels_keep(g, e, t, 0, 0, e->at.w, e->at.h, false);
 		return;
 	}
 	e->at.mode = 1;
 	e->at.rows = (int)t->clut_count;
+	if (g->lite) {   /* no plane and no palette go up: a view of it is resolved where a batch first draws it (lite_view_ready) */
+		if (keep) {
+			bust_texels_free(&kept);
+		}
+		lite_store_rows(g, e, id, t);
+		bust_gpu_store_written(&g->gpu.store, id);
+		return;
+	}
 	e->at.scale = bust_gpu_scale_of(t);
 	e->at.filter = bust_gpu_filtered(&g->gpu, t);
 	u8 *const pal = e->at.rows > 0 ? bust_gpu_palette_rgba(t) : NULL;
@@ -1452,6 +2206,11 @@ bool bust_gl_texture_palette(bust_gl *const g, u32 const id, bust_texture const 
 	gl_tex *const e = &g->tex[id - 1];
 	if (!bust_gpu_tex_same_rows(&e->at, t) || e->at.rows <= 0) {
 		return false;
+	}
+	if (g->lite) {
+		lite_views_palette(g, e, t);
+		lite_store_rows(g, e, id, t);
+		return true;
 	}
 	if (!e->at.atlas && !e->pal) {
 		return false;
@@ -1538,6 +2297,11 @@ bool bust_gl_texture_rect_texels(bust_gl *const g, u32 const id, bust_texture co
 		return false;
 	}
 	texels_keep(g, e, t, x, y, w, h, false);
+	if (g->lite) {
+		lite_views_written(g, e, x, y, w, h);
+		bust_gpu_store_rect(&g->gpu.store, &e->at, id, x, y, w, h);
+		return false;   /* nothing to send: the views take the texels where they are drawn */
+	}
 	return true;
 }
 
@@ -1650,6 +2414,9 @@ void bust_gl_begin(bust_gl *g, u32 const clear_color)
 		return;
 	}
 	bust_gpu_frame_begin(&g->gpu.f, clear_color);
+	if (g->lite && !(++g->view_frame & 0xff)) {
+		lite_views_sweep(g);
+	}
 }
 
 void bust_gl_frame_used(bust_gl *g)
@@ -1951,6 +2718,156 @@ static bool batch_textures(bust_gl const *const g, bust_gpu_batch const *const b
 	return true;
 }
 
+/* draw_batches' loop for the lite pipeline, the stream's vertices and indices bound: the same depth, mask and blend states
+ * and the same two passes; a batch's texture is its view's (resolved here when it is new or was written), a direct
+ * texture's or the last frame's, and its program wraps the texel only where the sampler cannot and a polygon leaves
+ * its texture. */
+static void draw_lite(bust_gl *const g, int const depth_test, int const w, int const h, bool const ps1, GLenum const idx_type, size_t const idx_size)
+{
+	bool ready[LITE_KINDS] = { false };
+	int cur = -1, last_pass[LITE_KINDS];
+	GLuint last_tex[LITE_KINDS];   /* the texture a program's uniforms place the texels of, and its storage's width */
+	int last_pw[LITE_KINDS];
+	for (int k = 0; k < LITE_KINDS; k++) {
+		last_pass[k] = -1;
+		last_tex[k] = 0;
+		last_pw[k] = 0;
+	}
+	bust_gpu_compare last_compare = depth_test == 1 ? BUST_GPU_LEQUAL : BUST_GPU_LESS;
+	if (depth_test) {
+		g->glEnable(GL_DEPTH_TEST);
+		g->glDepthFunc(compare_func(last_compare));
+		g->glDepthMask(GL_TRUE);
+	} else {
+		g->glDisable(GL_DEPTH_TEST);
+	}
+	int last_blend = -1, last_mask = -1, last_far = depth_test == 2 ? -1 : 0, last_write = 1;
+	GLuint bound = 0;
+	g->glActiveTexture(GL_TEXTURE0);
+	for (int i = 0; i < g->gpu.f.st.batch_count; i++) {
+		bust_gpu_batch const *const b = &g->gpu.f.st.batches[i];
+		int const bl = b->blend & 0xff;
+		int const mask = (b->blend & 0x100) != 0;
+		bool const inside = (b->blend & BUST_GPU_INSIDE) != 0, near = (b->blend & BUST_GPU_NEAR) != 0;
+		GLuint tex = 0;
+		int kind = LITE_FLAT;
+		int tw = 1, th = 1, pw = 1, ph = 1, off = 0;   /* the texture's size, its storage's, and its first texel's place there */
+		bool const stored = b->tex == BUST_GPU_ATLAS && (b->blend & BUST_GPU_STORED);
+		if (b->tex == BUST_GFX_FRAME_TEXTURE) {
+			tex = g->frame.at.mode ? g->frame.direct : 0;
+			kind = LITE_DIRECT;
+			tw = pw = g->gpu.f.w; th = ph = g->gpu.f.h;
+		} else if (stored) {   /* the store's: every view's texels in one texture, the untextured polygons among them */
+			tex = g->lite_store;
+			kind = LITE_STORE;
+			tw = pw = g->gpu.store.w; th = ph = g->gpu.store.h;
+		} else if (b->tex != BUST_GPU_ATLAS) {
+			u32 const id = bust_gpu_key_tex(b->tex);
+			gl_tex *const e = id && id <= g->gpu.tex_cap ? &g->tex[id - 1] : NULL;
+			if (e && e->at.mode == 2) {
+				tex = e->direct;
+				kind = inside || e->repeat ? LITE_DIRECT : LITE_DIRECT_WRAP;
+				tw = pw = e->at.w; th = ph = e->at.h;
+			} else if (e && e->at.mode == 1) {
+				lite_view *const v = lite_view_of(g, id, e, bust_gpu_key_row(b->tex));
+				if (v && lite_view_ready(g, v, &bound, !inside)) {
+					tex = v->tex;
+					kind = inside || near || v->repeat ? LITE_VIEW : LITE_VIEW_WRAP;
+					tw = v->w; th = v->h; pw = v->pw; ph = v->ph; off = v->repeat ? 0 : 1;
+				}
+			}
+		}
+		if (b->tex != BUST_GPU_ATLAS || stored ? !tex : b->mode != 0) {
+			continue;   /* a texture that is gone, or one with nothing to resolve it from */
+		}
+		bust_gpu_depth const d = bust_gpu_batch_depth(depth_test, b->blend);
+		if (d.compare != last_compare) {
+			g->glDepthFunc(compare_func(d.compare)); last_compare = d.compare;
+		}
+		if (d.write != last_write) {
+			g->glDepthMask(d.write ? GL_TRUE : GL_FALSE); last_write = d.write;
+		}
+		if (d.far_plane != last_far) {
+			depth_range(g, d.far_plane ? 1.0f : 0.0f); last_far = d.far_plane;
+		}
+		if (mask != last_mask) {
+			if (mask) {
+				g->glEnable(GL_STENCIL_TEST);
+				g->glStencilFunc(GL_NOTEQUAL, 1, 0xff);   /* pass where unmarked; REPLACE writes the ref */
+				g->glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+			} else {
+				g->glDisable(GL_STENCIL_TEST);
+			}
+			last_mask = mask;
+		}
+		lite_prog const *const lp = &g->lite_scene[kind][ps1 ? 1 : 0];
+		if (cur != kind) {
+			g->glUseProgram(lp->prog);
+			cur = kind;
+			if (!ready[kind]) {
+				g->glUniform2f(lp->size, (GLfloat)w, (GLfloat)h);
+				g->glUniform1i(lp->tex, 0);
+				g->glUniform1i(lp->dither, g->no_dither ? 0 : 1);
+				g->glUniform1f(lp->flip, (GLfloat)((h - 1) & 3));
+				ready[kind] = true;
+				last_tex[kind] = 0;
+			}
+		}
+		if (tex && (tex != last_tex[kind] || pw != last_pw[kind])) {   /* a view made again may take its old name */
+			if (kind == LITE_VIEW_WRAP || kind == LITE_DIRECT_WRAP) {   /* the fraction of a period, then the texel's place */
+				g->glUniform3f(lp->texel, 1.0f / (GLfloat)tw, 1.0f / (GLfloat)th, 0.0f);
+				g->glUniform3f(lp->period, (GLfloat)tw, (GLfloat)th, (GLfloat)off);
+				g->glUniform2f(lp->inv, 1.0f / (GLfloat)pw, 1.0f / (GLfloat)ph);
+			} else {
+				g->glUniform3f(lp->texel, 1.0f / (GLfloat)pw, 1.0f / (GLfloat)ph, (GLfloat)off);
+			}
+			last_tex[kind] = tex;
+			last_pw[kind] = pw;
+		}
+		if (tex && tex != bound) {
+			g->glBindTexture(GL_TEXTURE_2D, tex); bound = tex;
+		}
+		void const *const at = (void const *)((size_t)b->first * idx_size);
+		if (b->mode && bl != BUST_BLEND_OPAQUE) {   /* the STP-clear texels opaque, then the STP-set ones blended */
+			if (last_blend != BUST_BLEND_OPAQUE) {
+				g->glDisable(GL_BLEND);
+			}
+			g->glUniform1i(lp->pass, 1);
+			bool const zpass = depth_test == 3 && (b->blend & 0x200);   /* the scene's depth: its opaque texels write theirs */
+			if (zpass) {
+				g->glDepthMask(GL_TRUE);
+			}
+			g->glDrawElements(GL_TRIANGLES, b->count, idx_type, at); g->stat_draws++; g->stat_vertices += (u32)b->count;
+			if (zpass) {
+				g->glDepthMask(GL_FALSE);
+			}
+			set_blend(g, bl);
+			last_blend = bl;
+			g->glUniform1i(lp->pass, 2);
+			last_pass[kind] = 2;
+			g->glDrawElements(GL_TRIANGLES, b->count, idx_type, at); g->stat_draws++; g->stat_vertices += (u32)b->count;
+			continue;
+		}
+		if (bl != last_blend) {
+			set_blend(g, bl);
+			last_blend = bl;
+		}
+		if (last_pass[kind] != 0) {
+			g->glUniform1i(lp->pass, 0); last_pass[kind] = 0;
+		}
+		g->glDrawElements(GL_TRIANGLES, b->count, idx_type, at); g->stat_draws++; g->stat_vertices += (u32)b->count;
+	}
+	g->glDisable(GL_STENCIL_TEST);
+	g->glDisable(GL_BLEND);
+	g->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	if (last_far == 1) {
+		depth_range(g, 0.0f);
+	}
+	if (depth_test) {
+		g->glDepthMask(GL_TRUE);
+	}
+}
+
 static void draw_batches(bust_gl *const g, int const depth_test, int const w, int const h, bool ps1)
 {
 	if (g->gpu.f.st.idx_count == 0) {
@@ -1991,6 +2908,10 @@ static void draw_batches(bust_gl *const g, int const depth_test, int const w, in
 			}
 		}
 		g->glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)g->gpu.f.st.idx_count * sizeof(u16)), g->idx16, GL_STREAM_DRAW);
+	}
+	if (g->lite) {
+		draw_lite(g, depth_test, w, h, ps1, idx_type, idx_size);
+		return;
 	}
 	/* the two variants this draw can use (palette and direct textures, with the console's colour or not): each is set up
 	 * when a batch first needs it */
@@ -2399,6 +3320,9 @@ void bust_gl_end(bust_gl *const g)
 		g->frame_want = false;
 	}
 	g->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+	if (g->lite) {
+		lite_store_step(g);
+	}
 
 	/* The rectangles issued before the end sit under the primitives, as the
 	 * software path writes them straight into the colour buffer. They go in

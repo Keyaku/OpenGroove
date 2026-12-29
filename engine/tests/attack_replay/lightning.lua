@@ -18,8 +18,8 @@ local function spark_at(a)
 end
 
 local function load(self)
-	for i = 1, 20 do self.beam[i] = beam_at(BEAM + 0x1c * (i - 1)); self.beam_drawn[i] = { state = 0 } end
-	for i = 1, 40 do self.bolt[i] = spark_at(SPARK + 0x20 * (i - 1)); self.bolt_drawn[i] = { on = false } end
+	for i = 1, 20 do self.beam[i] = beam_at(BEAM + 0x1c * (i - 1)); self.beam_drawn[i].state = 0 end
+	for i = 1, 40 do self.bolt[i] = spark_at(SPARK + 0x20 * (i - 1)); self.bolt_drawn[i].on = false end
 	self.beam_next, self.bolt_next = rd8(0x801dbd1c) + 1, rd8(0x801dbd1d) + 1
 end
 

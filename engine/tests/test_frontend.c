@@ -136,6 +136,15 @@ int main(int const argc, char **const argv)
 			&& rows[3].action == BUST_FE_ACT_PAGE && !strcmp(rows[3].target, "shaders")
 			&& rows[4 + ra].action == BUST_FE_ACT_PAGE && !strcmp(rows[4 + ra].target, "debug"),
 			"the extra list: MANUAL (the booklet), NETWORK (netplay), then CHEATS, SHADERS, RETROACHIEVEMENTS and DEBUG (pages), no BACK row: the bottom bar's (%d)", n);
+		/* a machine of one graphics set takes no shader effect: no SHADERS row there */
+		bust_menu_set_shaders(false);
+		n = bust_script_menu_rows(NULL, "extra", &all, rows, BUST_FE_MENU_MAX, title);
+		bool shaders = false;
+		for (int i = 0; i < n; i++) {
+			shaders |= rows[i].action == BUST_FE_ACT_PAGE && !strcmp(rows[i].target, "shaders");
+		}
+		CHECK(n == 4 + ra && !shaders && rows[2].action == BUST_FE_ACT_PAGE && !strcmp(rows[2].target, "cheats"), "no SHADERS row without a renderer for them (%d)", n);
+		bust_menu_set_shaders(true);
 		n = bust_script_menu_rows(NULL, "options", &all, rows, BUST_FE_MENU_MAX, title);
 		CHECK(n == 5 && rows[0].action == BUST_FE_ACT_PAGE && !strcmp(rows[0].target, "sound") && rows[1].action == BUST_FE_ACT_PAGE && !strcmp(rows[1].target, "game") && rows[2].action == BUST_FE_ACT_SAVES && !strcmp(rows[2].label, "SAVES")
 			&& rows[3].action == BUST_FE_ACT_CONTROLS && rows[4].action == BUST_FE_ACT_PC_SETTINGS

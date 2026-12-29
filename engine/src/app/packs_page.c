@@ -18,7 +18,7 @@ static int g_count;
 static bust_packs_ask g_ask;
 static char g_path[1024];
 static char g_folder[64];
-static bool g_imports = true, g_restarts = true, g_files_app, g_desktop = true;
+static bool g_imports = true, g_restarts = true, g_files_app, g_desktop = true, g_folders = true;
 
 static bust_page_row *row_add(bust_page_row *const rows, int *const n, int const max, bust_page_row_kind const kind, char const *const label)
 {
@@ -97,6 +97,31 @@ static void note_row(bust_page_row *const rows, int *const n, int const max, cha
 	r->enabled = false;
 }
 
+/* PACKS FOLDER: the folder chosen (or the file manager's place), the row that forgets it, and its packs. */
+static void folder_rows(bust_page_row *const rows, int *const count, int const max)
+{
+	row_add(rows, count, max, BUST_PAGE_HEADER, "PACKS FOLDER");
+	bust_page_row *const folder = row_add(rows, count, max, BUST_PAGE_ACTION, "FOLDER");
+	snprintf(folder->action, sizeof folder->action, "gd_folder");
+	snprintf(folder->help, sizeof folder->help, "gd_folder");
+	if (g_files_app) {
+		snprintf(folder->value, sizeof folder->value, "FILES APP");
+	} else {
+		snprintf(folder->value, sizeof folder->value, "%.*s", (int)sizeof folder->value - 1, g_folder[0] ? g_folder : "NOT SET");
+	}
+	if (g_folder[0] && !g_files_app) {
+		bust_page_row *const forget = row_add(rows, count, max, BUST_PAGE_ACTION, "FORGET THE FOLDER");
+		snprintf(forget->action, sizeof forget->action, "gd_forget");
+		snprintf(forget->confirm[0], sizeof forget->confirm[0], "FORGET THE FOLDER?");
+		snprintf(forget->confirm[1], sizeof forget->confirm[1], "ITS PACKS STAY WHERE THEY ARE");
+		int found = pack_rows(rows, count, max, BUST_PACK_PLACE_FOLDER, 0, "ORIGINAL");
+		found += pack_rows(rows, count, max, BUST_PACK_PLACE_FOLDER, 1, "MODS");
+		if (!found) {   /* every pack of it is a copy of an imported one, or its packs went since it was chosen */
+			note_row(rows, count, max, bust_packs_folder_count() ? "ITS PACKS ARE IMPORTED ALREADY" : "NO PACK IN IT NOW");
+		}
+	}
+}
+
 int bust_packs_page_rows(bust_page_row *const rows, int const max, char *const title, int const title_size)
 {
 	int n = 0;
@@ -106,25 +131,8 @@ int bust_packs_page_rows(bust_page_row *const rows, int const max, char *const t
 	if (!pack_rows(rows, &n, max, BUST_PACK_PLACE_OWN, -1, NULL)) {
 		note_row(rows, &n, max, "NONE YET");
 	}
-	row_add(rows, &n, max, BUST_PAGE_HEADER, "PACKS FOLDER");
-	bust_page_row *const folder = row_add(rows, &n, max, BUST_PAGE_ACTION, "FOLDER");
-	snprintf(folder->action, sizeof folder->action, "gd_folder");
-	snprintf(folder->help, sizeof folder->help, "gd_folder");
-	if (g_files_app) {
-		snprintf(folder->value, sizeof folder->value, "FILES APP");
-	} else {
-		snprintf(folder->value, sizeof folder->value, "%.*s", (int)sizeof folder->value - 1, g_folder[0] ? g_folder : "NOT SET");
-	}
-	if (g_folder[0] && !g_files_app) {
-		bust_page_row *const forget = row_add(rows, &n, max, BUST_PAGE_ACTION, "FORGET THE FOLDER");
-		snprintf(forget->action, sizeof forget->action, "gd_forget");
-		snprintf(forget->confirm[0], sizeof forget->confirm[0], "FORGET THE FOLDER?");
-		snprintf(forget->confirm[1], sizeof forget->confirm[1], "ITS PACKS STAY WHERE THEY ARE");
-		int found = pack_rows(rows, &n, max, BUST_PACK_PLACE_FOLDER, 0, "ORIGINAL");
-		found += pack_rows(rows, &n, max, BUST_PACK_PLACE_FOLDER, 1, "MODS");
-		if (!found) {   /* every pack of it is a copy of an imported one, or its packs went since it was chosen */
-			note_row(rows, &n, max, bust_packs_folder_count() ? "ITS PACKS ARE IMPORTED ALREADY" : "NO PACK IN IT NOW");
-		}
+	if (g_folders) {
+		folder_rows(rows, &n, max);
 	}
 	if (g_imports) {
 		bust_page_row *const import = row_add(rows, &n, max, BUST_PAGE_ACTION, "IMPORT GAME DATA");
@@ -228,9 +236,9 @@ u32 bust_packs_page_fold(u32 h)
 	return bust_fnv(h, g_folder, sizeof g_folder);
 }
 
-void bust_packs_page_set_system(bool const imports, bool const restarts, bool const files_app, bool const desktop)
+void bust_packs_page_set_system(bool const imports, bool const restarts, bool const files_app, bool const desktop, bool const folder)
 {
-	g_imports = imports; g_restarts = restarts; g_files_app = files_app; g_desktop = desktop;
+	g_imports = imports; g_restarts = restarts; g_files_app = files_app; g_desktop = desktop; g_folders = folder;
 }
 
 void bust_packs_page_set_folder(char const *const name) { snprintf(g_folder, sizeof g_folder, "%s", name ? name : ""); }

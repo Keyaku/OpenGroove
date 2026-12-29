@@ -50,6 +50,9 @@ static bool absolute(char const *const p)
 {
 #ifdef _WIN32
 	return p[0] && p[1] == ':' && (p[2] == '/' || p[2] == '\\');
+#elif BUST_MACHINE_DEVICE_PATHS   /* a device's name, then its root: ms0:/ */
+	char const *const colon = strchr(p, ':');
+	return colon && colon > p && colon[1] == '/' && !memchr(p, '/', (size_t)(colon - p));
 #else
 	return p[0] == '/';
 #endif

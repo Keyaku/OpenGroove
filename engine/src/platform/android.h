@@ -6,9 +6,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* The engine's main (app/main.c, renamed there). */
-int bust_engine_main(int argc, char **argv);
-
 /* Points HOME, XDG_*, BUST_DISC / BUST_PACK and BUST_ENGINE_SCRIPTS at the app's external storage and extracts the
  * committed scripts from the APK. Called by android.c's SDL_main before the engine starts. */
 void bust_android_setup(void);
