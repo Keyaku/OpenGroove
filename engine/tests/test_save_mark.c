@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <time.h>
+#include <unistd.h>
 
 #include "../src/app/save_mark.h"
 #include "../src/app/slots.h"
