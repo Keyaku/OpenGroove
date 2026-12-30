@@ -219,6 +219,9 @@ void bust_setup_reset_camera(bust_battle_setup *s);
  * caller that will not draw the round again and has the next one's files read meanwhile (the two rounds' files are not
  * held together). */
 void bust_setup_round_out(bust_battle_setup *s);
+/* Whether a round is held: a dancer's or a companion's texture, a stage loaded, or an archive opened since the round's
+ * mark. */
+bool bust_setup_round_held(bust_battle_setup const *s);
 
 /* Frees the round's data (the scene's own parts stay the app's to free). */
 void bust_setup_free(bust_battle_setup *s);

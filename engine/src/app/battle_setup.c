@@ -1414,6 +1414,16 @@ void bust_setup_round_out(bust_battle_setup *const s)
 	}
 }
 
+bool bust_setup_round_held(bust_battle_setup const *const s)
+{
+	bust_scene const *const sc = s->scene;
+	bool held = s->stage_loaded || (s->round_mark >= 0 && bust_assets_mark(s->assets) > s->round_mark);
+	for (int i = 0; i < BUST_MAX_PLAYERS; i++) {
+		held = held || sc->actors[i].texture || sc->companion[i].texture;
+	}
+	return held;
+}
+
 bool bust_setup_load_round(bust_battle_setup *const s, bust_battle_state *const b)
 {
 	s->battle = b;

@@ -374,6 +374,9 @@ int bust_gfx_mesh_drawn(bust_renderer const *r);
  * points the frame since its begin left so. */
 void bust_gfx_set_mesh_skip(bust_renderer *r, bool on);
 int bust_gfx_mesh_skipped(bust_renderer const *r);
+/* The texture slots made so far, freed ones included (a freed slot is taken again: the count stays at the textures a
+ * run holds at once). */
+int bust_gfx_texture_slots(bust_renderer const *r);
 /* Raised by every bust_gfx_mesh_reset, and when the back end changes: a handle made under another value is void. */
 u32 bust_gfx_mesh_epoch(bust_renderer const *r);
 /* This frame's state of mesh `mesh` (between bust_gfx_begin and bust_gfx_end, before its faces): `node` holds its

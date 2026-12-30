@@ -3802,6 +3802,8 @@ void bust_gfx_set_mesh_skip(bust_renderer *const r, bool const on)
 
 int bust_gfx_mesh_skipped(bust_renderer const *const r) { return r ? r->mesh_skipped : 0; }
 
+int bust_gfx_texture_slots(bust_renderer const *const r) { return r ? (int)r->tex_count : 0; }
+
 void bust_gfx_mesh_reset(bust_renderer *r)
 {
 	if (!r) {

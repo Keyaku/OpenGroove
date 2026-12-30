@@ -298,6 +298,13 @@ static int l_state(lua_State *const L)
 		lua_setfield(L, -2, "players");
 		lua_setfield(L, -2, "battle");
 	}
+	if (v->setup && v->r) {   /* what is held: state().held.round, state().held.textures (the renderer's slots) */
+		lua_createtable(L, 0, 2);
+		lua_pushboolean(L, bust_setup_round_held(v->setup));
+		lua_setfield(L, -2, "round");
+		set_int(L, "textures", bust_gfx_texture_slots((bust_renderer const *)v->r));
+		lua_setfield(L, -2, "held");
+	}
 	if (v->setup) {
 		lua_createtable(L, 0, 3);
 		push_vec(L, "eye", v->setup->placement.eye.x, v->setup->placement.eye.y, v->setup->placement.eye.z);

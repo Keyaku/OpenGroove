@@ -1293,6 +1293,9 @@ static void cheevos_mark(struct app *a, char const *why);
  * for Start or Cross (mode 28 lets the active player's Start skip it). */
 /* An automation script (script/auto.h) on a screen outside the main loop (the logos, a movie): its step run with that
  * screen's name; true when it pressed what skips it there (START, CROSS or Esc), as a player's press does. */
+static bust_battle_setup const *g_auto_setup;   /* for a movie's and the logos' view: what is held under them */
+static bust_renderer *g_auto_r;
+
 static bool auto_skip(char const *const screen)
 {
 	if (!bust_auto_active()) {
@@ -1301,6 +1304,8 @@ static bool auto_skip(char const *const screen)
 	bust_auto_view av;
 	memset(&av, 0, sizeof av);
 	av.screen = screen;
+	av.setup = g_auto_setup;
+	av.r = g_auto_r;
 	av.micros = bust_platform_micros();
 	bust_auto_input ai;
 	bust_auto_step(&av, &ai);
@@ -3677,6 +3682,8 @@ static int boot_first_round(app *const a)
 
 	/* The first round's stage, dancers and camera. */
 	bust_setup_init(&a->setup, a->assets, a->r, &a->scene);
+	g_auto_setup = &a->setup;
+	g_auto_r = a->r;
 	a->setup.costume_override = a->variant;
 	a->setup.have_cam_override = a->have_cam_override;
 	memcpy(a->setup.cam_override, a->cam_override, sizeof(a->cam_override));
