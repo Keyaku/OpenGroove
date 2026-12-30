@@ -3,6 +3,7 @@
  * and corrupted files. With a real font (BUST_TEST_FONT, else DejaVu Sans if installed) every printable ASCII glyph's
  * drawn area is checked against its outline's exact polygon area. */
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -424,6 +425,47 @@ static void real_font(void)
 	}
 	printf("real font %s: %d glyphs drawn, worst area error %.3f%%\n", path, drawn, worst * 100);
 	CHECK(bad == 0, "the real font's glyphs: %d without a glyph or off their outline's area", bad);
+	/* the font from its file (a large glyf table stays there, a glyph read at its first use) against the font from
+	 * the file's bytes whole: every glyph's picture, advance and metrics the same */
+	{
+		FILE *const fp = fopen(path, "rb");
+		u8 *whole = NULL;
+		long size = 0;
+		if (fp && !fseek(fp, 0, SEEK_END) && (size = ftell(fp)) > 0 && !fseek(fp, 0, SEEK_SET) && (whole = malloc((size_t)size)) != NULL
+			&& fread(whole, 1, (size_t)size, fp) != (size_t)size) {
+			free(whole);
+			whole = NULL;
+		}
+		if (fp) {
+			fclose(fp);
+		}
+		bust_font *const w = whole ? bust_font_open(whole, (size_t)size, err, sizeof err) : NULL;
+		free(whole);
+		CHECK(w != NULL, "the real font opens from its bytes (%s)", err);
+		if (w) {
+			bust_font_metrics const mf = bust_font_get_metrics(f), mw = bust_font_get_metrics(w);
+			CHECK(!memcmp(&mf, &mw, sizeof mf), "from the file and from its bytes: the metrics");
+			int differ = 0;
+			for (int g = 0; g < mw.glyph_count; g++) {
+				bust_font_bitmap a = { 0 }, b = { 0 };
+				bool const ra = bust_font_render(f, g, 24, 0.5f, &a), rb = bust_font_render(w, g, 24, 0.5f, &b);
+				if (ra != rb || bust_font_advance(f, g) != bust_font_advance(w, g) || (ra && (a.w != b.w || a.h != b.h || a.left != b.left
+						|| a.top != b.top || (a.w > 0 && a.h > 0 && memcmp(a.pixels, b.pixels, (size_t)a.w * (size_t)a.h))))) {
+					differ++;
+				}
+				if (ra) {
+					bust_font_bitmap_free(&a);
+				}
+				if (rb) {
+					bust_font_bitmap_free(&b);
+				}
+			}
+			CHECK(differ == 0, "from the file and from its bytes: %d of %d glyphs differ", differ, mw.glyph_count);
+			CHECK(bust_font_glyph(f, 'A') == bust_font_glyph(w, 'A') && bust_font_kerning(f, bust_font_glyph(f, 'A'), bust_font_glyph(f, 'V'))
+				== bust_font_kerning(w, bust_font_glyph(w, 'A'), bust_font_glyph(w, 'V')), "from the file and from its bytes: the cmap and a kerning pair");
+			bust_font_close(w);
+		}
+	}
 	bust_font_close(f);
 	/* the real file corrupted: 8 bytes changed a copy, 150 copies (BUST_FONT_FUZZ more), every printable ASCII glyph drawn and
 	 * the capitals' kerning read */

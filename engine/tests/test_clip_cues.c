@@ -40,7 +40,7 @@ int main(int const argc, char **const argv)
 		printf("no disc or content; skipped\nOK\n"); return 0;
 	}
 	bust_content const *const c = bust_content_get();
-	CHECK(c->stage[1].cue_remap_count == 14 && c->stage[0].cue_remap_count == 0, "STRI's cue replacements (%d)", c->stage[1].cue_remap_count);
+	CHECK(bust_content_stage_def(c, 1)->cue_remap_count == 14 && bust_content_stage_def(c, 0)->cue_remap_count == 0, "STRI's cue replacements (%d)", bust_content_stage_def(c, 1)->cue_remap_count);
 	bust_char_def const *const ham = bust_content_character("HAM"), *const shop = bust_content_character("SHOP");
 	CHECK(ham && ham->cue_chance_count == 1 && ham->cue_chance[0][0] == 0x1302 && ham->cue_chance[0][1] == 4, "HAM's one-in-four cue");
 	CHECK(shop && shop->cue_dview_off_count == 1 && shop->cue_dview_off[0] == 0x1d03, "SHOP's Dance View cue");

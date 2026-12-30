@@ -30,14 +30,30 @@ target_compile_options(lua PRIVATE -w -O2)
 # Monocypher 4.0.2 (third_party/monocypher, BSD-2-Clause or CC0): netplay's encryption, as it ships
 add_library(monocypher STATIC ${ENGINE}/third_party/monocypher/monocypher.c)
 target_include_directories(monocypher PUBLIC ${ENGINE}/third_party/monocypher)
-target_compile_options(monocypher PRIVATE -w)
+target_compile_options(monocypher PRIVATE -w -Os)
 # QR Code generator 1.8.0 (third_party/qrcodegen, MIT): a friend link drawn as a QR code, as it ships
 add_library(qrcodegen STATIC ${ENGINE}/third_party/qrcodegen/qrcodegen.c)
 target_include_directories(qrcodegen PUBLIC ${ENGINE}/third_party/qrcodegen)
-target_compile_options(qrcodegen PRIVATE -w)
+target_compile_options(qrcodegen PRIVATE -w -Os)
 include(${ENGINE}/version.cmake)
 add_executable(bust_a_groove ${SRC} ${PSP_SRC} ${BUST_VERSION_SRC})
 target_include_directories(bust_a_groove PRIVATE ${ENGINE}/src ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# Built for size (-Os), what no pass of a round runs: the screens' and the settings' code, a load's parsers, the debug
+# tools, the links. The rest keeps -O3. A PSP has no paged memory: every byte of code is held for the whole run
+# (.claude/docs/engine/PSP.md "Memory").
+file(GLOB COLD ${ENGINE}/src/app/*.c ${ENGINE}/src/extract/*.c ${ENGINE}/src/emu/*.c ${ENGINE}/src/net/*.c ${ENGINE}/src/cheevos/*.c)
+foreach(hot scene battle battle_setup mixer chip camera hud hud_art fx_state hit view projection look stage_behaviours clip
+		early_cues fmv font_text ui_font art_font)
+	list(REMOVE_ITEM COLD ${ENGINE}/src/app/${hot}.c)
+endforeach()
+foreach(cold script/content script/mod_check script/mod_files script/mod_settings script/ui_style script/menu script/page
+		script/bdat script/bdat_lua script/custom_stage script/disc_params script/auto script/script_prof script/stage_geometry
+		pack/deflate pack/flac pack/jpeg pack/png pack/texture_png pack/zip pack/cdsector
+		format/gltf format/font format/font_cff format/font_gpos format/discimg format/lang
+		gfx/upscale gfx/gfx_gl gfx/shc model/dancer_gltf model/mesh_gltf)
+	list(APPEND COLD ${ENGINE}/src/${cold}.c)
+endforeach()
+set_source_files_properties(${COLD} PROPERTIES COMPILE_OPTIONS "-Os")
 # BUST_MACHINE_H: the machine's answers to the general code (src/util/machine.h)
 target_compile_definitions(bust_a_groove PRIVATE _POSIX_C_SOURCE=200809L BUST_MACHINE_H="psp_machine.h")
 option(BUST_RELEASE "A release build: no debug tools, the log in a file" OFF)
@@ -51,13 +67,31 @@ target_compile_options(bust_a_groove PRIVATE -fno-math-errno)
 # The 32-bit integers are int, as on every other platform: this toolchain's are long, as wide but another type to the
 # printf formats (%u, %d). Its headers take uint32_t and int32_t from these two macros.
 target_compile_options(bust_a_groove PRIVATE -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int")
+# SDL3 as build.sh builds it (SDL3_DIR): no video subsystem, a section a function. The link drops the sections nothing
+# reaches: SDL's events name its window, mouse and surface code whatever the program calls (0.4 MB of blitters).
 find_package(SDL3 REQUIRED CONFIG)
+# The sections that name the system's functions and the module are reached by no code (the system and psp-fixup-imports
+# read them), so the link's own script is used with those kept: the linker's default, as it prints it, with KEEP around
+# them.
+execute_process(COMMAND ${CMAKE_C_COMPILER} -Wl,--verbose OUTPUT_VARIABLE BUST_LD_VERBOSE ERROR_QUIET)
+string(REGEX MATCH "==================================================\n(.*)\n==================================================" BUST_LD_SCRIPT "${BUST_LD_VERBOSE}")
+set(BUST_LD_SCRIPT "${CMAKE_MATCH_1}")
+if(NOT BUST_LD_SCRIPT MATCHES "\\.lib\\.stub")
+	message(FATAL_ERROR "the linker's default script was not read (it names no .lib.stub)")
+endif()
+string(REGEX REPLACE "{ \\*\\((\\.lib\\.[a-z.]+|\\.rodata\\.sce[A-Za-z]+)\\) }" "{ KEEP (*(\\1)) }" BUST_LD_SCRIPT "${BUST_LD_SCRIPT}")
+string(REPLACE "{ *(.sceStub.text) *(SORT(.sceStub.text.*)) }" "{ KEEP (*(.sceStub.text)) KEEP (*(SORT(.sceStub.text.*))) }" BUST_LD_SCRIPT "${BUST_LD_SCRIPT}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/keep.ld "${BUST_LD_SCRIPT}\n")
+target_link_options(bust_a_groove PRIVATE -Wl,--gc-sections -Wl,-T,${CMAKE_CURRENT_BINARY_DIR}/keep.ld)
 # atomic: the 64-bit atomics of src/util/pool.c, which a 32-bit MIPS has no instructions for
 target_link_libraries(bust_a_groove PRIVATE lua monocypher qrcodegen SDL3::SDL3 atomic pthread m)
 # The compiler's own library asks for the threads' (its thread-local storage: util/pool.c's and scene.c's; at -O3 the
 # mutex around it too), which a link-time optimised link only finds out after the threads' library was read: they are
 # asked for from the start.
 target_link_options(bust_a_groove PRIVATE -Wl,-u,pthread_once -Wl,-u,pthread_key_create -Wl,-u,pthread_getspecific -Wl,-u,pthread_setspecific -Wl,-u,pthread_mutex_init -Wl,-u,pthread_mutex_lock -Wl,-u,pthread_mutex_unlock -Wl,-u,pthread_mutex_destroy)
+
+# The heap's measure (ports/psp/src/main.c): the C library's _sbrk and its allocation calls go through the program's own
+target_link_options(bust_a_groove PRIVATE -Wl,--wrap=_sbrk -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=memalign -Wl,--wrap=aligned_alloc -Wl,--wrap=free)
 
 # The whole program is optimised at the link where the toolchain can: a 333 MHz processor pays for every call between two
 # files (a face of the frame goes through five of them).
@@ -74,6 +108,6 @@ endif()
 # takes first. Never optimised at the link: the names are the compiler's own calls, made after that pass.
 set_source_files_properties(${ENGINE}/src/platform/softdouble.c PROPERTIES COMPILE_DEFINITIONS BUST_SOFT_DOUBLE COMPILE_OPTIONS "-fno-lto")
 
-# MEMSIZE 1: all the memory of a PSP-2000 and later; without it a program has the first model's 24 MB, too little for the
-# content scripts
+# MEMSIZE 1: all the memory of a PSP-2000 and later; without it a program has the first model's 24 MB, which the
+# program fits with little to spare (.claude/docs/engine/PSP.md "Memory")
 create_pbp_file(TARGET bust_a_groove TITLE "OpenGroove" VERSION 01.00 MEMSIZE 1)

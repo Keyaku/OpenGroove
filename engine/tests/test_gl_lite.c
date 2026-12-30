@@ -243,7 +243,13 @@ static void round_check(bust_assets *const as, bust_renderer *const r, bust_gl *
 	}
 	round_pass(as, r, es2, stage, dancer, mark_moving, &f, &st);
 	round_pass(as, r, NULL, stage, dancer, keep_soft, &f, &st);
+	/* the views made are counted since the back end was made, over every stage before this one: the pass's own */
+	int held0 = 0;
+	long texels0 = 0;
+	u32 made0 = 0, resolved0 = 0;
+	bust_gl_lite_stats(views, &held0, &texels0, &made0, &resolved0);
 	round_pass(as, r, views, stage, dancer, against, &f, &sv);
+	sv.made -= made0;
 	printf("  %s, the views: %d of %d frames the same pixels, %zu pixels differ in all (%zu in the worst), %zu of them a texel apart (%zu in the worst); %d views of %ld texels, %u made, "
 		"%u texels resolved; %u draw calls a frame; %zu pixels a pass moves\n", stage, f.exact, FRAMES, f.differ, f.worst, f.far, f.far_worst, sv.views, sv.texels, sv.made, sv.resolved,
 		sv.draws, f.moving);
@@ -251,7 +257,7 @@ static void round_check(bust_assets *const as, bust_renderer *const r, bust_gl *
 	CHECK(f.moving < (size_t)FRAMES * W * H / 100, "%s: a round is the same frames twice (%zu pixels differ)", stage, f.moving);
 	CHECK(f.far_worst <= (size_t)W * H / 100, "%s: a lite frame is the ES 2.0 shaders' but for texels' edges (%zu pixels differ in the worst, of %d)", stage, f.far_worst, W * H);
 	CHECK(sv.views > 8 && sv.texels > 0, "%s: the round's textures are held as views (%d, %ld texels)", stage, sv.views, sv.texels);
-	CHECK(sv.made < (u32)sv.views * 4 + 64, "%s: a view is made once, not a frame (%u made for %d held)", stage, sv.made, sv.views);
+	CHECK(sv.made <= (u32)sv.views + 8, "%s: a view is made once, not a frame (%u made for %d held)", stage, sv.made, sv.views);
 	CHECK(f.soft_far <= f.es2_soft_far + SOFT_SLACK, "%s: the views' texels are the software renderer's as the ES 2.0 shaders' are (%zu pixels apart, theirs %zu)", stage, f.soft_far,
 		f.es2_soft_far);
 	if (!st_reach(lite)) {

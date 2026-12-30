@@ -116,7 +116,7 @@ int main(int const argc, char **const argv)
 	}
 	bust_renderer *const r = bust_gfx_create(512, 256);
 	bust_fe_art art;
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	CHECK(art.title[0] && art.title[1] && art.panel, "the art loads (%u %u %u)", art.title[0], art.title[1], art.panel);
 
 	bust_records rec;

@@ -53,6 +53,9 @@ void bust_assets_close(bust_assets *a);
 
 /* Raw file access; returns NULL when the path is absent. */
 u8 const *bust_assets_file(bust_assets *a, char const *rel_path, size_t *size_out);
+/* Gives back the whole files bust_assets_file read (the disc's executable, read for its tables: 336 KB): the next read of
+ * one reads it again. For the end of a load, when no caller holds a file's bytes (a load's readers copy what they take). */
+void bust_assets_drop_files(bust_assets *a);
 /* Closes every archive opened so far (the cache holds at most 192): a tool walking the whole disc (bustpack) calls it after
  * each one. Archives handed out before are invalid after it. */
 void bust_assets_drop_archives(bust_assets *a);

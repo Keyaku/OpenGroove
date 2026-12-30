@@ -347,7 +347,12 @@ typedef struct {
 	u8  ngroups;
 	u8  node_ids[BUST_MAX_GROUPS];
 	int nchannels;
-	bust_channel *channels;   /* nchannels, owned by the clip (bust_anim_free) */
+	/* nchannels, owned by the clip (bust_anim_free): a glTF clip's, and a disc clip's once held (bust_clip_hold). NULL for a
+	 * disc clip otherwise, whose curves the samplers below make from `packed` while it is played */
+	bust_channel *channels;
+	u8 const *packed;         /* a disc clip's channel records, in the bytes bust_anim_load was given (they outlive the clip) */
+	u32 packed_size;          /* the bytes from there to the data's end */
+	u32 serial;               /* its load's number: with `packed`, what its decoded curves are known by */
 	/* a glTF clip's moving joints (model/dancer_gltf.h): per group 3 translation channels (model units, the TRS packing's
 	 * order x, y, z) then 3 scale channels (4096 = 1.0), 6 x ngroups; NULL for the disc's clips (they only rotate) */
 	bust_channel *trs_channels;
@@ -381,8 +386,15 @@ typedef struct {
 	bust_clip clips[BUST_MAX_CLIPS];
 } bust_anim;
 
+/* A disc entry's clips. `data` stays the caller's and is read for as long as the clips are sampled: a clip's curves are
+ * decoded from it when the clip is played, a few clips' at a time (model.c "curves"). */
 bool bust_anim_load(bust_anim *a, u8 const *data, size_t size);
 void bust_anim_free(bust_anim *a);
+/* Decodes a disc clip's curves into the clip itself (`channels`), kept until bust_anim_free: for a reader of the curves
+ * themselves (a test, a tool). False without memory. */
+bool bust_clip_hold(bust_clip *c);
+/* The clips' curves decoded so far, counted: a run's measure of how often a clip took another's place. */
+u32 bust_anim_curves_made(void);
 
 /* Samples a clip's root translation (model units, absolute) and the euler
  * triple of clip group `gid` at stored keyframe `k` (clamped to the channel's

@@ -486,6 +486,9 @@ static void frie(char const *const disc)
 	bust_actor *da = &s.actors[0], *ga = &s.actors[1];
 	bust_mesh_load(&da->mesh, e0, e0s);
 	bust_anim_load(&da->anim, e1, e1s);
+	for (int c = 0; c < da->anim.clip_count; c++) {   /* the disc clips' curves themselves are compared below */
+		bust_clip_hold(&da->anim.clips[c]);
+	}
 	da->node_map = bust_char_node_map("FRIE", &da->node_map_count);
 	bust_dancer_gltf_opts o;
 	memset(&o, 0, sizeof o);

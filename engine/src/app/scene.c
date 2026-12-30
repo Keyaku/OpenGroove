@@ -1363,6 +1363,12 @@ static void collect_face(bust_mesh_face const *const f, void *const user)
 	}
 }
 
+static void count_face(bust_mesh_face const *const f, void *const user)
+{
+	(void)f;
+	(*(int *)user)++;
+}
+
 static bool same_texmap(face_list const *const fl, bust_face_texmap const *const tm)
 {
 	if (fl->tm.is_stage != tm->is_stage || fl->tm.char_texture != tm->char_texture || fl->tm.char_texture2 != tm->char_texture2
@@ -1415,9 +1421,27 @@ static face_list *faces_of(bust_mesh const *m, bust_face_texmap const *const tm)
 		slot->cap = 0;
 	}
 	slot->used = face_list_clock;
+	/* counted first, so that the list is one block of its size from the start: grown by doubling, a dancer's 1,600 faces
+	 * asked for 120, 240 and 480 KB in turn, and what was let go was of no use to the blocks that followed */
+	int faces = 0;
+	bust_mesh_faces(m, NULL, tm, NULL, count_face, &faces);
+	if (faces > slot->cap) {
+		bust_mesh_face *const room = bust_realloc(slot->faces, (size_t)faces * sizeof *room);
+		if (room) {
+			slot->faces = room;
+			slot->cap = faces;
+		}
+	}
 	bust_mesh_faces(m, NULL, tm, NULL, collect_face, slot);
 	if (slot->cap < 0) {
 		slot->m = NULL; return NULL;
+	}
+	if (slot->count && slot->count < slot->cap) {   /* a list is held as long as its mesh is drawn: no more than its faces */
+		bust_mesh_face *const fit = bust_realloc(slot->faces, (size_t)slot->count * sizeof *fit);
+		if (fit) {
+			slot->faces = fit;
+			slot->cap = slot->count;
+		}
 	}
 	return slot;
 }
@@ -1777,7 +1801,7 @@ static bool gpu_build(bust_renderer *const r, gpu_mesh *const g, bust_mesh const
 		(void)chip_stage_faces(g, m, fl, src, gf, out);
 	}
 	bust_free(src);
-	if (ok) {
+	if (ok && !bust_gfx_mesh_soft(r)) {   /* the pipeline draws no outline */
 		outline_normals(v, out);
 	}
 	g->handle = ok ? bust_gfx_mesh_create(r, v, gf, out, g->nodes) : 0;
@@ -1813,6 +1837,17 @@ static void gpu_forget(void)
 	memset(g_shadow, 0, sizeof g_shadow);
 }
 
+void bust_scene_meshes_out(bust_renderer *const r)
+{
+	if (gpu_renderer != r) {
+		return;
+	}
+	gpu_forget();
+	bust_gfx_mesh_reset(r);
+	bust_gfx_mesh_trim(r);
+	gpu_epoch = bust_gfx_mesh_epoch(r);
+}
+
 /* The kept meshes are this renderer's and this load's: under another renderer or back end, or once the meshes were
  * loaded anew, every one of them is void. */
 static void gpu_sync(bust_renderer *const r)
@@ -1843,7 +1878,7 @@ static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_f
 	if (gpu_mesh_count == BUST_MESH_MAX || tm->tim_count > FACE_LIST_TIMS || tm->tim_count < 0) {
 		return NULL;
 	}
-	face_list const *const fl = faces_of(m, tm);
+	face_list *const fl = faces_of(m, tm);
 	if (!fl) {
 		return NULL;
 	}
@@ -1857,7 +1892,16 @@ static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_f
 		g->tim_uv0[i][1] = tm->tim_uv0 ? tm->tim_uv0[i][1] : 0;
 	}
 	g->drawn = frame;
-	return gpu_build(r, g, m, fl, tm->is_stage, shifted) ? g : NULL;
+	bool const built = gpu_build(r, g, m, fl, tm->is_stage, shifted);
+	/* the renderer holds the mesh now and emit_mesh walks the list no more (it does to measure the groups' boxes, and then
+	 * decodes it again): a list is 230 bytes a face, a round's three 0.9 MB */
+	if (built && (!g_measure_meshes || bust_gfx_mesh_soft(r))) {
+		bust_free(fl->faces);
+		fl->faces = NULL;
+		fl->count = fl->cap = 0;
+		fl->m = NULL;
+	}
+	return built ? g : NULL;
 }
 
 /* A bucket vertex's SZ under the frame's nodes. */

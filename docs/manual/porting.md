@@ -58,6 +58,7 @@ A folder holds the build and packaging scripts, and a `src/` for the port's C. O
 | `BUST_MACHINE_CLOCK` | 0 | The program can ask for a processor clock. The port says which clock each frame rate needs. |
 | `BUST_MACHINE_MAIN` | 0 | The port has its own `main`, which then calls `bust_engine_main`. |
 | `BUST_MACHINE_CHIP` | 0 | The port has a driver for the fixed-function pipeline. |
+| `BUST_MACHINE_NO_VIDEO` | 0 | SDL is built without its video part: no window, the chip's driver is the only renderer, and the software renderer is left out. The port gives the screen's size (`BUST_MACHINE_SCREEN_W`, `BUST_MACHINE_SCREEN_H`). |
 
 Two rules keep this workable:
 
@@ -106,7 +107,7 @@ The pipeline can be tested on a desktop, without the machine:
 
 ## What the layer does not solve
 
-- **Memory.** The engine's code and fixed tables take about 17 MB on the PSP, before any content is loaded. The first PSP model, with 24 MB for a program, is already too small. A machine of that size needs a cut-down engine, not only a port.
+- **Memory.** The engine's code and fixed tables take about 13 MB on the PSP before any content is loaded, and a battle's heap reaches about 12 MB more. The first PSP model, with 24 MB for a program, is still too small for that. A machine of that size needs the engine's memory use cut down, not only a port. On a machine without paged memory, build the code that no round runs for size, keep large buffers out of records that are held for the whole run, and hold the disc's data as the disc packs it, decoding the part in use: the engine decodes a clip's curves when the clip plays and frees a mesh's decoded faces once the renderer has the mesh.
 - **Lua.** The stages, dancers and effects are Lua scripts, whose numbers are double precision. A processor without hardware floating point runs them slowly.
 - **Big-endian processors.** File formats are read through byte-order-safe accessors, but every machine the engine runs on so far is little-endian.
 

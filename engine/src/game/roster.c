@@ -55,7 +55,7 @@ bool bust_roster_path(char *const out, size_t const out_size, int const id, int 
 	if (!out || id < 0 || id >= BUST_ROSTER_MAX || !c->loaded) {
 		return false;
 	}
-	bust_char_def const *const d = &c->character[id];
+	bust_char_def const *const d = bust_content_dancer(c, id);
 	snprintf(out, out_size, "%s", texture ? d->texture[costume ? 1 : 0][side ? 1 : 0] : d->mesh[costume ? 1 : 0][side ? 1 : 0]);
 	return out[0] != 0;
 }

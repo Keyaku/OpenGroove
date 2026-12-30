@@ -19,7 +19,7 @@ int main(int const argc, char **const argv)
 	u8 const *exe = bust_assets_file(a, "SCES_013.13", &exe_size);
 	int total = 0;
 	for (int id = 0; id < BUST_ROSTER_DISC; id++) {
-		bust_char_def const *c = &bust_content_get()->character[id];
+		bust_char_def const *c = bust_content_dancer(bust_content_get(), id);
 		size_t sz = 0;
 		u8 const *dfs = bust_assets_file(a, c->texture[0][0], &sz);
 		bust_hand_def h[BUST_CONTENT_HAND_SWAPS];

@@ -55,8 +55,9 @@ typedef struct {
 	bust_assets *assets;  /* where bust_fe_art_ensure_screens loads it from */
 } bust_fe_art;
 
-/* Loads the art through the assets (the disc or the pack) into the renderer. */
-void bust_fe_art_load(bust_fe_art *art, bust_assets *assets, bust_renderer *r);
+/* Loads the art through the assets (the disc or the pack) into the renderer; `screens` false leaves the screens' art below
+ * to the first screen that asks for it (bust_fe_art_ensure_screens): a start straight into a round, a reload under one. */
+void bust_fe_art_load(bust_fe_art *art, bust_assets *assets, bust_renderer *r, bool screens);
 /* The art of the screens a battle never shows (the title, the logos, the selects, the versus select, the credits): freed while a
  * round runs and loaded again before one of those screens draws (.claude/docs/engine/RESOURCES.md). The fonts, the lists' and the bar's
  * pieces stay (the in-battle menus use them). */

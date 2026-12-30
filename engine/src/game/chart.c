@@ -117,7 +117,7 @@ int bust_chart_alt_music_channel(int const stage, bool const alt)
 	if (stage < 0 || stage >= c->stage_count || !c->loaded) {
 		return -1;
 	}
-	return alt ? c->stage[stage].alt_channel : c->stage[stage].music_channel;
+	return alt ? bust_content_stage_def(c, stage)->alt_channel : bust_content_stage_def(c, stage)->music_channel;
 }
 
 

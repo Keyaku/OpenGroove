@@ -78,23 +78,26 @@ static void pick_cmap(bust_font *f, u32 const cmap, u32 const len)
 	}
 }
 
-bust_font *bust_font_open(u8 const *const data, size_t const size, char *const err, size_t const es)
+/* The font of `data` (its to free from here on); with `glyf_file`, of a file's image without its glyf table (image_without_glyf),
+ * which is `glyf_len` bytes at `glyf_at` of that file (its to close). */
+static bust_font *open_owned(u8 *const data, size_t const size, FILE *const glyf_file, u32 const glyf_at, u32 const glyf_len,
+	char *const err, size_t const es)
 {
-	if (err && es) {
-		err[0] = 0;
-	}
-	if (!data || size < 12 || size > 0x7fffffffu) {
-		fail(err, es, "not a font (too small)"); return NULL;
-	}
 	bust_font *f = bust_calloc(1, sizeof *f);
 	if (!f) {
+		bust_free(data);
+		if (glyf_file) {
+			fclose(glyf_file);
+		}
 		fail(err, es, "out of memory"); return NULL;
 	}
-	f->data = bust_alloc(size);
-	if (!f->data) {
-		bust_free(f); fail(err, es, "out of memory"); return NULL;
+	f->data = data;
+	f->glyf_file = glyf_file;
+	f->glyf_at = glyf_at;
+	f->glyf_len = glyf_len;
+	if (glyf_file) {
+		pthread_mutex_init(&f->glyf_mu, NULL);
 	}
-	memcpy(f->data, data, size);
 	f->size = (u32)size;
 	u32 const version = be32(f->data);
 	char const *why = NULL;
@@ -141,7 +144,7 @@ bust_font *bust_font_open(u8 const *const data, size_t const size, char *const e
 		why = "no Unicode cmap";
 	}
 	if (!why) {
-		f->truetype = table(f, "glyf", &f->glyf, &f->glyf_len) && table(f, "loca", &f->loca, &f->loca_len) &&
+		f->truetype = (f->glyf_file || table(f, "glyf", &f->glyf, &f->glyf_len)) && table(f, "loca", &f->loca, &f->loca_len) &&
 			f->loca_len >= (f->loca_long ? 4u : 2u) * ((u32)f->glyph_count + 1);
 		if (!f->truetype) {
 			if (table(f, "CFF ", &o, &l)) {
@@ -161,6 +164,12 @@ bust_font *bust_font_open(u8 const *const data, size_t const size, char *const e
 	if (!why && table(f, "GPOS", &o, &l)) {
 		font_gpos_open(f, o, l);
 	}
+	if (!why && f->glyf_file) {
+		f->glyf_held = bust_calloc((size_t)f->glyph_count + 1, sizeof *f->glyf_held);
+		if (!f->truetype || !f->glyf_held) {
+			why = f->truetype ? "out of memory" : "no outlines (glyf / loca or CFF)";
+		}
+	}
 	if (why) {
 		fail(err, es, why);
 		bust_font_close(f);
@@ -169,8 +178,104 @@ bust_font *bust_font_open(u8 const *const data, size_t const size, char *const e
 	return f;
 }
 
+bust_font *bust_font_open(u8 const *const data, size_t const size, char *const err, size_t const es)
+{
+	if (err && es) {
+		err[0] = 0;
+	}
+	if (!data || size < 12 || size > 0x7fffffffu) {
+		fail(err, es, "not a font (too small)"); return NULL;
+	}
+	u8 *const own = bust_alloc(size);
+	if (!own) {
+		fail(err, es, "out of memory"); return NULL;
+	}
+	memcpy(own, data, size);
+	return open_owned(own, size, NULL, 0, 0, err, es);
+}
+
+/* A glyf table of this size or more stays in the file: it is most of a font with thousands of glyphs, of which a game
+ * draws a few hundred. */
+enum { GLYF_IN_FILE = 256 * 1024, TABLES_MAX = 64 };
+
+static bool read_at(FILE *const fp, u32 const at, u8 *const out, u32 const n)
+{
+	return !fseek(fp, (long)at, SEEK_SET) && fread(out, 1, n, fp) == n;
+}
+
+/* A TrueType file's image without its outlines: the header, a directory of the tables the reader reads but glyf, and
+ * those tables, each where that directory says. NULL (nothing to free) for any other file, a small glyf table, or a
+ * file that does not read: the caller reads it whole. */
+static u8 *image_without_glyf(FILE *const fp, u32 *const size, u32 *const glyf_at, u32 *const glyf_len)
+{
+	static char const keep[][5] = { "head", "hhea", "maxp", "hmtx", "cmap", "loca", "kern", "GPOS" };
+	u8 head[12], dir[16 * TABLES_MAX];
+	if (!read_at(fp, 0, head, sizeof head)) {
+		return NULL;
+	}
+	u32 const version = be32(head), n = be16(head + 4);
+	if ((version != 0x00010000u && version != 0x74727565u) || n > TABLES_MAX || !read_at(fp, 12, dir, 16 * n)) {
+		return NULL;
+	}
+	u32 from[sizeof keep / sizeof keep[0]], len[sizeof keep / sizeof keep[0]];
+	u32 kept = 0, total = 0;
+	bool glyf = false;
+	for (u32 i = 0; i < n; i++) {
+		u8 const *const r = dir + 16 * i;
+		u32 const o = be32(r + 8), l = be32(r + 12);
+		if (!memcmp(r, "glyf", 4)) {
+			glyf = l >= GLYF_IN_FILE;
+			*glyf_at = o; *glyf_len = l;
+		}
+		for (u32 k = 0; k < sizeof keep / sizeof keep[0]; k++) {
+			if (!memcmp(r, keep[k], 4) && kept < sizeof keep / sizeof keep[0] && l <= 0x1000000u) {
+				memmove(dir + 16 * kept, r, 16);   /* kept <= i: the entries read stay ahead */
+				from[kept] = o; len[kept] = l;
+				kept++;
+				total += (l + 3u) & ~3u;
+				break;
+			}
+		}
+	}
+	if (!glyf) {
+		return NULL;
+	}
+	u32 const tables = 12 + 16 * kept;
+	u8 *const image = bust_calloc(1, tables + total);
+	if (!image) {
+		return NULL;
+	}
+	memcpy(image, head, sizeof head);
+	image[4] = (u8)(kept >> 8); image[5] = (u8)kept;
+	u32 at = tables;
+	for (u32 k = 0; k < kept; k++) {
+		u8 *const r = dir + 16 * k;
+		r[8] = (u8)(at >> 24); r[9] = (u8)(at >> 16); r[10] = (u8)(at >> 8); r[11] = (u8)at;
+		if (!read_at(fp, from[k], image + at, len[k])) {
+			bust_free(image);
+			return NULL;
+		}
+		at += (len[k] + 3u) & ~3u;
+	}
+	memcpy(image + 12, dir, 16 * kept);
+	*size = tables + total;
+	return image;
+}
+
 bust_font *bust_font_load(char const *const path, char *const err, size_t const es)
 {
+	if (err && es) {
+		err[0] = 0;
+	}
+	FILE *const fp = fopen(path, "rb");
+	if (fp) {
+		u32 size = 0, glyf_at = 0, glyf_len = 0;
+		u8 *const image = image_without_glyf(fp, &size, &glyf_at, &glyf_len);
+		if (image) {
+			return open_owned(image, size, fp, glyf_at, glyf_len, err, es);
+		}
+		fclose(fp);
+	}
 	blob b;
 	if (!blob_read_file(&b, path)) {
 		fail(err, es, "cannot read the file"); return NULL;
@@ -187,6 +292,14 @@ void bust_font_close(bust_font *const f)
 	}
 	font_cff_free(f);
 	font_gpos_free(f);
+	if (f->glyf_file) {
+		for (int i = 0; f->glyf_held && i < f->glyph_count; i++) {
+			bust_free(f->glyf_held[i]);
+		}
+		bust_free(f->glyf_held);
+		fclose(f->glyf_file);
+		pthread_mutex_destroy(&f->glyf_mu);
+	}
 	bust_free(f->data);
 	bust_free(f);
 }
@@ -370,6 +483,28 @@ static bool glyph_range(bust_font const *const f, int const glyph, u32 *const of
 	*off = f->glyf + a;
 	*len = b - a;
 	return true;
+}
+
+/* The glyph's outline, `len` bytes at `off` (glyph_range): in the file's image, or read from the file once and kept.
+ * NULL: it does not read. */
+static u8 const *glyph_bytes(bust_font const *const f, int const glyph, u32 const off, u32 const len)
+{
+	if (!f->glyf_file) {
+		return f->data + off;
+	}
+	pthread_mutex_t *const mu = (pthread_mutex_t *)&f->glyf_mu;
+	pthread_mutex_lock(mu);
+	u8 *held = f->glyf_held[glyph];
+	if (!held) {
+		held = bust_alloc(len);
+		if (held && !read_at(f->glyf_file, f->glyf_at + off, held, len)) {
+			bust_free(held);
+			held = NULL;
+		}
+		f->glyf_held[glyph] = held;
+	}
+	pthread_mutex_unlock(mu);
+	return held;
 }
 
 static void add_glyph(bust_font const *f, int glyph, xform m, int depth, outline *o);
@@ -558,7 +693,10 @@ static void add_glyph(bust_font const *const f, int const glyph, xform const m, 
 	if (len < 10) {
 		o->bad = true; return;
 	}
-	u8 const *const g = f->data + off;
+	u8 const *const g = glyph_bytes(f, glyph, off, len);
+	if (!g) {
+		o->bad = true; return;
+	}
 	int const contours = be16s(g);
 	if (contours >= 0) {
 		add_simple(g, len, contours, m, o);

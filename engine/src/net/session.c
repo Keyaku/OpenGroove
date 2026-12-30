@@ -78,6 +78,9 @@ static void out_flush(bust_session *const s)
 /* A sealed message kept (its seal number keys.tx_n - 1). A full ring drops the oldest sent ones; one not yet sent cannot go. */
 static void out_keep(bust_session *const s, u8 const *const b, int const n)
 {
+	if (!s->out) {   /* a session freed, or one that never began */
+		return;
+	}
 	while (s->out_kept && s->out_used + 2 + n > BUST_SESSION_OUTBOX) {
 		if (s->out_first >= s->out_sent) {
 			close_with(s, BUST_NET_WHY_TIMEOUT, "the other end stopped taking messages");
@@ -149,6 +152,17 @@ void bust_session_begin(bust_session *const s, bust_link *const link, int const 
 	bust_net_identity const *const id)
 {
 	memset(s, 0, sizeof(*s));
+	/* the two rings are a session's own memory, not the record's: a record that holds no session costs neither */
+	s->out = bust_calloc(BUST_SESSION_OUTBOX, 1);
+	s->in = bust_calloc(BUST_SESSION_INBOX, sizeof(*s->in));
+	if (!s->out || !s->in) {
+		bust_free(s->out); bust_free(s->in);
+		s->out = NULL; s->in = NULL;
+		bust_link_free(link);
+		s->state = BUST_SESSION_CLOSED;
+		snprintf(s->why_text, sizeof(s->why_text), "out of memory");
+		return;
+	}
 	s->link = link;
 	s->side = side & 1;
 	s->mine = *hello;
@@ -284,6 +298,9 @@ static void flush_fe(bust_session *const s)
 
 static void push_in(bust_session *const s, bust_net_out const *const o)
 {
+	if (!s->in) {
+		return;
+	}
 	if (s->in_count >= BUST_SESSION_INBOX) {
 		close_with(s, BUST_NET_WHY_ERROR, "the battle's items were not taken");
 		return;
@@ -852,6 +869,12 @@ void bust_session_free(bust_session *const s)
 {
 	bust_link_free(s->link);
 	s->link = NULL;
+	if (s->out) {
+		bust_net_wipe(s->out, BUST_SESSION_OUTBOX);
+	}
+	bust_free(s->out); bust_free(s->in);
+	s->out = NULL; s->in = NULL;
+	s->out_used = 0; s->out_kept = 0; s->in_count = 0;
 	bust_net_wipe(&s->kx, sizeof(s->kx));
 	bust_net_wipe(&s->keys, sizeof(s->keys));
 	if (s->state != BUST_SESSION_IDLE) {

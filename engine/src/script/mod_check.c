@@ -1,6 +1,8 @@
 /* mod_check.c — see mod_check.h. */
 #include "mod_check.h"
 
+#if BUST_MACHINE_MOD_TOOLS
+
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -803,3 +805,5 @@ bool bust_mod_install(char const *const path, char const *const mods_dir, char *
 	}
 	return ok;
 }
+
+#endif

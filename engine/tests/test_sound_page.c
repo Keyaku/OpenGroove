@@ -163,7 +163,7 @@ static void check_look(bust_assets *const a, bust_settings *const s, bust_mods *
 	static bust_option_page pg;
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(W, H);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	art.menu_noise = 0;
 	bust_option_page_open(&pg, "sound", m, rec);
 	bust_page_value_set(m, "test_song", 3);
@@ -207,7 +207,7 @@ static void check_bluetooth(bust_assets *const a, bust_mods *const m, bust_recor
 	static bust_option_page pg;
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(W, H);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	bust_menu_set_bluetooth(true, true);
 	bust_option_page_open(&pg, "sound", m, rec);
 	CHECK(pg.tab_count == 2 && row_of(&pg, "RESET SOUND") >= 0 && row_of(&pg, "SOUND DELAY") < 0, "two tabs, the original's rows in the first (%d)", pg.tab_count);
@@ -270,7 +270,7 @@ static void check_buttons(bust_assets *const a, bust_mods *const m, bust_records
 	static bust_fe_art art;
 	static bust_ui_node nodes[1024];
 	bust_renderer *const r = bust_gfx_create(512, 256);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	bust_option_page_open(&pg, "sound", m, rec);
 	pg.cursor = row_of(&pg, "MUSIC TEST");
 	int n = bust_ui_probe_page(&pg, r, &art, nodes, 1024, NULL, NULL);

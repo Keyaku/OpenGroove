@@ -215,6 +215,11 @@ void bust_setup_step_camera(bust_battle_setup *s, int ticks);
 /* Back to the first camera of the path (a round restarts). */
 void bust_setup_reset_camera(bust_battle_setup *s);
 
+/* The last round's dancers, stage and archives given back, its sounds left: what bust_setup_load_round does first, for a
+ * caller that will not draw the round again and has the next one's files read meanwhile (the two rounds' files are not
+ * held together). */
+void bust_setup_round_out(bust_battle_setup *s);
+
 /* Frees the round's data (the scene's own parts stay the app's to free). */
 void bust_setup_free(bust_battle_setup *s);
 

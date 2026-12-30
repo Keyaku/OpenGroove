@@ -78,6 +78,13 @@ static u32 mark_texture(bust_renderer *const r, bust_assets *const a)
 	return g_mark.tex;
 }
 
+void bust_save_mark_ready(bust_renderer *const r, bust_assets *const a)
+{
+	if (r) {
+		(void)mark_texture(r, a);
+	}
+}
+
 /* A box of the drawn card, its colour at the shade. */
 static void card_box(bust_renderer *const r, int const x0, int const y0, int const x1, int const y1, u32 const rgb, int const shade)
 {

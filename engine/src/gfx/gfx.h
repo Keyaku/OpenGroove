@@ -65,6 +65,9 @@ bool bust_gfx_texture_copy_block(bust_renderer *r, u32 id, int sx, int sy, int d
 /* Writes a w x h block of indices (rows `stride` apart) into an indexed texture at (dx, dy). False when the texture is
  * direct or the block is outside it. */
 bool bust_gfx_texture_write_block(bust_renderer *r, u32 id, int dx, int dy, u8 const *src, int stride, int w, int h);
+/* The texels x, y, w, h of indexed texture `id` as it stands, into `out` (rows of `w` bytes): read where the plane is
+ * held, without bringing it back from a GPU when the renderer holds it some other way. False outside the texture. */
+bool bust_gfx_texture_read_block(bust_renderer *r, u32 id, int x, int y, int w, int h, u8 *out);
 /* Reads `count` colours of palette row `row` of an indexed texture as uploaded (RGB555); false for a direct one. */
 bool bust_gfx_texture_clut_row(bust_renderer const *r, u32 id, u32 row, u16 *rgb555, u32 count);
 bool bust_gfx_texture_set_clut_row(bust_renderer *r, u32 id, u32 row, u16 const *rgb555, u32 count);
@@ -362,6 +365,8 @@ int bust_gfx_max_frame(bust_renderer const *r);
 int bust_gfx_mesh_create(bust_renderer *r, bust_mesh_rec const *v, bust_mesh_gface const *faces, int nfaces, int nodes);
 /* Forgets every mesh (their handles are void). */
 void bust_gfx_mesh_reset(bust_renderer *r);
+/* An empty pool's arrays given back (after a reset, when no round follows at once: the menus, a movie). */
+void bust_gfx_mesh_trim(bust_renderer *r);
 /* The mesh faces the last ended frame drew through the GPU (0: every mesh was projected by its caller). */
 int bust_gfx_mesh_drawn(bust_renderer const *r);
 /* A mesh transformed by the processor (bust_gfx_mesh_soft) leaves a node's points unprojected where they all lie off

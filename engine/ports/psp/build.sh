@@ -1,6 +1,6 @@
 #!/bin/sh
-# build.sh — builds the engine for the PSP with the pspdev toolchain (psp-gcc and the libraries it ships: SDL3, pthread),
-# fetched once into build/psp-deps.
+# build.sh — builds the engine for the PSP with the pspdev toolchain (psp-gcc and the libraries it ships), fetched once
+# into build/psp-deps, and SDL3 built there from its release without its video subsystem.
 #
 #   ports/psp/build.sh
 #
@@ -15,6 +15,8 @@ ENGINE=$(cd "$HERE/../.." && pwd)
 DEPS=$ENGINE/build/psp-deps
 OUT=$ENGINE/build/psp
 PSPDEV_VERSION=${PSPDEV_VERSION:-v20261203}
+SDL_VERSION=3.4.14
+SDL_SHA256=30d4aa2b3037718142b32dffd4e72f917ebb6cc5227150e7bb9c45efb2153aeb
 RELEASE=${RELEASE:-0}
 
 if [ -z "${PSPDEV:-}" ]; then
@@ -35,7 +37,35 @@ fi
 export PSPDEV
 PATH=$PSPDEV/bin:$PATH
 
+# SDL3 without its video subsystem, built here once from the release the toolchain's own SDL3 is: the graphics chip's
+# driver shows the frames (src/gu.c), and a PSP holds every byte of code it links in memory (.claude/docs/engine/PSP.md
+# "Memory"). Each function in a section of its own, for the link to leave out what nothing calls.
+SDL=$DEPS/sdl-$SDL_VERSION-no-video
+if [ ! -f "$SDL/lib/libSDL3.a" ]; then
+	mkdir -p "$DEPS/dl"
+	tarball=$DEPS/dl/SDL3-$SDL_VERSION.tar.gz
+	if [ ! -f "$tarball" ]; then   # whole or not at all: a cut download would fail the sum at every build after
+		curl -fL -o "$tarball.part" "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+		mv "$tarball.part" "$tarball"
+	fi
+	echo "$SDL_SHA256  $tarball" | sha256sum -c - >/dev/null || { echo "build.sh: $tarball is not SDL $SDL_VERSION's release" >&2; exit 1; }
+	rm -rf "$DEPS/sdl-src" "$DEPS/sdl-build"
+	mkdir -p "$DEPS/sdl-src"
+	tar -xzf "$tarball" -C "$DEPS/sdl-src" --strip-components=1
+	{
+		cmake -S "$DEPS/sdl-src" -B "$DEPS/sdl-build" -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" -DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" -DCMAKE_INSTALL_PREFIX="$SDL" \
+			-DSDL_VIDEO=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF \
+			-DSDL_HIDAPI=OFF -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF &&
+		cmake --build "$DEPS/sdl-build" -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" &&
+		cmake --install "$DEPS/sdl-build"
+	} >"$DEPS/sdl.log" 2>&1 || { tail -40 "$DEPS/sdl.log" >&2; exit 1; }
+	rm -rf "$DEPS/sdl-src" "$DEPS/sdl-build"
+fi
+
+mkdir -p "$OUT"
 cmake -S "$HERE" -B "$OUT/cmake" -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+	-DSDL3_DIR="$SDL/lib/cmake/SDL3" \
 	-DBUST_RELEASE="$([ "$RELEASE" = 1 ] && echo ON || echo OFF)" >"$OUT.configure.log" 2>&1 || { cat "$OUT.configure.log" >&2; exit 1; }
 cmake --build "$OUT/cmake" -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 

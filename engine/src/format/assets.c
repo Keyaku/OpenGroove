@@ -227,6 +227,16 @@ void bust_assets_close(bust_assets *const a)
 	bust_free(a);
 }
 
+void bust_assets_drop_files(bust_assets *const a)
+{
+	for (int i = 0; a && i < MAX_CACHED; i++) {
+		if (a->cache[i].used) {
+			blob_free(&a->cache[i].b);
+			a->cache[i].used = false;
+		}
+	}
+}
+
 u8 *bust_assets_read(bust_assets *const a, char const *rel_path, size_t *const size_out)
 {
 	if (!a || !rel_path) {

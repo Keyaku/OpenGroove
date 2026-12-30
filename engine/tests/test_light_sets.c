@@ -33,7 +33,7 @@ int main(int const argc, char **const argv)
 
 	int robo = -1, others = 0;
 	for (int i = 0; i < c->stage_count; i++) {
-		bust_stage_def const *const d = &c->stage[i];
+		bust_stage_def const *const d = bust_content_stage_def(c, i);
 		if (!strcmp(d->code, "ROBO")) {
 			robo = i; continue;
 		}
@@ -41,7 +41,7 @@ int main(int const argc, char **const argv)
 	}
 	CHECK(robo >= 0 && others == 0, "ROBO is a stage (%d) and no other stage has a second set (%d do)", robo, others);
 	if (robo >= 0) {
-		bust_stage_def const *const d = &c->stage[robo];
+		bust_stage_def const *const d = bust_content_stage_def(c, robo);
 		CHECK(d->lights.present && d->lights_alt.present, "ROBO has both sets");
 		CHECK(same_light(&d->lights_alt.light[0], &d->lights.light[1]) && same_light(&d->lights_alt.light[1], &d->lights.light[0])
 			&& same_light(&d->lights_alt.light[2], &d->lights.light[2]), "the second set is the first with lights 1 and 2 swapped");

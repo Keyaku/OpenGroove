@@ -34,7 +34,7 @@ int main(int const argc, char **const argv)
 	CHECK(c->loaded, "the registry is loaded");
 	int bad = 0;
 	for (int id = 0; id < BUST_CONTENT_STAGES; id++) {
-		bust_stage_def const *const d = &c->stage[id];
+		bust_stage_def const *const d = bust_content_stage_def(c, id);
 		if (d->id != id || strcmp(d->code, bust_stage_codes[id]) || d->music_channel != id || d->alt_channel != id + 0x10) {
 			bad++;
 		}
@@ -43,7 +43,7 @@ int main(int const argc, char **const argv)
 	/* render_driver's shadow test: type 1 none, type 11 the special actors only (data/stages shadows) */
 	bad = 0;
 	for (int id = 0; id < BUST_CONTENT_STAGES; id++) {
-		if (c->stage[id].shadows != (id == 1 ? BUST_SHADOWS_NONE : id == 11 ? BUST_SHADOWS_SPECIAL : BUST_SHADOWS_ALL)) {
+		if (bust_content_stage_def(c, id)->shadows != (id == 1 ? BUST_SHADOWS_NONE : id == 11 ? BUST_SHADOWS_SPECIAL : BUST_SHADOWS_ALL)) {
 			bad++;
 		}
 	}
@@ -191,20 +191,20 @@ int main(int const argc, char **const argv)
 			for (int sd = 0; sd < 2; sd++) {
 				size_t sz = 0;
 				files += 2;
-				if (!bust_assets_file(a, c->character[id].texture[cs][sd], &sz)) {
+				if (!bust_assets_file(a, bust_content_dancer(c, id)->texture[cs][sd], &sz)) {
 					missing++;
 				}
-				if (!bust_assets_file(a, c->character[id].mesh[cs][sd], &sz)) {
+				if (!bust_assets_file(a, bust_content_dancer(c, id)->mesh[cs][sd], &sz)) {
 					missing++;
 				}
 			}
 		}
 	}
 	printf("  %d dancers, %d files, %d missing on the disc\n", BUST_ROSTER_DISC, files, missing);
-	CHECK(missing == 0 && !strcmp(c->character[3].code, "HAM") && !strcmp(c->character[13].code, "SHOP"), "the dancers' files");
+	CHECK(missing == 0 && !strcmp(bust_content_dancer(c, 3)->code, "HAM") && !strcmp(bust_content_dancer(c, 13)->code, "SHOP"), "the dancers' files");
 	/* the VRAM animation: every animated stage's is its behaviours (test_stage_anim), so none of these has an extracted
 	 * schedule */
-	bust_stage_def const *const robo = &c->stage[11], *const kity = &c->stage[7], *const ham = &c->stage[3], *const syow = &c->stage[5], *const hiro = &c->stage[8];
+	bust_stage_def const *const robo = bust_content_stage_def(c, 11), *const kity = bust_content_stage_def(c, 7), *const ham = bust_content_stage_def(c, 3), *const syow = bust_content_stage_def(c, 5), *const hiro = bust_content_stage_def(c, 8);
 	bool robo_ok = false, kity_ok = false, hiro_ok = false;
 	robo_ok = robo->cycler_count == 0 && robo->texel_count == 0;
 	kity_ok = kity->cycler_count == 0 && kity->texel_count == 0;
@@ -243,7 +243,7 @@ int main(int const argc, char **const argv)
 		if (L && bust_script_run_string(sc, EQ, "=eq") && bust_script_require(sc, "stage_modules") && lua_istable(L, -1)) {
 			int const mods = lua_gettop(L);
 			for (int id = 0; id < BUST_CONTENT_STAGES; id++) {
-				bust_stage_def const *const d = &c->stage[id];
+				bust_stage_def const *const d = bust_content_stage_def(c, id);
 				spans += d->disc.count;
 				lua_getfield(L, mods, d->code);
 				for (int k = 0; k < d->script_count && lua_istable(L, -1); k++) {

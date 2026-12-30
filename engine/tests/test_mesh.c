@@ -91,6 +91,43 @@ int main(int const argc, char **const argv)
 		printf("  clip0 kf0 root = %d %d %d\n", root[0], root[1], root[2]);
 	}
 
+	/* A clip's curves are decoded when it is sampled, a few clips' at a time: every clip sampled in turn (more clips than are
+	 * held decoded, so each takes another's place), then again out of order, reads what its own held decode (bust_clip_hold)
+	 * reads. */
+	{
+		bust_anim held;
+		bust_anim_load(&held, e1, e1sz);
+		int differ = 0, counted = 0;
+		u32 const made = bust_anim_curves_made();
+		for (int pass = 0; pass < 2; pass++) {
+			for (int i = 0; i < an.clip_count; i++) {
+				int const ci = pass ? (i * 37) % an.clip_count : i;
+				bust_clip const *const c = &an.clips[ci];
+				if (!bust_clip_hold(&held.clips[ci])) {
+					differ++; continue;
+				}
+				int const keys = held.clips[ci].channels[0].count, ks[3] = { 0, keys / 2, keys + 3 };
+				for (int q = 0; q < 3; q++) {
+					s32 ra[3], rb[3];
+					bust_anim_root(c, ks[q], ra);
+					bust_anim_root(&held.clips[ci], ks[q], rb);
+					differ += memcmp(ra, rb, sizeof ra) != 0;
+					for (int g = 0; g < c->ngroups; g++) {
+						s16 ea[3], eb[3];
+						bust_anim_group_euler(c, g, ks[q], ea);
+						bust_anim_group_euler(&held.clips[ci], g, ks[q], eb);
+						differ += memcmp(ea, eb, sizeof ea) != 0;
+						counted++;
+					}
+				}
+			}
+		}
+		CHECK(differ == 0 && counted > 0, "the clips sampled as they play read their decoded curves (%d of %d triples differ)", differ, counted);
+		CHECK(an.clip_count <= 24 || bust_anim_curves_made() - made > (u32)an.clip_count,
+			"the clips took each other's place (%u decoded for %d clips)", bust_anim_curves_made() - made, an.clip_count);
+		bust_anim_free(&held);
+	}
+
 	/* Verify a few node-group map entries exist. */
 	int mapn = 0;
 	s8 const *map = bust_char_node_map(code, &mapn);

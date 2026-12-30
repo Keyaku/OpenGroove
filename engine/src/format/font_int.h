@@ -3,6 +3,9 @@
 #ifndef BUST_FORMAT_FONT_INT_H
 #define BUST_FORMAT_FONT_INT_H
 
+#include <pthread.h>
+#include <stdio.h>
+
 #include "font.h"
 
 /* A CFF INDEX: `count` objects; object i spans data + off[i] .. data + off[i + 1] (offsets 1-based in the file, read
@@ -18,6 +21,12 @@ struct bust_font {
 	int cmap_format;
 	int units_per_em, loca_long, glyph_count, n_hmetrics, ascender, descender, line_gap;
 	bool truetype;           /* glyf outlines */
+	/* A large glyf table left in the file (bust_font_load): `data` is the file's other tables, a glyph's outline is read
+	 * at its first use and kept, and glyf is 0 (an outline's place counts from the table's start). */
+	FILE *glyf_file;         /* NULL: the outlines are in `data` */
+	u32 glyf_at;             /* the table's place in the file */
+	u8 **glyf_held;          /* [glyph_count]: a glyph's outline once read */
+	pthread_mutex_t glyf_mu; /* the file's place and glyf_held, between threads */
 	/* CFF outlines (font_cff.c) */
 	bool cff;
 	u32 cff_end;                 /* the CFF table's end */

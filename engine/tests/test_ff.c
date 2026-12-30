@@ -895,6 +895,91 @@ static void test_whole(void)
 	free(tex.index); free(tex.clut);
 }
 
+/* A plane of 16 colours under a driver that reads four bits a texel: held that way alone, and every write, copy, read and
+ * revert gives the texels a renderer holding bytes gives. */
+static u32 small_texture(bust_renderer *const r, int const w, int const h)
+{
+	bust_texture t;
+	memset(&t, 0, sizeof t);
+	t.w = (u32)w; t.h = (u32)h;
+	t.index = malloc((size_t)w * h);
+	for (int i = 0; i < w * h; i++) {
+		t.index[i] = (u8)((i * 7 + i / w * 3) % 16);
+	}
+	t.clut_count = 2;
+	t.clut = calloc(2 * 256, sizeof(u16));
+	for (int i = 1; i < 16; i++) {
+		t.clut[i] = (u16)(i * 0x421); t.clut[256 + i] = (u16)(0x8000 | i);
+	}
+	return bust_gfx_upload_texture(r, &t);
+}
+
+static bool same_texels(bust_renderer *const a, u32 const ta, bust_renderer *const b, u32 const tb, int const w, int const h)
+{
+	u8 *const x = calloc((size_t)w * h, 1), *const y = calloc((size_t)w * h, 1);
+	bool const ok = bust_gfx_texture_read_block(a, ta, 0, 0, w, h, x) && bust_gfx_texture_read_block(b, tb, 0, 0, w, h, y)
+		&& !memcmp(x, y, (size_t)w * h);
+	free(x); free(y);
+	return ok;
+}
+
+static void test_nibble_planes(void)
+{
+	printf("test: a plane of four bits a texel\n");
+	enum { TW = 37, TH = 21 };
+	recorder c;
+	memset(&c, 0, sizeof c);
+	bust_ff_driver const d = { .self = &c, .caps = { .nibble_planes = true }, .texture = rec_texture, .texels = rec_texels, .palette = rec_palette,
+		.begin = rec_begin, .run = rec_run, .end = rec_end, .read = rec_read };
+	bust_ff *const ff = bust_ff_create(&d);
+	bust_renderer *const plain = bust_gfx_create(W, H), *const chip = bust_gfx_create(W, H);
+	u32 const before = small_texture(chip, TW, TH);
+	bust_gfx_texture_keep(chip, before);   /* as a back end before this one had it kept */
+	bust_gfx_attach_ff(chip, ff);
+	u32 const pt[2] = { small_texture(plain, TW, TH), small_texture(plain, TW, TH) };
+	u32 const ct[2] = { before, small_texture(chip, TW, TH) };
+	u8 block[9 * 5], wide[9 * 5];
+	for (int i = 0; i < 9 * 5; i++) {
+		block[i] = (u8)(15 - i % 16); wide[i] = (u8)(i * 5);
+	}
+	for (int k = 0; k < 2; k++) {
+		bust_texture const *t = bust_gfx_texture_palette(chip, ct[k]);
+		CHECK(t && t->nib && !t->index, "texture %d is held as four bits a texel, its bytes gone", k);
+		CHECK(same_texels(plain, pt[k], chip, ct[k], TW, TH), "texture %d: the texels read back are the upload's", k);
+		CHECK(bust_gfx_texture_write_block(plain, pt[k], 28, 3, block, 9, 9, 5) && bust_gfx_texture_write_block(chip, ct[k], 28, 3, block, 9, 9, 5)
+			&& same_texels(plain, pt[k], chip, ct[k], TW, TH), "texture %d: a block written at an odd column, to the last one", k);
+		CHECK(bust_gfx_texture_copy_block(plain, pt[k], 1, 2, 4, 3, 30, 15) && bust_gfx_texture_copy_block(chip, ct[k], 1, 2, 4, 3, 30, 15)
+			&& same_texels(plain, pt[k], chip, ct[k], TW, TH), "texture %d: a block copied over itself, downwards", k);
+		CHECK(bust_gfx_texture_copy_block(plain, pt[k], 5, 6, 2, 1, 30, 14) && bust_gfx_texture_copy_block(chip, ct[k], 5, 6, 2, 1, 30, 14)
+			&& same_texels(plain, pt[k], chip, ct[k], TW, TH), "texture %d: and upwards", k);
+		t = bust_gfx_texture_palette(chip, ct[k]);
+		CHECK(t && t->nib && !t->index, "texture %d: written and copied as it is held", k);
+		CHECK(bust_gfx_texture_revert(plain, pt[k]) && bust_gfx_texture_revert(chip, ct[k]) && same_texels(plain, pt[k], chip, ct[k], TW, TH),
+			"texture %d: reverted to the upload", k);
+		CHECK(bust_gfx_texture_write_block(plain, pt[k], 2, 2, wide, 9, 9, 5) && bust_gfx_texture_write_block(chip, ct[k], 2, 2, wide, 9, 9, 5)
+			&& same_texels(plain, pt[k], chip, ct[k], TW, TH), "texture %d: a block of indices past 15 makes it bytes", k);
+		t = bust_gfx_texture_palette(chip, ct[k]);
+		CHECK(t && t->index && !t->nib, "texture %d: and it is held as bytes", k);
+		CHECK(bust_gfx_texture_revert(plain, pt[k]) && bust_gfx_texture_revert(chip, ct[k]) && same_texels(plain, pt[k], chip, ct[k], TW, TH),
+			"texture %d: reverted to the upload from there", k);
+	}
+	/* two frames unread: the bytes go again */
+	for (int f = 0; f < 3; f++) {
+		bust_gfx_begin(chip, 0);
+		bust_gfx_end(chip);
+	}
+	bust_texture const *const t = bust_gfx_texture_palette(chip, ct[1]);
+	CHECK(t && t->nib && !t->index, "a plane brought back once is four bits a texel again two frames on");
+	CHECK(same_texels(plain, pt[1], chip, ct[1], TW, TH), "with the same texels");
+	bust_gfx_attach_ff(chip, NULL);
+	bust_texture const *const u = bust_gfx_texture_palette(chip, ct[1]);
+	CHECK(u && u->index && !u->nib, "without the driver the planes are bytes");
+	CHECK(same_texels(plain, pt[1], chip, ct[1], TW, TH), "the same ones");
+	bust_ff_destroy(ff);
+	bust_gfx_destroy(plain);
+	bust_gfx_destroy(chip);
+}
+
 int main(void)
 {
 	static u16 const both[256] = { 0, 0x0001, 0x8001 }, clear[256] = { 0, 0x0001 }, set[256] = { 0x8000 }, none[256] = { 0 };
@@ -911,6 +996,7 @@ int main(void)
 	bust_ff_direct_8888(texels, words, 3);
 	CHECK(words[0] == 0 && words[1] == 0x80030201u && words[2] == 0xff030201u, "a direct plane as 8888, the kind in the alpha");
 	test_runs();
+	test_nibble_planes();
 	test_frames();
 	test_whole();
 	for (int k = 0; k < 4; k++) {

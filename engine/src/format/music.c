@@ -1255,6 +1255,27 @@ void bust_music_stop(bust_music *const m)
 	music_unlock(m);
 }
 
+void bust_music_unload(bust_music *const m)
+{
+	if (!m) {
+		return;
+	}
+	bust_music_stop(m);
+	music_lock(m);
+	song_src *const data = m->data;
+	song_src *const pending = m->pending;
+	s16 *const pcm = m->pcm;
+	m->data = m->pending = NULL;
+	m->data_song = m->pending_song = -1;
+	m->pcm = NULL;
+	m->pcm_frames = 0;
+	m->pcm_pos = 0;
+	music_unlock(m);
+	src_free(data);
+	src_free(pending);
+	bust_free(pcm);
+}
+
 /* Decodes more of the song into the ring buffer.
  *
  * The file's sectors carry the eight interleave channels in rotation: the

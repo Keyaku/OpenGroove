@@ -245,7 +245,7 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 	bust_renderer *const r = bust_gfx_create(w, h);
 	static bust_fe_art art;
 	if (r) {
-		bust_fe_art_load(&art, a, r);
+		bust_fe_art_load(&art, a, r, true);
 	}
 	static bust_shader_test st;
 	if (r && !strcmp(page, "shader_test")) {

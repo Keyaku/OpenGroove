@@ -32,6 +32,9 @@
 #include "../util/pace.h"
 #include "debugd.h"
 #include "pad.h"
+#if BUST_MACHINE_NO_VIDEO
+#include "sdl_no_video.h"
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
 
@@ -607,12 +610,19 @@ static bool open_start(bust_platform *const p)
 	 * Xbox, MFi) come through the GameController framework without it */
 	SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1", SDL_HINT_DEFAULT);
 #endif
+#if BUST_MACHINE_NO_VIDEO
+	if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
+		bust_log("SDL_Init: %s", SDL_GetError());
+		return false;
+	}
+#else
 	video_driver_hint();
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
 		bust_log("SDL_Init: %s", SDL_GetError());
 		return false;
 	}
 	bust_log("video: %s", SDL_GetCurrentVideoDriver());
+#endif
 	return true;
 }
 
@@ -902,12 +912,16 @@ bool bust_platform_open_bare(bust_platform *const p, char const *const title, in
 	if (!open_start(p)) {
 		return false;
 	}
+#if BUST_MACHINE_NO_VIDEO
+	(void)title;   /* no window at all: the chip's driver has the screen */
+#else
 	p->window = make_window(title, w * 2, h * 2, 0);
 	if (!p->window) {
 		bust_log("SDL_CreateWindow: %s", SDL_GetError());
 		SDL_Quit();
 		return false;
 	}
+#endif
 	open_finish(p, w, h);
 	return true;
 }

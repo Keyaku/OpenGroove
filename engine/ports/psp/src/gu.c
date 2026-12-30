@@ -37,13 +37,15 @@ enum {
 	 * which runs above this one, can take between the look at the line and the call (a millisecond), and for their time
 	 * at the most */
 	NEAR_LINES = 24, NEAR_US = 1700,
-	LIST_BYTES = 1 << 20,                 /* the display list: the commands and the runs' vertices */
+	LIST_BYTES = 1 << 18,                 /* the display list: the commands and the runs' vertices. A round's frame fills
+	                                       * 115 KB at the most; one that fills it is run to its end and started again */
 	LIST_SPARE = 4096,                    /* kept free for the list's own words (its jumps, its calls, a frame's start) and its end */
 	BLOCK_VERTICES = 2048,                /* the vertices' memory is taken from the list a block at a time: two full runs */
 	KICK_RUNS = 32,                       /* the chip is given the runs written since the last time every so many runs */
 	SEG_WORDS = 4096,                     /* the runs' commands are written into memory taken from the list this much a time */
 	RUN_WORDS = 32,                       /* the most a run's state and its vertices' address take */
-	KEPT_VERTICES = 16384,                /* a frame's kept corners (`keep`): past them the layer gives the faces as runs */
+	KEPT_VERTICES = 4096,                 /* a frame's kept corners (`keep`): past them the layer gives the faces as runs.
+	                                       * The chip transforms the meshes, and what is left keeps 2,610 at the most */
 	TEX_MAX = 512,                        /* a texture's most texels a side */
 	VTYPE = GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
 	KEPT_VTYPE = GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
@@ -110,7 +112,8 @@ typedef struct {
 /* A kept corner as KEPT_VTYPE has it, its texel a whole number as the mesh gives it: the layer's direct form. */
 typedef bust_ff_dvtx gu_kvtx;
 
-/* A palette row as the chip loads it: 256 entries of 8888, made at the row's first use. */
+/* A palette row as the chip loads it: its entries of 8888 (256, or the 16 a four-bit plane can name), made at the row's
+ * first use. */
 typedef struct {
 	u32 *mem;
 	u32 serial;   /* the list that last loaded it */
@@ -118,9 +121,10 @@ typedef struct {
 } gu_row;
 
 typedef struct {
-	u8 *plane;         /* what the chip reads: a byte a texel (indexed) or four, rows of `stride` texels */
+	u8 *plane;         /* what the chip reads: a byte a texel or four bits (indexed), or four bytes, rows of `stride` texels */
 	bool own;          /* a copy; else the engine's plane */
 	bool direct;
+	bool nib;          /* four bits a texel: the engine's plane of that kind (texture.h bust_texture.nib) */
 	u16 w, h;
 	u16 pw, ph;        /* the size the chip is told: the powers of two that hold it */
 	u16 stride;
@@ -334,6 +338,10 @@ static void direct_copy(gu_tex const *const x, bust_texture const *const t, int 
 
 static void index_copy(gu_tex const *const x, bust_texture const *const t, int const x0, int const y0, int const w, int const h)
 {
+	if (x->nib) {   /* whole rows: both are rows of the same bytes */
+		memcpy(x->plane + (size_t)y0 * (x->stride / 2), t->nib + (size_t)y0 * (x->stride / 2), (size_t)h * (x->stride / 2));
+		return;
+	}
 	for (int y = y0; y < y0 + h; y++) {
 		memcpy(x->plane + (size_t)y * x->stride + (size_t)x0, t->index + (size_t)y * t->w + (size_t)x0, (size_t)w);
 	}
@@ -354,7 +362,7 @@ static void tex_words(u32 cmd[TEX_WORDS], int const psm, u32 const w, u32 const 
 /* The rows y0 to y0 + h of x's plane out of the processor's cache: the chip reads the memory itself. */
 static void plane_written(gu_tex const *const x, int const y0, int const h)
 {
-	size_t const row = (size_t)x->stride * (x->direct ? 4 : 1);
+	size_t const row = x->nib ? x->stride / 2 : (size_t)x->stride * (x->direct ? 4 : 1);
 	sceKernelDcacheWritebackRange(x->plane + (size_t)y0 * row, (unsigned)((size_t)h * row));
 }
 
@@ -381,7 +389,8 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 	}
 	g->mat_made++;
 	tex_drop(x);
-	if (!t || !t->w || !t->h || (t->direct ? !t->rgba : !t->index)) {
+	u8 *const texels = t ? t->nib ? t->nib : t->index : NULL;
+	if (!t || !t->w || !t->h || (t->direct ? !t->rgba : !texels)) {
 		return;
 	}
 	x->direct = t->direct;
@@ -399,14 +408,15 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 		direct_copy(x, t, 0, 0, (int)t->w, (int)t->h);
 		g->counts.copied++;
 	} else {
-		/* the chip reads rows of a multiple of 16 bytes from a 16-byte boundary */
-		if (t->w % 16 == 0 && ((uintptr_t)t->index & 15) == 0) {
-			x->stride = (u16)t->w;
-			x->plane = t->index;
+		/* the chip reads rows of a multiple of 16 bytes from a 16-byte boundary: a four-bit plane's are that already */
+		x->nib = t->nib != NULL;
+		if ((x->nib || t->w % 16 == 0) && ((uintptr_t)texels & 15) == 0) {
+			x->stride = (u16)(x->nib ? bust_texture_nib_row(t->w) * 2 : t->w);
+			x->plane = texels;
 			g->counts.in_place++;
 		} else {
-			x->stride = (u16)((t->w + 15) & ~15u);
-			x->plane = chip_alloc((size_t)x->stride * x->h);
+			x->stride = (u16)(x->nib ? bust_texture_nib_row(t->w) * 2 : (t->w + 15) & ~15u);
+			x->plane = chip_alloc(x->nib ? (size_t)x->stride / 2 * x->h : (size_t)x->stride * x->h);
 			if (!x->plane) {
 				return;
 			}
@@ -422,7 +432,7 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 			return;
 		}
 	}
-	tex_words(x->cmd, x->direct ? GU_PSM_8888 : GU_PSM_T8, x->pw, x->ph, x->stride, (uintptr_t)x->plane);
+	tex_words(x->cmd, x->direct ? GU_PSM_8888 : x->nib ? GU_PSM_T4 : GU_PSM_T8, x->pw, x->ph, x->stride, (uintptr_t)x->plane);
 	plane_written(x, 0, x->h);
 }
 
@@ -431,7 +441,8 @@ static void gu_texels(void *const self, u32 const id, bust_texture const *const 
 	bust_gu *const g = self;
 	gu_tex *const x = id < g->tex_count ? &g->tex[id] : NULL;
 	bool const inside = x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && t && x0 + w <= (int)t->w && y0 + h <= (int)t->h;
-	if (!x || !x->plane || !t || t->direct != x->direct || t->w != x->w || t->h != x->h || (!x->own && x->plane != t->index) || !inside) {
+	if (!x || !x->plane || !t || t->direct != x->direct || t->w != x->w || t->h != x->h || x->nib != (t->nib != NULL)
+		|| (!x->own && x->plane != (t->nib ? t->nib : t->index)) || !inside) {
 		gu_texture(self, id, t);   /* another plane than the one known, or a block that is not one rectangle of it */
 		return;
 	}
@@ -468,20 +479,26 @@ static void gu_palette(void *const self, u32 const id, bust_texture const *const
 	}
 }
 
+/* The entries of one of x's palette rows that the chip is given: those its texels can name. */
+static u32 row_count(gu_tex const *const x) { return x->nib ? 16 : 256; }
+
 /* x's palette row for the chip: an entry's alpha says its kind (bust_ff_row_8888). */
 static u32 const *row_entries(bust_gu const *const g, gu_tex const *const x, u32 const row)
 {
 	gu_row *const r = &x->row[row];
+	u32 const entries = row_count(x);
 	if (!r->mem) {
-		r->mem = chip_alloc(256 * sizeof(u32));
+		r->mem = chip_alloc(entries * sizeof(u32));
 		if (!r->mem) {
 			return NULL;
 		}
 		r->built = false;
 	}
 	if (!r->built) {
-		bust_ff_row_8888(x->clut + (size_t)row * 256, r->mem);
-		sceKernelDcacheWritebackRange(r->mem, 256 * sizeof(u32));
+		u32 all[256];
+		bust_ff_row_8888(x->clut + (size_t)row * 256, all);
+		memcpy(r->mem, all, entries * sizeof(u32));
+		sceKernelDcacheWritebackRange(r->mem, entries * sizeof(u32));
 		r->built = true;
 	}
 	r->serial = g->serial;
@@ -523,7 +540,7 @@ static bool state_set(bust_gu *const g, bust_ff_state const *const s)
 			*c++ = CMD(CMD_CMODE, GU_PSM_8888 | 0xff << 8);   /* 8888 entries, the index as it is */
 			*c++ = CMD(CMD_CBP, entries);
 			*c++ = CMD(CMD_CBPH, (entries >> 8) & 0xf0000);
-			*c++ = CMD(CMD_CLOAD, 256 / 8);
+			*c++ = CMD(CMD_CLOAD, row_count(x) / 8);
 			g->st_row = s->row;
 		}
 		x->serial = g->serial;
@@ -896,7 +913,7 @@ static bool gu_material(void *const self, int const slot, bust_ff_state const *c
 			m->clut[0] = CMD(CMD_CMODE, GU_PSM_8888 | 0xff << 8);
 			m->clut[1] = CMD(CMD_CBP, entries);
 			m->clut[2] = CMD(CMD_CBPH, (entries >> 8) & 0xf0000);
-			m->clut[3] = CMD(CMD_CLOAD, 256 / 8);
+			m->clut[3] = CMD(CMD_CLOAD, row_count(x) / 8);
 		}
 		alpha = s->texels;
 	}
@@ -1567,7 +1584,7 @@ static bool gu_open(bust_ff_driver *const out)
 	sceGuFinish();
 	sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
 	state_forget(g);
-	*out = (bust_ff_driver){ .self = g, .caps = { .texel_kinds = false, .texture_max = TEX_MAX, .screen_w = SCREEN_W, .screen_h = SCREEN_H, .screen_hz = 60,
+	*out = (bust_ff_driver){ .self = g, .caps = { .texel_kinds = false, .nibble_planes = true, .texture_max = TEX_MAX, .screen_w = SCREEN_W, .screen_h = SCREEN_H, .screen_hz = 60,
 			.mesh_reach_x = MESH_REACH_X, .mesh_reach_y = MESH_REACH_Y },
 		.texture = gu_texture, .texels = gu_texels, .palette = gu_palette, .begin = gu_begin, .run = gu_run, .run_whole = gu_run_whole, .keep = gu_keep,
 		.keep_direct = gu_keep_direct, .keep_trim = gu_keep_trim, .material = gu_material, .run_material = gu_run_material, .run_kept = gu_run_kept, .picture = gu_picture,

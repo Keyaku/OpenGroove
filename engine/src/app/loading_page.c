@@ -15,6 +15,41 @@
 #include "translate.h"
 #include "upload.h"
 
+/* The page's word and its two columns, read from the executable once for a region and a language: the page opens in the
+ * pass that leaves a screen, and the executable is not held between loads (bust_assets_drop_files), so reading it there
+ * again would hold that pass for the file's read. NULL: an edition without the tables, or no executable. */
+typedef struct {
+	bool read, have;
+	int region, lang;
+	char word[sizeof ((bust_loading_page *)0)->word];
+	int word_col, num_col;
+} page_words;
+
+static page_words const *words_of(bust_assets *const a)
+{
+	static page_words w;
+	int const region = (int)bust_region_get(), l = bust_lang();
+	if (!w.read || w.region != region || w.lang != l) {
+		memset(&w, 0, sizeof w);
+		w.read = true;
+		w.region = region;
+		w.lang = l;
+		bust_exe exe;
+		if (bust_edition_get()->lang_tables && bust_exe_open(&exe, a)) {
+			bust_exe_string(&exe, bust_exe_ptr(&exe, 0x80055824u + 4u * (u32)l), w.word, sizeof w.word);
+			w.word_col = bust_exe_u8(&exe, 0x80059b84u + (u32)l);
+			w.num_col = bust_exe_u8(&exe, 0x80059b8cu + (u32)l);
+			if (w.num_col < w.word_col + (int)strlen(w.word) || w.num_col > 58) {
+				w.word[0] = 0;
+			}
+			w.have = true;
+		}
+	}
+	return w.have ? &w : NULL;
+}
+
+void bust_loading_page_words(bust_assets *const a) { (void)words_of(a); }
+
 bool bust_loading_page_open(bust_loading_page *const lp, bust_assets *const a, bust_renderer *const r, char const *const tex_path_p1,
 	char const *const tex_path_p2, int const dancer_p1, int const dancer_p2, int const round)
 {
@@ -35,15 +70,11 @@ bool bust_loading_page_open(bust_loading_page *const lp, bust_assets *const a, b
 	lp->active = true;
 	/* loading_screen_step 0x8003b5f0..0x8003b658: text_put (0x8001ea68: column, row 2, string) of the language's word at the
 	 * column 0x80059b84[language], then of the round's string (0x80059b54[round], " 1".."12") at 0x80059b8c[language] */
-	bust_exe exe;
-	if (bust_edition_get()->lang_tables && bust_exe_open(&exe, a)) {
-		int const l = bust_lang();
-		bust_exe_string(&exe, bust_exe_ptr(&exe, 0x80055824u + 4u * (u32)l), lp->word, sizeof lp->word);
-		lp->word_col = bust_exe_u8(&exe, 0x80059b84u + (u32)l);
-		lp->num_col = bust_exe_u8(&exe, 0x80059b8cu + (u32)l);
-		if (lp->num_col < lp->word_col + (int)strlen(lp->word) || lp->num_col > 58) {
-			lp->word[0] = 0;
-		}
+	page_words const *const w = words_of(a);
+	if (w) {
+		snprintf(lp->word, sizeof lp->word, "%s", w->word);
+		lp->word_col = w->word_col;
+		lp->num_col = w->num_col;
 	}
 	return lp->art[0] || lp->art[1];
 }

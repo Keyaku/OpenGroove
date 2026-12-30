@@ -50,7 +50,8 @@ void bust_rules_derive_turn(bust_data const *d, int id, bust_match_set *out);
 bool bust_rules_defaults(void);
 bool bust_rules_present(void);
 bool bust_rules_dancer(int id);
-/* A copy of the tables for a battle (free with bust_data_free); false without rules. */
+/* The tables for a battle (free with bust_data_free): a copy, but the matcher lists, which it reads from the committed
+ * rules (bust_data_share_lists); false without rules. */
 bool bust_rules_data(bust_data *out);
 /* The camera director's tables into c (as bust_camdir_load: the state reset): the rules' ones, or without them the shipped
  * neutral pose and `tl_from_beats` (the setup times the finale's timeline on the round's beats). False without rules. */

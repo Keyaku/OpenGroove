@@ -161,9 +161,9 @@ void bust_turn_human_update(bust_battle_ctx *const c, int const p)
 				m = 0;
 			}
 			if (turn == 0) {
-				set = &c->data->free_lists[m];
+				set = bust_data_free_list(c->data, m);
 			} else if (turn == (u32)p + 1) {
-				set = &c->data->turn_lists[m];
+				set = bust_data_turn_list(c->data, m);
 			}
 
 			if (set) {
@@ -208,7 +208,7 @@ void bust_turn_practice_update(bust_battle_ctx *const c, int const p)
 		if (m < 0 || m >= BUST_ROSTER_MAX) {
 			m = 0;
 		}
-		code = scan_press(c, p, &c->data->free_lists[m]);
+		code = scan_press(c, p, bust_data_free_list(c->data, m));
 		if (code == -1) {
 			bust_player_reset(c, p);
 		}

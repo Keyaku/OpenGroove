@@ -403,7 +403,7 @@ static u32 upload_pair(bust_renderer *const r, bust_archive *ar, u32 const texel
 	return id;
 }
 
-void bust_fe_art_load(bust_fe_art *const art, bust_assets *const assets, bust_renderer *const r)
+void bust_fe_art_load(bust_fe_art *const art, bust_assets *const assets, bust_renderer *const r, bool const screens)
 {
 	memset(art, 0, sizeof(*art));
 	art->assets = assets;
@@ -461,7 +461,9 @@ void bust_fe_art_load(bust_fe_art *const art, bust_assets *const assets, bust_re
 	art->icons = bust_hud_art_icon_page(assets, r);
 	art->icons_fx = bust_hud_art_fx_page(assets, r);
 	art->menu_noise = art_noise(assets, r, "menu_noise");
-	load_screens(art, assets, r);
+	if (screens) {
+		load_screens(art, assets, r);
+	}
 }
 
 void bust_fe_art_free(bust_fe_art *const art, bust_renderer *const r)

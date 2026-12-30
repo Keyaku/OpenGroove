@@ -464,11 +464,16 @@ typedef struct {
 	bool loaded;
 	bust_ui_def ui;
 	bust_moves_def moves;
-	bust_stage_def stage[BUST_STAGES_MAX];
+	bust_stage_def *stage[BUST_STAGES_MAX];   /* each a block of its own, NULL where none is defined: read through bust_content_stage_def */
 	int stage_count;     /* the disc's twelve, then the custom slots */
 	bust_chart_def chart[BUST_CONTENT_CHARTS];
-	bust_char_def character[BUST_ROSTER_MAX];
+	bust_char_def *character[BUST_ROSTER_MAX];   /* a defined dancer's, its own block; read through bust_content_dancer */
 } bust_content;
+
+/* Dancer `id`'s definition in the content: an empty one (no code) for an id it does not define. */
+bust_char_def const *bust_content_dancer(bust_content const *c, int id);
+/* Stage `id`'s definition in `c`, empty (no code) where it defines none. */
+bust_stage_def const *bust_content_stage_def(bust_content const *c, int id);
 
 /* The stage's light retargets (`*out` points at `count` records). */
 int bust_content_light_retargets(char const *code, bust_light_retarget const **out);

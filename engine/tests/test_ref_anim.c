@@ -161,6 +161,9 @@ static long check_char(bust_assets *const assets, char const *const dir, int con
 			next(&tk); inum(&tk);
 			next(&tk);
 			clip = clip_i < a->anim.clip_count ? &a->anim.clips[clip_i] : NULL;
+			if (clip) {   /* the curves themselves are read below */
+				bust_clip_hold(&a->anim.clips[clip_i]);
+			}
 			bool bad = !clip || clip->keyframes != kf || clip->rate != rate || clip->ngroups != ng;
 			for (long g = 0; g < ng; g++) {
 				long id = inum(&tk);
@@ -439,6 +442,7 @@ static long check_ram(bust_assets *const assets, char const *const path)
 		f32 ber = 1e30f, bet = 1e30f, er, et;
 		for (int c = 0; c < a->anim.clip_count; c++) {
 			int nk = 0;
+			bust_clip_hold(&a->anim.clips[c]);
 			for (int ch = 0; ch < a->anim.clips[c].nchannels; ch++) {
 				if (a->anim.clips[c].channels[ch].count > nk) {
 					nk = a->anim.clips[c].channels[ch].count;

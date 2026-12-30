@@ -323,8 +323,7 @@ void bust_rules_begin(void)
 {
 	bust_data_free(&g_stage.d);
 	memset(&g_stage, 0, sizeof g_stage);
-	g_stage.d.free_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
-	g_stage.d.turn_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
+	bust_data_alloc_lists(&g_stage.d, BUST_DANCERS);   /* without them no dancer's rules load */
 }
 
 bool bust_rules_load_dancer(bdat const *const f, int const id, char *const err, size_t const es)
@@ -700,9 +699,38 @@ void bust_rules_default_ladder(int const *const ids, int n)
 	d->ladder_rows = 1;
 }
 
+/* The staged lists, which hold every dancer the roster can, cut to the dancers that have a set: the sets past the last
+ * one are empty, as a reader finds them (bust_data_free_list). Left whole when there is no memory for the copy. */
+static void lists_trim(bust_data *const d)
+{
+	if (!d->free_lists || !d->turn_lists || d->list_share) {
+		return;
+	}
+	bust_match_set const *const none = bust_data_free_list(d, -1);
+	int count = d->list_count;
+	while (count > 1 && !memcmp(&d->free_lists[count - 1], none, sizeof *none) && !memcmp(&d->turn_lists[count - 1], none, sizeof *none)) {
+		count--;
+	}
+	if (count == d->list_count) {
+		return;
+	}
+	bust_match_set *const free_lists = bust_alloc((size_t)count * sizeof *none);
+	bust_match_set *const turn_lists = bust_alloc((size_t)count * sizeof *none);
+	if (!free_lists || !turn_lists) {
+		bust_free(free_lists); bust_free(turn_lists);
+		return;
+	}
+	memcpy(free_lists, d->free_lists, (size_t)count * sizeof *none);
+	memcpy(turn_lists, d->turn_lists, (size_t)count * sizeof *none);
+	bust_free(d->free_lists); bust_free(d->turn_lists);
+	d->free_lists = free_lists; d->turn_lists = turn_lists;
+	d->list_count = count;
+}
+
 void bust_rules_commit(void)
 {
 	bust_data_free(&g_rules.d);
+	lists_trim(&g_stage.d);
 	g_rules = g_stage;
 	memset(&g_stage, 0, sizeof g_stage);
 	if (g_rules.has_ratan) {
@@ -713,19 +741,6 @@ void bust_rules_commit(void)
 bool bust_rules_present(void) { return g_rules.present; }
 bool bust_rules_dancer(int const id) { return g_rules.present && id >= 0 && id < BUST_DANCERS && g_rules.dancer[id]; }
 
-/* `src` into the zeroed `dst`, a page at a time and only the pages that hold something: the lists have a row for every
- * roster id (BUST_DANCERS) and a disc fills a quarter of them; a page never written takes no memory. */
-static void copy_sparse(void *const dst, void const *const src, size_t const n)
-{
-	static u8 const zero[4096];
-	for (size_t o = 0; o < n; o += sizeof zero) {
-		size_t const k = n - o < sizeof zero ? n - o : sizeof zero;
-		if (memcmp((u8 const *)src + o, zero, k)) {
-			memcpy((u8 *)dst + o, (u8 const *)src + o, k);
-		}
-	}
-}
-
 bool bust_rules_data(bust_data *const out)
 {
 	memset(out, 0, sizeof *out);
@@ -733,14 +748,8 @@ bool bust_rules_data(bust_data *const out)
 		return false;
 	}
 	*out = g_rules.d;
-	out->free_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
-	out->turn_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
-	if (!out->free_lists || !out->turn_lists) {
-		bust_data_free(out); return false;
-	}
-	copy_sparse(out->free_lists, g_rules.d.free_lists, BUST_DANCERS * sizeof(bust_match_set));
-	copy_sparse(out->turn_lists, g_rules.d.turn_lists, BUST_DANCERS * sizeof(bust_match_set));
-	return true;
+	/* the committed lists are written by nothing: the copy reads the same two */
+	return bust_data_share_lists(out, &g_rules.d);
 }
 
 bool bust_rules_camdir(bust_camdir *const c)

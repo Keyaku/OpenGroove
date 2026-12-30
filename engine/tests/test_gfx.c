@@ -797,6 +797,54 @@ static u32 upload_stp_texture(bust_renderer *r)
 	return id;
 }
 
+static u32 slot_texture(bust_renderer *const r, u8 const texel)
+{
+	bust_texture t;
+	memset(&t, 0, sizeof(t));
+	t.w = 4; t.h = 4;
+	t.index = bust_alloc(16);
+	memset(t.index, texel, 16);
+	t.clut_count = 1;
+	t.clut = bust_calloc(256, sizeof(u16));
+	return bust_gfx_upload_texture(r, &t);
+}
+
+/* A freed texture's slot is taken again, two frames after the free and not before; the textures made and freed in a
+ * long run do not grow the renderer's tables. */
+static void test_texture_slots(void)
+{
+	printf("test: a freed texture's slot is taken again\n");
+	bust_renderer *r = bust_gfx_create(16, 16);
+	u32 const keep = slot_texture(r, 1);
+	u32 const gone = slot_texture(r, 2);
+	bust_gfx_free_texture(r, gone);
+	CHECK(bust_gfx_texture(r, gone) == NULL, "a freed texture reads as none");
+	u32 const soon = slot_texture(r, 3);
+	CHECK(soon != gone && soon != keep, "the slot is not taken in the frame of its free");
+	for (int f = 0; f < 2; f++) {
+		bust_gfx_begin(r, 0xff000000u);
+		bust_gfx_end(r);
+	}
+	u32 const later = slot_texture(r, 4);
+	CHECK(later == gone, "two frames later it is");
+	bust_texture const *t = bust_gfx_texture(r, later);
+	CHECK(t && t->index && t->index[0] == 4, "with the new texture's texels");
+	t = bust_gfx_texture(r, keep);
+	CHECK(t && t->index[0] == 1, "the kept texture is untouched");
+	t = bust_gfx_texture(r, soon);
+	CHECK(t && t->index[0] == 3, "and the one made meanwhile");
+	u32 high = later > soon ? later : soon;
+	for (int n = 0; n < 2000; n++) {   /* a movie's pictures: made, drawn, freed, a frame each */
+		u32 const pic = slot_texture(r, 5);
+		high = pic > high ? pic : high;
+		bust_gfx_begin(r, 0xff000000u);
+		bust_gfx_end(r);
+		bust_gfx_free_texture(r, pic);
+	}
+	CHECK(high <= 8, "2000 textures made and freed stay within a few slots");
+	bust_gfx_destroy(r);
+}
+
 static void test_stp(void)
 {
 	printf("test: per-texel semi-transparency\n");
@@ -974,6 +1022,7 @@ int main(void)
 	test_flat_layer();
 	test_view_y0();
 	test_texture_updates();
+	test_texture_slots();
 	test_perspective();
 	test_ps1_colour();
 	test_textured_quad();

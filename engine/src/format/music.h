@@ -80,6 +80,9 @@ bool bust_music_play_pcm(bust_music *m, s16 *pcm, u32 frames, u32 rate);
 /* Stops the music. */
 void bust_music_stop(bust_music *m);
 
+/* Stops the music and lets go of the song's data and of the song prepared after it: the next play reads its own. */
+void bust_music_unload(bust_music *m);
+
 /* Fills `out` with up to `frames` stereo frames of PCM. Returns the number
  * of frames written. The player's ring buffer is refilled as needed. The
  * audio thread's call: the caller holds the platform's lock. */

@@ -19,7 +19,7 @@ int main(int const argc, char **const argv)
 	size_t exe_size = 0;
 	u8 const *exe = bust_assets_file(a, "SCES_013.13", &exe_size);
 	for (int id = 0; id < BUST_CONTENT_STAGES && exe; id++) {
-		bust_stage_def const *st = &bust_content_get()->stage[id];
+		bust_stage_def const *st = bust_content_stage_def(bust_content_get(), id);
 		size_t sz = 0;
 		u8 const *dfs = bust_assets_file(a, st->file, &sz);
 		dfs_archive ar;

@@ -41,6 +41,94 @@
 
 
 static bust_content g_content;
+
+/* A dancer's definition is its own block, made when the content defines the dancer (13 KB each: the disc defines 14 of the
+ * roster's 64 ids); an id without one reads as this empty definition, which nothing writes. */
+static bust_char_def g_no_dancer;
+
+static bust_char_def *dancer_at(bust_content const *const c, int const id)
+{
+	return id >= 0 && id < BUST_ROSTER_MAX && c->character[id] ? c->character[id] : &g_no_dancer;
+}
+
+bust_char_def const *bust_content_dancer(bust_content const *const c, int const id) { return dancer_at(c, id); }
+
+/* The definition of an id the content being read defines. Without memory the dancer is left out: its definition is written
+ * to a block of no id. */
+static bust_char_def *dancer_new(bust_content *const c, int const id)
+{
+	static bust_char_def spill;
+	if (!c->character[id]) {
+		c->character[id] = bust_calloc(1, sizeof *c->character[id]);
+	}
+	return c->character[id] ? c->character[id] : &spill;
+}
+
+/* A stage's definition, a block of its own as a dancer's: the one in force read (empty where the content defines none),
+ * the one being read made at its first use, and given back when the stage is left out. */
+static bust_stage_def g_no_stage;
+
+static bust_stage_def *stage_at(bust_content const *const c, int const id)
+{
+	return id >= 0 && id < BUST_STAGES_MAX && c->stage[id] ? c->stage[id] : &g_no_stage;
+}
+
+bust_stage_def const *bust_content_stage_def(bust_content const *const c, int const id) { return stage_at(c, id); }
+
+static bust_stage_def *stage_new(bust_content *const c, int const id)
+{
+	static bust_stage_def spill;
+	if (id < 0 || id >= BUST_STAGES_MAX) {
+		return &spill;
+	}
+	if (!c->stage[id]) {
+		c->stage[id] = bust_calloc(1, sizeof *c->stage[id]);
+	}
+	return c->stage[id] ? c->stage[id] : &spill;
+}
+
+static void stage_drop(bust_content *const c, int const id)
+{
+	if (id >= 0 && id < BUST_STAGES_MAX) {
+		bust_free(c->stage[id]);
+		c->stage[id] = NULL;
+	}
+}
+
+/* The content read becomes the one in force. A dancer's or a stage's definition stays where the last content had it (its
+ * holders read the new one there); an id no longer defined reads empty. */
+static void content_commit(bust_content *const c)
+{
+	bust_char_def *was[BUST_ROSTER_MAX];
+	bust_stage_def *stage_was[BUST_STAGES_MAX];
+	memcpy(was, g_content.character, sizeof was);
+	memcpy(stage_was, g_content.stage, sizeof stage_was);
+	g_content = *c;
+	for (int i = 0; i < BUST_STAGES_MAX; i++) {
+		if (!stage_was[i]) {
+			continue;
+		}
+		if (c->stage[i]) {
+			*stage_was[i] = *c->stage[i];
+			bust_free(c->stage[i]);
+		} else {
+			memset(stage_was[i], 0, sizeof *stage_was[i]);
+		}
+		g_content.stage[i] = stage_was[i];
+	}
+	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
+		if (!was[i]) {
+			continue;
+		}
+		if (c->character[i]) {
+			*was[i] = *c->character[i];
+			bust_free(c->character[i]);
+		} else {
+			memset(was[i], 0, sizeof *was[i]);
+		}
+		g_content.character[i] = was[i];
+	}
+}
 static bust_script *g_runtime;
 static unsigned g_runtime_gen;   /* bumped each time the runtime is made again (a language change) */
 static char g_engine_dir[1024];
@@ -55,7 +143,7 @@ static bust_table_def const *table(char const *const stage_code, char const *nam
 		return NULL;
 	}
 	for (int i = 0; i < g_content.stage_count; i++) {
-		bust_stage_def const *d = &g_content.stage[i];
+		bust_stage_def const *d = stage_at(&g_content, i);
 		if (strcmp(d->code, stage_code)) {
 			continue;
 		}
@@ -92,11 +180,11 @@ int bust_content_light_retargets(char const *code, bust_light_retarget const **c
 		return 0;
 	}
 	for (int i = 0; i < g_content.stage_count; i++) {
-		if (!strcmp(g_content.stage[i].code, code)) {
+		if (!strcmp(stage_at(&g_content, i)->code, code)) {
 			if (out) {
-				*out = g_content.stage[i].retargets;
+				*out = stage_at(&g_content, i)->retargets;
 			}
-			return g_content.stage[i].retarget_count;
+			return stage_at(&g_content, i)->retarget_count;
 		}
 	}
 	return 0;
@@ -105,8 +193,8 @@ int bust_content_light_retargets(char const *code, bust_light_retarget const **c
 bool bust_stage_has_module(char const *const stage_code, bust_stage_module m)
 {
 	for (int i = 0; g_content.loaded && stage_code && i < g_content.stage_count; i++) {
-		if (!strcmp(g_content.stage[i].code, stage_code)) {
-			return (g_content.stage[i].modules >> (unsigned)m) & 1u;
+		if (!strcmp(stage_at(&g_content, i)->code, stage_code)) {
+			return (stage_at(&g_content, i)->modules >> (unsigned)m) & 1u;
 		}
 	}
 	return false;
@@ -115,7 +203,7 @@ bool bust_stage_has_module(char const *const stage_code, bust_stage_module m)
 int bust_stage_module_params(char const *const stage_code, bust_stage_module m, char const *key, s32 *const out, int const max)
 {
 	for (int i = 0; g_content.loaded && stage_code && i < g_content.stage_count; i++) {
-		bust_stage_def const *d = &g_content.stage[i];
+		bust_stage_def const *d = stage_at(&g_content, i);
 		if (strcmp(d->code, stage_code)) {
 			continue;
 		}
@@ -147,8 +235,8 @@ bust_char_def const *bust_content_character(char const *code)
 		return NULL;
 	}
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-		if (!strcmp(g_content.character[i].code, code)) {
-			return &g_content.character[i];
+		if (!strcmp(dancer_at(&g_content, i)->code, code)) {
+			return dancer_at(&g_content, i);
 		}
 	}
 	return NULL;
@@ -156,10 +244,10 @@ bust_char_def const *bust_content_character(char const *code)
 
 bust_char_def const *bust_content_character_id(int const id)
 {
-	if (!g_content.loaded || id < 0 || id >= BUST_ROSTER_MAX || !g_content.character[id].code[0]) {
+	if (!g_content.loaded || id < 0 || id >= BUST_ROSTER_MAX || !dancer_at(&g_content, id)->code[0]) {
 		return NULL;
 	}
-	return &g_content.character[id];
+	return dancer_at(&g_content, id);
 }
 
 int bust_dancer_stage(int const id)
@@ -180,22 +268,22 @@ int bust_stage_dancer(int stage)
 	if (!g_content.loaded) {
 		return stage >= 0 && stage < BUST_CONTENT_STAGES ? stage : -1;
 	}
-	if (stage < 0 || stage >= g_content.stage_count || !g_content.stage[stage].code[0]) {
+	if (stage < 0 || stage >= g_content.stage_count || !stage_at(&g_content, stage)->code[0]) {
 		return -1;
 	}
-	bust_char_def const *own = bust_content_character(g_content.stage[stage].code);
+	bust_char_def const *own = bust_content_character(stage_at(&g_content, stage)->code);
 	if (own) {
 		return own->id;
 	}
-	int const base = g_content.stage[stage].base;
+	int const base = stage_at(&g_content, stage)->base;
 	if (base != stage && base >= 0 && base < g_content.stage_count) {
-		own = bust_content_character(g_content.stage[base].code);
+		own = bust_content_character(stage_at(&g_content, base)->code);
 		if (own) {
 			return own->id;
 		}
 	}
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-		if (g_content.character[i].code[0] && g_content.character[i].stage_id == stage) {
+		if (dancer_at(&g_content, i)->code[0] && dancer_at(&g_content, i)->stage_id == stage) {
 			return i;
 		}
 	}
@@ -204,10 +292,10 @@ int bust_stage_dancer(int stage)
 
 bust_stage_def const *bust_content_stage(int const id)
 {
-	if (!g_content.loaded || id < 0 || id >= g_content.stage_count || !g_content.stage[id].code[0]) {
+	if (!g_content.loaded || id < 0 || id >= g_content.stage_count || !stage_at(&g_content, id)->code[0]) {
 		return NULL;
 	}
-	return &g_content.stage[id];
+	return stage_at(&g_content, id);
 }
 
 int bust_content_stage_count(void) { return g_content.loaded ? g_content.stage_count : 0; }
@@ -215,15 +303,15 @@ int bust_content_stage_count(void) { return g_content.loaded ? g_content.stage_c
 char const *bust_stage_code(int const id)
 {
 	if (g_content.loaded && id >= 0 && id < g_content.stage_count) {
-		return g_content.stage[id].code;
+		return stage_at(&g_content, id)->code;
 	}
 	return id >= 0 && id < BUST_CONTENT_STAGES ? bust_roster_codes[id] : "";
 }
 
 char const *bust_content_song_title(int const channel)
 {
-	if (g_content.loaded && channel >= 0 && channel < g_content.stage_count && g_content.stage[channel].song[0]) {
-		return g_content.stage[channel].song;
+	if (g_content.loaded && channel >= 0 && channel < g_content.stage_count && stage_at(&g_content, channel)->song[0]) {
+		return stage_at(&g_content, channel)->song;
 	}
 	return bust_stage_code(channel);
 }
@@ -231,7 +319,7 @@ char const *bust_content_song_title(int const channel)
 int bust_stage_base(int const id)
 {
 	if (g_content.loaded && id >= 0 && id < g_content.stage_count) {
-		return g_content.stage[id].base;
+		return stage_at(&g_content, id)->base;
 	}
 	return id >= 0 && id < BUST_CONTENT_STAGES ? id : -1;
 }
@@ -820,7 +908,7 @@ static bool load_characters(bust_script const *s, bust_content *c)
 		bdat_row_text(list, sec, i, 0, code, sizeof code);
 		int const id = atoi(code);
 		bdat_row_text(list, sec, i, 1, code, sizeof code);
-		if (id < 0 || id >= BUST_ROSTER_DISC || c->character[id].code[0]) {
+		if (id < 0 || id >= BUST_ROSTER_DISC || dancer_at(c, id)->code[0]) {
 			bust_errorf("content: %s:%d: a new id 0 .. 13 is required (the row is left out)\n", path, bdat_row_line(list, sec, i)); continue;
 		}
 		lower(code, low, sizeof low);
@@ -856,7 +944,7 @@ static bool load_characters(bust_script const *s, bust_content *c)
 			bdat_free(hf);
 			err[0] = 0;
 		}
-		c->character[id] = d;
+		*dancer_new(c, id) = d;
 	}
 	bdat_free(list);
 	/* the custom dancers */
@@ -878,10 +966,10 @@ static bool load_characters(bust_script const *s, bust_content *c)
 		int bi = -1;
 		bool dup = false;
 		for (int k = 0; k < BUST_ROSTER_MAX; k++) {
-			if (c->character[k].code[0] && !strcmp(c->character[k].code, base)) {
+			if (dancer_at(c, k)->code[0] && !strcmp(dancer_at(c, k)->code, base)) {
 				bi = k;
 			}
-			if (c->character[k].code[0] && !strcmp(c->character[k].code, code)) {
+			if (dancer_at(c, k)->code[0] && !strcmp(dancer_at(c, k)->code, code)) {
 				dup = true;
 			}
 		}
@@ -891,14 +979,14 @@ static bool load_characters(bust_script const *s, bust_content *c)
 				dup ? "the code is taken" : bi < 0 ? "its base is not a dancer of this content" : "the roster is full");
 			continue;
 		}
-		bust_char_def *d = &c->character[next];
+		bust_char_def *d = dancer_new(c, next);
 		if (no_base) {
 			memset(d, 0, sizeof *d);
 			dancer_defaults(d);
 			d->scale = 131;
 			d->stage_id = -1;
 		} else {
-			*d = c->character[bi];
+			*d = *dancer_at(c, bi);
 			snprintf(d->base, sizeof d->base, "%s", base);
 		}
 		d->id = next;
@@ -1353,13 +1441,13 @@ static bool install_module_tables(lua_State *L, bust_content const *c)
 			if (!ok) {
 				break;
 			}
-			char const *code = kind ? c->stage[i].code : c->character[i].code;
+			char const *code = kind ? stage_at(c, i)->code : dancer_at(c, i)->code;
 			if (!code[0]) {
 				continue;
 			}
 			char path[1200], low[16], err[300] = "";
 			/* a custom dancer's traits are its base's file, then its own over it (the name and the locks are its own alone) */
-			char const *const base = !kind && c->character[i].base[0] ? c->character[i].base : NULL;
+			char const *const base = !kind && dancer_at(c, i)->base[0] ? dancer_at(c, i)->base : NULL;
 			bdat *bf = NULL;
 			char rel[64];
 			if (base) {
@@ -1448,7 +1536,7 @@ static bool install_module_tables(lua_State *L, bust_content const *c)
 					}
 					/* a glTF body: the base's traits on the disc body's nodes are not its */
 					static char const *const nodes[] = { "dangle", "spin", "palette_swap", "companion", "props", "couple" };
-					for (size_t k = 0; c->character[i].model[0][0] && k < sizeof nodes / sizeof nodes[0]; k++) {
+					for (size_t k = 0; dancer_at(c, i)->model[0][0] && k < sizeof nodes / sizeof nodes[0]; k++) {
 						lua_pushnil(L); lua_setfield(L, et, nodes[k]);
 					}
 					lua_getfield(L, et, "mirror_as");
@@ -1488,7 +1576,7 @@ static bool load_modules(bust_script *s, bust_content *c)
 		if (!r.ok) {
 			/* the stage before: its behaviours do not resolve (a parameter read from an overlay the disc lacks): they are
 			 * left out, the stage stays (it will not load without its file anyway); the load goes on */
-			bust_stage_def *const bad = &c->stage[i - 1];
+			bust_stage_def *const bad = stage_new(c, i - 1);
 			bust_errorf("content: stage %s: its behaviours are left out\n", bad->code);
 			bad->modules = 0; bad->param_count = 0; bad->script_count = 0;
 			r.ok = true;
@@ -1496,9 +1584,9 @@ static bool load_modules(bust_script *s, bust_content *c)
 		/* the stage's archive, if a parameter reads from it, stays open over the stage's entries */
 		int const held = g_load_assets ? bust_assets_mark(g_load_assets) : 0;
 		bust_disc_params_hold(true);
-		lua_getfield(L, mt, c->stage[i].code);
+		lua_getfield(L, mt, stage_new(c, i)->code);
 		if (lua_istable(L, -1)) {
-			snprintf(r.where, sizeof r.where, "stage_modules.%s", c->stage[i].code);
+			snprintf(r.where, sizeof r.where, "stage_modules.%s", stage_new(c, i)->code);
 			lua_Integer n = luaL_len(L, -1);
 			for (lua_Integer k = 1; k <= n && r.ok; k++) {
 				lua_rawgeti(L, -1, k);
@@ -1507,8 +1595,8 @@ static bool load_modules(bust_script *s, bust_content *c)
 				if (tab) {
 					lua_getfield(L, e, "script");
 					bool const scripted = lua_isstring(L, -1);
-					if (scripted && c->stage[i].script_count < 8) {
-						bust_stage_def *const sd = &c->stage[i];
+					if (scripted && stage_new(c, i)->script_count < 8) {
+						bust_stage_def *const sd = stage_new(c, i);
 						snprintf(sd->scripts[sd->script_count], sizeof sd->scripts[0], "%s", lua_tostring(L, -1));
 						sd->script_entry[sd->script_count++] = (int)k;
 					}
@@ -1528,13 +1616,13 @@ static bool load_modules(bust_script *s, bust_content *c)
 				if (m == BUST_MODULES) {
 					fail(&r, name ? name : "?", "an unknown module");
 				} else {
-					c->stage[i].modules |= 1u << (unsigned)m;
+					stage_new(c, i)->modules |= 1u << (unsigned)m;
 				}
 				if (tab && r.ok) {
 					/* { "name", key = n or { n, ... } }: the module's parameters */
 					lua_pushnil(L);
 					while (lua_next(L, e)) {
-						bust_stage_def *const sd = &c->stage[i];
+						bust_stage_def *const sd = stage_new(c, i);
 						if (lua_type(L, -2) == LUA_TSTRING) {
 							if (sd->param_count >= BUST_CONTENT_MODULE_PARAMS) {
 								fail(&r, name, "too many parameters"); lua_pop(L, 2); break;
@@ -1543,8 +1631,8 @@ static bool load_modules(bust_script *s, bust_content *c)
 							memset(pp, 0, sizeof *pp);
 							pp->module = (u8)m;
 							snprintf(pp->key, sizeof pp->key, "%s", lua_tostring(L, -2));
-							bust_disc_params_push(L, -1, g_load_assets, c->stage[i].code, c->stage[i].base,
-								c->stage[i].base >= 0 && c->stage[i].base < c->stage_count ? &c->stage[c->stage[i].base].disc : NULL);   /* disc_params.h descriptors */
+							bust_disc_params_push(L, -1, g_load_assets, stage_new(c, i)->code, stage_new(c, i)->base,
+								stage_new(c, i)->base >= 0 && stage_new(c, i)->base < c->stage_count ? &stage_new(c, stage_new(c, i)->base)->disc : NULL);   /* disc_params.h descriptors */
 							lua_replace(L, -2);
 							if (lua_isinteger(L, -1)) {
 								pp->v[0] = (s32)lua_tointeger(L, -1); pp->n = 1;
@@ -1593,7 +1681,7 @@ static bool load_character_modules(bust_script *s, bust_content *const c)
 	reader r = { L, "character_modules", true };
 	int const mt = lua_gettop(L);
 	for (int i = 0; i < BUST_ROSTER_MAX && r.ok; i++) {
-		bust_char_def *d = &c->character[i];
+		bust_char_def *d = dancer_at(c, i);
 		if (!d->code[0]) {
 			continue;
 		}
@@ -2463,10 +2551,10 @@ static void lay_disc_bytes(layers *L, bust_stage_def *d)
 	}
 }
 
-/* One stage from its layers into c->stage[id] (its charts into the chart ids). */
+/* One stage from its layers into the content's stage `id` (its charts into the chart ids). */
 static void parse_stage_layers(layers *L, bust_content *const c, int const id, int const chart, int const alt_chart, int base, bool own)
 {
-	bust_stage_def *d = &c->stage[id];
+	bust_stage_def *d = stage_new(c, id);
 	d->id = id;
 	d->world_div = 1;
 	d->own = own;
@@ -2683,7 +2771,7 @@ static bool add_custom_slots(bust_content *const c, lua_State *const L)
 		}
 		bool disc = false;
 		for (int i = 0; i < BUST_CONTENT_STAGES; i++) {
-			if (!strcmp(c->stage[i].code, codes[k])) {
+			if (!strcmp(stage_at(c, i)->code, codes[k])) {
 				disc = true;
 			}
 		}
@@ -2697,7 +2785,7 @@ static bool add_custom_slots(bust_content *const c, lua_State *const L)
 		bool const own = !bc;   /* no base: a stage of its own (.claude/docs/engine/STAGES.md) */
 		int base = -1;
 		for (int i = 0; bc && i < BUST_CONTENT_STAGES; i++) {
-			if (!strcmp(c->stage[i].code, bc)) {
+			if (!strcmp(stage_at(c, i)->code, bc)) {
 				base = i;
 			}
 		}
@@ -2711,12 +2799,12 @@ static bool add_custom_slots(bust_content *const c, lua_State *const L)
 		int const id = c->stage_count, slot = id - BUST_CONTENT_STAGES;
 		char path[1200], low[16];
 		if (!own) {
-			lower(c->stage[base].code, low, sizeof low);
+			lower(stage_new(c, base)->code, low, sizeof low);
 			snprintf(path, sizeof path, "%s/stages/%s.bdat", g_shared_dir, low);
 		}
 		layers ly;
 		/* lay_open names the definition's `data` by the slot's code: set it first (the parse keeps a disc base's) */
-		snprintf(c->stage[id].code, sizeof c->stage[id].code, "%.7s", codes[k]);
+		snprintf(stage_new(c, id)->code, sizeof stage_new(c, id)->code, "%.7s", codes[k]);
 		ok = lay_open(&ly, own ? NULL : path, codes[k], L);
 		if (ok) {
 			parse_stage_layers(&ly, c, id, 24 + 2 * slot, 25 + 2 * slot, own ? id : base, own);
@@ -2726,15 +2814,15 @@ static bool add_custom_slots(bust_content *const c, lua_State *const L)
 			bust_errorf("content: custom stage %s: %s\n", codes[k], ly.err);
 		}
 		lay_free(&ly);
-		c->stage[id].fallback = !strcmp(codes[k], BUST_DEBUG_STAGE);
-		snprintf(c->stage[id].code, sizeof c->stage[id].code, "%.7s", codes[k]);
+		stage_new(c, id)->fallback = !strcmp(codes[k], BUST_DEBUG_STAGE);
+		snprintf(stage_new(c, id)->code, sizeof stage_new(c, id)->code, "%.7s", codes[k]);
 		lua_getfield(L, def, "name");
-		snprintf(c->stage[id].name, sizeof c->stage[id].name, "%.31s", lua_isstring(L, -1) ? lua_tostring(L, -1) : codes[k]);
+		snprintf(stage_new(c, id)->name, sizeof stage_new(c, id)->name, "%.31s", lua_isstring(L, -1) ? lua_tostring(L, -1) : codes[k]);
 		lua_pop(L, 1);
 		if (ok) {
 			c->stage_count++;
 		} else {
-			memset(&c->stage[id], 0, sizeof c->stage[id]);
+			stage_drop(c, id);
 		}
 		ok = true;   /* one stage's error leaves that stage out, not the rest */
 		lua_settop(L, defs);
@@ -2748,7 +2836,7 @@ static int rules_code_id(char const *const code, void *const user)
 {
 	bust_content const *const c = (bust_content const *)user;
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-		if (c->character[i].code[0] && !strcmp(c->character[i].code, code)) {
+		if (dancer_at(c, i)->code[0] && !strcmp(dancer_at(c, i)->code, code)) {
 			return i;
 		}
 	}
@@ -2761,21 +2849,21 @@ static void resolve_dancers(bust_content *const c)
 {
 	for (int pass = 0; pass < 2; pass++) {   /* a custom dancer's base first resolves in pass 0 */
 		for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-			bust_char_def *d = &c->character[i];
+			bust_char_def *d = dancer_at(c, i);
 			if (!d->code[0] || (pass == 0) != (d->base[0] == 0)) {
 				continue;
 			}
 			char const *const want = d->stage[0] ? d->stage : d->code;
 			d->stage_id = -1;
 			for (int k = 0; k < c->stage_count; k++) {
-				if (c->stage[k].code[0] && !strcmp(c->stage[k].code, want)) {
+				if (stage_at(c, k)->code[0] && !strcmp(stage_at(c, k)->code, want)) {
 					d->stage_id = k; break;
 				}
 			}
 			if (d->stage_id < 0 && d->base[0] && !d->stage[0]) {
 				int const b = rules_code_id(d->base, c);
 				if (b >= 0) {
-					d->stage_id = c->character[b].stage_id;
+					d->stage_id = dancer_at(c, b)->stage_id;
 				}
 			}
 			if (d->rules[0]) {
@@ -2791,12 +2879,12 @@ static void resolve_dancers(bust_content *const c)
 	/* a dancer without a stage dances on the debug stage (.claude/docs/engine/STAGES.md); without the debug stage either, a round against it says so */
 	int debug = -1;
 	for (int k = 0; k < c->stage_count; k++) {
-		if (c->stage[k].fallback) {
+		if (stage_at(c, k)->fallback) {
 			debug = k;
 		}
 	}
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-		bust_char_def *d = &c->character[i];
+		bust_char_def *d = dancer_at(c, i);
 		if (!d->code[0] || d->stage_id >= 0) {
 			continue;
 		}
@@ -2809,7 +2897,7 @@ static void resolve_dancers(bust_content *const c)
 int bust_debug_stage_id(void)
 {
 	for (int k = 0; g_content.loaded && k < g_content.stage_count; k++) {
-		if (g_content.stage[k].fallback) {
+		if (stage_at(&g_content, k)->fallback) {
 			return k;
 		}
 	}
@@ -2911,14 +2999,14 @@ static void apply_names(bust_content *const c)
 			bool hit = false;
 			if (!kind) {
 				for (int k = 0; k < BUST_ROSTER_MAX; k++) {
-					if (c->character[k].code[0] && !strcmp(c->character[k].code, code)) {
-						snprintf(c->character[k].name, sizeof c->character[k].name, "%.*s", (int)sizeof c->character[k].name - 1, text); hit = true;
+					if (dancer_at(c, k)->code[0] && !strcmp(dancer_at(c, k)->code, code)) {
+						snprintf(dancer_at(c, k)->name, sizeof dancer_at(c, k)->name, "%.*s", (int)sizeof dancer_at(c, k)->name - 1, text); hit = true;
 					}
 				}
 			} else {
 				for (int k = 0; k < c->stage_count; k++) {
-					if (c->stage[k].code[0] && !strcmp(c->stage[k].code, code)) {
-						snprintf(c->stage[k].song, sizeof c->stage[k].song, "%s", text); hit = true;
+					if (stage_at(c, k)->code[0] && !strcmp(stage_at(c, k)->code, code)) {
+						snprintf(stage_new(c, k)->song, sizeof stage_new(c, k)->song, "%s", text); hit = true;
 					}
 				}
 			}
@@ -2952,7 +3040,7 @@ static bool content_read(bust_script *s, bust_content *const c)
 		bdat_row_text(list, sec, i, 0, idt, sizeof idt);
 		bdat_row_text(list, sec, i, 1, code, sizeof code);
 		int const id = atoi(idt);
-		if (id < 0 || id >= BUST_CONTENT_STAGES || c->stage[id].code[0]) {
+		if (id < 0 || id >= BUST_CONTENT_STAGES || stage_at(c, id)->code[0]) {
 			bust_errorf("content: %s:%d: a new id 0 .. 11 is required (the row is left out)\n", path, bdat_row_line(list, sec, i)); continue;
 		}
 		lower(code, low, sizeof low);
@@ -2966,7 +3054,7 @@ static bool content_read(bust_script *s, bust_content *const c)
 		}
 		if (!ok) {
 			bust_errorf("content: stage %s is left out: %s\n", code, ly.err);
-			memset(&c->stage[id], 0, sizeof c->stage[id]);
+			stage_drop(c, id);
 		}
 		lay_free(&ly);
 	}
@@ -2991,7 +3079,7 @@ static bool content_read(bust_script *s, bust_content *const c)
 	{   /* a dancer without rule rows takes the engine's (data/rules_default.bdat); content without a ladder runs the roster */
 		int ids[BUST_ROSTER_MAX], n = 0;
 		for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-			if (!c->character[i].code[0]) {
+			if (!dancer_at(c, i)->code[0]) {
 				continue;
 			}
 			if (!bust_rules_staged_dancer(i)) {
@@ -3004,7 +3092,7 @@ static bool content_read(bust_script *s, bust_content *const c)
 	apply_names(c);
 	view_defaults(&c->ui);
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {   /* the HUD's plates: the dancer's own name (a custom one without: its code, as the selects) */
-		bust_rules_set_name(i, c->character[i].name[0] ? c->character[i].name : c->character[i].base[0] ? c->character[i].code : NULL);
+		bust_rules_set_name(i, dancer_at(c, i)->name[0] ? dancer_at(c, i)->name : dancer_at(c, i)->base[0] ? dancer_at(c, i)->code : NULL);
 	}
 	c->loaded = true;
 	return true;
@@ -3019,7 +3107,13 @@ bool bust_content_load(bust_script *s)
 	bust_content *const c = bust_calloc(1, sizeof *c);
 	bool const ok = c && content_read(s, c);
 	if (ok) {
-		g_content = *c;
+		content_commit(c);
+	}
+	for (int i = 0; c && !ok && i < BUST_ROSTER_MAX; i++) {
+		bust_free(c->character[i]);
+	}
+	for (int i = 0; c && !ok && i < BUST_STAGES_MAX; i++) {
+		bust_free(c->stage[i]);
 	}
 	bust_free(c);
 	if (!ok) {
@@ -3028,15 +3122,15 @@ bool bust_content_load(bust_script *s)
 	g_generation++;
 	bust_rules_commit();
 	for (int i = 0; i < BUST_ROSTER_MAX; i++) {
-		bust_roster_set_code(i, g_content.character[i].code);   /* the roster's codes */
+		bust_roster_set_code(i, dancer_at(&g_content, i)->code);   /* the roster's codes */
 	}
 	bust_effect_api_install(bust_script_state(s));   /* the scripts' engine API */
 	bust_stage_api_install(bust_script_state(s));
 	bust_ui_api_install(bust_script_state(s));
 	bust_settings_api_install(bust_script_state(s));
 	for (int i = 0; i < g_content.stage_count; i++) {   /* the records name their stage in the registry itself */
-		for (int k = 0; k < g_content.stage[i].retarget_count; k++) {
-			g_content.stage[i].retargets[k].code = g_content.stage[i].code;
+		for (int k = 0; k < stage_at(&g_content, i)->retarget_count; k++) {
+			stage_at(&g_content, i)->retargets[k].code = stage_at(&g_content, i)->code;
 		}
 	}
 	return true;

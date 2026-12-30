@@ -297,7 +297,7 @@ int main(int const argc, char **const argv)
 
 	printf("test: the tables\n");
 	for (int i = 0; i < BUST_FLOOR_TABLES; i++) {
-		bust_floor_table const *const t = bust_floor_tiles_for(bust_content_get()->stage[i].code);
+		bust_floor_table const *const t = bust_floor_tiles_for(bust_content_stage_def(bust_content_get(), i)->code);
 		CHECK(t != NULL, "stage %d has a floor", i);
 		if (!t) {
 			continue;

@@ -85,8 +85,11 @@ typedef struct {
 	bust_steps move_steps[BUST_MOVE_CODES];                 /* the step records the entries point at */
 	bust_steps dummy_steps;                                 /* the free section's prompt with no last move (0x80055a98) */
 	bust_steps set_steps[BUST_DANCERS][BUST_SET_ENTRIES];
-	bust_match_set *free_lists;   /* [BUST_DANCERS] */
-	bust_match_set *turn_lists;   /* [BUST_DANCERS] */
+	bust_match_set *free_lists;   /* [list_count]: read through bust_data_free_list */
+	bust_match_set *turn_lists;   /* [list_count] */
+	int list_count;               /* the dancers the two lists hold (BUST_DANCERS at most); one past it has empty sets */
+	void *list_share;             /* NULL: the lists are this record's own. Else several records read the same two
+	                               * (bust_data_share_lists), none writes them, and the last one freed frees them */
 	s8 idle_anim[BUST_DANCERS][8];
 	u8 attack_anim[BUST_DANCERS][2];
 	u16 combo_effect[10];
@@ -102,6 +105,14 @@ typedef struct {
  * short or a pointer leaves it. Free with bust_data_free. */
 bool bust_data_load(bust_data *d, bust_exe const *exe);
 void bust_data_free(bust_data *d);
+/* The two lists allocated zeroed for `count` dancers (the record's own); false: no memory, and the record has none. */
+bool bust_data_alloc_lists(bust_data *d, int count);
+/* `out` reads the lists `from` holds, which from then on no record writes; each is freed with bust_data_free, in any
+ * order and from any thread. False (out without lists): no memory. */
+bool bust_data_share_lists(bust_data *out, bust_data *from);
+/* The dancer's matcher sets; an empty one for a dancer the lists do not hold. */
+bust_match_set const *bust_data_free_list(bust_data const *d, int dancer);
+bust_match_set const *bust_data_turn_list(bust_data const *d, int dancer);
 /* The language's part (hud_player's reset message and its x) from the EXE; "MISS" at 108 without it. */
 void bust_data_load_lang(bust_data *d, bust_exe const *exe);
 

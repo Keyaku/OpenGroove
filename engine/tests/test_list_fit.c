@@ -90,7 +90,7 @@ int main(int const argc, char **const argv)
 	int drawn = 0;
 	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
 		bust_renderer *const r = bust_gfx_create(size[z][0], size[z][1]);
-		bust_fe_art_load(&art, a, r);
+		bust_fe_art_load(&art, a, r, true);
 		for (int l = 0; l < 5; l++) {
 			bust_lang_set(l);
 			bust_tr_reload(bust_content_engine_scripts());

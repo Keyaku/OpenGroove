@@ -1,6 +1,7 @@
 #include "model.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <string.h>
 
 #include "../script/content.h"
@@ -256,12 +257,23 @@ void bust_mesh_gte_child(bust_mesh const *const m, int const node, bust_gte_matr
  * another and the exports). */
 static void build_seam(bust_mesh *const m)
 {
-	bust_seam_ref *const glob = bust_calloc(0x10000, sizeof(*glob));
+	/* the global slots the model names: one past the highest (16 bits each, 65,536 at the most) */
+	u32 globs = 1;
+	for (int n = 0; n < m->node_count; n++) {
+		bust_geom_layout const *const L = &m->layouts[n];
+		for (u32 i = 0; m->nodes[n].type == 1 && i < L->export_count; i++) {
+			globs = (L->exports[i] >> 16) >= globs ? (L->exports[i] >> 16) + 1 : globs;
+		}
+		for (u32 i = 0; m->nodes[n].type == 1 && i < L->import_count; i++) {
+			globs = (L->imports[i] & 0xffff) >= globs ? (L->imports[i] & 0xffff) + 1 : globs;
+		}
+	}
+	bust_seam_ref *const glob = bust_calloc(globs, sizeof(*glob));
 	m->seam = bust_calloc((size_t)m->node_count * BUST_SEAM_LOCALS, sizeof(*m->seam));
 	if (!glob || !m->seam) {
 		bust_free(glob); return;
 	}
-	for (u32 i = 0; i < 0x10000; i++) {
+	for (u32 i = 0; i < globs; i++) {
 		glob[i].node = -1;
 	}
 	for (int i = 0; i < m->node_count * BUST_SEAM_LOCALS; i++) {
@@ -1112,11 +1124,149 @@ static int count_deltas(u8 const *src, int n, bool is_root)
 	return k;
 }
 
+/* A disc clip's curves from its records ({u16 len}{s16 seed}{deltas}, a channel each): the channels, and the block their values
+ * point into. The records are sized first, so the curves are one block and the deltas go through one scratch. A record that
+ * does not read ends the list: the channels past it stay empty. */
+static bool curves_decode(u8 const *const data, size_t const size, int const nch, bust_channel **const channels, s32 **const block)
+{
+	bust_channel *const chs = bust_calloc((size_t)nch, sizeof *chs);
+	size_t total = 0, rec = 0;
+	int most = 0;
+	for (int i = 0; i < nch && chs; i++) {
+		if (rec + 4 > size) {
+			break;
+		}
+		u16 const len = le16(data + rec);
+		if (len < 4 || rec + len > size) {
+			break;
+		}
+		int const ndel = count_deltas(data + rec + 4, (len - 4), i < 3);
+		total += (size_t)ndel + 1;
+		if (ndel > most) {
+			most = ndel;
+		}
+		rec += len;
+	}
+	s16 *const deltas = bust_calloc(most ? (size_t)most : 1, sizeof(s16));
+	s32 *const values = bust_calloc(total ? total : 1, sizeof(s32));
+	if (!chs || !deltas || !values) {
+		bust_free(deltas); bust_free(values); bust_free(chs); return false;
+	}
+	s32 *next = values;
+	rec = 0;
+	for (int i = 0; i < nch; i++) {
+		if (rec + 4 > size) {
+			break;
+		}
+		u16 const len = le16(data + rec);
+		s16 const seed = le16s(data + rec + 2);
+		if (len < 4 || rec + len > size) {
+			break;
+		}
+		int const ndel = decode_deltas(data + rec + 4, (len - 4), i < 3, deltas);
+		bust_channel *const ch = &chs[i];
+		ch->seed = seed;
+		ch->count = ndel + 1;
+		ch->values = next;
+		next += ch->count;
+		s32 acc = seed;
+		ch->values[0] = acc;
+		for (int k = 0; k < ndel; k++) {
+			acc += deltas[k];
+			ch->values[k + 1] = acc;
+		}
+		rec += len;
+	}
+	bust_free(deltas);
+	*channels = chs;
+	*block = values;
+	return true;
+}
+
+/* The disc clips' curves decoded for now: the clips being played, not a dancer's 84. The original walks a clip's deltas from
+ * its packed records as it plays (0x80015c64 seek, 0x80015d2c walk) and holds no curve; here a clip's curves are made at its
+ * first sample and the least recently sampled clip's go when another needs the place. A clip is known by its records' address
+ * and its load's number, so the curves of an animation since freed match nothing. */
+enum { CLIP_CURVES = 24 };
+typedef struct {
+	u8 const *packed;   /* NULL: free */
+	u32 serial, used;
+	bust_channel *channels;
+	s32 *values;
+} clip_curves;
+static clip_curves g_curves[CLIP_CURVES];
+static u32 g_curves_clock, g_curves_serial, g_curves_made;
+static pthread_mutex_t g_curves_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void curves_drop(clip_curves *const cc)
+{
+	bust_free(cc->channels);
+	bust_free(cc->values);
+	memset(cc, 0, sizeof *cc);
+}
+
+/* The clip's channels: its own (a glTF clip's, a held one's), or a disc clip's decoded ones, then with g_curves_mu held
+ * (`*held`) until the caller has read them; NULL when they could not be made. */
+static bust_channel const *clip_channels(bust_clip const *const c, bool *const held)
+{
+	*held = false;
+	if (c->channels || !c->packed) {
+		return c->channels;
+	}
+	pthread_mutex_lock(&g_curves_mu);
+	*held = true;
+	clip_curves *slot = &g_curves[0];
+	for (int i = 0; i < CLIP_CURVES; i++) {
+		clip_curves *const cc = &g_curves[i];
+		if (cc->packed == c->packed && cc->serial == c->serial) {
+			cc->used = ++g_curves_clock; return cc->channels;
+		}
+		if (slot->packed && (!cc->packed || cc->used < slot->used)) {
+			slot = cc;
+		}
+	}
+	curves_drop(slot);
+	if (!curves_decode(c->packed, c->packed_size, c->nchannels, &slot->channels, &slot->values)) {
+		return NULL;
+	}
+	slot->packed = c->packed;
+	slot->serial = c->serial;
+	slot->used = ++g_curves_clock;
+	g_curves_made++;
+	return slot->channels;
+}
+
+static void clip_channels_done(bool const held)
+{
+	if (held) {
+		pthread_mutex_unlock(&g_curves_mu);
+	}
+}
+
+u32 bust_anim_curves_made(void)
+{
+	pthread_mutex_lock(&g_curves_mu);
+	u32 const n = g_curves_made;
+	pthread_mutex_unlock(&g_curves_mu);
+	return n;
+}
+
+bool bust_clip_hold(bust_clip *const c)
+{
+	if (c->channels || !c->packed) {
+		return c->channels != NULL;
+	}
+	return curves_decode(c->packed, c->packed_size, c->nchannels, &c->channels, &c->values_block);
+}
+
 bool bust_anim_load(bust_anim *const a, u8 const *const data, size_t const size)
 {
 	memset(a, 0, sizeof(*a));
 	a->data = data;
 	a->size = size;
+	pthread_mutex_lock(&g_curves_mu);
+	u32 const serial = ++g_curves_serial;
+	pthread_mutex_unlock(&g_curves_mu);
 	size_t off = 0;
 	while (off + 8 <= size) {
 		u32 const bs = le32(data + off);
@@ -1178,65 +1328,10 @@ bool bust_anim_load(bust_anim *const a, u8 const *const data, size_t const size)
 				}
 			}
 		}
-		int const nch = 3 + c->ngroups * 3;
-		c->channels = bust_calloc((size_t)nch, sizeof *c->channels);
-		if (!c->channels) {
-			a->clip_count--; break;
-		}
-		c->nchannels = nch;
-		/* the channels' curves in one block and their deltas through one scratch (a block a channel was 60 allocations a
-		 * clip, 20 000 a round's load): the records are sized first */
-		size_t total = 0;
-		int most = 0;
-		{
-			u32 rc = rec;
-			for (int i = 0; i < nch; i++) {
-				if (rc + 4 > size) {
-					break;
-				}
-				u16 const len = le16(data + rc);
-				if (len < 4 || rc + len > size) {
-					break;
-				}
-				int const ndel = count_deltas(data + rc + 4, (len - 4), i < 3);
-				total += (size_t)ndel + 1;
-				if (ndel > most) {
-					most = ndel;
-				}
-				rc += len;
-			}
-		}
-		s16 *const deltas = bust_calloc(most ? (size_t)most : 1, sizeof(s16));
-		c->values_block = bust_calloc(total ? total : 1, sizeof(s32));
-		if (!deltas || !c->values_block) {
-			bust_free(deltas); bust_free(c->values_block); bust_free(c->channels); memset(c, 0, sizeof *c); a->clip_count--; break;
-		}
-		s32 *next = c->values_block;
-		for (int i = 0; i < nch; i++) {
-			if (rec + 4 > size) {
-				break;
-			}
-			u16 const len = le16(data + rec);
-			s16 const seed = le16s(data + rec + 2);
-			if (len < 4 || rec + len > size) {
-				break;
-			}
-			int const ndel = count_deltas(data + rec + 4, (len - 4), i < 3);
-			decode_deltas(data + rec + 4, (len - 4), i < 3, deltas);
-			bust_channel *const ch = &c->channels[i];
-			ch->seed = seed;
-			ch->count = ndel + 1;
-			ch->values = next;
-			next += ch->count;
-			s32 acc = seed;
-			ch->values[0] = acc;
-			for (int k = 0; k < ndel; k++) {
-				acc += deltas[k];
-				ch->values[k + 1] = acc;
-			}
-			rec += len;
-		}
-		bust_free(deltas);
+		c->nchannels = 3 + c->ngroups * 3;
+		c->packed = rec <= size ? data + rec : NULL;
+		c->packed_size = rec <= size ? (u32)(size - rec) : 0;
+		c->serial = serial;
 		off = base + bs + 4;
 	}
 	return a->clip_count > 0;
@@ -1247,6 +1342,13 @@ void bust_anim_free(bust_anim *const a)
 	if (!a) {
 		return;
 	}
+	pthread_mutex_lock(&g_curves_mu);
+	for (int i = 0; i < CLIP_CURVES && a->clip_count; i++) {
+		if (g_curves[i].packed && a->clips[0].packed && g_curves[i].serial == a->clips[0].serial) {
+			curves_drop(&g_curves[i]);
+		}
+	}
+	pthread_mutex_unlock(&g_curves_mu);
 	for (int c = 0; c < a->clip_count; c++) {
 		for (int i = 0; a->clips[c].channels && !a->clips[c].values_block && i < a->clips[c].nchannels; i++) {
 			bust_free(a->clips[c].channels[i].values);
@@ -1267,14 +1369,17 @@ void bust_anim_free(bust_anim *const a)
 
 void bust_anim_root(bust_clip const *const c, int const k, s32 out[3])
 {
+	bool held;
+	bust_channel const *const chs = clip_channels(c, &held);
 	for (int i = 0; i < 3; i++) {
-		if (i >= c->nchannels) {
+		if (i >= c->nchannels || !chs) {
 			out[i] = 0; continue;
 		}
-		bust_channel const *const ch = &c->channels[i];
+		bust_channel const *const ch = &chs[i];
 		int const idx = k < ch->count ? k : ch->count - 1;
 		out[i] = idx >= 0 ? ch->values[idx] : 0;
 	}
+	clip_channels_done(held);
 }
 
 /* An angle to 16 bits without the implementation-defined narrowing: the same
@@ -1293,17 +1398,26 @@ static s16 wrap16(s32 v)
 	return (s16)(v >= 0x8000 ? v - 0x10000 : v);
 }
 
-void bust_anim_group_euler(bust_clip const *const c, int const gid, int const k, s16 out[3])
+/* Group `gid`'s triple of the channels at key k. */
+static void group_euler(bust_clip const *const c, bust_channel const *const chs, int const gid, int const k, s16 out[3])
 {
 	for (int i = 0; i < 3; i++) {
 		int const ch = 3 + gid * 3 + i;
-		if (ch >= c->nchannels) {
+		if (ch >= c->nchannels || !chs) {
 			out[i] = 0; continue;
 		}
-		bust_channel const *const ch2 = &c->channels[ch];
+		bust_channel const *const ch2 = &chs[ch];
 		int const idx = k < ch2->count ? k : ch2->count - 1;
 		out[i] = idx >= 0 ? wrap16(ch2->values[idx]) : 0;
 	}
+}
+
+void bust_anim_group_euler(bust_clip const *const c, int const gid, int const k, s16 out[3])
+{
+	bool held;
+	bust_channel const *const chs = clip_channels(c, &held);
+	group_euler(c, chs, gid, k, out);
+	clip_channels_done(held);
 }
 
 bool bust_anim_node_trs(bust_clip const *const c, int const gid, int k, s32 t[3], s32 s[3])
@@ -1336,8 +1450,11 @@ bool bust_anim_node_eulers(bust_clip const *const c, int const gid, int const k0
 		if (c->node_ids[g] != gid) {
 			continue;
 		}
-		bust_anim_group_euler(c, g, k0, out0);
-		bust_anim_group_euler(c, g, k1, out1);
+		bool held;
+		bust_channel const *const chs = clip_channels(c, &held);
+		group_euler(c, chs, g, k0, out0);
+		group_euler(c, chs, g, k1, out1);
+		clip_channels_done(held);
 		return true;
 	}
 	return false;

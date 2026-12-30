@@ -1,6 +1,7 @@
 /* tables.c — the rule tables, parsed from the EXE image. */
 #include "tables.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -156,10 +157,8 @@ bool bust_data_load(bust_data *const d, bust_exe const *const exe)
 		d->combo_effect[i] = bust_exe_u16(exe, BUST_ADDR_COMBO_EFFECT + 2u * (u32)i);
 	}
 
-	d->free_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
-	d->turn_lists = bust_calloc(BUST_DANCERS, sizeof(bust_match_set));
-	if (!d->free_lists || !d->turn_lists) {
-		bust_data_free(d); return false;
+	if (!bust_data_alloc_lists(d, BUST_DANCERS)) {
+		return false;
 	}
 	for (int m = 0; m < BUST_EXE_DANCERS; m++) {
 		if (!read_set(exe, bust_exe_ptr(exe, BUST_ADDR_FREE_LISTS + 4u * (u32)m), &d->free_lists[m]) ||
@@ -171,12 +170,73 @@ bool bust_data_load(bust_data *const d, bust_exe const *const exe)
 	return true;
 }
 
+/* The readers of a pair of lists several records hold. */
+typedef struct {
+	atomic_int readers;
+} list_share;
+
 void bust_data_free(bust_data *const d)
 {
 	if (!d) {
 		return;
 	}
-	bust_free(d->free_lists);
-	bust_free(d->turn_lists);
+	list_share *const sh = d->list_share;
+	if (!sh || atomic_fetch_sub(&sh->readers, 1) == 1) {
+		bust_free(d->free_lists);
+		bust_free(d->turn_lists);
+		bust_free(sh);
+	}
 	d->free_lists = d->turn_lists = NULL;
+	d->list_count = 0;
+	d->list_share = NULL;
+}
+
+bool bust_data_alloc_lists(bust_data *const d, int const count)
+{
+	d->list_share = NULL;
+	d->list_count = count;
+	d->free_lists = bust_calloc((size_t)count, sizeof(bust_match_set));
+	d->turn_lists = bust_calloc((size_t)count, sizeof(bust_match_set));
+	if (!d->free_lists || !d->turn_lists) {
+		bust_data_free(d);
+		return false;
+	}
+	return true;
+}
+
+bool bust_data_share_lists(bust_data *const out, bust_data *const from)
+{
+	out->free_lists = out->turn_lists = NULL;
+	out->list_count = 0;
+	out->list_share = NULL;
+	if (!from->free_lists || !from->turn_lists) {
+		return false;
+	}
+	list_share *sh = from->list_share;
+	if (!sh) {
+		sh = bust_calloc(1, sizeof *sh);
+		if (!sh) {
+			return false;
+		}
+		atomic_init(&sh->readers, 1);
+		from->list_share = sh;
+	}
+	atomic_fetch_add(&sh->readers, 1);
+	out->free_lists = from->free_lists;
+	out->turn_lists = from->turn_lists;
+	out->list_count = from->list_count;
+	out->list_share = sh;
+	return true;
+}
+
+static bust_match_set const g_no_list;
+
+bust_match_set const *bust_data_free_list(bust_data const *const d, int const dancer)
+{
+	return d->free_lists && dancer >= 0 && dancer < d->list_count ? &d->free_lists[dancer] : &g_no_list;
+}
+
+bust_match_set const *bust_data_turn_list(bust_data const *const d, int const dancer)
+{
+	return d->turn_lists && dancer >= 0 && dancer < d->list_count ? &d->turn_lists[dancer] : &g_no_list;
 }

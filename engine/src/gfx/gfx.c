@@ -96,6 +96,10 @@ struct bust_renderer {
 	u32 *tex_used;
 	u32 frame_no;
 	bool tex_keep;
+	/* Under a chip that reads four bits a texel (ff.h caps.nibble_planes) a plane of 16 colours is held that way alone
+	 * (bust_texture.nib), marked given up as a GPU's: the chip draws from it where it lies, a block is written into it as
+	 * it is, and tex_need makes the bytes again for whoever reads them. */
+	bool nib_chip;
 	size_t tex_freed;    /* the planes' bytes given up since the heap's last trim */
 	gfx_entry *ents;
 	u32 ent_count, ent_cap;
@@ -248,24 +252,6 @@ static bool ff_chip(bust_renderer const *const r) { return r->ff && !r->ff_refer
 
 /* ── small helpers ─────────────────────────────────────────────────────────── */
 
-static s32 floor_div(s32 a, s32 b)
-{
-	s32 q = a / b, r = a % b;
-	if (r != 0 && ((r < 0) != (b < 0))) {
-		q--;
-	}
-	return q;
-}
-
-static s32 ceil_div(s32 a, s32 b)
-{
-	s32 q = a / b, r = a % b;
-	if (r != 0 && ((r < 0) == (b < 0))) {
-		q++;
-	}
-	return q;
-}
-
 /* floorf for a texel coordinate (|f| < 2^31), inline: floorf is a libm call per pixel on a baseline x86-64 build (no
  * SSE4.1 rounding), and two of them were the rasterizer's hottest line after the wrap's divisions. */
 static inline s32 floor_s32(f32 f)
@@ -273,15 +259,6 @@ static inline s32 floor_s32(f32 f)
 	s32 i = (s32)f;
 	return f < (f32)i ? i - 1 : i;
 }
-
-/* The GPU's dither: added to the 8-bit channel before it is cut to 5 bits,
- * by the pixel's position modulo 4. */
-static s8 const dither_matrix[4][4] = {
-	{ -4,  0, -3,  1 },
-	{  2, -2,  3, -1 },
-	{ -3,  1, -4,  0 },
-	{  3, -1,  2, -2 }
-};
 
 static u32 ps1_channel(u32 v, int d)
 {
@@ -315,8 +292,31 @@ static void ps1_tab_init(void)
 
 /* ── textures ──────────────────────────────────────────────────────────────── */
 
+/* A freed slot is taken again once two frames have ended since its free (bust_gfx_free_texture): nothing queued with
+ * the old texture is still to be drawn. Without it the five tables grew with every texture made and freed, and a movie
+ * makes one a picture (604 the opening): a title left to its demo and movie reached 65,536 slots, 6 MB. */
+static u32 tex_reuse_slot(bust_renderer *const r)
+{
+	for (u32 i = 0; i < r->tex_count; i++) {
+		bust_texture const *const t = &r->tex[i];
+		if (t->w == 0 && t->id == i + 1 && r->frame_no - r->tex_used[i] >= 2) {
+			memset(&r->tex[i], 0, sizeof(bust_texture));
+			memset(&r->orig[i], 0, sizeof(bust_texture));
+			r->lut[i] = NULL;
+			r->tex_out[i] = 0;
+			r->tex_used[i] = r->frame_no;
+			return i + 1;
+		}
+	}
+	return 0;
+}
+
 static u32 tex_alloc_slot(bust_renderer *const r)
 {
+	u32 const again = tex_reuse_slot(r);
+	if (again) {
+		return again;
+	}
 	if (r->tex_count == r->tex_cap) {
 		u32 const cap = r->tex_cap ? r->tex_cap * 2 : 8;
 		bust_texture *const n = bust_realloc(r->tex, cap * sizeof(bust_texture));
@@ -355,6 +355,71 @@ static u32 tex_alloc_slot(bust_renderer *const r)
 	return r->tex_count;   /* texture id == slot index + 1 */
 }
 
+/* A four-bit plane's texels x0 to x0 + w of the row at `row`, as bytes, and bytes into them. */
+static void nib_get(u8 const *const row, int const x0, int const w, u8 *const out)
+{
+	for (int i = 0; i < w; i++) {
+		int const x = x0 + i;
+		out[i] = (u8)(row[x >> 1] >> ((x & 1) * 4) & 0xf);
+	}
+}
+
+static void nib_put(u8 *const row, int const x0, int const w, u8 const *const in)
+{
+	for (int i = 0; i < w; i++) {
+		int const x = x0 + i, shift = (x & 1) * 4;
+		row[x >> 1] = (u8)((row[x >> 1] & ~(0xf << shift)) | (in[i] & 0xf) << shift);
+	}
+}
+
+/* A plane of bytes as one of four bits a texel (free), or NULL: without memory, or with an index past 15. */
+static u8 *nib_from(u8 const *const index, u32 const w, u32 const h)
+{
+	size_t const n = (size_t)w * h, row = bust_texture_nib_row(w);
+	u8 any = 0;
+	for (size_t i = 0; i < n; i++) {
+		any |= index[i];
+	}
+	u8 *const nib = any > 0xf ? NULL : bust_calloc(row, h);
+	for (u32 y = 0; nib && y < h; y++) {
+		u8 const *const in = index + (size_t)y * w;
+		u8 *const out = nib + (size_t)y * row;
+		for (u32 x = 0; x + 1 < w; x += 2) {
+			out[x >> 1] = (u8)(in[x] | in[x + 1] << 4);
+		}
+		if (w & 1) {
+			out[w >> 1] = in[w - 1];
+		}
+	}
+	return nib;
+}
+
+static void nib_to(u8 const *const nib, u32 const w, u32 const h, u8 *const index)
+{
+	size_t const row = bust_texture_nib_row(w);
+	for (u32 y = 0; y < h; y++) {
+		nib_get(nib + (size_t)y * row, 0, (int)w, index + (size_t)y * w);
+	}
+}
+
+/* Texture `id`'s plane as four bits a texel, for the chip that reads it so, when its indices fit: the bytes go. One
+ * that does not fit is marked as a plane that stays, and not looked at again. */
+static void tex_pack(bust_renderer *const r, u32 const id)
+{
+	bust_texture *const t = &r->tex[id - 1];
+	if (!r->nib_chip || r->tex_keep || t->direct || !t->index || t->nib || t->scale > 1 || r->tex_out[id - 1] >= 4) {
+		return;
+	}
+	t->nib = nib_from(t->index, t->w, t->h);
+	if (!t->nib) {
+		r->tex_out[id - 1] |= 4;
+		return;
+	}
+	bust_free(t->index);
+	t->index = NULL;
+	r->tex_out[id - 1] |= 1;
+}
+
 /* The texture's plane is in memory: fetched back from the GPU where it was given up (`count`: as one of the fetches that
  * make it stay). False when it cannot be had. */
 static bool tex_fetch(bust_renderer *r, u32 id, bool count)
@@ -367,6 +432,17 @@ static bool tex_fetch(bust_renderer *r, u32 id, bool count)
 	size_t const n = (size_t)t->w * t->h * (t->direct ? 4 : 1);
 	u8 *p = bust_alloc(n);
 	bool ok = false;
+	if (p && t->nib) {
+		nib_to(t->nib, t->w, t->h, p);
+		bust_free(t->nib);
+		t->nib = NULL;
+		t->index = p;
+		r->tex_out[id - 1] = (u8)((r->tex_out[id - 1] & ~1) + (count && r->tex_out[id - 1] < 4 ? 2 : 0));
+		if (r->ff) {
+			bust_ff_texture(r->ff, id, t);   /* the chip reads the bytes from here on */
+		}
+		return true;
+	}
 	if (p && r->gl) {
 		ok = bust_gl_texture_read(r->gl, id, p);
 	}
@@ -389,8 +465,22 @@ static bool tex_fetch(bust_renderer *r, u32 id, bool count)
 
 static bool tex_need(bust_renderer *const r, u32 const id) { return tex_fetch(r, id, true); }
 
+/* A texture for a draw. A chip that holds four-bit planes draws from its own view of every plane (ff.h): nothing reads
+ * the texels here, so a plane is neither made bytes again nor counted as read. */
+static bust_texture const *tex_drawn(bust_renderer *const r, u32 const id)
+{
+	if (r->nib_chip && id && id <= r->tex_count) {
+		bust_texture const *const t = &r->tex[id - 1];
+		return t->w && t->h ? t : NULL;
+	}
+	return bust_gfx_texture(r, id);
+}
+
 bool bust_gfx_texture_keep(bust_renderer *const r, u32 const id)
 {
+	if (r && r->nib_chip && id && id <= r->tex_count) {
+		return true;   /* its plane is in memory as the chip reads it, and a block is read from that as it lies */
+	}
 	if (!r || id == 0 || id > r->tex_count || !tex_fetch(r, id, false)) {
 		return false;
 	}
@@ -413,6 +503,15 @@ static void tex_give_up(bust_renderer *const r)
 {
 	if (r->tex_keep) {
 		return;
+	}
+	for (u32 i = 0; r->nib_chip && i < r->tex_count; i++) {
+		bust_texture const *const t = &r->tex[i];
+		if (t->w && t->index && r->tex_out[i] < 4 && r->frame_no - r->tex_used[i] >= 2) {
+			tex_pack(r, i + 1);
+			if (t->nib) {
+				bust_ff_texture(r->ff, i + 1, t);
+			}
+		}
 	}
 #ifdef BUST_VULKAN
 	if (!r->vk && !(r->gl && bust_gl_reads_textures(r->gl))) {
@@ -796,6 +895,7 @@ u32 bust_gfx_upload_texture(bust_renderer *const r, bust_texture *const t)
 	r->tex[slot - 1].id = slot;
 	memset(t, 0, sizeof(*t));   /* the renderer owns the buffers now */
 	tex_scale(r, slot);
+	tex_pack(r, slot);
 	if (r->ff) {
 		bust_ff_texture(r->ff, slot, &r->tex[slot - 1]);
 	}
@@ -824,33 +924,46 @@ static void orig_free(bust_renderer *const r, u32 const id)
 {
 	bust_texture *const o = &r->orig[id - 1];
 	bust_free(o->index);
+	bust_free(o->nib);
 	bust_free(o->clut);
 	memset(o, 0, sizeof(*o));
 }
 
-/* Before a texture's first change since its upload (or its last revert): its index plane and palette kept. */
+/* Before a texture's first change since its upload (or its last revert): its index plane and palette kept. The plane
+ * is kept as it is held: its bytes, or its four bits a texel. */
 static void orig_keep(bust_renderer *const r, u32 const id)
 {
 	bust_texture *const t = &r->tex[id - 1], *const o = &r->orig[id - 1];
-	size_t const n = (size_t)t->w * t->h, c = (size_t)t->clut_count * 256 * sizeof(u16);
+	size_t const n = (size_t)t->w * t->h, c = (size_t)t->clut_count * 256 * sizeof(u16), packed = bust_texture_nib_row(t->w) * t->h;
 	if (o->w) {
 		/* kept at a palette change while the plane was the GPU's (unchanged since: a change brings it back first): the
 		 * plane joins it now */
-		if (!o->index && t->index) {
+		if (!o->index && !o->nib && t->index) {
 			o->index = bust_alloc(n);
 			if (o->index) {
 				memcpy(o->index, t->index, n);
 			}
 		}
+		if (!o->index && !o->nib && t->nib) {
+			o->nib = bust_alloc(packed);
+			if (o->nib) {
+				memcpy(o->nib, t->nib, packed);
+			}
+		}
 		return;
 	}
-	o->index = t->index ? bust_alloc(n) : NULL;
+	/* under the chip of four-bit planes a plane held as bytes for now (one read lately) is kept as it will be held */
+	o->nib = t->nib ? bust_alloc(packed) : t->index && r->nib_chip ? nib_from(t->index, t->w, t->h) : NULL;
+	o->index = t->index && !o->nib ? bust_alloc(n) : NULL;
 	o->clut = t->clut ? bust_alloc(c ? c : 1) : NULL;
-	if ((t->index && !o->index) || (t->clut && !o->clut)) {
+	if ((t->index && !o->index && !o->nib) || (t->nib && !o->nib) || (t->clut && !o->clut)) {
 		orig_free(r, id); return;
 	}
 	if (o->index) {
 		memcpy(o->index, t->index, n);
+	}
+	if (o->nib && t->nib) {
+		memcpy(o->nib, t->nib, packed);
 	}
 	if (o->clut) {
 		memcpy(o->clut, t->clut, c);
@@ -902,11 +1015,14 @@ bool bust_gfx_texture_revert(bust_renderer *const r, u32 const id)
 	if (!o->w) {
 		return false;
 	}
-	bool const plane = o->index != NULL;   /* else the palette alone changed: the plane, wherever it is, is the upload's */
-	if (plane && !tex_need(r, id)) {
+	bool const plane = o->index || o->nib;   /* else the palette alone changed: the plane, wherever it is, is the upload's */
+	if (o->nib && t->nib) {
+		memcpy(t->nib, o->nib, bust_texture_nib_row(t->w) * t->h);
+	} else if (plane && !(o->nib || t->nib ? tex_fetch(r, id, false) : tex_need(r, id))) {
 		return false;
-	}
-	if (o->index && t->index) {
+	} else if (o->nib && t->index) {
+		nib_to(o->nib, t->w, t->h, t->index);
+	} else if (o->index && t->index) {
 		memcpy(t->index, o->index, (size_t)t->w * t->h);
 		tex_scaled_drop(t);
 	}
@@ -1372,6 +1488,7 @@ void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
 	}
 	VK_CALL(bust_vk_texture(r->vk, id, NULL));
 	bust_free(t->index);
+	bust_free(t->nib);
 	bust_free(t->rgba);
 	bust_free(t->clut);
 	bust_free(t->scaled);
@@ -1379,7 +1496,8 @@ void bust_gfx_free_texture(bust_renderer *const r, u32 const id)
 	bust_free(t->row_cells);
 	memset(t, 0, sizeof(*t));
 	r->tex_out[id - 1] = 0;
-	t->id = id;   /* the id stays reserved so live handles never shift */
+	r->tex_used[id - 1] = r->frame_no;   /* when it went: tex_reuse_slot */
+	t->id = id;   /* the slot stays the id's until it is taken again, so live handles never shift */
 }
 
 bust_texture const *bust_gfx_texture_palette(bust_renderer const *const r, u32 const id)
@@ -1458,13 +1576,39 @@ static void tex_written(bust_renderer *const r, u32 const id, int *const x, int 
 	}
 }
 
+bool bust_gfx_texture_read_block(bust_renderer *const r, u32 const id, int const x, int const y, int const w, int const h, u8 *const out)
+{
+	if (!r || id == 0 || id > r->tex_count || !out) {
+		return false;
+	}
+	bust_texture const *const t = &r->tex[id - 1];
+	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > (int)t->w || y + h > (int)t->h) {
+		return false;
+	}
+	if (!t->nib && (!tex_need(r, id) || !t->index)) {
+		return false;
+	}
+	for (int i = 0; i < h; i++) {
+		if (t->nib) {
+			nib_get(t->nib + (size_t)(y + i) * bust_texture_nib_row(t->w), x, w, out + (size_t)i * w);
+		} else {
+			memcpy(out + (size_t)i * w, t->index + (size_t)(y + i) * t->w + x, (size_t)w);
+		}
+	}
+	return true;
+}
+
+enum { NIB_BLOCK_W = 1024 };   /* the widest block copied inside a four-bit plane as it lies */
+
 bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const sx, int const sy, int const dx, int const dy, int const w, int const h)
 {
 	if (!r || id == 0 || id > r->tex_count) {
 		return false;
 	}
 	bust_texture *const t = &r->tex[id - 1];
-	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || !tex_need(r, id) || !t->index) {
+	u8 texels[NIB_BLOCK_W];
+	bool const packed = t->nib && w <= NIB_BLOCK_W;   /* written as it is held: no bytes are made for it */
+	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || (!packed && (!tex_need(r, id) || !t->index))) {
 		return false;
 	}
 	if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + w > (int)t->w || dx + w > (int)t->w
@@ -1473,7 +1617,14 @@ bool bust_gfx_texture_copy_block(bust_renderer *const r, u32 const id, int const
 	}
 	orig_keep(r, id);
 	/* the rects may overlap: copy through a row buffer, top to bottom or bottom to top as memmove would */
-	if (dy <= sy) {
+	if (packed) {
+		size_t const row = bust_texture_nib_row(t->w);
+		for (int i = 0; i < h; i++) {
+			int const y = dy <= sy ? i : h - 1 - i;
+			nib_get(t->nib + (size_t)(sy + y) * row, sx, w, texels);
+			nib_put(t->nib + (size_t)(dy + y) * row, dx, w, texels);
+		}
+	} else if (dy <= sy) {
 		for (int y = 0; y < h; y++) {
 			memmove(t->index + (size_t)(dy + y) * t->w + dx, t->index + (size_t)(sy + y) * t->w + sx, (size_t)w);
 		}
@@ -1500,7 +1651,13 @@ bool bust_gfx_texture_write_block(bust_renderer *const r, u32 const id, int cons
 		return false;
 	}
 	bust_texture *const t = &r->tex[id - 1];
-	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || !tex_need(r, id) || !t->index) {
+	bool packed = t->nib != NULL;   /* written as it is held, when the block's indices fit */
+	for (int y = 0; packed && y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			packed &= src[(size_t)y * stride + x] <= 0xf;
+		}
+	}
+	if (t->w == 0 || t->direct || w <= 0 || h <= 0 || (!packed && (!tex_need(r, id) || !t->index))) {
 		return false;
 	}
 	if (dx < 0 || dy < 0 || dx + w > (int)t->w || dy + h > (int)t->h) {
@@ -1508,7 +1665,11 @@ bool bust_gfx_texture_write_block(bust_renderer *const r, u32 const id, int cons
 	}
 	orig_keep(r, id);
 	for (int y = 0; y < h; y++) {
-		memcpy(t->index + (size_t)(dy + y) * t->w + dx, src + (size_t)y * stride, (size_t)w);
+		if (packed) {
+			nib_put(t->nib + (size_t)(dy + y) * bust_texture_nib_row(t->w), dx, w, src + (size_t)y * stride);
+		} else {
+			memcpy(t->index + (size_t)(dy + y) * t->w + dx, src + (size_t)y * stride, (size_t)w);
+		}
 	}
 	int ux = dx, uy = dy, uw = w, uh = h;
 	tex_written(r, id, &ux, &uy, &uw, &uh);
@@ -1602,6 +1763,16 @@ bust_renderer *bust_gfx_create(int width, int height)
 	return r;
 }
 
+/* The rasteriser's picture, which a frame drawn by a chip does not hold (bust_gfx_begin): made, zeroed, where it is
+ * missing. False: no memory. */
+static bool picture_have(bust_renderer *const r)
+{
+	if (!r->fb) {
+		r->fb = bust_calloc((size_t)r->width * r->height, sizeof(u32));
+	}
+	return r->fb != NULL;
+}
+
 void bust_gfx_resize(bust_renderer *const r, int width, int height)
 {
 	if (!r) {
@@ -1620,12 +1791,12 @@ void bust_gfx_resize(bust_renderer *const r, int width, int height)
 	r->height = height;
 	r->view_w = r->view_h = 0;
 	view_scale_update(r);
-	u32 *const fb = bust_calloc((size_t)width * height, sizeof(u32));   /* zeroed, its pages untouched (bust_gfx_create) */
-	if (!fb) {
+	u32 *const fb = r->fb ? bust_calloc((size_t)width * height, sizeof(u32)) : NULL;   /* zeroed, its pages untouched (bust_gfx_create) */
+	if (r->fb && !fb) {
 		return;   /* keep the old buffer rather than losing the frame */
 	}
 	bust_free(r->fb);
-	r->fb = fb;
+	r->fb = fb;   /* none where none was held (a chip's frames): picture_have makes it */
 	bust_free(r->zbuf);
 	r->zbuf = NULL;
 	if (r->gl) {
@@ -1835,10 +2006,12 @@ void bust_gfx_destroy(bust_renderer *r)
 		tex_dump_rows(&r->tex[i]);
 		bust_free(r->tex[i].row_cells);
 		bust_free(r->tex[i].index);
+		bust_free(r->tex[i].nib);
 		bust_free(r->tex[i].rgba);
 		bust_free(r->tex[i].clut);
 		bust_free(r->tex[i].scaled);
 		bust_free(r->orig[i].index);
+		bust_free(r->orig[i].nib);
 		bust_free(r->orig[i].clut);
 		bust_free(r->lut[i]);
 	}
@@ -1929,10 +2102,15 @@ void bust_gfx_begin(bust_renderer *r, u32 const clear_color)
 	if (r->ff) {
 		bust_ff_begin(r->ff, &(bust_ff_frame){ .w = r->width, .h = r->height, .clear = clear_color, .console = r->ps1_colour,
 			.dither = r->ps1_colour && !r->no_dither });
-		if (!r->ff_reference) {   /* the chip's own frame: none is kept here */
+		if (!r->ff_reference) {   /* the chip's own frame: none is kept here, and a read-back's picture went with its frame */
 			r->frame_used = false;
+			bust_free(r->fb);
+			r->fb = NULL;
 			return;
 		}
+	}
+	if (!picture_have(r)) {
+		return;
 	}
 	size_t const n = (size_t)r->width * r->height;
 	if (r->frame_used) {
@@ -1990,6 +2168,9 @@ u32 const *bust_gfx_pixels(bust_renderer *r)
 	flat_bake(r);
 	if (r->gl) {
 		bust_gl_read(r->gl, r->fb);
+	}
+	if (!picture_have(r)) {
+		return NULL;
 	}
 	if (ff_chip(r)) {
 		bust_ff_read(r->ff, r->fb);   /* the chip's frame, read back */
@@ -2310,6 +2491,35 @@ typedef struct {
 	f32 iw;      /* 1 / view distance, for the perspective-correct mapping */
 } gfx_vtx;
 
+/* The rasteriser, to its triangle (raster_tri): not built where the machine's chip is the one renderer. */
+#if !BUST_MACHINE_NO_VIDEO
+/* The GPU's dither: added to the 8-bit channel before it is cut to 5 bits,
+ * by the pixel's position modulo 4. */
+static s8 const dither_matrix[4][4] = {
+	{ -4,  0, -3,  1 },
+	{  2, -2,  3, -1 },
+	{ -3,  1, -4,  0 },
+	{  3, -1,  2, -2 }
+};
+
+static s32 floor_div(s32 a, s32 b)
+{
+	s32 q = a / b, r = a % b;
+	if (r != 0 && ((r < 0) != (b < 0))) {
+		q--;
+	}
+	return q;
+}
+
+static s32 ceil_div(s32 a, s32 b)
+{
+	s32 q = a / b, r = a % b;
+	if (r != 0 && ((r < 0) == (b < 0))) {
+		q++;
+	}
+	return q;
+}
+
 /* Orient2d on fixed-point coordinates. */
 static s64 edge_fn(s64 const ax, s64 const ay, s64 const bx, s64 const by, s64 px, s64 py)
 {
@@ -2440,6 +2650,8 @@ static int sample_texel(bust_texture const *tex, u32 const row, f32 const fu, f3
 	return 1;
 }
 
+#endif
+
 static u32 const *tex_lut(bust_renderer *const r, bust_texture const *const t)
 {
 	if (!t || t->direct || !t->clut || !t->clut_count || t->id == 0 || t->id > r->tex_count || &r->tex[t->id - 1] != t) {
@@ -2463,6 +2675,7 @@ static u32 const *tex_lut(bust_renderer *const r, bust_texture const *const t)
 	return *slot = l;
 }
 
+#if !BUST_MACHINE_NO_VIDEO
 /* A triangle's set-up for its row walk. */
 typedef struct {
 	bust_poly const *p;
@@ -2892,6 +3105,14 @@ static void raster_tri(bust_renderer *const r, bust_poly const *const p, bust_te
 	}
 	raster_rows(r, &S, persp);
 }
+#else
+/* No rasteriser where the machine's chip is the one renderer (util/machine.h): nothing could show its picture. */
+static void raster_tri(bust_renderer *const r, bust_poly const *const p, bust_texture const *tex, u32 const *const lut,
+	int const i0, int const i1, int const i2, int y0, int y1)
+{
+	(void)r; (void)p; (void)tex; (void)lut; (void)i0; (void)i1; (void)i2; (void)y0; (void)y1;
+}
+#endif
 
 /* ── submission and the ordering table ─────────────────────────────────────── */
 
@@ -3610,6 +3831,21 @@ void bust_gfx_mesh_reset(bust_renderer *r)
 	r->item_count = n;
 }
 
+/* The pool's arrays, which an empty pool need not hold. */
+static void mesh_pool_arrays_free(mesh_pool *const mp)
+{
+	bust_free(mp->v); bust_free(mp->f); bust_free(mp->kept_at); bust_free(mp->kept_shaded); bust_free(mp->ff_key);
+	mp->v = NULL; mp->f = NULL; mp->kept_at = NULL; mp->kept_shaded = NULL; mp->ff_key = NULL;
+	mp->face_cap = 0;
+}
+
+void bust_gfx_mesh_trim(bust_renderer *const r)
+{
+	if (r && r->mp && !r->mp->faces) {
+		mesh_pool_arrays_free(r->mp);
+	}
+}
+
 static u32 mesh_layout(bust_renderer const *r) { return gpu(r) ? r->gpu->atlas.layout : 0; }
 
 /* A mesh face's material under the fixed-function pipeline in one word: the texture's id, the palette row, the blend,
@@ -3717,7 +3953,7 @@ static bust_mchip *chip_mesh(bust_renderer *const r, bust_mesh_rec const *const 
 
 static bust_texture const *chip_texture(void *const ctx, u32 const id)
 {
-	return bust_gfx_texture(ctx, id);
+	return tex_drawn(ctx, id);
 }
 
 /* The depth a chip tests a polygon at (ff.h bust_ff_depth) from its key in the frame's order (key_bits_of: 0x10000 less
@@ -3750,9 +3986,14 @@ int bust_gfx_mesh_create(bust_renderer *const r, bust_mesh_rec const *const v, b
 		return 0;
 	}
 	if (mp->faces + nfaces > mp->face_cap) {
-		int cap = mp->face_cap ? mp->face_cap * 2 : 4096;
-		while (cap < mp->faces + nfaces) {
-			cap *= 2;
+		/* to the faces held and little past them: a round makes a handful of meshes once, and what a doubling leaves
+		 * unused (a record is 128 bytes) is held for the whole round. In steps, so that the next round's few faces more
+		 * find the room there; and an empty pool's arrays are let go before the larger ones are asked for, not copied
+		 * beside them (0.6 MB twice over, which left the heap a hole no later block filled) */
+		enum { STEP = 512 };
+		int const cap = (mp->faces + nfaces + STEP - 1) / STEP * STEP;
+		if (!mp->faces) {
+			mesh_pool_arrays_free(mp);
 		}
 		bust_mesh_rec *const nv = bust_realloc(mp->v, (size_t)cap * sizeof *nv);
 		if (nv) {
@@ -4358,7 +4599,7 @@ static int ff_material(bust_renderer *const r, u32 const material)
 		}
 	}
 	u32 const texture = material & 0xffffu;
-	bust_texture const *const tex = texture ? bust_gfx_texture(r, texture) : NULL;
+	bust_texture const *const tex = texture ? tex_drawn(r, texture) : NULL;
 	int slot = -1;
 	if (!texture || tex) {
 		bust_ff_state const s = ff_material_state(material);
@@ -4389,7 +4630,7 @@ static void ff_held_flush(bust_renderer *const r, ff_held *const h)
 		r->mesh_drawn += (u32)h->n;
 	} else {
 		u32 const texture = h->material & 0xffffu;
-		bust_texture const *const tex = texture ? bust_gfx_texture(r, texture) : NULL;
+		bust_texture const *const tex = texture ? tex_drawn(r, texture) : NULL;
 		if (!texture || tex) {
 			bust_ff_state const s = ff_material_state(h->material);
 			bust_ff_faces_held(r->ff, &s, h->at, h->nverts, h->n, h->corners, tex);
@@ -4420,7 +4661,7 @@ static void ff_mesh_face(bust_renderer *const r, u32 const fi, ff_batch *const b
 	}
 	bust_texture const *tex = NULL;
 	if (pf->texture) {
-		tex = bust_gfx_texture(r, pf->texture);
+		tex = tex_drawn(r, pf->texture);
 		if (!tex) {
 			return;
 		}
@@ -4464,7 +4705,7 @@ static void ff_ref_run(void *const self, bust_ff_state const *const s, bust_ff_v
 		}
 		tex = &r->frame;
 	} else if (s->texture) {
-		tex = bust_gfx_texture(r, s->texture);
+		tex = tex_drawn(r, s->texture);
 		if (!tex) {
 			return;
 		}
@@ -4533,12 +4774,15 @@ void bust_gfx_attach_ff(bust_renderer *const r, bust_ff *const ff)
 	}
 	if (r->ff != ff) {
 		bust_gfx_mesh_reset(r);   /* the meshes were the other pipeline's: a chip's are in its driver's memory */
+		bust_gfx_mesh_trim(r);    /* and the pool grown under another back end has no arrays for the kept corners */
+		tex_need_all(r);          /* and the planes held as it read them: bytes again for the next one */
 	}
 	if (r->ff_reference) {
 		bust_ff_destroy(r->ff);
 		r->ff_reference = false;
 	}
 	r->ff = ff;
+	r->nib_chip = ff && bust_ff_capabilities(ff).nibble_planes;
 	r->ff_mat_epoch = 0;   /* no pipeline's: the states made ready under the last one are not this one's */
 	if (!ff) {
 		return;
@@ -4547,6 +4791,11 @@ void bust_gfx_attach_ff(bust_renderer *const r, bust_ff *const ff)
 	bust_gfx_set_depth_mode(r, BUST_DEPTH_SORT);
 	for (u32 i = 0; i < r->tex_count; i++) {
 		if (r->tex[i].w) {
+			if (r->nib_chip) {
+				/* a plane kept in memory for another back end's sake: this one's to hold its own way */
+				r->tex_out[i] = r->tex[i].nib ? 1 : 0;
+			}
+			tex_pack(r, i + 1);
 			bust_ff_texture(ff, i + 1, &r->tex[i]);
 		}
 	}
@@ -5256,7 +5505,7 @@ void bust_gfx_end(bust_renderer *const r)
 				tex = &r->frame;
 			}
 		} else if (p->texture) {
-			tex = bust_gfx_texture(r, p->texture);
+			tex = tex_drawn(r, p->texture);
 			if (!tex) {
 				continue;
 			}

@@ -46,19 +46,19 @@ int main(int const argc, char **const argv)
 	bust_content const *const c = bust_content_get();
 	int ham = -1, others = 0;
 	for (int i = 0; i < c->stage_count; i++) {
-		if (!strcmp(c->stage[i].code, "HAM")) {
+		if (!strcmp(bust_content_stage_def(c, i)->code, "HAM")) {
 			ham = i;
 		} else {
-			others += c->stage[i].layer_count;
+			others += bust_content_stage_def(c, i)->layer_count;
 		}
 	}
-	CHECK(ham >= 0 && c->stage[ham].layer_count == 2 && others == 0, "HAM's stage has two layers, no other stage any");
+	CHECK(ham >= 0 && bust_content_stage_def(c, ham)->layer_count == 2 && others == 0, "HAM's stage has two layers, no other stage any");
 	if (ham < 0) {
 		printf("FAILURES\n"); return 1;
 	}
-	CHECK(c->stage[ham].layers[0].under == 35 && c->stage[ham].layers[0].over_count == 3 && c->stage[ham].layers[0].over[0] == 22,
+	CHECK(bust_content_stage_def(c, ham)->layers[0].under == 35 && bust_content_stage_def(c, ham)->layers[0].over_count == 3 && bust_content_stage_def(c, ham)->layers[0].over[0] == 22,
 		"the right bin's inside (35) under its body, flap and lid");
-	CHECK(c->stage[ham].layers[1].under == 34 && c->stage[ham].layers[1].over_count == 3 && c->stage[ham].layers[1].over[0] == 24,
+	CHECK(bust_content_stage_def(c, ham)->layers[1].under == 34 && bust_content_stage_def(c, ham)->layers[1].over_count == 3 && bust_content_stage_def(c, ham)->layers[1].over[0] == 24,
 		"the left bin's inside (34) under its body, flap and lid");
 
 	bust_renderer *const r = bust_gfx_create(W, H);

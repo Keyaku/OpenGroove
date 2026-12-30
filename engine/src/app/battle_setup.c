@@ -59,6 +59,47 @@ static bool small_world(bust_battle_state const *const b) { return world_div(b) 
 
 static void blink_apply(bust_battle_setup *s, int side, int cmd);
 
+/* A dancer's record but its meshes and clips (mesh and anim, which follow each other, and prop): what posing changes
+ * and a round's start clears. The three are most of the record (195 KB of 224), so neither is done through a copy of
+ * the whole. */
+_Static_assert(offsetof(bust_actor, anim) >= offsetof(bust_actor, mesh) + sizeof(bust_mesh)
+	&& offsetof(bust_actor, anim) - offsetof(bust_actor, mesh) - sizeof(bust_mesh) < 8, "bust_actor: anim right after mesh");
+enum {
+	ACTOR_M0 = offsetof(bust_actor, mesh), ACTOR_M1 = offsetof(bust_actor, anim) + sizeof(bust_anim),
+	ACTOR_P0 = offsetof(bust_actor, prop), ACTOR_P1 = ACTOR_P0 + sizeof(bust_mesh),
+	ACTOR_POSE_BYTES = sizeof(bust_actor) - (ACTOR_M1 - ACTOR_M0) - (ACTOR_P1 - ACTOR_P0)
+};
+_Static_assert(sizeof(((bust_actor *)0)->prop) == sizeof(bust_mesh) && ACTOR_M1 <= ACTOR_P0, "bust_actor: prop a mesh, after anim");
+
+/* The record cleared as a load leaves it: all of it but the loaded mesh and clips, the prop too when `prop`, and what
+ * names the dancer and its textures. */
+static void actor_clear(bust_actor *const a, bool const prop)
+{
+	char code[sizeof a->code];
+	u32 gltf_tex[BUST_ACTOR_GLTF_TEX];
+	memcpy(code, a->code, sizeof code);
+	memcpy(gltf_tex, a->gltf_tex, sizeof gltf_tex);
+	int const scale = a->scale, node_map_count = a->node_map_count, gltf_tex_count = a->gltf_tex_count;
+	bool const no_shadow = a->no_shadow;
+	s8 const *const node_map = a->node_map;
+	u32 const texture = a->texture, texture2 = a->texture2, texture3 = a->texture3;
+	memset(a, 0, ACTOR_M0);
+	memset((char *)a + ACTOR_M1, 0, (prop ? ACTOR_P0 : ACTOR_P1) - ACTOR_M1);
+	memset((char *)a + ACTOR_P1, 0, sizeof *a - ACTOR_P1);
+	memcpy(a->code, code, sizeof code);
+	a->scale = scale;
+	a->no_shadow = no_shadow;
+	a->node_map = node_map;
+	a->node_map_count = node_map_count;
+	a->texture = texture;
+	if (prop) {   /* a dancer's own: its other atlases and a glTF body's images */
+		a->texture2 = texture2;
+		a->texture3 = texture3;
+		memcpy(a->gltf_tex, gltf_tex, sizeof gltf_tex);
+		a->gltf_tex_count = gltf_tex_count;
+	}
+}
+
 /* What a round changes of a loaded dancer and its companion, as the load leaves it: the live pose and the clip's state
  * cleared (the loaded mesh, clips, prop and textures kept), the shadow list, the ground drop, the rig, the companion's home
  * and placement, the open eyes and the start's palette copies over the atlas as uploaded. */
@@ -66,22 +107,7 @@ static void actor_round_state(bust_battle_setup *const s, int side)
 {
 	bust_actor *const a = &s->scene->actors[side];
 	{
-		static bust_actor keep;
-		keep = *a;
-		memset(a, 0, sizeof *a);
-		memcpy(a->code, keep.code, sizeof a->code);
-		a->scale = keep.scale;
-		a->no_shadow = keep.no_shadow;
-		a->mesh = keep.mesh;
-		a->anim = keep.anim;
-		a->node_map = keep.node_map;
-		a->node_map_count = keep.node_map_count;
-		a->texture = keep.texture;
-		a->texture2 = keep.texture2;
-		a->texture3 = keep.texture3;
-		memcpy(a->gltf_tex, keep.gltf_tex, sizeof a->gltf_tex);   /* a glTF body's images */
-		a->gltf_tex_count = keep.gltf_tex_count;
-		a->prop = keep.prop;
+		actor_clear(a, true);
 		a->clip = -1;
 	}
 	bust_actor_reset_shadows(a);
@@ -93,17 +119,7 @@ static void actor_round_state(bust_battle_setup *const s, int side)
 	bust_char_def const *cc = bust_content_character(a->code);
 	bust_actor *const c = &s->scene->companion[side];
 	if (cc && c->mesh.node_count) {
-		static bust_actor keep;
-		keep = *c;
-		memset(c, 0, sizeof *c);
-		memcpy(c->code, keep.code, sizeof c->code);
-		c->scale = keep.scale;
-		c->no_shadow = keep.no_shadow;
-		c->mesh = keep.mesh;
-		c->anim = keep.anim;
-		c->node_map = keep.node_map;
-		c->node_map_count = keep.node_map_count;
-		c->texture = keep.texture;
+		actor_clear(c, false);
 		c->clip = -1;
 		bust_actor_reset_shadows(c);
 		s32 const hx = cc->companion.mode == BUST_COMPANION_FOLLOW ? cc->companion.home[0] : 0;
@@ -203,6 +219,8 @@ static void unload_stage(bust_battle_setup *const s)
 
 /* Hand command `cmd` (0x65..0x6a) of the dancer's blink: its eye-cell copies from own TIM 0 / 1 to own TIM 0 (the body
  * atlas) or 1 (the effects sheet, when that is the attack texture). */
+enum { BLINK_BLOCK = 4096 };   /* the most texels of a block copied inside the dancer's own sheet */
+
 static void blink_apply(bust_battle_setup *const s, int side, int const cmd)
 {
 	bust_char_def const *const cd = bust_content_character(s->scene->actors[side].code);
@@ -216,26 +234,34 @@ static void blink_apply(bust_battle_setup *const s, int side, int const cmd)
 		}
 		u8 const *src = NULL;
 		int stride = 0;
+		u8 own[BLINK_BLOCK];   /* a block of the dancer's own sheet, read as the renderer holds it */
+		u8 *large = NULL;      /* a mod's block past it */
 		if (b->src_tim >= 1 && b->src_tim <= 2 && s->blink_sheet[side][b->src_tim].index) {
-			src = s->blink_sheet[side][b->src_tim].index;
+			src = s->blink_sheet[side][b->src_tim].index + (size_t)b->sy * s->blink_sheet[side][b->src_tim].w + b->sx;
 			stride = (int)s->blink_sheet[side][b->src_tim].w;
-		} else if (b->src_tim == 0) {
-			bust_texture const *const at = bust_gfx_texture(s->r, s->scene->actors[side].texture);
-			if (at && at->index) {
-				src = at->index; stride = (int)at->w;
+		} else if (b->src_tim == 0 && b->w > 0 && b->h > 0) {
+			if ((size_t)b->w * (size_t)b->h > BLINK_BLOCK) {
+				large = bust_alloc((size_t)b->w * (size_t)b->h);
+			}
+			u8 *const block = large ? large : own;
+			if (((size_t)b->w * (size_t)b->h <= BLINK_BLOCK || large)
+				&& bust_gfx_texture_read_block(s->r, s->scene->actors[side].texture, b->sx, b->sy, b->w, b->h, block)) {
+				src = block; stride = b->w;
 			}
 		}
 		if (!src) {
+			bust_free(large);
 			continue;
 		}
 		/* own TIM 1: the second texture the faces with flag bit 0 draw (PINK's eye), and the attack sheet when it is that TIM */
 		u32 dst = b->dst_tim == 0 ? s->scene->actors[side].texture : s->scene->actors[side].texture2;
 		if (dst) {
-			bust_gfx_texture_write_block(s->r, dst, b->dx, b->dy, src + (size_t)b->sy * stride + b->sx, stride, b->w, b->h);
+			bust_gfx_texture_write_block(s->r, dst, b->dx, b->dy, src, stride, b->w, b->h);
 		}
 		if (b->dst_tim != 0 && s->blink_sheet_attack[side] && s->attack_tex[side]) {
-			bust_gfx_texture_write_block(s->r, s->attack_tex[side], b->dx, b->dy, src + (size_t)b->sy * stride + b->sx, stride, b->w, b->h);
+			bust_gfx_texture_write_block(s->r, s->attack_tex[side], b->dx, b->dy, src, stride, b->w, b->h);
 		}
+		bust_free(large);
 	}
 }
 
@@ -455,11 +481,11 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 	bust_content const *const c = bust_content_get();
 	bool own = false;   /* a stage of its own: no disc file (.claude/docs/engine/STAGES.md) */
 	for (int i = 0; c->loaded && i < c->stage_count; i++) {
-		if (!strcmp(c->stage[i].code, code)) {
-			if (c->stage[i].file[0]) {
-				path = c->stage[i].file;
+		if (!strcmp(bust_content_stage_def(c, i)->code, code)) {
+			if (bust_content_stage_def(c, i)->file[0]) {
+				path = bust_content_stage_def(c, i)->file;
 			}
-			own = c->stage[i].own;
+			own = bust_content_stage_def(c, i)->own;
 		}
 	}
 	bust_archive *ar = NULL;
@@ -505,8 +531,8 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 	{
 		st->floor_sort = -1;
 		for (int i = 0; i < bust_content_get()->stage_count; i++) {
-			if (!strcmp(bust_content_get()->stage[i].code, code)) {
-				st->floor_sort = bust_content_get()->stage[i].floor_sort;
+			if (!strcmp(bust_content_stage_def(bust_content_get(), i)->code, code)) {
+				st->floor_sort = bust_content_stage_def(bust_content_get(), i)->floor_sort;
 			}
 		}
 	}
@@ -521,7 +547,7 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 	s->scene->layers.count = 0;
 	memset(s->scene->layers.of, -1, sizeof s->scene->layers.of);
 	for (int i = 0; i < bust_content_get()->stage_count; i++) {
-		bust_stage_def const *sd = &bust_content_get()->stage[i];
+		bust_stage_def const *sd = bust_content_stage_def(bust_content_get(), i);
 		if (strcmp(sd->code, code)) {
 			continue;
 		}
@@ -551,8 +577,8 @@ static bool load_stage(bust_battle_setup *s, char const *const code)
 	{
 		bust_content const *const content = bust_content_get();
 		for (int i = 0; content->loaded && i < content->stage_count; i++) {
-			if (!strcmp(content->stage[i].code, code)) {
-				sd = &content->stage[i].sounds;
+			if (!strcmp(bust_content_stage_def(content, i)->code, code)) {
+				sd = &bust_content_stage_def(content, i)->sounds;
 			}
 		}
 	}
@@ -788,7 +814,7 @@ static bool load_actor(bust_battle_setup *s, int side, int id, int costume)
 	/* The dancer's voice banks: the SEDT entries of the same file, in file order
 	 * (the loader opens them as it reads the texture DFS). */
 	s->voice_count[side] = 0;
-	bust_char_def const *const cd = id >= 0 && id < BUST_ROSTER_MAX && bust_content_get()->loaded ? &bust_content_get()->character[id] : NULL;
+	bust_char_def const *const cd = id >= 0 && id < BUST_ROSTER_MAX && bust_content_get()->loaded ? bust_content_dancer(bust_content_get(), id) : NULL;
 	for (int k = 0; tr && cd && k < cd->voice_count && s->voice_count[side] < 2; k++) {
 		if (bust_archive_sounds(tr, (u32)cd->voices[k], &s->voice[side][s->voice_count[side]])) {
 			s->voice_count[side]++;
@@ -815,10 +841,10 @@ static void shadow_dir_for(int stage, s16 out[3])
 {
 	bust_content const *const c = bust_content_get();
 	out[0] = 0; out[1] = 4096; out[2] = 0;
-	if (!c->loaded || stage < 0 || stage >= c->stage_count || !c->stage[stage].lights.present) {
+	if (!c->loaded || stage < 0 || stage >= c->stage_count || !bust_content_stage_def(c, stage)->lights.present) {
 		return;
 	}
-	bust_light_def const *const l = &c->stage[stage].lights.light[0];
+	bust_light_def const *const l = &bust_content_stage_def(c, stage)->lights.light[0];
 	if (l->has_dir) {
 		out[0] = l->dir[0]; out[1] = l->dir[1]; out[2] = l->dir[2];
 		return;
@@ -1225,7 +1251,7 @@ int bust_setup_load_voices(bust_battle_setup *const s, int const dancer, char co
 		return 0;
 	}
 	bust_archive *const tr = bust_assets_archive(s->assets, tex_path);
-	bust_char_def const *const cd = &bust_content_get()->character[dancer];
+	bust_char_def const *const cd = bust_content_dancer(bust_content_get(), dancer);
 	int n = 0;
 	for (int k = 0; tr && k < cd->voice_count && n < max; k++) {
 		memset(&out[n], 0, sizeof out[n]);
@@ -1248,8 +1274,8 @@ int bust_setup_round_files(bust_battle_setup const *const s, bust_battle_state c
 	char const *path = bust_assets_stage_path(s->assets, code);   /* load_stage's rule */
 	bust_content const *c = bust_content_get();
 	for (int i = 0; c->loaded && i < c->stage_count; i++) {
-		if (!strcmp(c->stage[i].code, code) && c->stage[i].file[0]) {
-			path = c->stage[i].file;
+		if (!strcmp(bust_content_stage_def(c, i)->code, code) && bust_content_stage_def(c, i)->file[0]) {
+			path = bust_content_stage_def(c, i)->file;
 		}
 	}
 	if (path && n < max) {
@@ -1328,7 +1354,7 @@ static void round_tail(bust_battle_setup *const s, bust_battle_state *const b)
 	 * on stage 11) casts one */
 	{
 		bust_content const *const c = bust_content_get();
-		int const rule = c->loaded && b->stage >= 0 && b->stage < c->stage_count ? (int)c->stage[b->stage].shadows : BUST_SHADOWS_NONE;
+		int const rule = c->loaded && b->stage >= 0 && b->stage < c->stage_count ? (int)bust_content_stage_def(c, b->stage)->shadows : BUST_SHADOWS_NONE;
 		sc->shadow_on = rule == BUST_SHADOWS_ALL || rule == BUST_SHADOWS_SPECIAL;
 		for (int i = 0; i < BUST_MAX_PLAYERS; i++) {
 			sc->actors[i].no_shadow = rule == BUST_SHADOWS_SPECIAL && !(i < BUST_BATTLE_PLAYERS && b->dancer[i].giant);
@@ -1371,6 +1397,23 @@ static void round_tail(bust_battle_setup *const s, bust_battle_state *const b)
 	bust_battle_bind_anims(b, &sc->actors[0].anim, &sc->actors[1].anim);
 }
 
+void bust_setup_round_out(bust_battle_setup *const s)
+{
+	bust_scene *const sc = s->scene;
+	for (int i = 0; i < BUST_MAX_PLAYERS; i++) {
+		unload_actor(s, &sc->actors[i]); unload_companion(&sc->companion[i]);
+	}
+	sc->actor_count = 0;
+	unload_stage(s);
+	bust_scene_meshes_out(s->r);   /* the renderer's meshes of them: not held until the next round's first draw */
+	/* the last round's archives go with it (its meshes, clips and stage pointed into them; everything else made copies):
+	 * a run visiting every stage kept them all. The mark stays: what is opened from here to the next round's load (the
+	 * loading page's) goes at that load */
+	if (s->round_mark >= 0) {
+		bust_assets_release_since(s->assets, s->round_mark);
+	}
+}
+
 bool bust_setup_load_round(bust_battle_setup *const s, bust_battle_state *const b)
 {
 	s->battle = b;
@@ -1382,10 +1425,6 @@ bool bust_setup_load_round(bust_battle_setup *const s, bust_battle_state *const 
 	bool ok = true;
 
 	/* Out with the last round. */
-	for (int i = 0; i < BUST_MAX_PLAYERS; i++) {
-		unload_actor(s, &sc->actors[i]); unload_companion(&sc->companion[i]);
-	}
-	sc->actor_count = 0;
 	if (s->sfx) {
 		bust_sfx_destroy(s->sfx); s->sfx = NULL;
 	}
@@ -1396,12 +1435,7 @@ bool bust_setup_load_round(bust_battle_setup *const s, bust_battle_state *const 
 		}
 		s->voice_count[side] = 0;
 	}
-	unload_stage(s);
-	/* the last round's archives go with it (its meshes, clips and stage pointed into them; everything else made copies):
-	 * a run visiting every stage kept them all */
-	if (s->round_mark >= 0) {
-		bust_assets_release_since(s->assets, s->round_mark);
-	}
+	bust_setup_round_out(s);
 	s->round_mark = bust_assets_mark(s->assets);
 	s->round_salt = (int)b->round_index;
 
@@ -1584,7 +1618,7 @@ bool bust_setup_reset_round(bust_battle_setup *const s, bust_battle_state *const
 static void clip_cue(bust_battle_setup *const s, bust_battle_state const *const b, int const side, bust_actor const *const a, u16 cue, bust_rng *rng, bool const audible)
 {
 	bust_content const *const c = bust_content_get();
-	bust_stage_def const *const st = c->loaded && b->stage >= 0 && b->stage < c->stage_count ? &c->stage[b->stage] : NULL;
+	bust_stage_def const *const st = c->loaded && b->stage >= 0 && b->stage < c->stage_count ? bust_content_stage_def(c, b->stage) : NULL;
 	bust_char_def const *const ch = bust_content_character(a->code);
 	for (int i = 0; st && i < st->cue_remap_count; i++) {
 		if (st->cue_remap[i][0] == cue) {
@@ -1915,17 +1949,20 @@ static void attack_ahead(bust_battle_setup *const s, bust_battle_state const *b,
 	BUST_SECT("ahead run", bust_attack_frame(dst, dt, &rng, small_world(b), &body, &other));
 }
 
-/* A dancer's state as posing changes it, from src into dst: all of it but its meshes and clips (mesh, anim, prop), which
- * a pose reads alone and which are most of its size (195 KB of 224). */
-_Static_assert(offsetof(bust_actor, anim) >= offsetof(bust_actor, mesh) + sizeof(bust_mesh)
-	&& offsetof(bust_actor, anim) - offsetof(bust_actor, mesh) - sizeof(bust_mesh) < 8, "bust_actor: anim right after mesh");
-static void actor_pose_copy(bust_actor *const dst, bust_actor const *const src)
+/* A dancer's state as posing changes it (the record but its meshes and clips, which a pose reads alone), kept in
+ * ACTOR_POSE_BYTES and put back. */
+static void actor_pose_keep(u8 *const dst, bust_actor const *const src)
 {
-	size_t const m0 = offsetof(bust_actor, mesh), m1 = offsetof(bust_actor, anim) + sizeof src->anim;
-	size_t const p0 = offsetof(bust_actor, prop), p1 = p0 + sizeof src->prop;
-	memcpy(dst, src, m0);
-	memcpy((char *)dst + m1, (char const *)src + m1, p0 - m1);
-	memcpy((char *)dst + p1, (char const *)src + p1, sizeof *dst - p1);
+	memcpy(dst, src, ACTOR_M0);
+	memcpy(dst + ACTOR_M0, (char const *)src + ACTOR_M1, ACTOR_P0 - ACTOR_M1);
+	memcpy(dst + ACTOR_M0 + (ACTOR_P0 - ACTOR_M1), (char const *)src + ACTOR_P1, sizeof *src - ACTOR_P1);
+}
+
+static void actor_pose_back(bust_actor *const dst, u8 const *const src)
+{
+	memcpy(dst, src, ACTOR_M0);
+	memcpy((char *)dst + ACTOR_M1, src + ACTOR_M0, ACTOR_P0 - ACTOR_M1);
+	memcpy((char *)dst + ACTOR_P1, src + ACTOR_M0 + (ACTOR_P0 - ACTOR_M1), sizeof *dst - ACTOR_P1);
 }
 
 /* The look ahead's dancers: each stands where the picture has it that far on (the place a script's ctx reads), and is
@@ -1939,7 +1976,7 @@ static struct {
 	u32 k;
 	vec3 player[2], dancer[2];
 } g_ghost;
-static bust_actor g_ghost_keep[2];
+static u8 g_ghost_keep[2][ACTOR_POSE_BYTES];
 
 static void ghost_begin(bust_battle_setup *const s, bust_battle_state const *const b, bool const on, bool const between)
 {
@@ -1960,7 +1997,7 @@ static void ghost_reach(u32 const reach)
 	}
 	bust_scene *const sc = g_ghost.s->scene;
 	for (int i = 0; !g_ghost.k && i < 2; i++) {
-		actor_pose_copy(&g_ghost_keep[i], &sc->actors[i]);
+		actor_pose_keep(g_ghost_keep[i], &sc->actors[i]);
 		g_ghost.player[i] = sc->player_pos[i];
 	}
 	while (g_ghost.k < reach) {
@@ -1976,7 +2013,7 @@ static void ghost_end(void)
 	bust_scene *const sc = g_ghost.s->scene;
 	for (int i = 0; g_ghost.on && i < 2; i++) {
 		if (g_ghost.k) {
-			actor_pose_copy(&sc->actors[i], &g_ghost_keep[i]);
+			actor_pose_back(&sc->actors[i], g_ghost_keep[i]);
 			sc->player_pos[i] = g_ghost.player[i];
 		}
 		sc->dancer_pos[i] = g_ghost.dancer[i];

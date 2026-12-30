@@ -63,13 +63,13 @@ int main(int const argc, char **const argv)
 	bust_content const *const c = bust_content_get();
 	int robo = -1, others = 0;
 	for (int i = 0; i < c->stage_count; i++) {
-		if (!strcmp(c->stage[i].code, "ROBO")) {
+		if (!strcmp(bust_content_stage_def(c, i)->code, "ROBO")) {
 			robo = i;
 		} else {
-			others += c->stage[i].stage_depth != 0;
+			others += bust_content_stage_def(c, i)->stage_depth != 0;
 		}
 	}
-	CHECK(robo >= 0 && c->stage[robo].stage_depth == 0x24 && others == 0, "ROBO's stage faces sort 0x24 buckets farther, no other stage's");
+	CHECK(robo >= 0 && bust_content_stage_def(c, robo)->stage_depth == 0x24 && others == 0, "ROBO's stage faces sort 0x24 buckets farther, no other stage's");
 
 	bust_renderer *const r = bust_gfx_create(512, 256);
 	static bust_scene sc;

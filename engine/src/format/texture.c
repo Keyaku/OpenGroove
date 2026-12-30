@@ -156,6 +156,7 @@ void bust_texture_free(bust_texture *const t)
 	}
 	bust_free(t->index);
 	bust_free(t->rgba);
+	bust_free(t->nib);
 	bust_free(t->clut);
 	bust_free(t->scaled);
 	memset(t, 0, sizeof(*t));

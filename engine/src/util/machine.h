@@ -52,6 +52,17 @@
 #define BUST_MACHINE_DIALOGS 1
 #endif
 
+/* 1: the game's data can be brought in there, a disc image or a prepared package's pack made into the engine's own
+ * (app/game_import.h, app/bundled_pack.h); 0: the build has none of it, and the packs are copied in from outside. */
+#ifndef BUST_MACHINE_IMPORT
+#define BUST_MACHINE_IMPORT 1
+#endif
+
+/* 1: the mods' tools are there (script/mod_check.h: a mod checked, packed, installed); 0: the build has none of them. */
+#ifndef BUST_MACHINE_MOD_TOOLS
+#define BUST_MACHINE_MOD_TOOLS 1
+#endif
+
 /* The reads of the events between two runs of the platform's pump, where the pump sleeps (platform/sdl.c). */
 #ifndef BUST_PUMP_EVERY
 #define BUST_PUMP_EVERY 1
@@ -87,6 +98,14 @@ int bust_machine_clock_for(int rate);
 int bust_machine_clock_movie(void);
 /* Asks the system for `mhz`; the clock in force after it, as the system tells it. */
 int bust_machine_set_clock(int mhz);
+#endif
+
+/* 1: the machine's SDL is built without its video subsystem, and platform/sdl.c names none of it (sdl_no_video.h): no
+ * window is made, the machine's chip (BUST_MACHINE_CHIP) is the one renderer, and what needs a window (the software
+ * renderer's, a screen keyboard, the clipboard) is not there. The machine then gives its one screen's size,
+ * BUST_MACHINE_SCREEN_W and BUST_MACHINE_SCREEN_H, which stands for the display SDL would tell. */
+#ifndef BUST_MACHINE_NO_VIDEO
+#define BUST_MACHINE_NO_VIDEO 0
 #endif
 
 /* 1: the port has a driver of the fixed-function pipeline for the machine's graphics chip and defines

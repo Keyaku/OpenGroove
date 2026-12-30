@@ -78,7 +78,7 @@ typedef struct {
 	u8 their_id[BUST_NET_PUB]; /* the other's identity (its public key) */
 	/* the sealed messages out, in a ring of [u16 length][bytes]: kept until the other acknowledges them, handed to the
 	 * link in order (a full link queue holds them back) */
-	u8 out[BUST_SESSION_OUTBOX];
+	u8 *out;                   /* BUST_SESSION_OUTBOX bytes, held from the begin to the free; NULL otherwise */
 	int out_head, out_used;
 	u64 out_first;             /* the seal number of the oldest kept */
 	u32 out_kept;
@@ -125,7 +125,7 @@ typedef struct {
 	u64 start_at;              /* the song's start on this device's clock, 0 not yet known */
 	u8 end_choice[2];          /* by side: 0 none, 1 rematch, 2 back to the select */
 	/* the battle's items from the other side, in order */
-	bust_net_out in[BUST_SESSION_INBOX];
+	bust_net_out *in;          /* BUST_SESSION_INBOX of them, held from the begin to the free; NULL otherwise */
 	int in_head, in_count;
 	/* this side's pad samples not yet sent */
 	bust_msg_pads pads;

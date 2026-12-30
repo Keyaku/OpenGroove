@@ -8,7 +8,7 @@ The port is built on the engine's platform layer, described in [porting.md](port
 
 ## What you need
 
-- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB, which is not enough.
+- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB: a round fits it in the emulator, with little to spare, but a title left running through its demo and movie many times does not yet, and the program has not been tried on one.
 - **Custom firmware** on a real device, since the program is not signed by Sony.
 - **About 300 MB free** on the memory stick: about 256 MB for the game's pack, 22 MB for the program, and the saves.
 - **Your own disc**, dumped as `.cue` / `.bin`.
@@ -65,7 +65,7 @@ If it does not start or misbehaves, a [compatibility report](https://github.com/
 ## What differs from the other versions
 
 - **One graphics set:** the PS1 look in 15-bit colour, drawn for the 480 x 272 screen. RENDER ASPECT (filled or 4:3), DITHERING and FRAME RATE are the only picture settings.
-- **Not included:** netplay, RetroAchievements, shader effects, and importing a disc on the device.
+- **Not included:** netplay, RetroAchievements, shader effects, importing a disc on the device, and the mod tools (checking, packing and installing a mod).
 - **Changing packs** in GAME DATA closes the program; the new pack is used at the next start.
 - **The picture is close to the console's, not identical.** The PSP's chip maps textures with perspective, and mesh corners are not rounded to whole pixels.
 
@@ -126,7 +126,7 @@ The port is three source files in `engine/ports/psp/src/`. The shared engine cod
 | `main.c` | Start-up: the folders beside `EBOOT.PBP`, `env.txt`, the clocks |
 | `gu.c` | The driver that turns the engine's frames into commands for the graphics chip |
 
-pspdev's SDL3 supplies the window, buttons, sound output and threads. The graphics chip has no shaders, so the OpenGL and Vulkan renderers cannot run; the [fixed-function pipeline](porting.md#drawing-without-shaders) takes their place.
+SDL3 supplies the buttons, sound output and threads. The build script compiles it without its video part: the port's graphics driver owns the screen, so there is no SDL window, and the engine's software renderer is not in the program either. The graphics chip has no shaders, so the OpenGL and Vulkan renderers cannot run; the [fixed-function pipeline](porting.md#drawing-without-shaders) takes their place.
 
 Three things brought a round to 60 at 222 MHz:
 
@@ -153,7 +153,7 @@ In the port:
 In the engine:
 
 - **Movies without the second compression** in a quick pack: about 5 MB larger, and less work a second while they play.
-- **Leaving netplay's state out** of builds that have no netplay. It takes about 2 MB of memory that the PSP build cannot use.
+- **The PSP-1000.** The program's code and fixed tables take about 10 MB, a round's heap about 12 MB and the threads' stacks under 1 MB, within the first model's 24 MB. Left at the title through many turns of demo and opening movie, the heap climbs to about 14 MB: the memory in use stays near 11 MB, but freed blocks leave gaps that later, larger blocks cannot use. Holding less at the title (its pictures are held twice, once by the renderer and once in the chip's format) and keeping the movie's and the round's blocks apart from the long-lived ones are the next steps. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory". The Lua scripts are not a large part: they hold 0.4 to 1 MB.
 - **Netplay between two PSPs** over their ad hoc Wi-Fi. This needs a new connection type, since the PSP's network functions lack what the current ones use.
 
 Measurements and the driver's details are in the research record, [PSP.md](../../.claude/docs/engine/PSP.md).

@@ -14,7 +14,7 @@ bust_floor_table const *bust_floor_tiles_for(char const *const code)
 		return NULL;
 	}
 	for (int i = 0; i < c->stage_count; i++) {
-		bust_stage_def const *const s = &c->stage[i];
+		bust_stage_def const *const s = bust_content_stage_def(c, i);
 		if (strcmp(code, s->code) || !s->floor.present) {
 			continue;
 		}

@@ -94,18 +94,13 @@ static void copy_between(bust_battle_setup const *const s, int const tim, int co
 	}
 	tim_keep(s->stage.tim_texture[src]);
 	tim_keep(s->stage.tim_texture[tim]);
-	bust_texture const *const st = bust_gfx_texture(C.r, s->stage.tim_texture[src]);
-	if (!st || st->direct || !st->index || (u32)(sx + w) > st->w || (u32)(sy + h) > st->h) {
-		return;
-	}
 	u8 *const blk = bust_calloc((size_t)w * (size_t)h, 1);
 	if (!blk) {
 		return;
 	}
-	for (int y = 0; y < h; y++) {
-		memcpy(blk + (size_t)y * (size_t)w, st->index + (size_t)(sy + y) * st->w + (size_t)sx, (size_t)w);
+	if (bust_gfx_texture_read_block(C.r, s->stage.tim_texture[src], sx, sy, w, h, blk)) {
+		bust_gfx_texture_write_block(C.r, s->stage.tim_texture[tim], dx, dy, blk, w, w, h);
 	}
-	bust_gfx_texture_write_block(C.r, s->stage.tim_texture[tim], dx, dy, blk, w, w, h);
 	bust_free(blk);
 }
 

@@ -292,7 +292,7 @@ static int scrolled(bust_assets *const a, bust_mods *const m, bust_records *cons
 	static bust_option_page pg;
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(512, 128);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	int drawn = 0, moved = 0, styled = 0;
 	u32 ticks = 0;
 	for (int p = 0; p < BUST_ARRAY_LEN(pages); p++) {
@@ -341,7 +341,7 @@ static int pulsing(bust_assets *const a, bust_mods *const m, bust_records *const
 	static bust_option_page pg;
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(512, 256);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	int drawn = 0;
 	/* SOUND's look (and its style) comes with the disc's content: without it the plain list, no legend */
 	bool const opened = bust_option_page_open(&pg, "sound", m, rec);
@@ -458,7 +458,7 @@ static int benchmark_screen(bust_assets *const a, bust_settings *const s)
 	int drawn = 0;
 	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
 		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
-		bust_fe_art_load(&art, a, r);
+		bust_fe_art_load(&art, a, r, true);
 		use_input(s, size[z].touch);
 		for (int l = 0; l < 5; l++) {
 			use_lang(l);
@@ -537,7 +537,7 @@ static int benchmark_question(bust_assets *const a, bust_settings *const s, bust
 	int drawn = 0;
 	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
 		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
-		bust_fe_art_load(&art, a, r);
+		bust_fe_art_load(&art, a, r, true);
 		use_input(s, size[z].touch);
 		for (int l = 0; l < 5; l++) {
 			use_lang(l);
@@ -619,7 +619,7 @@ static int network_screens(bust_assets *const a, bust_settings *const s)
 	int drawn = 0;
 	for (int z = 0; z < BUST_ARRAY_LEN(size); z++) {
 		bust_renderer *const r = bust_gfx_create(size[z].w, 256);
-		bust_fe_art_load(&art, a, r);
+		bust_fe_art_load(&art, a, r, true);
 		use_input(s, size[z].touch);
 		for (int l = 0; l < 5; l++) {
 			use_lang(l);
@@ -845,7 +845,7 @@ int main(int const argc, char **const argv)
 		bust_renderer *r[2] = { NULL, NULL };
 		for (int v = 0; v < widths; v++) {
 			r[v] = bust_gfx_create(size[z].w[v], 256);
-			bust_fe_art_load(&art[v], a, r[v]);
+			bust_fe_art_load(&art[v], a, r[v], true);
 		}
 		use_input(s, size[z].touch);
 		bust_settings_set_fixed_set(s, size[z].fixed);

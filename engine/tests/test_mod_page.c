@@ -181,7 +181,7 @@ static void check_styles(bust_assets *const a, bust_mods *const m, bust_records 
 	static bust_option_page pg;
 	static bust_fe_art art;
 	bust_renderer *const r = bust_gfx_create(W, H);
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	bust_option_page_open(&pg, "game", m, rec);
 	CHECK(!strcmp(pg.look.style, "game") == bust_content_get()->ui.opt_available, "GAME has its own style with the disc's data (\"%s\")", pg.look.style);
 	for (int tab = 0; tab < pg.tab_count; tab++) {

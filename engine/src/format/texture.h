@@ -21,6 +21,9 @@ typedef struct {
 	bool direct;        /* true: 16bpp direct colour plane */
 	u8  *index;         /* 4/8bpp index plane, w*h bytes (NULL when direct) */
 	u8  *rgba;          /* 16bpp direct plane, w*h*4 bytes (NULL when indexed) */
+	u8  *nib;           /* in place of `index`, where the renderer holds the plane for a chip that reads four bits a texel
+	                     * (gfx.c tex_pack): two texels a byte, the left one in the low bits, rows of bust_texture_nib_row
+	                     * bytes */
 	bool plain;         /* a direct plane whose every texel is drawn with its STP bit clear (alpha 255: a movie's picture), said
 	                     * by who made it: the plane is not read to find that out */
 	u32 clut_count;     /* number of CLUT rows */
@@ -50,6 +53,9 @@ typedef struct {
 } bust_texture;
 
 #define BUST_TEX_CELL_LIVE 0x80000000u
+
+/* A row of a four-bit plane `w` texels wide, in bytes: whole runs of 16, what a chip reads a row by. */
+static inline size_t bust_texture_nib_row(u32 const w) { return ((size_t)w + 31) / 32 * 16; }
 
 /* Decodes a TIM image. False when it is not a readable TIM. The buffers are
  * the caller's (free with bust_texture_free). */

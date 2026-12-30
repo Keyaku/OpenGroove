@@ -23,6 +23,7 @@ typedef struct {
 
 typedef void (*bust_mod_say)(void *user, int level, char const *line);
 
+#if BUST_MACHINE_MOD_TOOLS
 /* Checks the mod in the directory `dir`, a line a finding to `say` (may be NULL). `engine_scripts` (may be NULL) is where
  * a module the mod names but does not bring is looked for. False when it is not a mod (no readable mod.bdat). */
 bool bust_mod_check(char const *dir, char const *engine_scripts, bust_mod_report *out, bust_mod_say say, void *user);
@@ -41,5 +42,37 @@ int bust_mod_pack(char const *dir, char const *zip, char *err, size_t err_size);
  * copied there as it is, a directory packed into <its name>.zip. `name` gets the installed file's name. False with the
  * reason in err; an archive that is not a mod is not copied. */
 bool bust_mod_install(char const *path, char const *mods_dir, char *name, size_t name_size, char *err, size_t err_size);
+#else
+/* A build without the tools (util/machine.h): every one fails, and the link holds none of their code. */
+static inline bool bust_mod_check(char const *dir, char const *engine_scripts, bust_mod_report *out, bust_mod_say say, void *user)
+{
+	(void)dir; (void)engine_scripts; (void)say; (void)user;
+	if (out) {
+		*out = (bust_mod_report){ 0 };
+	}
+	return false;
+}
+static inline bool bust_model_check(char const *glb, char const (*clips)[2][32], int clip_rows, bust_mod_say say, void *user, int *filled)
+{
+	(void)glb; (void)clips; (void)clip_rows; (void)say; (void)user; (void)filled;
+	return false;
+}
+static inline int bust_mod_pack(char const *dir, char const *zip, char *err, size_t err_size)
+{
+	(void)dir; (void)zip;
+	if (err && err_size) {
+		err[0] = 0;
+	}
+	return -1;
+}
+static inline bool bust_mod_install(char const *path, char const *mods_dir, char *name, size_t name_size, char *err, size_t err_size)
+{
+	(void)path; (void)mods_dir; (void)name; (void)name_size;
+	if (err && err_size) {
+		err[0] = 0;
+	}
+	return false;
+}
+#endif
 
 #endif

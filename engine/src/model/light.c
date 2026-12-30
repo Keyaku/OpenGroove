@@ -48,7 +48,7 @@ static bust_stage_light_set const *light_set(char const *code, bool const alt)
 		return NULL;
 	}
 	for (int i = 0; i < c->stage_count; i++) {
-		bust_stage_def const *const d = &c->stage[i];
+		bust_stage_def const *const d = bust_content_stage_def(c, i);
 		if (strcmp(d->code, code) != 0 || !d->lights.present) {
 			continue;
 		}

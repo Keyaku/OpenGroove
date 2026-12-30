@@ -37,7 +37,7 @@ int main(int const argc, char **const argv)
 	/* The front end's art: ten logo halves and twelve credit portraits, drawn through the renderer. */
 	bust_renderer *const r = bust_gfx_create(512, 240);
 	bust_fe_art art;
-	bust_fe_art_load(&art, a, r);
+	bust_fe_art_load(&art, a, r, true);
 	int logos = 0, pics = 0;
 	for (int i = 0; i < 10; i++) {
 		logos += art.logo[i] != 0;

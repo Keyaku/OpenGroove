@@ -165,6 +165,8 @@ typedef struct {
 
 typedef struct {
 	bool texel_kinds;   /* a run of both kinds is drawn in one go, each texel by its own bit */
+	bool nibble_planes; /* it draws an indexed texture from a plane of four bits a texel (texture.h bust_texture.nib), read
+	                     * where it lies: the renderer holds a plane of 16 colours that way and no other */
 	u16 texture_max;    /* a texture's most texels a side (0: any size): a larger one is not given, its polygons are dropped */
 	u16 screen_w, screen_h;   /* the screen the driver shows its frames on (0: none, its frames are only read back) */
 	u16 screen_hz;      /* that screen's blanks a second, when its rate is fixed and the driver counts them (`blank`); else 0 */

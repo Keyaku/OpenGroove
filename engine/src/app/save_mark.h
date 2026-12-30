@@ -29,6 +29,10 @@ int bust_save_mark_shade(u32 now);
 /* The mark's box in the frame `r` draws: x0, y0, x1, y1 (x1 and y1 past its end). */
 void bust_save_mark_box(bust_renderer *r, int box[4]);
 
+/* Makes the mark's icon ahead of its first drawing: it is read from the disc's executable, which the start has in memory
+ * and a round does not (bust_assets_drop_files), so made at the first save it would hold that pass for the file's read. */
+void bust_save_mark_ready(bust_renderer *r, bust_assets *a);
+
 /* Draws the mark where it shows at `now`, with the icon of `a`'s disc (NULL, or a disc without one: the drawn card);
  * whether it drew. Among the 2D parts that close a frame. */
 bool bust_save_mark_draw(bust_renderer *r, bust_assets *a, u32 now);

@@ -41,6 +41,10 @@ int bust_loading_page_announce(bust_loading_page *lp, bool busy);
  * load, done before the page opens, does not need). */
 bool bust_loading_page_done(bust_loading_page const *lp);
 
+/* Reads the page's word and columns for the region and language in force, where the executable is being read anyway (the
+ * start, a language change): the page's own opening then reads no file for them. */
+void bust_loading_page_words(bust_assets *a);
+
 /* Loads the two dancers' page textures from their texture DFS (entry 0 the name art, 1 the name, 2 the labels: the centre
  * label in player 1's file, the bottom label in player 2's) and starts the page. */
 bool bust_loading_page_open(bust_loading_page *lp, bust_assets *a, bust_renderer *r, char const *tex_path_p1,

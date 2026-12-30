@@ -190,7 +190,7 @@ static void root_world(bust_battle_state const *const b, int p, s32 out[3], bool
 	/* a mirrored companion's pair clip (KAPO's 0x4d, data/dancers): dancer_cmd ticks with the placement turned by
 	 * -/+pair_turn (rot_y_matrix, the rotation restored after), so the root motion turns: x' = c x + s z, z' = -s x + c z */
 	int id = b->ctx.moveset[p];
-	bust_char_def const *const cd = id >= 0 && id < BUST_ROSTER_MAX && bust_content_get()->loaded ? &bust_content_get()->character[id] : NULL;
+	bust_char_def const *const cd = id >= 0 && id < BUST_ROSTER_MAX && bust_content_get()->loaded ? bust_content_dancer(bust_content_get(), id) : NULL;
 	if (cd && cd->companion.on && cd->companion.mode == BUST_COMPANION_MIRROR && d->clip == cd->companion.pair_clip) {
 		s32 const ang = p == 0 ? -cd->companion.pair_turn : cd->companion.pair_turn;
 		f64 const rad = (f64)ang * 3.14159265358979 / 2048.0, cs = cos(rad), sn = sin(rad);
@@ -1006,7 +1006,7 @@ int bust_battle_code_face(bust_battle_state const *const b, int const p, s32 con
 	if (m < 0 || m >= BUST_ROSTER_MAX) {
 		return 0;
 	}
-	bust_match_set const *const set = &b->data.free_lists[m];
+	bust_match_set const *const set = bust_data_free_list(&b->data, m);
 	for (int s = 0; s < BUST_MATCH_SLOTS; s++) {
 		if (!set->slot[s].present) {
 			continue;

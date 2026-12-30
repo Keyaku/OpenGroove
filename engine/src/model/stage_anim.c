@@ -52,8 +52,8 @@ static bust_stage_def const *stage_def(char const *const code)
 {
 	bust_content const *c = bust_content_get();
 	for (int i = 0; c->loaded && code && i < c->stage_count; i++) {
-		if (!strcmp(c->stage[i].code, code)) {
-			return &c->stage[i];
+		if (!strcmp(bust_content_stage_def(c, i)->code, code)) {
+			return bust_content_stage_def(c, i);
 		}
 	}
 	return NULL;

@@ -2282,6 +2282,7 @@ static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *
 	volume_bar(r);
 	bust_gfx_end(r);
 	present_frame(plat, r);
+	bust_setup_round_out(setup);   /* the last round, before the next one's files are read beside it */
 	char files[BUST_ROUND_FILES_MAX][BUST_SETUP_PATH_MAX], tex[2][BUST_SETUP_PATH_MAX];
 	int ids[2] = { 0, 0 };
 	int n = bust_setup_round_files(setup, battle, files, BUST_ROUND_FILES_MAX, ids, tex);
@@ -2539,6 +2540,7 @@ typedef struct app {
 	/* what the boot opens */
 	bust_assets *assets;
 	bool fe_active;   /* the front end runs (until a screen asks for a game; --battle starts without it) */
+	bool fe_was;      /* fe_active at the last pass: the round goes out when the front end takes over */
 	bust_slots *slots;
 	char slot_dir[BUST_SLOT_DIR_MAX];
 	bust_settings *settings;
@@ -3114,7 +3116,7 @@ static int boot_disc(app *const a)
 	static char last_disc[1200];
 	char last_path[1200];
 	snprintf(last_path, sizeof last_path, "%slast_disc", bust_data_dir());
-#if !BUST_MACHINE_PHONE
+#if !BUST_MACHINE_PHONE && BUST_MACHINE_IMPORT
 	/* a prepared package's pack (app/bundled_pack.h): installed on its first start and remembered as the disc */
 	if (!a->disc && !a->pack_path && !a->headless && !a->auto_path && !a->shot) {
 		bust_bundled_pack_install_desktop();
@@ -3758,7 +3760,7 @@ static int boot_screen_art(app *const a)
 	bust_fe_set_title_fade_out(true);   /* the port's fade-out from the title to the menu */
 	bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);   /* the keyboard gives player 2 a pad */
 	int const fe_mark = bust_assets_mark(a->assets);   /* the front end's archives: decoded below, then given back */
-	bust_fe_art_load(&a->fe_art, a->assets, a->r);
+	bust_fe_art_load(&a->fe_art, a->assets, a->r, !a->skip_flow);   /* a start into a round: its screens' art when one shows */
 	g_fe_art = &a->fe_art;
 	bust_hud_art_load(&a->hud_art, a->assets, a->r);
 	bust_hud_set_art(&a->hud_art);
@@ -4079,6 +4081,7 @@ static void init_words(app *a)
 {
 	bust_exe exe;
 	bool const have = bust_exe_open(&exe, a->assets);
+	bust_loading_page_words(a->assets);
 	bust_pause_init(&a->pause, have ? &exe : NULL);
 	bust_pause_init_view(&a->view_dlg, have ? &exe : NULL);
 	bust_pause_init_prompt(&a->free_prompt, have ? &exe : NULL);
@@ -4704,6 +4707,8 @@ static int boot_window(app *a)
 		rc = init_modes(a);
 	}
 	if (rc < 0) {
+		bust_save_mark_ready(a->r, a->assets);
+		bust_assets_drop_files(a->assets);   /* the executable, read by the boot's loads: the next load's to read again */
 		rc = boot_direct_modes(a);
 	}
 	return rc;
@@ -5502,6 +5507,10 @@ static int loop_pace(app *a, int *const elapsed_out)
 			return go;
 		}
 	}
+	if (a->fe_active && !a->fe_was) {
+		bust_setup_round_out(&a->setup);   /* the menus are not held beside the last round's dancers, stage and files */
+	}
+	a->fe_was = a->fe_active;
 	pace_console(a);
 	if (tl_loop_start) {
 		u64 const b = bust_platform_micros() - tl_loop_start; tl_busy_us += b;
@@ -5780,10 +5789,11 @@ static void reload_language(app *const a)
 		bust_errorf("language %c: the content did not load\n", bust_lang_letter());
 	}
 	int const n = bust_tr_reload(bust_content_engine_scripts());
+	bool const screens = a->fe_art.screens;   /* released under a round: not loaded behind it */
 	bust_fe_art_free(&a->fe_art, a->r);
 	bust_hud_art_free(&a->hud_art, a->r);
 	int const mark = bust_assets_mark(a->assets);
-	bust_fe_art_load(&a->fe_art, a->assets, a->r);
+	bust_fe_art_load(&a->fe_art, a->assets, a->r, screens);
 	bust_hud_art_load(&a->hud_art, a->assets, a->r);
 	bust_hud_set_art(&a->hud_art);
 	bust_hud_set_font(&a->fe_art.font);
@@ -6150,6 +6160,7 @@ static void draw_loading(app *a, int elapsed)
 		u64 const tb = bust_platform_micros();
 		bool const round_ok = bust_setup_load_round(&a->setup, &a->battle);
 		bust_pack_prefetch_drop(bust_assets_pack(a->assets));
+		bust_assets_drop_files(a->assets);   /* the executable, whose tables the round's load read: not held through the round */
 		if (round_ok) {
 			bust_hud_warm_faces(a->r);   /* the prompts' icons: here, not in the pass that first shows one */
 		}
@@ -7264,6 +7275,9 @@ static void import_failed(app *const a, char const *const reason)
 }
 static bool import_pass(app *a)
 {
+	if (!BUST_MACHINE_IMPORT) {
+		return false;
+	}
 	static bool offered, fail_env;
 	static u64 done_at;
 	if (!fail_env && a->fe_active) {
@@ -10781,6 +10795,9 @@ static bool demo_input(app *const a, pass_input const *const in)
 			stop_ambience(&a->plat);   /* the crowd's loops end with the attract battle */
 			bust_battle_free(&a->battle);
 			if (!button) {
+				/* the movie's stream and pictures are not read beside the round and its song */
+				bust_music_unload(a->music);
+				bust_setup_round_out(&a->setup);
 				if (bust_settings_show_logos(a->settings) && !bust_region_is_ntsc()) {
 					play_logos(&a->plat, a->r, bust_settings_input_map(a->settings), &a->fe_art);
 				}
