@@ -229,12 +229,12 @@ function M.init(self, ctx)
 	self.unlit_set, self.lit_set = bust.scene.quads(n_tiles, { style = "world", bins = 0x60 }),
 		bust.scene.quads(n_tiles, { style = "world", bins = 0x60 })
 	local out, k = self.tiles, 0
+	local c1, c2, c3, c4 = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }   -- the corners asked with: a call copies them
 	for wall = 0, WALLS - 1 do
 		for panel = 0, PANELS - 1 do
 			for t = 0, TILES - 1 do
 				local n = k * 18
-				local c1, c2, c3, c4 = { out[n + 1], out[n + 2], out[n + 3] }, { out[n + 4], out[n + 5], out[n + 6] }, { out[n + 7], out[n + 8], out[n + 9] },
-					{ out[n + 10], out[n + 11], out[n + 12] }
+				for a = 1, 3 do c1[a], c2[a], c3[a], c4[a] = out[n + a], out[n + 3 + a], out[n + 6 + a], out[n + 9 + a] end
 				bust.scene.quad(self.unlit_set, k + 1, c1, c2, c3, c4, out[n + 13], out[n + 14], out[n + 15], out[n + 16], out[n + 17], 0, out[n + 18], "opaque")
 				local u0, u1, v0, v1, tim, row = lit_art(t)
 				bust.scene.quad(self.lit_set, k + 1, c1, c2, c3, c4, u0, u1, v0, v1, tim, 0, row, "opaque")
@@ -243,6 +243,7 @@ function M.init(self, ctx)
 			end
 		end
 	end
+	self.tiles = nil   -- the sets hold the tiles from here on: 4,608 numbers, 128 KiB, a round would keep for nothing
 	self.tiles_for, self.tiles_lit = 0, self.lit_count
 	self.spark_set, self.spark_on = bust.scene.billboards(96, { turn = 0x10000, bins = 0x60, error = false }), {}
 end

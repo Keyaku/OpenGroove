@@ -138,7 +138,7 @@ A PSP has no paged memory, so what the heap once reached stays the program's nee
 
 - **Large blocks apart from small ones.** The heap is one region. Blocks under 4 KB grow up from its start in the C library's heap; larger ones are placed from its end down by the port's own allocator (`util/bigheap.h`). A small block that stays for the whole run can then never sit between two large ones that come and go, which is what cut the free memory into pieces no large block fitted.
 - **Nothing held twice.** A texture is kept either by the renderer, where the chip reads it in place, or as the driver's copy in the chip's row layout, never as both. A movie's picture is read in place.
-- **One round at a time.** The last round's models, textures, files and script tables go before the next round's are read, and before the menus or a movie take over.
+- **One round at a time.** The last round's models, textures, files, script tables and script code go before the next round's are read, and before the menus or a movie take over.
 - **Buffers sized to their use:** the display list, the stacks, a load's scratch memory, the option pages' tables, the stages' definitions and the layout's cache (blocks of what the disc holds and of the names read, not tables at their limits). The finale's song is opened only in a round heading for its finale.
 
 For debugging, `env.txt` beside `EBOOT.PBP` holds `KEY=VALUE` lines for the engine's environment variables, and `BUST_ARGS` there is the command line. For example, `BUST_ARGS=--battle --stage 2 --autoplay` starts a round directly.
@@ -160,7 +160,7 @@ In the port:
 In the engine:
 
 - **Movies without the second compression** in a quick pack: about 5 MB larger, and less work a second while they play.
-- **The PSP-1000.** The program's code and fixed tables take about 10 MB, the heap about 12 MB at the most (a round, or the title left through many turns of demo and opening movie) and the threads' stacks under 1 MB, within the first model's 24 MB. This is measured in the emulator; it has not run on a PSP-1000. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory".
+- **The PSP-1000.** The program's code and fixed tables take about 9 MB, the heap about 12 MB at the most (a round, or the title left through many turns of demo and opening movie) and the threads' stacks under 1 MB, within the first model's 24 MB. This is measured in the emulator; it has not run on a PSP-1000. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory".
 - **Netplay between two PSPs** over their ad hoc Wi-Fi. This needs a new connection type, since the PSP's network functions lack what the current ones use.
 
 Measurements and the driver's details are in the research record, [PSP.md](../../.claude/docs/engine/PSP.md).

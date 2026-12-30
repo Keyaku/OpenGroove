@@ -18,7 +18,7 @@ enum {
 	POOL_STEP = 16,
 	POOL_MAX = 512,
 	POOL_CLASSES = POOL_MAX / POOL_STEP,
-	POOL_SLAB = 64 * 1024,
+	POOL_SLAB = 16 * 1024,   /* small, so a round's blocks leave few slabs held by one that stays */
 };
 
 /* A slab's head, in the POOL_STEP bytes before its blocks. */

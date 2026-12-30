@@ -128,6 +128,7 @@ tex = 4 5
 ## The Lua runtime
 
 - One `lua_State` per run. Libraries: base, table, string, math, utf8, coroutine and `package` with `require` limited to the script roots; no `io`, `os` or native modules.
+- A `stages.*` or `effects.*` module lives as long as the round: it is taken out of the loaded ones when the round goes out, and its locals with it (`RESOURCES.md`, the Lua heap does not churn). A module whose state must outlast the round sets `M.kept = true`.
 - Errors are reported with the script's file and line and never abort the C core: a failed definition leaves the C default in place and the run continues.
 - Content is read once at startup into C structs, the registries. The hot paths never call Lua except for the behaviour hooks below. The state has a small-block allocator and the generational collector, run whole at the end of a round's load (`RESOURCES.md` mechanism 7).
 - Flow scripts (menus, automation) run as coroutines resumed once per main-loop iteration.

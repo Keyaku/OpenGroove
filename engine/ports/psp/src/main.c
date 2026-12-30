@@ -381,6 +381,30 @@ void __wrap_free(void *const p)
 	heap_give(p);
 }
 
+/* The toolchain's thread library (pthread-embedded) hands a thread's first function its parameters, three words in a block
+ * pthread_create made, and never frees them: 12 bytes left behind by every thread. The link routes its call for a new
+ * thread here (-Wl,--wrap): the thread starts in thread_first, which reads the words into its own frame, there as long as
+ * the thread is, and frees the block. The first function is one for every thread (pte_threadStart; the library's link-time
+ * optimised objects call it past a wrap of its own name). */
+typedef struct { void *thread; void *(*start)(void *); void *arg; } thread_parms;
+typedef int (*thread_entry)(void *parms);
+static thread_entry volatile g_thread_entry;
+
+static int thread_first(void *const parms)
+{
+	thread_parms own;
+	memcpy(&own, parms, sizeof own);
+	free(parms);
+	return g_thread_entry(&own);
+}
+
+int __real_pte_osThreadCreate(thread_entry entry, int stack, int priority, void *parms, SceUID *thread);
+__attribute__((used)) int __wrap_pte_osThreadCreate(thread_entry const entry, int const stack, int const priority, void *const parms, SceUID *const thread)
+{
+	g_thread_entry = entry;
+	return __real_pte_osThreadCreate(thread_first, stack, priority, parms, thread);
+}
+
 /* The live blocks summed by the address that asked for them: a line an asker, its blocks' bytes as the C library holds
  * them (malloc_usable_size) and their count. */
 static void live_report(void)
@@ -458,16 +482,16 @@ static void gaps_report(void)
 
 /* BUST_MEM_LOG=1: a line each time the heap's highest end has grown by 64 KiB since the last one, with the bytes in use
  * then and the block that lies highest (its bytes and who asked for it: what the end grew for), and a line when the
- * system refuses the heap more. BUST_MEM_LIVE=N: the live blocks by asker (live_report; the
- * addresses are for psp-addr2line) once, N seconds into the run. BUST_MEM_LIVE_TOP=N: the same once, when the heap's
+ * system refuses the heap more. BUST_MEM_LIVE=N[,N...]: the live blocks by asker (live_report; the addresses are for
+ * psp-addr2line) at each of those seconds into the run, the earliest first. BUST_MEM_LIVE_TOP=N: the same once, when the heap's
  * highest end first reaches N KiB (the blocks of a load's peak), and the heap's free runs then (gaps_report). */
 static int mem_log(void *const unused)
 {
 	(void)unused;
 	size_t told = 0;
 	size_t refused = 0;
-	char const *const live = getenv("BUST_MEM_LIVE");
-	Uint64 live_at = live ? SDL_GetTicks() + (Uint64)atoi(live) * 1000 : 0;
+	char const *live = getenv("BUST_MEM_LIVE");
+	Uint64 const start = SDL_GetTicks();
 	char const *const live_top = getenv("BUST_MEM_LIVE_TOP");
 	size_t live_over = live_top ? (size_t)atoi(live_top) << 10 : 0;
 	for (;;) {
@@ -483,8 +507,9 @@ static int mem_log(void *const unused)
 			refused = g_heap_refused;
 			bust_log("mem: the system refused the heap %u KiB more at %u KiB", (unsigned)(refused >> 10), (unsigned)(g_heap_end >> 10));
 		}
-		if (live_at && SDL_GetTicks() >= live_at) {
-			live_at = 0;
+		if (live && SDL_GetTicks() >= start + (Uint64)atoi(live) * 1000) {
+			live = strchr(live, ',');
+			live = live ? live + 1 : NULL;
 			live_report();
 		}
 		if (live_over && top >= live_over) {

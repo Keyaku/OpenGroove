@@ -1,6 +1,6 @@
 -- The title left alone: it idles into its demo, the demo plays to its own end, the logos and the opening movie follow,
 -- and the title comes back. Under the logos and the movie no round is held (the demo's went before them), nor any of its
--- scripts' instances (the Lua state holds a round's tables only while the round is held), and the movie's pictures make
+-- scripts' instances and code (the Lua state holds a round's only while the round is held), and the movie's pictures make
 -- no texture slots (a movie makes and frees a texture a picture: a freed slot is taken again).
 -- Each logo is skipped after 60 of its steps and the movie after 120.
 --   bust_a_groove --disc <disc> --auto scripts/auto/title_loop.lua   (tests/test_title_loop.c: uncapped, no vsync)
@@ -48,5 +48,6 @@ expect(instances == 0, "nor any of its scripts' instances (" .. instances .. ")"
 expect(first and last <= first + 2, "the movie's pictures make no texture slots (" .. tostring(first) .. " then " .. tostring(last) .. ")")
 expect(not state().held.round, "the title holds no round after it")
 expect(state().held.instances == 0, "nor a script's instance (" .. state().held.instances .. ")")
+expect(state().held.scripts <= scripts0 + 32, "nor its scripts' code (" .. scripts0 .. " KiB before the demo, " .. state().held.scripts .. " after it)")
 print(string.format("title loop: the scripts' state %d KiB in slabs of %d KiB before the demo, %d in %d after it", scripts0, pool0, state().held.scripts, state().held.script_pool))
 quit()

@@ -53,7 +53,8 @@ int main(void)
 	CHECK(bust_script_pool_bytes(s) == full, "a collection alone gives no slab back");
 	int const gone = bust_script_trim(s);
 	size_t const after = bust_script_pool_bytes(s);
-	CHECK(gone > 0 && after + (size_t)gone * 65536 == full, "the trim gives slabs back (%d of them, %zu bytes left)", gone, after);
+	size_t const slab = full - after ? (full - after) / (size_t)(gone > 0 ? gone : 1) : 1;
+	CHECK(gone > 0 && after + (size_t)gone * slab == full && full % slab == 0 && after % slab == 0, "the trim gives slabs back (%d of them, %zu bytes left)", gone, after);
 	CHECK(after <= rest + (1u << 19), "all but the slabs something still lies in (%zu at rest, %zu now)", rest, after);
 	CHECK(bust_script_run_string(s, "assert(kept[1][1] == 1 and kept[1][2] == '1' and kept[2][3].x == 20000 and x == 1)", "=kept"),
 		"what stayed is whole");

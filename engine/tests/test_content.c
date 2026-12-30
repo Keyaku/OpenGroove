@@ -268,6 +268,37 @@ int main(int const argc, char **const argv)
 		CHECK(differ == 0, "the parameters from the disc bytes equal the overlay's (%d differ)", differ);
 		CHECK(opens == 0, "no overlay is opened for them (%d opened)", opens);
 	}
+	/* the content read again under a round (a language change): a stage's definition and its blocks stay where they are, with
+	 * the same bytes, so what the round reads through them holds */
+	{
+		static bust_stage_def was[BUST_CONTENT_STAGES];
+		u8 *uv[BUST_CONTENT_STAGES] = { 0 };
+		bust_stage_def const *at[BUST_CONTENT_STAGES];
+		int blocks = 0, moved = 0, changed = 0;
+		for (int id = 0; id < BUST_CONTENT_STAGES; id++) {
+			at[id] = bust_content_stage_def(c, id);
+			was[id] = *at[id];
+			size_t const n = (size_t)was[id].floor.cols * was[id].floor.rows * 10;
+			if (was[id].floor.uv && (uv[id] = bust_alloc(n)) != NULL) {
+				memcpy(uv[id], was[id].floor.uv, n);
+			}
+			blocks += (was[id].floor.uv != NULL) + (was[id].cyclers != NULL) + (was[id].tables != NULL);
+		}
+		CHECK(bust_content_reload(a), "the content reads again");
+		for (int id = 0; id < BUST_CONTENT_STAGES; id++) {
+			bust_stage_def const *const d = bust_content_stage_def(c, id), *const w = &was[id];
+			if (id == 8) {   /* HIRO's file, written over above, is the disc's again: a floor where it had none */
+				CHECK(d == at[id] && !w->floor.uv && d->floor.uv && d->floor.cols > 0, "a stage whose counts changed has blocks of its new ones");
+				continue;
+			}
+			moved += d != at[id] || d->floor.uv != w->floor.uv || d->floor.clut_rows != w->floor.clut_rows || d->floor.bins != w->floor.bins
+				|| d->cyclers != w->cyclers || d->tables != w->tables;
+			changed += d->cycler_count != w->cycler_count || d->table_count != w->table_count || d->floor.cols != w->floor.cols || d->floor.rows != w->floor.rows
+				|| (uv[id] && memcmp(d->floor.uv, uv[id], (size_t)w->floor.cols * w->floor.rows * 10) != 0);
+			bust_free(uv[id]);
+		}
+		CHECK(blocks > 12 && !moved && !changed, "the stages' %d blocks stay where they were (%d stages moved, %d changed)", blocks, moved, changed);
+	}
 	remove("build/bust_test_content/stages/hiro.bdat");   /* the next run extracts again (the version file goes with it) */
 	remove("build/bust_test_content/version.bdat");
 	bust_assets_close(a);

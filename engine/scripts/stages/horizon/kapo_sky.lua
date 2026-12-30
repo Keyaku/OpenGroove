@@ -64,6 +64,7 @@ local changes = 0   -- the console's words so far: a list is written again after
 
 function M.console(args)
 	changes = changes + 1
+	M.kept = true   -- the choices made here last past the round (host.c round_modules_out)
 	local d = M.debug
 	local w = {}
 	for x in args:gmatch("%S+") do w[#w + 1] = x end

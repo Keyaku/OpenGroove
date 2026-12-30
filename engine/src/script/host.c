@@ -53,8 +53,34 @@ void bust_host_collect(void)
 	}
 }
 
+/* The stages' and the attacks' modules out of the loaded ones, so their code goes when no instance runs it: the state
+ * would hold every stage's a run has visited (72 KiB each on a 64-bit machine). One that says `kept` stays (the console's
+ * choices in it). The next round's load reads its own again (bust_host_make's require). */
+static void round_modules_out(lua_State *const L)
+{
+	if (lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE) == LUA_TTABLE) {
+		for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) {
+			char const *const name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+			if ((strncmp(name, "stages.", 7) && strncmp(name, "effects.", 8)) || !lua_istable(L, -1)) {
+				continue;
+			}
+			bool const kept = lua_getfield(L, -1, "kept") != LUA_TNIL && lua_toboolean(L, -1);
+			lua_pop(L, 1);
+			if (!kept) {
+				lua_pushnil(L);
+				lua_setfield(L, -4, name);   /* an entry of the table walked may be cleared */
+			}
+		}
+	}
+	lua_pop(L, 1);
+}
+
 void bust_host_round_out(void)
 {
+	lua_State *const L = bust_host_state();
+	if (L) {
+		round_modules_out(L);
+	}
 	bust_host_collect();
 	bust_script_trim(bust_content_runtime());
 }

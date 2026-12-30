@@ -18,7 +18,7 @@ bust_script *bust_script_create(char const *const *roots, int root_count);
 void bust_script_destroy(bust_script *s);
 
 /* The state's memory that holds free blocks alone goes back to the heap (script.c pool_trim): after a collection that
- * freed much (a round's instances). The count of the 64 KiB slabs given back. */
+ * freed much (a round's instances). The count of the slabs given back. */
 int bust_script_trim(bust_script *s);
 
 /* The bytes of the heap the state's small blocks are carved from (its slabs), in use or free. */

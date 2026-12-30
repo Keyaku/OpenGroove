@@ -87,6 +87,15 @@ int main(int const argc, char **const argv)
 		CHECK(lua("%s", same), "the list is the tiles', frame %d", f);
 	}
 
+	printf("test: the round's start\n");
+	/* the script's own init over stand-ins for the engine's sets: every tile goes into both, and the list they are made from
+	 * (128 KiB) is not kept through the round */
+	CHECK(lua("local mesh, scene, n = bust.mesh, bust.scene, 0 "
+		"bust.mesh = { node_vertices = function() return V end } "
+		"bust.scene = { quads = function() return {} end, billboards = function() return {} end, quad = function() n = n + 1 end, quad_off = function() end } "
+		"local self = { params = T.self.params } T.M.init(self, {}) bust.mesh, bust.scene = mesh, scene "
+		"return self.on and n == 512 and self.tiles == nil and self.unlit_set ~= nil and self.lit_set ~= nil"), "the tiles are in the sets, their list gone");
+
 	printf("test: the sparks\n");
 	lua("T.M.build(T.self, V) T.M.frame(T.self, { tier = 1, tick = 2 }, 2) return 0");
 	s64 const peak = lua("local peak = 0 for f = 0, 599 do T.M.frame(T.self, { tier = 1, tick = 4 + 2 * f }, 2) local n = 0 "

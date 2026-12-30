@@ -92,6 +92,8 @@ target_link_options(bust_a_groove PRIVATE -Wl,-u,pthread_once -Wl,-u,pthread_key
 
 # The heap's measure (ports/psp/src/main.c): the C library's _sbrk and its allocation calls go through the program's own
 target_link_options(bust_a_groove PRIVATE -Wl,--wrap=_sbrk -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=memalign -Wl,--wrap=aligned_alloc -Wl,--wrap=free)
+# The threads' library leaves a block behind each thread (ports/psp/src/main.c thread_first)
+target_link_options(bust_a_groove PRIVATE -Wl,--wrap=pte_osThreadCreate)
 
 # The whole program is optimised at the link where the toolchain can: a 333 MHz processor pays for every call between two
 # files (a face of the frame goes through five of them).

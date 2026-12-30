@@ -1008,6 +1008,8 @@ bool bust_content_extract_shared(bust_assets *assets, char const *const dir)
 		if (fl.present) {
 			bd_floor(f, &fl);
 		}
+		bust_free(fl.uv);
+		fl.uv = NULL;
 		if (lights.present) {
 			bd_lights(f, "lights", "the dancers' lights 1 and 2, then light 0 (the stage's): colour matrix, back colour, direction or e0 / e2", &lights);
 		}
