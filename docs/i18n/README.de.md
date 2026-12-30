@@ -24,6 +24,7 @@ Eine quelloffene Engine für **Bust a Groove**, das Tanz-Duell-Spiel von 1998 f�
 - [Screenshots](#screenshots)
 - [Unterstützte Discs](#unterstützte-discs)
 - [Systemvoraussetzungen](#systemvoraussetzungen)
+- [Portierungen auf andere Hardware](#portierungen-auf-andere-hardware)
 - [Erste Schritte](#erste-schritte)
 - [Steuerung](#steuerung)
 - [Probleme und Fragen](#probleme-und-fragen)
@@ -40,6 +41,7 @@ OpenGroove ist eine neue Engine, geschrieben nach der Untersuchung des Originals
 - **Drei Ausgaben**: die europäische, die amerikanische und die japanische, jede mit ihrem eigenen Tempo und Bildschirmaufbau. Englisch, Französisch, Deutsch, Italienisch und Spanisch auf der europäischen und der amerikanischen Disc.
 - **Standardmäßig der Originallook**: die Auflösung der Konsole, scharfe Pixel und Farb-Dithering. Einstellungen für höhere Auflösungen, Breitbild, eine ruhigere Projektion und höhere Bildraten.
 - **Drei Renderer**: Software, OpenGL und Vulkan, mit optionalen Shader-Effekten (Cel-Shading, ein Röhrenfernseher). Der Software-Renderer ist standardmäßig ausgeblendet, da er die CPU stark beansprucht, vor allem bei steigender Auflösung. Die Hardware-Renderer sind so programmiert, dass sie möglichst viel Arbeit der GPU überlassen.
+- **Zum Portieren gemacht**: Eine Plattformschicht hält die Unterschiede der einzelnen Geräte aus der Engine heraus und kann auch auf Grafikchips ohne Shader zeichnen. Eine PSP-Version ist in Arbeit ([Portierungen auf andere Hardware](#portierungen-auf-andere-hardware)).
 - **Jede Steuerung**: Tastatur, Maus, Touch und Controller, mit passenden Tastensymbolen und fast vollständig frei belegbar.
 - **Hervorhebung beim Drücken**: eine von Bust a Groove 2 inspirierte Option dimmt die bereits eingegebenen Schritte, damit die übrigen hervortreten.
 - **Sechs Speicherplätze**, mit automatischem Speichern.
@@ -96,8 +98,19 @@ Die Engine ist insgesamt gut optimiert und schafft 720p60 auf Smartphones von 20
 | macOS | Experimentell, nicht signiert | Apple M1 (8 GB) |
 | Android | Unterstützt (arm64, armv7, x86, x86-64) | GPD XD+ (Android 16, arm64, PowerVR) |
 | iOS | Experimentell, nicht signiert | iPhone 7 (iOS 15) |
+| PSP | In Arbeit, [selbst zu bauen](../manual/psp.md) | Nur im Emulator PPSSPP |
 
 Irgendwo ausprobiert, was hier nicht steht? Bitte schicke einen [Kompatibilitätsbericht](https://github.com/Keyaku/OpenGroove/issues/new?template=3_compatibility.yml), ob es läuft oder nicht. Berichte zu Intel-, NVIDIA-, Adreno- und Mali-Grafik sind besonders willkommen.
+
+## Portierungen auf andere Hardware
+
+Konsolen und Handhelds unterscheiden sich von Computern und Smartphones so, dass eine Portierung oft Teile des Spiels neu schreiben muss: ein Grafikchip ohne Shader, ein einzelner langsamer Prozessor, ein fester Bildschirm, keine Dateidialoge. OpenGroove fängt das in einer [Plattformschicht](../manual/porting.md) ab, sodass das Spiel selbst überall derselbe Code bleibt:
+
+- **Eine Portierung ist ein kleiner Ordner.** Sie beantwortet eine kurze Liste von Fragen zu ihrem Gerät, und der gemeinsame Code der Engine richtet sich nach den Antworten, ohne das Gerät zu nennen.
+- **Keine Shader nötig.** Die Engine bereitet jedes Bild vor, und die Portierung ergänzt einen Treiber, der es an den Grafikchip des Geräts weitergibt. Der Chip kann auch die 3D-Arbeit übernehmen.
+- **Sparsam mit Speicher und Prozessor.** Musik, Töne und Filme werden beim Abspielen dekodiert, und Spielstände werden im Hintergrund geschrieben.
+
+Die **PSP** ist die erste Portierung dieser Art: drei Quelldateien auf der gemeinsamen Engine. Im Emulator PPSSPP hält sie in den Duellen auf jeder Bühne 60 Bilder pro Sekunde, mit dem Prozessor bei 222 von möglichen 333 MHz. Auf einer echten PSP wurde sie noch nicht getestet. [Die PSP-Seite](../manual/psp.md) (auf Englisch) erklärt, wie man sie baut und startet und wie sie die Hardware nutzt.
 
 ## Erste Schritte
 

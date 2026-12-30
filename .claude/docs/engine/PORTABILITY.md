@@ -45,7 +45,7 @@ Behaviour that depends on a particular dancer or stage is a trait in `engine/scr
 
 ## The front end's art layout
 
-The front end draws the disc's own pictures at the original's positions, so its C holds archive names, entry numbers and coordinates: `app/frontend_draw.c` (24 archive names; the select's `sel_row[10]`, `vs_names[10]`, `entry[14]`, `pic_entry[12]`, emblems, the versus grid of 2 x 7), `app/hud_art.c`, `app/art_font.c` (the label art's words and rectangles). These are the disc's art, not content rules. The art is found by code (`bust_fe_slot_art` and its kin), a dancer or stage without art is a name plate, the 1P list scrolls and the versus grid pages. The text of the label art is `LANGUAGES.md`.
+The front end draws the disc's own pictures at the original's positions, whose archive names, entry numbers and coordinates are data (below). These are the disc's art, not content rules. The art is found by code (`bust_fe_slot_art` and its kin), a dancer or stage without art is a name plate, the 1P list scrolls and the versus grid pages. The text of the label art is `LANGUAGES.md`.
 
 - **Archives and entries.** Every front-end, option screen, Dance View, ASCII font, HUD sheet and window icon picture is read through the art set's `scripts/assets/art/<set>.bdat` (`intl.bdat`; `ja.bdat` holds the Japanese edition's differences and any key it lacks is read from `intl.bdat`; a mod's copy wins): `key = archive entry ...` (`script/page.c` `bust_art_entries`, `bust_art_archive`).
 - **Coordinates.** The screens' positions and sizes (the menus, the selects, the versus grid, the lists, the bar, the HUD, the option pages, the Dance View, the practice, the loading page, the intros' positions, the template screens, the touch buttons; the Japanese layouts in `layout/ja.bdat`) are `scripts/data/layout/*.bdat`, with anchors to the frame's edges and a fit for frames narrower than 4:3 (`LAYOUT.md`). `art_font.c`'s windows are `assets/art/intl.bdat` `[font_header]` / `[font_row]`.
@@ -54,7 +54,7 @@ The front end draws the disc's own pictures at the original's positions, so its 
 
 ## Edition branches
 
-The edition's record (`REGIONS.md` "The edition record": `bust_edition_get()`, `bust_art_ja()`) answers every edition test outside `region.[ch]`; only `region.[ch]` names an edition. The Japanese layouts (`frontend_draw.c` `sel_row_ja`, `vs_names_ja`, `menu_row_ja`, the option and Dance View address set in `extract_ui.c`) are the art set's tables ("The front end's art layout" above).
+The edition's record (`REGIONS.md` "The edition record": `bust_edition_get()`, `bust_art_ja()`) answers every edition test outside `region.[ch]`; only `region.[ch]` names an edition. The Japanese layouts (`scripts/data/layout/ja.bdat`; the option and Dance View address set in `extract_ui.c`) are the art set's tables ("The front end's art layout" above).
 
 - The Japanese disc's file names are the edition record's `path_alias` table (`format/lang.c` holds none; they stay C because the disc is read through them before any content exists).
 - The XA song tables are the content's `music.bdat`, read from the edition's EXE (`formats/Audio.md` "The engine's side"); `format/xa.c` keeps PAL's as the default before the content loads.

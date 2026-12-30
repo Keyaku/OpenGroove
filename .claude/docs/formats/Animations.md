@@ -1,6 +1,6 @@
 # Dancer animation: clip set, codec, names and the alternate chains
 
-The per-character animation set of the original game: the Dance View taxonomy and the clip budget, the delta-coded clip stream in entry 1 of a character's `P_<CODE>A2.DFS`, how move ids map to clips, playback speed, and the second root of a dancer's rig (the alternate hands and bodies). The decoder is `tools/mesh/extract_char_anim.py`; `tools/formats/decode_cels.py` is a first-pass reader whose plain-s8 delta read mis-decodes the escape codes. The mesh in entry 0 is in `formats/Meshes.md`. Character codes are the file codes (`FRIE`, ...; `.claude/docs/mechanics/Runs.md` "The dancer id").
+The per-character animation set of the original game: the Dance View taxonomy and the clip budget, the delta-coded clip stream in entry 1 of a character's `P_<CODE>A2.DFS`, how move ids map to clips, playback speed, and the second root of a dancer's rig (the alternate hands and bodies). The decoder is `tools/mesh/extract_char_anim.py`. A plain s8 read of the deltas mis-decodes the escape codes. The mesh in entry 0 is in `formats/Meshes.md`. Character codes are the file codes (`FRIE`, ...; `.claude/docs/mechanics/Runs.md` "The dancer id").
 
 ## Dance View clip set
 
@@ -160,7 +160,7 @@ A clip's action events (clip header `{type 1, frame, arg}`, `decomp/e_8002f628_d
 - In the HEAT-vs-HIRO dumps HIRO's node 17 has child 24 at vsync 700 (shadow entry 13 = 24) and 18 at 1000 and 1300.
 - A swapped-in node takes the default child's local transform (translation and clip rotation): HIRO's node 24 sits under node 17 at (-100, -6725, 48) against node 18's rest (-88, -6775, 0), within the RAM matrices' precision. The chain's own rest translations are a display row (x steps of -9790), not wrist offsets.
 
-The hooks were read in r2 from the dumps (HIRO P2 hook `0x801dec78`, HEAT P1 hook `0x801dc314`) and the hooks of all eleven dancers run in the emulator. The whole table is the content scripts' `hand_swaps` section (eleven dancers; SYOW, PET and SHOP have no hand commands), computed by `engine/src/extract/extract_dancer.c` (the port of `tools/mesh/gen_hand_swaps.py`) and applied with the dancer scripts' `shadow_writes`; `engine/tests/test_stretch.c` measures the swapped poses and finds no stretched face.
+The hooks were read in r2 from the dumps (HIRO P2 hook `0x801dec78`, HEAT P1 hook `0x801dc314`) and the hooks of all eleven dancers run in the emulator. The whole table is the content scripts' `hand_swaps` section (eleven dancers; SYOW, PET and SHOP have no hand commands), computed by `engine/src/extract/extract_dancer.c` and applied with the dancer scripts' `shadow_writes`; `engine/tests/test_stretch.c` measures the swapped poses and finds no stretched face.
 
 ### SYOW's alternate body chain
 

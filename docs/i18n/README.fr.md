@@ -24,6 +24,7 @@ Un moteur libre pour **Bust a Groove**, le jeu de combat de danse sorti sur Play
 - [Captures d'écran](#captures-décran)
 - [Disques pris en charge](#disques-pris-en-charge)
 - [Configuration requise](#configuration-requise)
+- [Portages sur d'autres machines](#portages-sur-dautres-machines)
 - [Pour commencer](#pour-commencer)
 - [Commandes](#commandes)
 - [Problèmes et questions](#problèmes-et-questions)
@@ -40,6 +41,7 @@ OpenGroove est un nouveau moteur écrit à partir de l'étude de l'original. Il 
 - **Trois éditions** : européenne, américaine et japonaise, chacune à sa propre vitesse et avec sa propre mise en page. Anglais, français, allemand, italien et espagnol sur les disques européen et américain.
 - **L'aspect d'origine par défaut** : la résolution de la console, des pixels nets et le tramage des couleurs. Des réglages pour des résolutions plus élevées, l'écran large, une projection plus douce et des fréquences d'image plus élevées.
 - **Trois moteurs de rendu** : logiciel, OpenGL et Vulkan, avec des effets de shader facultatifs (cel shading, un téléviseur cathodique). Le rendu logiciel est masqué par défaut, car il sollicite beaucoup le processeur, surtout quand la résolution augmente. Les moteurs de rendu matériels sont programmés pour laisser le plus de travail possible au GPU.
+- **Conçu pour être porté** : une couche plateforme garde les différences de chaque machine hors du moteur et permet de dessiner sur des puces graphiques sans shaders. Une version PSP est en cours ([Portages sur d'autres machines](#portages-sur-dautres-machines)).
 - **Toutes les commandes** : clavier, souris, écran tactile et manettes, avec les icônes de boutons correspondantes et une configuration presque complète.
 - **Surbrillance à la saisie** : une option inspirée de Bust a Groove 2 atténue les pas déjà saisis, pour que ceux qui restent ressortent.
 - **Six emplacements de sauvegarde**, avec sauvegarde automatique.
@@ -96,8 +98,19 @@ Dans l'ensemble, le moteur est bien optimisé et capable de tourner en 720p60 su
 | macOS | Expérimental, non signé | Apple M1 (8 GB) |
 | Android | Pris en charge (arm64, armv7, x86, x86-64) | GPD XD+ (Android 16, arm64, PowerVR) |
 | iOS | Expérimental, non signé | iPhone 7 (iOS 15) |
+| PSP | En cours, [à compiler soi-même](../manual/psp.md) | Émulateur PPSSPP seulement |
 
 Vous l'avez essayé ailleurs que dans cette liste ? Envoyez un [rapport de compatibilité](https://github.com/Keyaku/OpenGroove/issues/new?template=3_compatibility.yml), que cela fonctionne ou non. Les rapports avec des graphismes Intel, NVIDIA, Adreno et Mali sont particulièrement bienvenus.
+
+## Portages sur d'autres machines
+
+Les consoles, de salon ou portables, diffèrent d'un ordinateur ou d'un téléphone d'une façon qui oblige souvent un portage à réécrire des parties du jeu : une puce graphique sans shaders, un seul processeur lent, un écran fixe, pas de sélecteur de fichiers. OpenGroove s'en charge dans une [couche plateforme](../manual/porting.md), et le jeu reste donc le même code partout :
+
+- **Un portage est un petit dossier.** Il répond à une courte liste de questions sur sa machine, et le code commun du moteur s'adapte aux réponses sans jamais nommer la machine.
+- **Pas besoin de shaders.** Le moteur prépare chaque image, et le portage ajoute un pilote qui la transmet à la puce graphique de la machine. Celle-ci peut aussi se charger du travail 3D.
+- **Léger en mémoire et en calcul.** La musique, les sons et les vidéos sont décodés au fil de la lecture, et les sauvegardes sont écrites en arrière-plan.
+
+La **PSP** est le premier portage réalisé ainsi : trois fichiers source par-dessus le moteur commun. Dans l'émulateur PPSSPP, il tient 60 images par seconde en duel dans toutes les scènes, avec le processeur à 222 MHz sur les 333 possibles. Il n'a pas encore été testé sur une vraie PSP. [La page PSP](../manual/psp.md) (en anglais) explique comment le compiler, le lancer, et comment il utilise la machine.
 
 ## Pour commencer
 

@@ -27,7 +27,7 @@ Content and flow live outside the C core: data in `.bdat` files, behaviour in Lu
 
 ## Module map
 
-`engine/src/` has eleven directories. `util/` depends on nothing, and `gfx/` includes only `util/` and `format/`; the program in `app/` ties the rest together.
+`engine/src/` has thirteen directories. `util/` depends on nothing, and `gfx/` includes only `util/`, `format/` and the light state in `model/light.h`; the program in `app/` ties the rest together.
 
 | Directory | Role | Main files |
 |---|---|---|
@@ -41,9 +41,11 @@ Content and flow live outside the C core: data in `.bdat` files, behaviour in Lu
 | `emu/` | a MIPS R3000A interpreter and an overlay loader: runs a stage's, a dancer's or a front-end overlay's own function on a blank machine at extraction time, with calls into the executable stubbed or run natively | `mips.c`, `overlay.c` |
 | `pack/` | the asset pack (`.bustpak`) reader and writer, and the codecs it uses: inflate and deflate, PNG, JPEG, FLAC, CRC-32, the zip reader for mods | `pack.c`, `inflate.c`, `deflate.c`, `png.c`, `jpeg.c`, `flac.c`, `zip.c`, `texture_png.c` |
 | `platform/` | SDL3: the window and its GL or Vulkan surface, the present, the audio device, the controllers and touch, the clock and the frame wait; the Android and iOS start-up; the debug control socket and watchdog | `sdl.c`, `pad.c`, `android.c`, `ios.c`, `debugd.c` |
+| `net/` | netplay: sockets, the session and its input synchronisation's transport, finding the other player (LAN, Bluetooth, DHT, a rendezvous server), port forwarding ([netplay](netplay.md)) | `session.c`, `link.c`, `discover.c`, `dht.c`, `rendezvous.c`, `portmap.c`, `sock.c` |
+| `cheevos/` | RetroAchievements: the rcheevos client, the console memory it is served and its HTTP requests ([retroachievements](retroachievements.md)) | `cheevos.c`, `cheevos_http.c` |
 | `app/` | the program: the main loop, the battle loop and the round's setup, the run, the round loader, the scene, the projection and the camera, the screens (front end drawing, option pages, settings, slots, practice, Dance View, credits, loading page, movies), the HUD, the settings and save slots, the mixer, the fonts and icons, the debug console, the first-start disc window, the machine's graphics chip as the loop drives it | `main.c`, `chip.c`, `battle.c`, `battle_setup.c`, `run.c`, `round_loader.c`, `scene.c`, `projection.c`, `camera.c`, `clip.c`, `view.c`, `frontend_draw.c`, `hud.c`, `settings.c`, `slots.c`, `mixer.c`, `fmv.c`, `console.c`, `disc_setup.c` |
 
-A machine that is no desktop computer has a folder of its own in `engine/ports/` (`android/`, `ios/`, `psp/`): its build and packaging, and in its `src/` a header of its answers to the questions the general code asks about a machine (`util/machine.h`: whether it is a phone, how many processors, what an absolute path looks like, whether there is one window, a keyboard, usable sockets). What a machine is like is asked there and of no compiler's macro. A system's own interface is another matter: the code that calls Windows, Linux, Apple's systems or Android tests the compiler's macro where it calls, so the phones' system code lives in `src/` beside the desktops'. A machine without such an interface keeps all of its code in its folder: the PSP's start-up and the driver of its graphics chip are `engine/ports/psp/src/`, `src/` names no PSP, and only the PSP's build compiles that folder ([ARCHITECTURE.md](../../.claude/docs/engine/ARCHITECTURE.md "A machine's port")).
+A machine that is not a desktop computer has a folder of its own in `engine/ports/` (`android/`, `ios/`, `psp/`), with its build, its packaging and its answers to the questions the shared code asks about a machine (`util/machine.h`). Shared code asks those questions instead of naming a machine. [Porting](porting.md) describes this platform layer and how to add a machine.
 
 Beside `src/`, `engine/scripts/` holds the engine's own content (data tables, menus, layouts, translations, stage and effect scripts, shader effects, automation scripts) and ships with the program.
 
@@ -211,11 +213,18 @@ The game runs on one thread. Other threads do work with a fixed hand-over point:
 
 | Thread | Work | Hand-over |
 |---|---|---|
-| main | the loop: input, the ticks, the scripts, the scene, the renderer's submissions, every GL and Vulkan call, texture uploads, the round's build | |
+| main | the loop: input, the ticks, the scripts, the scene, the renderer's submissions, every GL call, the Vulkan calls but the submissions, texture uploads, the round's build | |
 | audio (SDL's callback) | the mixer: the voices and the music's decode from its ring | the mixer's lock; the callback records the music's position and time for the heard clock |
 | round loader (SDL thread) | the round's archives and song read ahead while the loading page draws | an atomic `done` flag; the main thread builds the round when it is set |
 | worker pool (`util/pool.c`) | the software rasteriser's bands; the mesh pass's pieces on a slow processor (up to four threads, the caller among them) | the caller takes jobs too and returns when all are done; the result is the one a single thread makes |
-| Vulkan pipeline warm-up | the mesh pipelines compiled during a round's load | joined before the round is built |
+| song reader (`format/music.c`) | the song's sectors, read and made ahead of the audio callback | the source's lock; the sectors made ahead |
+| movie reader (`format/str.c`) | a movie's sectors, a window at a time | the windows, filled before the frames are decoded from them |
+| save writer (`app/slots.c`) | the save files written while the game runs | joined before anything else reads or writes the save folder |
+| texture upscaling (`util/jobs.c`) | the upscaled planes of the stage's and dancers' textures | finished work taken back by the main thread |
+| Vulkan submit | the frame's submissions and presents (`BUST_VK_THREAD=0` makes them on the main thread) | a queue; the main thread waits before it touches what a posted submission uses |
+| shader compile (`app/shaders.c`) | shader effects built without holding the frame | taken by the main thread when ready |
+| network helpers | port mapping, the DHT's bootstrap names, the RetroAchievements requests | results read by the main loop |
+| Vulkan pipelines | the mesh pipelines compiled during a round's load; a variant first asked for mid-round, one at a time | the warm-up is joined before the round is built; a late pipeline is taken when ready |
 | import | the mobile ports' game-data import: an image extracted and packed, or a pack copied | a status read each pass |
 | debug (`platform/debugd.c`) | the control socket and the stall watchdog, in debug builds or with `--console` | commands run on the main loop |
 
@@ -261,7 +270,7 @@ The engine keeps four budgets with the original assets (no mods, no custom shade
 | CPU | the GPU does the rendering work; the CPU keeps only what must run there or what it does better (the rules, the scripts, the sort); per-vertex, per-face and per-pixel work belongs to the GPU, and a frame bound by the CPU on a GPU back end is a fault to find |
 | GPU | at PS1 (ORIGINAL) settings a frame costs about what the console's did, plus what the engine adds (Lua); a higher resolution or colour depth runs as fast as the hardware allows |
 | memory | under 100 MB for what the engine itself holds, RAM and VRAM together; over 50 MB is already suspect; the graphics driver's own libraries and heap are not counted unless the engine's calls inflate them |
-| storage | a load under 1 s, read in one sequential read per asset or per round's group of assets, off the main thread; only a song streams; writes only for settings, saves and graphics caches, and seldom; a pack of the original assets under 500 MB |
+| storage | a load under 1 s, read in one sequential read per asset or per round's group of assets, off the main thread; only songs and movies stream; writes only for settings, saves and graphics caches, and seldom; a pack of the original assets under 500 MB |
 
 What the engine does to stay within them:
 

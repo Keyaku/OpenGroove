@@ -13,7 +13,7 @@ make test-nodata                          # the tests that need no game data
 BUST_BATTLE_RAM=../proprietary/re/SCES01313_battle_ram.bin make test DISC=<disc tree>
 ```
 
-- `make test` builds the game's binary as well as the tests (a build break in `main.c` must fail the suite), then runs every test and fails when any does. It also runs the GL tests twice, with `BUST_GLES=1` and `BUST_GLES=2`, and the Vulkan tests once more with `BUST_VK_SHC=1`, which draws with the back end's own shaders compiled by the engine's shader compiler instead of the SPIR-V the build carries. A full run takes about ten minutes.
+- `make test` builds the game's binary as well as the tests (a build break in `main.c` must fail the suite), then runs every test and fails when any does. The tests run side by side, a job per processor unless `-j` says otherwise, each in its own scratch directories with its log in `build/test-run/NAME/log`. The OpenGL test also runs under OpenGL ES 3.0 (`BUST_GLES=1`), ES 2.0 (`BUST_GLES=2`) and the lite pipeline (`BUST_GL_LITE=1`), and the Vulkan and GPU mesh tests once more with `BUST_VK_SHC=1`, which draws with the back end's own shaders compiled by the engine's shader compiler instead of the SPIR-V the build carries.
 - `make test-nodata` runs every test that does not read the disc, its extracted content or the battle RAM. Each of them passes on a machine with no game data at all; this is what CI runs. The data-dependent tests are listed in `DATA_TESTS` in `engine/Makefile`.
 - `DISC` is the disc tree: the directory holding `BIN1/`, `DFS1/`, `PLAYER1E/`, `PLAYER2/`, `PLAYER3E/`, `PLAYER4/`, `STAGEE/`, `XA/`, `STR/` and the boot file. Its `XA/` and `STR/` files must be the raw 2352-byte sectors: `tools/formats/xa_raw_extract.py` writes them from a `.bin`. With the cooked ISO's 2048-byte files the music tests fail or play 1.125 times too fast.
 - A test that lacks its data skips and says so, or fails when the data it was given is wrong. A green run needs the data in place.
@@ -111,7 +111,7 @@ SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen BUST_STRICT_DATA=1 timeout 120 \
 
 Compare shots by numbers: read the PNGs with a script and count pixels, take block means, measure a box or a correlation. A picture is never judged by eye in an automated check.
 
-- Captures are not fully deterministic across runs: the same binary can give a different frame about one run in four. Take two captures before calling a difference real.
+- Captures are not fully deterministic across runs: the same binary can give a different frame from one run to the next. Take two captures before calling a difference real.
 - `state().draw.<group>` in an automation script is `{ x0, y0, x1, y1, cx, cy, n }` for each draw group drawn in the last frame (`stage`, `floor`, `shadow1` and `shadow2`, `dancer1` and `dancer2`, `companion1` and `companion2`, `effects`, `hud`). It measures a frame's pieces without reading a picture.
 - `BUST_POLY_DUMP=FILE` writes the frame's scene polygons (texture, palette row, blend, corners with uv and colour), with `G <group>` lines between groups. `tools/dev/polydump.py DUMP...` prints each group's count, box, centroid and most used textures; several dumps (an automation's `shot()` sequence with `BUST_POLY_DUMP=auto`) give a track over time.
 - Against a real RAM dump of the same view, `tools/stage/match_stage_packets.py RAM POLYS <reference>` matches the engine's polygons to the real stage packets by screen position.

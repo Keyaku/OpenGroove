@@ -80,7 +80,7 @@ The engine's README ([`../engine/README.md`](../engine/README.md)) covers buildi
 - [`NETPLAY.md`](engine/NETPLAY.md): two devices in one versus round: what they agree on, the session, the messages, the transports (UDP, streams, Bluetooth, the rendezvous), the app.
 - [`RETROACHIEVEMENTS.md`](engine/RETROACHIEVEMENTS.md): the original game's RetroAchievements in casual mode: the rules a port follows, the disc's hash, the console's memory served to rcheevos, the memory map (each address the set reads, from the engine's state, checked against the real game's), the client.
 - [`ANDROID.md`](engine/ANDROID.md), [`IOS.md`](engine/IOS.md): the Android and iOS ports.
-- [`PSP.md`](engine/PSP.md): the PSP build (starts and plays a round in an emulator, drawn by the PSP's graphics chip through the fixed-function pipeline's driver, below playing speed), the driver, and what was measured there.
+- [`PSP.md`](engine/PSP.md): the PSP build (starts and plays a round in an emulator, drawn by the PSP's graphics chip through the fixed-function pipeline's driver), the driver, and what was measured there.
 
 ## Tools
 

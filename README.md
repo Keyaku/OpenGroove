@@ -24,6 +24,7 @@ An open-source engine for **Bust a Groove**, the 1998 PlayStation dance-battle g
 - [Screenshots](#screenshots)
 - [Supported discs](#supported-discs)
 - [System requirements](#system-requirements)
+- [Ports to other hardware](#ports-to-other-hardware)
 - [Getting started](#getting-started)
 - [Controls](#controls)
 - [Problems and questions](#problems-and-questions)
@@ -40,6 +41,7 @@ OpenGroove is a new engine written from the study of the original. It reads the 
 - **Three editions**: European, American and Japanese, each at its own speed and layout. English, French, German, Italian and Spanish on the European and American discs.
 - **The original look by default**: the console's resolution, sharp pixels and dithering. Settings for higher resolutions, widescreen, smoother projection and higher frame rates.
 - **Three renderers**: software, OpenGL and Vulkan, with optional shader effects (cel shading, a CRT television). Software renderer is hidden by default, as it is CPU intensive especially when scaling with resolution. Hardware renderers are programmed to leave as much work as possible to the GPUs.
+- **Made to be ported**: a platform layer keeps each machine's differences out of the engine and can draw on graphics chips that have no shaders. A PSP build is in progress ([Ports to other hardware](#ports-to-other-hardware)).
 - **Any controls**: keyboard, mouse, touch and game controllers, with matching button icons and near-full remapping.
 - **Highlight as you press**: an option inspired by Bust a Groove 2 dims the steps you have already entered, so the ones left stand out.
 - **Six save slots**, with autosave.
@@ -96,8 +98,19 @@ The engine in general is well-optimized, being capable to run at 720p60 on 2016 
 | macOS | Experimental, unsigned | Apple M1 (8 GB) |
 | Android | Supported (arm64, armv7, x86, x86-64) | GPD XD+ (Android 16, arm64, PowerVR) |
 | iOS | Experimental, unsigned | iPhone 7 (iOS 15) |
+| PSP | Work in progress, [built from source](docs/manual/psp.md) | PPSSPP emulator only |
 
 Tried it somewhere not listed? Please file a [compatibility report](https://github.com/Keyaku/OpenGroove/issues/new?template=3_compatibility.yml), whether it works or not. Reports with Intel, NVIDIA, Adreno and Mali graphics are especially welcome.
+
+## Ports to other hardware
+
+Consoles and handhelds differ from a computer or a phone in ways that usually force a port to rewrite parts of a game: a graphics chip without shaders, one slow processor, a fixed screen, no file dialogs. OpenGroove handles these in a [platform layer](docs/manual/porting.md), so the game itself stays the same code everywhere:
+
+- **A port is a small folder.** It answers a short list of questions about its machine, and the shared engine code adapts to the answers without naming the machine.
+- **No shaders needed.** The engine prepares each frame, and the port adds a driver that passes it to the machine's graphics chip. The chip can also take over the 3D work.
+- **Light on memory and processor.** Music, sounds and movies are decoded as they play, and saves are written in the background.
+
+The **PSP** is the first port built this way: three source files on top of the shared engine. In the PPSSPP emulator it holds 60fps in rounds on every stage, with the processor at 222 MHz out of a possible 333. It has not been tested on a real PSP yet. [The PSP page](docs/manual/psp.md) explains how to build and run it, and how it uses the hardware.
 
 ## Getting started
 

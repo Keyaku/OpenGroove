@@ -24,6 +24,7 @@ Un motore open source per **Bust a Groove**, il gioco di sfide di ballo uscito p
 - [Schermate](#schermate)
 - [Dischi supportati](#dischi-supportati)
 - [Requisiti di sistema](#requisiti-di-sistema)
+- [Port su altro hardware](#port-su-altro-hardware)
 - [Per iniziare](#per-iniziare)
 - [Comandi](#comandi)
 - [Problemi e domande](#problemi-e-domande)
@@ -40,6 +41,7 @@ OpenGroove è un nuovo motore scritto a partire dallo studio dell'originale. Leg
 - **Tre edizioni**: europea, americana e giapponese, ciascuna con la propria velocità e la propria impaginazione dello schermo. Inglese, francese, tedesco, italiano e spagnolo sui dischi europeo e americano.
 - **L'aspetto originale come impostazione predefinita**: la risoluzione della console, pixel nitidi e il dithering dei colori. Impostazioni per risoluzioni più alte, schermo panoramico, una proiezione più stabile e frequenze di aggiornamento più alte.
 - **Tre renderer**: software, OpenGL e Vulkan, con effetti shader facoltativi (cel shading, un televisore a tubo catodico). Il renderer software è nascosto per impostazione predefinita, perché impegna molto la CPU, soprattutto al crescere della risoluzione. I renderer hardware sono programmati per lasciare alla GPU più lavoro possibile.
+- **Pensato per i port**: un livello di piattaforma tiene fuori dal motore le differenze di ogni macchina e può disegnare su chip grafici senza shader. Una versione per PSP è in lavorazione ([Port su altro hardware](#port-su-altro-hardware)).
 - **Qualsiasi comando**: tastiera, mouse, tocco e controller, con le icone dei tasti corrispondenti e la riassegnazione quasi completa.
 - **Evidenziazione mentre premi**: un'opzione ispirata a Bust a Groove 2 attenua i passi già inseriti, così risaltano quelli che restano.
 - **Sei slot di salvataggio**, con salvataggio automatico.
@@ -96,8 +98,19 @@ Nel complesso il motore è ben ottimizzato, capace di girare a 720p60 su smartph
 | macOS | Sperimentale, non firmato | Apple M1 (8 GB) |
 | Android | Supportato (arm64, armv7, x86, x86-64) | GPD XD+ (Android 16, arm64, PowerVR) |
 | iOS | Sperimentale, non firmato | iPhone 7 (iOS 15) |
+| PSP | In lavorazione, [da compilare](../manual/psp.md) | Solo l'emulatore PPSSPP |
 
 L'hai provato su qualcosa che qui non c'è? Invia un [rapporto di compatibilità](https://github.com/Keyaku/OpenGroove/issues/new?template=3_compatibility.yml), che funzioni o no. I rapporti con grafica Intel, NVIDIA, Adreno e Mali sono particolarmente benvenuti.
+
+## Port su altro hardware
+
+Le console, da casa o portatili, sono diverse da un computer o da uno smartphone in modi che spesso costringono un port a riscrivere parti del gioco: un chip grafico senza shader, un solo processore lento, uno schermo fisso, nessuna finestra per scegliere i file. OpenGroove se ne occupa in un [livello di piattaforma](../manual/porting.md), così il gioco resta lo stesso codice ovunque:
+
+- **Un port è una piccola cartella.** Risponde a un breve elenco di domande sulla sua macchina, e il codice comune del motore si adatta alle risposte senza mai nominarla.
+- **Non servono shader.** Il motore prepara ogni immagine e il port aggiunge un driver che la passa al chip grafico della macchina. Il chip può occuparsi anche del lavoro 3D.
+- **Leggero su memoria e processore.** Musica, suoni e filmati vengono decodificati durante la riproduzione, e i salvataggi vengono scritti in background.
+
+La **PSP** è il primo port realizzato così: tre file sorgente sopra il motore comune. Nell'emulatore PPSSPP mantiene 60 fps nelle sfide su ogni palco, con il processore a 222 MHz sui 333 possibili. Non è ancora stato provato su una vera PSP. [La pagina sulla PSP](../manual/psp.md) (in inglese) spiega come compilarlo e avviarlo, e come usa l'hardware.
 
 ## Per iniziare
 

@@ -1,6 +1,6 @@
 # OpenGroove engine manual
 
-OpenGroove is an engine for Bust a Groove (PlayStation, 1998). It reads the game's data from the player's own disc and runs it on current systems: the desktop (Linux, Windows, macOS), Android and iOS, with an OpenGL or a Vulkan renderer.
+OpenGroove is an engine for Bust a Groove (PlayStation, 1998). It reads the game's data from the player's own disc and runs it on current systems: the desktop (Linux, Windows, macOS), Android and iOS, with an OpenGL or a Vulkan renderer, and through a platform layer on other hardware (a PSP build is in progress).
 
 This manual describes the engine: how to build and run it, how it is organised, how its content and scripts work, and how to extend it with mods. It describes the engine as it is now.
 
@@ -22,5 +22,7 @@ The research behind the engine (how the original game works, its file formats, i
 | [Modding](modding.md) | What a mod is and can bring, the example mod, checking and packing a mod, the rules a mod follows. |
 | [Testing](testing.md) | The test suite and its oracles, headless runs, frame shots as data, automation, tracing, the debug console, the CI checks. |
 | [Platforms](platforms.md) | The desktop, Android and iOS, controllers and touch, what differs per platform. |
+| [Porting](porting.md) | The platform layer: a port's folder, the questions it answers, drawing on a chip without shaders, adding a machine. |
+| [PSP](psp.md) | Building and running the PSP port, its processor clocks, how it uses the hardware, possible improvements. |
 | [RetroAchievements](retroachievements.md) | The site's achievements on the player's account: the login, the page, which discs and systems, the runs that earn nothing. |
 | [Netplay](netplay.md) | Two devices in one versus round: Bluetooth, the local network, the internet, the rendezvous server, how the devices stay together. |

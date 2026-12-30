@@ -26,19 +26,17 @@ pcsx-redux runs the disc headless and is the source of truth for anything the st
 
 | Script | What it does |
 |---|---|
-| `boot_probe.lua`, `bp_probe.lua`, `bp_probe2.lua` | does the CPU run, do breakpoints fire, can the debugger be enabled at runtime |
 | `select_probe.lua` | taps through to the select and logs `mode`, the select's state words and the view origins |
 | `select_intro_probe.lua` | reaches the 1P select, stops tapping, logs the intro words every vsync (`decomp/overlay_select.md` "The intro") and writes the 2 MB RAM at the end (the input of `tools/overlay/select_offsets.py`) |
 | `select2p_dump.lua` | reaches the versus select and dumps the 2 MB RAM |
 | `dancer_probe.lua` | picks a dancer (`DANCER_SLOT`, `DANCER_UNLOCK`) and writes the player-1 CharStruct's node map (`+0x36b4`), shadow list (`+0x36d2`) and head nodes |
 | `pair_probe.lua` | the four char-struct slots (`0x800693e8..f4`): kind, side, flag5, root position |
-| `gte_dump.lua`, `gte_locate.py`, `light_model.py`, `light_analyze.py` | dump the GTE registers and RAM at a vsync, find where a matrix lives in RAM, and check a model of NCDS/NCDT against sampled ops |
-| `light_probe.lua`, `light_trace.lua`, `cop2_census.lua` | breakpoints on the light pass's cop2 ops; the light state over time; a census of cop2 instructions |
+| `gte_dump.lua`, `gte_locate.py`, `light_model.py` | dump the GTE registers and RAM at a vsync, find where a matrix lives in RAM, and check a model of NCDS/NCDT against sampled ops |
+| `light_probe.lua`, `light_trace.lua` | breakpoints on the light pass's cop2 ops; the light state over time |
 | `make_state.lua`, `loadstate.lua` | save-state writer and loader (loading froze the emulation after about 40 frames: re-boot instead) |
 | `battle_vram_probe.lua` | taps to the 1P dancer select (mode 12), confirms the default dancer and, once the ladder battle runs (mode 14), writes the VRAM (1024 x 512 x 16 bit) and the RAM at chosen battle frames (`PROBE_FRAMES`, `PROBE_MODE`, `PROBE_OUT`); `vram_to_png.py` turns a dump into the displayed frame |
 | `select2p_probe.lua` | reaches the versus select (main menu item 1, pad 2 connected at runtime), logs its state words at every vsync and dumps the RAM over a frame range (`PROBE_AFTER`, `PROBE_DUMP_FROM` / `PROBE_DUMP_TO`, `PROBE_P1` / `PROBE_P2`; the input of `tools/overlay/select_frame.py --ovl SELECT2P`) |
 | `dump_split.py` | cuts a `battle_dump.lua` capture (`dump.bin` + `dump.txt`) into another region list's layout, so a replay test written for that `BD_REGIONS` reads it |
-| `gte_scan.py` | scans the EXE for COP2/GTE instructions radare2 cannot decode (`ctc2`, `mtc2` / `mfc2`, `lwc2` / `swc2`, the GTE command ops) to locate the pose-compose path |
 | `battle_dump.lua` | a 1P battle on `BD_STAGE` with chosen RAM regions written every battle frame (the header comment lists regions, score holding and pokes); details below |
 
 `battle_dump.lua` options:
