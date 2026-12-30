@@ -507,8 +507,16 @@ static bool write_ui(bust_ui_def const *const u, char const *const dir)
 /* frontend.bdat: the frontend's fonts, the Dance View's tables and the option screen's pages (extract_ui.c). */
 static bool extract_ui(bust_assets *assets, char const *const dir)
 {
-	bust_ui_def *const u = bust_calloc(1, sizeof *u);   /* large (the option screen's sprites): the extraction's alone */
-	bool const ok = u && bust_extract_ui(assets, u) && write_ui(u, dir);
+	/* the option pages' tables at their limits (0.7 MB): the extraction's alone */
+	bust_ui_def *const u = bust_calloc(1, sizeof *u);
+	if (u) {
+		u->opt_prims = bust_calloc(BUST_OPT_PRIMS, sizeof *u->opt_prims);
+		u->opt_texts = bust_calloc(BUST_OPT_TEXTS, sizeof *u->opt_texts);
+	}
+	bool const ok = u && u->opt_prims && u->opt_texts && bust_extract_ui(assets, u) && write_ui(u, dir);
+	if (u) {
+		bust_free(u->opt_prims); bust_free(u->opt_texts);
+	}
 	bust_free(u);
 	return ok;
 }

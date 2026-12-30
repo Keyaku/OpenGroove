@@ -647,10 +647,14 @@ int main(int const argc, char **const argv)
 	{
 		int n = 0, seen_song = -1, seen_cheer = 0, fade = 0, held_frames = 0, moved_in_idle = 0, last_f0 = -1, idle_ticks = 0;
 		bool no_countdown = true, parked = false, clock_restarted = false;
+		bool near_before = bust_battle_finale_near(&b), near_play = false, near_due = false, near_on = false;
 		while (b.phase != BUST_PHASE_DONE && n < 40000) {
 			if (b.phase == BUST_PHASE_PLAY) {
 				b.ctx.score[0] = 60000; b.ctx.gauge[0] = 0x6400; b.ctx.ps[0].level = 6;
+				near_play = bust_battle_finale_near(&b);
 			}   /* the level follows the gauge */
+			near_due = near_due || (b.fin_due && b.fin_state == 0 && bust_battle_finale_near(&b));
+			near_on = near_on || (b.fin_state != 0 && bust_battle_finale_near(&b));
 			if (b.song_request >= 0) {
 				seen_song = b.song_request, b.song_request = -1;
 			}
@@ -688,6 +692,8 @@ int main(int const argc, char **const argv)
 			bust_battle_tick(&b);
 			n++;
 		}
+		CHECK(!near_before && near_play && near_due && !near_on,
+			"the finale is near from the score and level that bring it until it starts (%d %d %d %d)", near_before, near_play, near_due, near_on);
 		CHECK(parked, "the other player is parked (DS_DONE) once the cheer starts");
 		CHECK(clock_restarted, "the finale's music clock restarts with its song");
 		CHECK(held_frames > 150 && moved_in_idle == 0, "the cheer's last pose is held after it ends (%d ticks, %d moves)", held_frames, moved_in_idle);

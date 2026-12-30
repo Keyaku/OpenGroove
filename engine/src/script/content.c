@@ -95,10 +95,20 @@ static void stage_drop(bust_content *const c, int const id)
 	}
 }
 
+/* The option pages' tables, which a UI definition owns. */
+static void ui_drop(bust_ui_def *const u)
+{
+	bust_free(u->opt_prims);
+	bust_free(u->opt_texts);
+	u->opt_prims = NULL; u->opt_texts = NULL;
+	u->opt_prim_count = 0; u->opt_text_count = 0;
+}
+
 /* The content read becomes the one in force. A dancer's or a stage's definition stays where the last content had it (its
  * holders read the new one there); an id no longer defined reads empty. */
 static void content_commit(bust_content *const c)
 {
+	ui_drop(&g_content.ui);
 	bust_char_def *was[BUST_ROSTER_MAX];
 	bust_stage_def *stage_was[BUST_STAGES_MAX];
 	memcpy(was, g_content.character, sizeof was);
@@ -1226,10 +1236,15 @@ static bool ui_states(bdat const *f, char const *name, bust_opt_state *const st,
 
 static bool ui_texts(bdat const *f, char const *name, bust_opt_text *const out, int const max, int const need, int *count, char *const err, size_t const es)
 {
-	static int v[BUST_OPT_TEXTS * 5];
-	static char ts[BUST_OPT_TEXTS][BUST_UI_STR];
-	int const n = ui_table(f, name, 5, 2, v, ts, max, need, err, es);
+	/* the read's scratch: the numbers and the texts of the largest table */
+	int *const v = bust_alloc((size_t)BUST_OPT_TEXTS * 5 * sizeof *v);
+	char (*const ts)[BUST_UI_STR] = bust_alloc((size_t)BUST_OPT_TEXTS * sizeof *ts);
+	int const n = v && ts ? ui_table(f, name, 5, 2, v, ts, max, need, err, es) : -1;
 	if (n < 0) {
+		if (!v || !ts) {
+			bdat_fail(f, 0, err, es, "no memory for the texts");
+		}
+		bust_free(v); bust_free(ts);
 		return false;
 	}
 	for (int i = 0; i < n; i++) {
@@ -1238,6 +1253,7 @@ static bool ui_texts(bdat const *f, char const *name, bust_opt_text *const out, 
 		memcpy(x->s, ts[i], BUST_UI_STR);
 		x->font = (u8)v[5 * i + 3]; x->pal = (u8)v[5 * i + 4];
 	}
+	bust_free(v); bust_free(ts);
 	if (count) {
 		*count = n;
 	}
@@ -1338,11 +1354,19 @@ static bool read_ui(bdat const *f, bust_ui_def *const u, int *const v, char *con
 	if (np < 0) {
 		return false;
 	}
+	/* both tables in blocks of their own counts (ui_table refuses more rows than the limit) */
+	int const tsec = bdat_section(f, "option_texts");
+	int const texts = tsec < 0 ? 0 : bdat_rows(f, tsec) < BUST_OPT_TEXTS ? bdat_rows(f, tsec) : BUST_OPT_TEXTS;
+	u->opt_prims = bust_calloc(np ? (size_t)np : 1, sizeof *u->opt_prims);
+	u->opt_texts = bust_calloc(texts ? (size_t)texts : 1, sizeof *u->opt_texts);
+	if (!u->opt_prims || !u->opt_texts) {
+		bdat_fail(f, 0, err, es, "no memory for the option pages"); return false;
+	}
 	u->opt_prim_count = np;
 	for (int i = 0; i < np; i++) {
 		to_prim(&v[11 * i], &u->opt_prims[i]);
 	}
-	if (!ui_texts(f, "option_texts", u->opt_texts, BUST_OPT_TEXTS, -1, &u->opt_text_count, err, es)) {
+	if (!ui_texts(f, "option_texts", u->opt_texts, texts, -1, &u->opt_text_count, err, es)) {
 		return false;
 	}
 	if (!ui_states(f, "option_page0", u->opt_page0, 4, u, err, es) || !ui_states(f, "option_page1", u->opt_page1, 32, u, err, es)
@@ -1381,6 +1405,7 @@ static bool load_ui(bust_ui_def *const u)
 	bdat_free(f);
 	if (!ok) {
 		bust_errorf("content: %s\n", err);
+		ui_drop(u);
 		memset(u, 0, sizeof *u);
 		return false;
 	}
@@ -3114,6 +3139,9 @@ bool bust_content_load(bust_script *s)
 	}
 	for (int i = 0; c && !ok && i < BUST_STAGES_MAX; i++) {
 		bust_free(c->stage[i]);
+	}
+	if (c && !ok) {
+		ui_drop(&c->ui);
 	}
 	bust_free(c);
 	if (!ok) {

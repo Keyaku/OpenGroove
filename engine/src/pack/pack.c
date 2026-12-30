@@ -74,6 +74,7 @@ enum { PREFETCH_MAX = 4096 };
 struct bust_pack {
 	bust_io io;
 	entry *e;
+	char *names;   /* the entries' names, one after the other in one block */
 	u32 count;
 	u32 toc_crc;   /* the header's: the table's checksum */
 	/* the entries read ahead (bust_pack_prefetch), each handed out once by bust_pack_get; under `pre_lock` */
@@ -198,11 +199,18 @@ static bool pack_toc_read(bust_pack *const p, u8 const *const toc, size_t const 
 	if (toc_size < 4) {
 		return false;
 	}
-	p->count = rd32(toc);
-	p->e = bust_calloc(p->count ? p->count : 1, sizeof(entry));
-	if (!p->e) {
+	/* an entry is its name and 34 bytes: the names with their ends fit in the table's length less 33 an entry */
+	u32 const count = rd32(toc);
+	if ((u64)count * 34 > toc_size - 4) {
 		return false;
 	}
+	p->e = bust_calloc(count ? count : 1, sizeof(entry));
+	p->names = bust_alloc(toc_size - (size_t)count * 33);
+	if (!p->e || !p->names) {
+		return false;
+	}
+	p->count = count;
+	char *name = p->names;
 	size_t pos = 4;
 	for (u32 i = 0; i < p->count; i++) {
 		if (pos + 2 > toc_size) {
@@ -213,12 +221,10 @@ static bool pack_toc_read(bust_pack *const p, u8 const *const toc, size_t const 
 		if (pos + nl + 4 + 24 + 4 > toc_size) {
 			return false;
 		}
-		p->e[i].name = bust_alloc(nl + 1);
-		if (!p->e[i].name) {
-			return false;
-		}
-		memcpy(p->e[i].name, toc + pos, nl);
-		p->e[i].name[nl] = 0;
+		p->e[i].name = name;
+		memcpy(name, toc + pos, nl);
+		name[nl] = 0;
+		name += nl + 1;
 		pos += nl;
 		p->e[i].kind = toc[pos]; p->e[i].codec = toc[pos + 1];
 		pos += 4;
@@ -290,12 +296,8 @@ void bust_pack_close(bust_pack *const p)
 	}
 	bust_pack_prefetch_drop(p);
 	bust_free(p->used);
-	if (p->e) {
-		for (u32 i = 0; i < p->count; i++) {
-			bust_free(p->e[i].name);
-		}
-		bust_free(p->e);
-	}
+	bust_free(p->names);
+	bust_free(p->e);
 	if (p->io.close) {
 		p->io.close(p->io.user);
 	}

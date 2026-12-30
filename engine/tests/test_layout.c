@@ -35,6 +35,24 @@ int main(void)
 	bust_region_set(BUST_REGION_PAL);
 	CHECK(bust_lay_i("help.button", 0) == 6, "the cache follows the edition (%d)", bust_lay_i("help.button", 0));
 
+	/* the cache's slots come as names are read: more names than it holds read as missing, the ones it holds stay, and
+	 * a new edition starts it again */
+	{
+		int missing = 0;
+		CHECK(bust_lay_i("menu.row0_y", 0) == 64 && bust_lay_i("help.button", 0) == 6, "two values held");
+		for (int i = 0; i < 1100; i++) {
+			char name[48];
+			snprintf(name, sizeof name, "no.such%d", i);
+			missing += !bust_lay_quiet(name, NULL);
+		}
+		CHECK(missing == 1100 && bust_lay_i("menu.row0_y", 0) == 64 && bust_lay_i("help.button", 0) == 6, "a full cache keeps its values");
+		CHECK(!bust_lay_quiet("title_word.NOSUCH2", NULL) && bust_layv("title_word.NOSUCH2")[3] == 0, "a name past a full cache reads as missing");
+		bust_region_set(BUST_REGION_NTSC_U);
+		CHECK(bust_lay_i("title.push", 1) == 171 && bust_lay_quiet("title_word.MODE", NULL), "the cache starts again with the edition");
+		bust_region_set(BUST_REGION_PAL);
+		CHECK(bust_lay_i("title.push", 1) == 160, "and reads PAL's again");
+	}
+
 	/* the anchors: the same numbers at 4:3, the edges on a wide frame, the visible bottom on a tall one */
 	CHECK(bust_lay_anchor("hud.score_p2") == BUST_LAY_X_R && bust_lay_anchor("hud.gauge") == BUST_LAY_Y_B && bust_lay_anchor("menu.row0_y") == 0,
 		"the anchors read");

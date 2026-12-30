@@ -435,8 +435,10 @@ typedef struct {
 	char view_label[BUST_VIEW_LABELS][BUST_UI_STR];
 	s16 view_x_label, view_x_display, view_x_cross, view_x_onoff, view_x_onoff_free;
 	s16 view_cam_pos[10];
-	bust_opt_prim opt_prims[BUST_OPT_PRIMS];
-	bust_opt_text opt_texts[BUST_OPT_TEXTS];
+	/* the option pages' sprites and texts: blocks of their counts (the international pages hold 1,436 sprites, the
+	 * Japanese ones BUST_OPT_PRIMS' order), the content's own */
+	bust_opt_prim *opt_prims;
+	bust_opt_text *opt_texts;
 	int opt_prim_count, opt_text_count;
 	bust_opt_state opt_page0[4];   /* by cursor */
 	bust_opt_state opt_page1[32];  /* cursor + 8 alt + 16 mono */

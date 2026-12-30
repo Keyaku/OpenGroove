@@ -433,6 +433,9 @@ void bust_battle_tick(bust_battle_state *b);
  * does there (fin_state 6); in Free Play, versus, practice and the demo (no stage follows) it ends at once, no fade. */
 enum { BUST_FIN_SKIP_TICKS = 25 };
 bool bust_battle_in_finale(bust_battle_state const *b);
+/* Whether the player's score and level would bring the finale if the round ended now (and it has not started): the
+ * app opens the finale's song then, ahead of its start, and never in a round that does not get there. */
+bool bust_battle_finale_near(bust_battle_state const *b);
 void bust_battle_skip_finale(bust_battle_state *b);
 /* The skip's fade to black, 0 (none) .. 255 (black): the app subtracts it from the whole frame. */
 int bust_battle_skip_fade(bust_battle_state const *b);

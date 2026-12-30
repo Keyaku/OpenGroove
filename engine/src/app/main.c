@@ -2344,6 +2344,7 @@ static bust_battle_state const *music_battle;
  * song's start. */
 static double g_music_shift;
 static bool music_held;
+static bool finale_song_tried;   /* the finale's song opened, or found not to open ahead, this round */
 static bool music_sped;   /* the round's song taken off the mixer by the console's speed (speed_music) */
 
 static void start_round_music(bust_music *const music, bust_platform *plat, int const forced, int stage_id, int *const playing)
@@ -2397,6 +2398,9 @@ static void release_round_music(bust_music *const music, bust_platform *plat, bu
 static void start_round_music_inner(bust_music *const music, bust_platform *plat, int const forced, int stage_id,
 	int *const playing)
 {
+	if (forced < 0) {
+		finale_song_tried = false;   /* a round's own song starts: its finale's is not open yet */
+	}
 	if (!music) {
 		return;
 	}
@@ -2433,10 +2437,6 @@ static void start_round_music_inner(bust_music *const music, bust_platform *plat
 	bool const ok = bust_music_play(music, ch);
 	if (getenv("BUST_TIMING_LOG")) {
 		bust_infof("timing: the song's start took %.1f ms\n", (double)(bust_platform_micros() - t0) / 1000.0);
-	}
-	if (ok && forced < 0) {
-		/* a round's own song: the finale's is opened behind it, its first sectors made while this one plays */
-		bust_music_prepare_streamed(music, BUST_BATTLE_FINALE_SONG);
 	}
 	if (ok) {
 		bust_platform_set_music(plat, music);
@@ -6710,6 +6710,12 @@ static bool battle_game_frame(app *a, bool const in_pause, int e)
 	if (a->battle.music_fade_request > 0) {
 		bust_music_fade_start(&music_fade, (u8)a->battle.music_fade_request);
 		a->battle.music_fade_request = 0;
+	}
+	if (a->music && !finale_song_tried && a->battle.song_request < 0 && bust_battle_finale_near(&a->battle)) {
+		/* the finale's song opened behind the round's once the round is heading for it, its first sectors made before
+		 * its start; a round that never gets there holds one song */
+		finale_song_tried = true;
+		bust_music_prepare_streamed(a->music, BUST_BATTLE_FINALE_SONG);
 	}
 	if (a->battle.song_request >= 0) {
 		/* The bonus finale's song: base volume * 155 / 127 (DS_FINALE_OPEN). */

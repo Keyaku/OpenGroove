@@ -609,7 +609,10 @@ static bool extract_options(u8 const *exe, size_t exe_size, u8 const *const dbi,
 
 bool bust_extract_ui(bust_assets *assets, bust_ui_def *const out)
 {
+	bust_opt_prim *const prims = out->opt_prims;
+	bust_opt_text *const texts = out->opt_texts;
 	memset(out, 0, sizeof *out);
+	out->opt_prims = prims; out->opt_texts = texts;
 	size_t exe_size = 0, adver_size = 0, view_size = 0, ending_size = 0;
 	u8 const *exe = bust_exe_file(assets, &exe_size);
 	u8 const *adver = bust_assets_file(assets, "BIN1/ADVER.DBI", &adver_size);

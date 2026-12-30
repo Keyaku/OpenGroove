@@ -21,16 +21,40 @@ typedef struct {
 	s16 v[BUST_LAY_MAX];
 	u8 n, anchor;
 	bool found;
-	bool used;
 } slot;
 
-static slot g_slot[SLOTS];
+/* The cache: a name's bucket holds its slot's number + 1 (0: empty); the slots come in blocks of SLAB as names are first
+ * read (a screen's names are a fraction of the buckets), kept through a reset. */
+enum { SLAB = 16 };
+static u16 g_bucket[SLOTS];
+static slot *g_slab[SLOTS / SLAB];
+static int g_slots;
 static int g_stamp = -1;   /* the edition, the content generation and the language the cache was filled under */
 
 void bust_lay_reset(void)
 {
-	memset(g_slot, 0, sizeof g_slot);
+	memset(g_bucket, 0, sizeof g_bucket);
+	g_slots = 0;
 	g_stamp = -1;
+}
+
+/* The next slot, zeroed; NULL without memory. */
+static slot *slot_new(void)
+{
+	if (g_slots >= SLOTS) {
+		return NULL;
+	}
+	slot **const slab = &g_slab[g_slots / SLAB];
+	if (!*slab) {
+		*slab = bust_alloc(SLAB * sizeof(slot));
+	}
+	if (!*slab) {
+		return NULL;
+	}
+	slot *const s = &(*slab)[g_slots % SLAB];
+	memset(s, 0, sizeof *s);
+	g_slots++;
+	return s;
 }
 
 static int stamp_now(void)
@@ -121,18 +145,22 @@ static slot *lookup(char const *const name, bool const quiet)
 {
 	int const now = stamp_now();
 	if (now != g_stamp) {
-		memset(g_slot, 0, sizeof g_slot); g_stamp = now;
+		bust_lay_reset(); g_stamp = now;
 	}
 	u32 h = hash(name) & (SLOTS - 1);
 	for (int probe = 0; probe < SLOTS; probe++, h = (h + 1) & (SLOTS - 1)) {
-		slot *const s = &g_slot[h];
-		if (s->used && !strcmp(s->name, name)) {
-			return s;
-		}
-		if (s->used) {
+		if (g_bucket[h]) {
+			slot *const old = &g_slab[(g_bucket[h] - 1) / SLAB][(g_bucket[h] - 1) % SLAB];
+			if (!strcmp(old->name, name)) {
+				return old;
+			}
 			continue;
 		}
-		s->used = true;
+		slot *const s = slot_new();
+		if (!s) {
+			return NULL;
+		}
+		g_bucket[h] = (u16)g_slots;
 		snprintf(s->name, sizeof s->name, "%s", name);
 		char sec[48];
 		char const *const dot = strchr(name, '.');

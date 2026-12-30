@@ -8,7 +8,7 @@ The port is built on the engine's platform layer, described in [porting.md](port
 
 ## What you need
 
-- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB: the game fits it in the emulator, a round and a title left running through its demo and movie alike, with about 1.5 MB to spare, but the program has not been tried on one.
+- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB: the game fits it in the emulator, a round and a title left running through its demo and movie alike, with about 3 MB to spare, but the program has not been tried on one.
 - **Custom firmware** on a real device, since the program is not signed by Sony.
 - **About 300 MB free** on the memory stick: about 256 MB for the game's pack, 22 MB for the program, and the saves.
 - **Your own disc**, dumped as `.cue` / `.bin`.
@@ -139,7 +139,7 @@ A PSP has no paged memory, so what the heap once reached stays the program's nee
 - **Large blocks apart from small ones.** The heap is one region. Blocks under 4 KB grow up from its start in the C library's heap; larger ones are placed from its end down by the port's own allocator (`util/bigheap.h`). A small block that stays for the whole run can then never sit between two large ones that come and go, which is what cut the free memory into pieces no large block fitted.
 - **Nothing held twice.** A texture is kept either by the renderer, where the chip reads it in place, or as the driver's copy in the chip's row layout, never as both. A movie's picture is read in place.
 - **One round at a time.** The last round's models, textures, files and script tables go before the next round's are read, and before the menus or a movie take over.
-- **Buffers sized to their use:** the display list, the stacks, a load's scratch memory.
+- **Buffers sized to their use:** the display list, the stacks, a load's scratch memory, the option pages' tables and the layout's cache (blocks of what the disc holds and of the names read, not static tables at their limits). The finale's song is opened only in a round heading for its finale.
 
 For debugging, `env.txt` beside `EBOOT.PBP` holds `KEY=VALUE` lines for the engine's environment variables, and `BUST_ARGS` there is the command line. For example, `BUST_ARGS=--battle --stage 2 --autoplay` starts a round directly.
 

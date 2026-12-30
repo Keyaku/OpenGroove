@@ -2435,6 +2435,12 @@ static void battle_tick_body(bust_battle_state *const b)
 	}
 }
 
+bool bust_battle_finale_near(bust_battle_state const *const b)
+{
+	return b && b->rules && !b->versus && !b->no_finale && b->fin_state == 0 && b->ctx.score[b->human] > 49999
+		&& b->ctx.ps[b->human].level >= 6;
+}
+
 bool bust_battle_in_finale(bust_battle_state const *const b) { return b && ((b->fin_state >= 1 && b->fin_state <= 5) || (b->fin_due && b->phase == BUST_PHASE_RESULT)); }
 
 void bust_battle_loss_answer(bust_battle_state *const b, bool const retry)
