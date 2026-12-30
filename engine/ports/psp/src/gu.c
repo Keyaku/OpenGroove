@@ -311,16 +311,32 @@ static u16 pow2_over(u32 const n)
 	return (u16)p;
 }
 
+static void rows_drop(gu_tex *const x)
+{
+	for (u32 i = 0; i < x->rows && x->row; i++) {
+		free(x->row[i].mem);
+	}
+	bust_free(x->row);
+	x->row = NULL;
+	x->rows = 0;
+}
+
 static void tex_drop(gu_tex *const x)
 {
 	if (x->own) {
 		free(x->plane);
 	}
-	for (u32 i = 0; i < x->rows && x->row; i++) {
-		free(x->row[i].mem);
-	}
-	bust_free(x->row);
+	rows_drop(x);
 	memset(x, 0, sizeof *x);
+}
+
+/* x's palette rows are t's, none made for the chip yet. */
+static bool rows_of(gu_tex *const x, bust_texture const *const t)
+{
+	x->clut = t->clut;
+	x->rows = t->clut_count;
+	x->row = bust_calloc(x->rows ? x->rows : 1, sizeof *x->row);
+	return x->row != NULL;
 }
 
 /* A direct plane's texels as the chip's 8888, the kind in the alpha the runs test (bust_ff_direct_8888). A plain plane's
@@ -388,8 +404,16 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 		g->st_texture = g->st_row = NONE;
 	}
 	g->mat_made++;
-	tex_drop(x);
 	u8 *const texels = t ? t->nib ? t->nib : t->index : NULL;
+	if (t && !t->direct && !texels && x->plane && x->own && !x->direct && !x->nib && x->w == t->w && x->h == t->h) {
+		/* the renderer gave its plane up to this copy (gu_texture_read): the copy stays, under the rows as they are now */
+		rows_drop(x);
+		if (!rows_of(x, t)) {
+			x->rows = 0;   /* the copy is the only one: it stays, drawn again once a palette notice finds the rows */
+		}
+		return;
+	}
+	tex_drop(x);
 	if (!t || !t->w || !t->h || (t->direct ? !t->rgba : !texels)) {
 		return;
 	}
@@ -398,7 +422,12 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 	x->h = (u16)t->h;
 	x->pw = pow2_over(t->w);
 	x->ph = pow2_over(t->h);
-	if (t->direct) {
+	if (t->direct && t->plain && t->w % 4 == 0 && ((uintptr_t)t->rgba & 15) == 0) {
+		/* a plain plane's bytes are the chip's words, and its rows are whole runs of 16 bytes: read where it lies */
+		x->stride = (u16)t->w;
+		x->plane = t->rgba;
+		g->counts.in_place++;
+	} else if (t->direct) {
 		x->stride = x->pw;
 		x->plane = chip_alloc((size_t)x->stride * x->h * 4);
 		if (!x->plane) {
@@ -424,10 +453,7 @@ static void gu_texture(void *const self, u32 const id, bust_texture const *const
 			index_copy(x, t, 0, 0, (int)t->w, (int)t->h);
 			g->counts.copied++;
 		}
-		x->clut = t->clut;
-		x->rows = t->clut_count;
-		x->row = bust_calloc(x->rows ? x->rows : 1, sizeof *x->row);
-		if (!x->row) {
+		if (!rows_of(x, t)) {
 			tex_drop(x);
 			return;
 		}
@@ -442,7 +468,7 @@ static void gu_texels(void *const self, u32 const id, bust_texture const *const 
 	gu_tex *const x = id < g->tex_count ? &g->tex[id] : NULL;
 	bool const inside = x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && t && x0 + w <= (int)t->w && y0 + h <= (int)t->h;
 	if (!x || !x->plane || !t || t->direct != x->direct || t->w != x->w || t->h != x->h || x->nib != (t->nib != NULL)
-		|| (!x->own && x->plane != (t->nib ? t->nib : t->index)) || !inside) {
+		|| (!x->own && x->plane != (t->direct ? t->rgba : t->nib ? t->nib : t->index)) || !inside) {
 		gu_texture(self, id, t);   /* another plane than the one known, or a block that is not one rectangle of it */
 		return;
 	}
@@ -457,6 +483,20 @@ static void gu_texels(void *const self, u32 const id, bust_texture const *const 
 	if (g->st_texture == id) {
 		g->st_texture = g->st_row = NONE;   /* set again: the chip keeps texels it has read */
 	}
+}
+
+/* The driver's own copy of an index plane of bytes, its rows cut back to the texture's width. */
+static bool gu_texture_read(void *const self, u32 const id, u8 *const out)
+{
+	bust_gu const *const g = self;
+	gu_tex const *const x = id < g->tex_count ? &g->tex[id] : NULL;
+	if (!x || !x->plane || !x->own || x->direct || x->nib) {
+		return false;
+	}
+	for (u32 y = 0; out && y < x->h; y++) {
+		memcpy(out + (size_t)y * x->w, x->plane + (size_t)y * x->stride, x->w);
+	}
+	return true;
 }
 
 static void gu_palette(void *const self, u32 const id, bust_texture const *const t, u32 const row)
@@ -1586,7 +1626,7 @@ static bool gu_open(bust_ff_driver *const out)
 	state_forget(g);
 	*out = (bust_ff_driver){ .self = g, .caps = { .texel_kinds = false, .nibble_planes = true, .texture_max = TEX_MAX, .screen_w = SCREEN_W, .screen_h = SCREEN_H, .screen_hz = 60,
 			.mesh_reach_x = MESH_REACH_X, .mesh_reach_y = MESH_REACH_Y },
-		.texture = gu_texture, .texels = gu_texels, .palette = gu_palette, .begin = gu_begin, .run = gu_run, .run_whole = gu_run_whole, .keep = gu_keep,
+		.texture = gu_texture, .texels = gu_texels, .palette = gu_palette, .texture_read = gu_texture_read, .begin = gu_begin, .run = gu_run, .run_whole = gu_run_whole, .keep = gu_keep,
 		.keep_direct = gu_keep_direct, .keep_trim = gu_keep_trim, .material = gu_material, .run_material = gu_run_material, .run_kept = gu_run_kept, .picture = gu_picture,
 		.chip_mem = gu_chip_mem, .chip_mem_free = gu_chip_mem_free, .mesh_view = gu_mesh_view, .mesh_node = gu_mesh_node, .mesh_joints = gu_mesh_joints, .mesh_draw = gu_mesh_draw, .mesh_shades = gu_mesh_shades,
 		.read = gu_read, .show = gu_show, .queue = gu_queue, .blank = gu_blank, .shows = gu_shows, .close = gu_close };

@@ -188,7 +188,9 @@ typedef struct {
 } bust_ff_frame;
 
 /* A chip's driver. `texture`: id's texture made or sent whole again (t NULL: freed). `texels`: a block of one
- * rewritten. `palette`: a row's entries changed. `begin`: a frame, cleared. `run`: `faces` faces under s, face i's
+ * rewritten. `palette`: a row's entries changed. `texture_read`: id's index plane, where the driver holds a copy of its
+ * own of it (one it could not read where the renderer holds it), as the renderer's bytes into out, w x h of them; out
+ * NULL: whether it holds one. The renderer then need not hold the plane (gfx.c tex_give_up). `begin`: a frame, cleared. `run`: `faces` faces under s, face i's
  * nverts[i] corners (3, or a quad's 4: the triangles 0 1 2 and 0 2 3) one after the other in v, `count` in all.
  * `run_whole`: the same of corners on whole pixels of a space the frame's pixels are sx, sy times (NULL: the layer gives
  * such a run to `run`, its corners turned). `keep`: `count` such corners of the frame begun, written once for the faces
@@ -217,6 +219,7 @@ typedef struct {
 	void (*texture)(void *self, u32 id, bust_texture const *t);
 	void (*texels)(void *self, u32 id, bust_texture const *t, int x, int y, int w, int h);
 	void (*palette)(void *self, u32 id, bust_texture const *t, u32 row);
+	bool (*texture_read)(void *self, u32 id, u8 *out);
 	void (*begin)(void *self, bust_ff_frame const *frame);
 	void (*run)(void *self, bust_ff_state const *s, bust_ff_vtx const *v, int count, u8 const *nverts, int faces);
 	void (*run_whole)(void *self, bust_ff_state const *s, bust_ff_wvtx const *v, int count, u8 const *nverts, int faces, f32 sx, f32 sy);
@@ -352,6 +355,8 @@ int bust_ff_shows(bust_ff *f, u32 *blank, int max);
 void bust_ff_texture(bust_ff *f, u32 id, bust_texture const *t);
 void bust_ff_texels(bust_ff *f, u32 id, bust_texture const *t, int x, int y, int w, int h);
 void bust_ff_palette(bust_ff *f, u32 id, bust_texture const *t, u32 row);
+/* The driver's own copy of id's index plane as the renderer's bytes (the driver's `texture_read`); false: it holds none. */
+bool bust_ff_texture_read(bust_ff *f, u32 id, u8 *out);
 
 bust_ff_counts bust_ff_stats(bust_ff const *f);
 

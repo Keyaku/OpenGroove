@@ -443,7 +443,11 @@ static bool tex_fetch(bust_renderer *r, u32 id, bool count)
 		}
 		return true;
 	}
-	if (p && r->gl) {
+	if (p && r->nib_chip && !t->direct) {
+		/* given up to the chip's own copy (tex_give_up): read once, it stays here */
+		ok = bust_ff_texture_read(r->ff, id, p);
+		r->tex_out[id - 1] |= 8;
+	} else if (p && r->gl) {
 		ok = bust_gl_texture_read(r->gl, id, p);
 	}
 #ifdef BUST_VULKAN
@@ -479,7 +483,15 @@ static bust_texture const *tex_drawn(bust_renderer *const r, u32 const id)
 bool bust_gfx_texture_keep(bust_renderer *const r, u32 const id)
 {
 	if (r && r->nib_chip && id && id <= r->tex_count) {
-		return true;   /* its plane is in memory as the chip reads it, and a block is read from that as it lies */
+		/* its plane is in memory as the chip reads it, and a block is read from that as it lies; a plane of bytes the
+		 * chip holds a copy of (tex_give_up) is here from now on */
+		if ((r->tex_out[id - 1] & 4) && !r->tex[id - 1].nib && !r->tex[id - 1].direct) {
+			if (!tex_fetch(r, id, false)) {
+				return false;
+			}
+			r->tex_out[id - 1] |= 8;
+		}
+		return true;
 	}
 	if (!r || id == 0 || id > r->tex_count || !tex_fetch(r, id, false)) {
 		return false;
@@ -498,19 +510,29 @@ static void tex_need_all(bust_renderer *const r)
 	}
 }
 
-/* The planes a GPU back end has held two frames unread are given up (it can hand them back: not OpenGL ES 2.0). */
+/* The planes a GPU back end has held two frames unread are given up (it can hand them back: not OpenGL ES 2.0). Under
+ * the chip of four-bit planes: a plane becomes one of those where its indices fit, and a plane of bytes the driver holds
+ * a copy of its own of (rows the chip cannot read where they lie: ff.h `texture_read`) goes, unless it was read back
+ * once already (tex_out 8: a plane something reads stays). */
 static void tex_give_up(bust_renderer *const r)
 {
 	if (r->tex_keep) {
 		return;
 	}
 	for (u32 i = 0; r->nib_chip && i < r->tex_count; i++) {
-		bust_texture const *const t = &r->tex[i];
-		if (t->w && t->index && r->tex_out[i] < 4 && r->frame_no - r->tex_used[i] >= 2) {
+		bust_texture *const t = &r->tex[i];
+		if (!t->w || !t->index || r->frame_no - r->tex_used[i] < 2) {
+			continue;
+		}
+		if (r->tex_out[i] < 4) {
 			tex_pack(r, i + 1);
 			if (t->nib) {
 				bust_ff_texture(r->ff, i + 1, t);
 			}
+		} else if (!t->direct && t->scale <= 1 && !(r->tex_out[i] & (1 | 8)) && bust_ff_texture_read(r->ff, i + 1, NULL)) {
+			bust_free(t->index);
+			t->index = NULL;
+			r->tex_out[i] |= 1;
 		}
 	}
 #ifdef BUST_VULKAN

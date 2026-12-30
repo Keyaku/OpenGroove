@@ -1,6 +1,7 @@
 /* main.c — the PSP's start-up (.claude/docs/engine/PSP.md): the program's folder on the memory stick holds everything (the
  * engine's scripts and fonts, the packs, the settings and saves), then the engine's main (util/machine.h
  * bust_engine_main) on the main thread. */
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@
 
 #include "app/paths.h"
 #include "gfx/ff.h"
+#include "util/bigheap.h"
 #include "util/bust_a_groove.h"
 
 /* The engine's deepest frames fit 512 KiB (IOS.md), and a start, the title, a demo, the movies and a round use 290 of
@@ -112,50 +114,185 @@ int bust_machine_set_clock(int const mhz)
 	return (int)(scePowerGetCpuClockFrequencyFloat() + 0.5f);
 }
 
-/* The heap's measure (PSP.md "Memory"): the C library takes its heap from the system through _sbrk, which the link
- * routes here (-Wl,--wrap=_sbrk), so the heap's end and the highest it has stood are exact whatever allocates (the
- * engine, Lua, SDL). A PSP has no paged memory: the highest end is the memory a run needed. */
+/* The heap (PSP.md "Memory"). The C library takes its heap from the system through _sbrk, one region of addresses
+ * given whole at the first call, and the link routes that and the library's allocation calls here (-Wl,--wrap). Blocks
+ * of BIG_BYTES and more are not the library's: they lie from the region's end down (util/bigheap.h), where no small
+ * block that stays can sit between two of them, and the library's heap grows up from the start to the lowest of them at
+ * the most. A PSP has no paged memory: the two parts' highest sum is the memory a run needed, exact whatever allocates
+ * (the engine, Lua, SDL). The table is guarded by the library's own heap lock, which _sbrk is called under. */
+enum { BIG_BYTES = 4 * 1024 };
 void *__real__sbrk(ptrdiff_t n);
-static volatile size_t g_heap_end, g_heap_top, g_heap_refused;
+static bust_bigheap g_big;
+static volatile uintptr_t g_low_end;   /* the library's heap's end: an address at or past it is a large block's */
+static uintptr_t g_base;
+static volatile size_t g_heap_end, g_heap_top, g_heap_refused;   /* both parts' bytes now and at the most; the growth last refused */
 static SceUID g_main_thread;   /* for its stack's untouched part (sceKernelGetThreadStackFreeSize), told with the heap's */
+
+static void heap_measure(void)
+{
+	g_heap_end = (g_low_end - g_base) + (g_big.top - bust_bigheap_low(&g_big));
+	if (g_heap_end > g_heap_top) {
+		g_heap_top = g_heap_end;
+	}
+}
+
+/* The region's end: the most the system's _sbrk gives, found by asking, a halved step at a time. */
+static uintptr_t region_end(uintptr_t const now)
+{
+	size_t have = 0;
+	for (size_t step = (size_t)64 << 20; step >= 4096; step >>= 1) {
+		if (__real__sbrk((ptrdiff_t)step) != (void *)-1) {
+			have += step;
+		}
+	}
+	__real__sbrk(-(ptrdiff_t)have);
+	return now + have;
+}
 
 void *__wrap__sbrk(ptrdiff_t const n)
 {
+	if (!g_base) {
+		void *const start = __real__sbrk(0);
+		if (start == (void *)-1) {
+			return start;
+		}
+		g_base = g_low_end = (uintptr_t)start;
+		bust_bigheap_init(&g_big, region_end(g_base));
+	}
+	if (n > 0 && g_low_end + (size_t)n > bust_bigheap_low(&g_big)) {
+		g_heap_refused = (size_t)n;
+		errno = ENOMEM;
+		return (void *)-1;
+	}
 	void *const was = __real__sbrk(n);
 	if (was == (void *)-1) {
 		g_heap_refused = n > 0 ? (size_t)n : 1;
 		return was;
 	}
-	static char *base;
-	if (!base) {
-		base = was;
-	}
-	g_heap_end = (size_t)((char *)was + n - base);
-	if (g_heap_end > g_heap_top) {
-		g_heap_top = g_heap_end;
-	}
+	g_low_end = (uintptr_t)was + (size_t)n;
+	heap_measure();
 	return was;
 }
 
-/* The blocks' owners: every live block with the address it was asked from, kept while BUST_MEM_LOG is set (the link
- * routes the C library's allocation calls here: -Wl,--wrap). A table of LIVE_SLOTS places found by the block's address,
- * taken from the heap when the log starts (1 MiB of the heap the log then reports). */
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t sz);
+void *__real_realloc(void *p, size_t n);
+void *__real_memalign(size_t a, size_t n);
+void __real_free(void *p);
+
+static bool is_big(void const *const p) { return (uintptr_t)p >= g_low_end; }
+
+static void *big_take(size_t const n, size_t const align)
+{
+	if (!g_big.top) {
+		return NULL;
+	}
+	__malloc_lock(_REENT);
+	void *p = bust_bigheap_take(&g_big, n, align, g_low_end);
+	if (!p) {
+		malloc_trim(0);   /* the library's heap's free end back first */
+		p = bust_bigheap_take(&g_big, n, align, g_low_end);
+	}
+	heap_measure();
+	__malloc_unlock(_REENT);
+	return p;
+}
+
+static void big_give(void *const p)
+{
+	__malloc_lock(_REENT);
+	bust_bigheap_give(&g_big, p);
+	heap_measure();
+	__malloc_unlock(_REENT);
+}
+
+/* A block's bytes, whichever part holds it. */
+static size_t block_bytes(void *const p)
+{
+	if (!is_big(p)) {
+		return malloc_usable_size(p);
+	}
+	__malloc_lock(_REENT);
+	size_t const n = bust_bigheap_size(&g_big, p);
+	__malloc_unlock(_REENT);
+	return n;
+}
+
+/* A block of n bytes (align 0: any place): a large one among the large ones; either kind in the other part when its
+ * own has no room. */
+static void *heap_take(size_t const n, size_t const align)
+{
+	void *p = n >= BIG_BYTES ? big_take(n, align) : NULL;
+	if (!p) {
+		p = align ? __real_memalign(align, n) : __real_malloc(n);
+	}
+	if (!p && n < BIG_BYTES) {
+		p = big_take(n, align);
+	}
+	return p;
+}
+
+static void heap_give(void *const p)
+{
+	if (p && is_big(p)) {
+		big_give(p);
+	} else {
+		__real_free(p);
+	}
+}
+
+static void *heap_resize(void *const was, size_t const n)
+{
+	if (!was) {
+		return heap_take(n, 0);
+	}
+	if (!n) {
+		heap_give(was);
+		return NULL;
+	}
+	if (!is_big(was) && n < BIG_BYTES) {
+		void *const p = __real_realloc(was, n);
+		if (p) {
+			return p;
+		}
+	}
+	if (is_big(was) && n >= BIG_BYTES / 2) {
+		__malloc_lock(_REENT);
+		bool const there = bust_bigheap_resize(&g_big, was, n);
+		__malloc_unlock(_REENT);
+		if (there) {
+			return was;
+		}
+	}
+	void *const p = heap_take(n, 0);
+	if (p) {
+		size_t const had = block_bytes(was);
+		memcpy(p, was, had < n ? had : n);
+		heap_give(was);
+		return p;
+	}
+	/* no room for a second block: where it lies, if that part can */
+	if (!is_big(was)) {
+		return __real_realloc(was, n);
+	}
+	__malloc_lock(_REENT);
+	bool const there = bust_bigheap_resize(&g_big, was, n);
+	__malloc_unlock(_REENT);
+	return there ? was : NULL;
+}
+
+/* The blocks' owners: every live block with the address it was asked from, kept while BUST_MEM_LOG is set. A table of
+ * LIVE_SLOTS places found by the block's address, taken from the heap when the log starts (1 MiB of the heap the log
+ * then reports). */
 enum { LIVE_SLOTS = 1 << 17, OWNERS = 2048 };
 typedef struct { void *p; void *from; } live_slot;
 static live_slot *g_live;
 static SDL_SpinLock g_live_lock;
 static void *const LIVE_GONE = (void *)1;   /* a place a freed block left: a search goes past it */
 
-void *__real_malloc(size_t n);
-void *__real_calloc(size_t n, size_t sz);
-void *__real_realloc(void *p, size_t n);
-void *__real_memalign(size_t a, size_t n);
-void *__real_aligned_alloc(size_t a, size_t n);
-void __real_free(void *p);
-
 static unsigned live_place(void const *const p) { return (unsigned)(((uintptr_t)p >> 3) * 2654435761u) >> 15; }
 
-/* The block that lies highest of all so far: the one the heap's end last grew for. */
+/* The block that lies highest of the library's heap so far: the one its end last grew for. */
 static volatile uintptr_t g_reach_end;
 static volatile unsigned g_reach_bytes;
 static void *volatile g_reach_from;
@@ -165,9 +302,9 @@ static void live_add(void *const p, void *const from)
 	if (!g_live || !p) {
 		return;
 	}
+	unsigned const bytes = (unsigned)block_bytes(p);
 	SDL_LockSpinlock(&g_live_lock);
-	unsigned const bytes = (unsigned)malloc_usable_size(p);
-	if ((uintptr_t)p + bytes > g_reach_end) {
+	if (!is_big(p) && (uintptr_t)p + bytes > g_reach_end) {
 		g_reach_end = (uintptr_t)p + bytes; g_reach_bytes = bytes; g_reach_from = from;
 	}
 	unsigned at = live_place(p);
@@ -196,40 +333,44 @@ static void live_drop(void const *const p)
 	SDL_UnlockSpinlock(&g_live_lock);
 }
 
-__attribute__((noinline)) void *__wrap_malloc(size_t const n)
+__attribute__((noinline, used)) void *__wrap_malloc(size_t const n)
 {
-	void *const p = __real_malloc(n);
+	void *const p = heap_take(n, 0);
 	live_add(p, __builtin_return_address(0));
 	return p;
 }
 
-__attribute__((noinline)) void *__wrap_calloc(size_t const n, size_t const sz)
+__attribute__((noinline, used)) void *__wrap_calloc(size_t const n, size_t const sz)
 {
-	void *const p = __real_calloc(n, sz);
-	live_add(p, __builtin_return_address(0));
-	return p;
-}
-
-__attribute__((noinline)) void *__wrap_memalign(size_t const a, size_t const n)
-{
-	void *const p = __real_memalign(a, n);
-	live_add(p, __builtin_return_address(0));
-	return p;
-}
-
-__attribute__((noinline)) void *__wrap_realloc(void *const was, size_t const n)
-{
-	void *const p = __real_realloc(was, n);
-	if (p || !n) {
-		live_drop(was);
+	void *p = NULL;
+	if (!sz || n <= SIZE_MAX / sz) {
+		p = heap_take(n * sz, 0);
+		if (p) {
+			memset(p, 0, n * sz);
+		}
 	}
 	live_add(p, __builtin_return_address(0));
 	return p;
 }
 
-__attribute__((noinline)) void *__wrap_aligned_alloc(size_t const a, size_t const n)
+__attribute__((noinline, used)) void *__wrap_memalign(size_t const a, size_t const n)
 {
-	void *const p = __real_aligned_alloc(a, n);
+	void *const p = heap_take(n, a);
+	live_add(p, __builtin_return_address(0));
+	return p;
+}
+
+__attribute__((noinline, used)) void *__wrap_realloc(void *const was, size_t const n)
+{
+	live_drop(was);   /* before its memory can be another block's */
+	void *const p = heap_resize(was, n);
+	live_add(p || !n ? p : was, __builtin_return_address(0));   /* refused: the old block stays */
+	return p;
+}
+
+__attribute__((noinline, used)) void *__wrap_aligned_alloc(size_t const a, size_t const n)
+{
+	void *const p = heap_take(n, a);
 	live_add(p, __builtin_return_address(0));
 	return p;
 }
@@ -237,7 +378,7 @@ __attribute__((noinline)) void *__wrap_aligned_alloc(size_t const a, size_t cons
 void __wrap_free(void *const p)
 {
 	live_drop(p);
-	__real_free(p);
+	heap_give(p);
 }
 
 /* The live blocks summed by the address that asked for them: a line an asker, its blocks' bytes as the C library holds
@@ -252,7 +393,7 @@ static void live_report(void)
 		if (!g_live[i].p || g_live[i].p == LIVE_GONE) {
 			continue;
 		}
-		unsigned const n = (unsigned)malloc_usable_size(g_live[i].p);
+		unsigned const n = (unsigned)block_bytes(g_live[i].p);
 		int k = 0;
 		while (k < owners && owner[k].from != g_live[i].from) {
 			k++;
@@ -269,7 +410,7 @@ static void live_report(void)
 	}
 	SDL_UnlockSpinlock(&g_live_lock);
 	struct mallinfo const mi = mallinfo();
-	bust_log("mem: live blocks, heap end %u KiB, in use %u KiB", (unsigned)(g_heap_end >> 10), (unsigned)((size_t)mi.uordblks >> 10));
+	bust_log("mem: live blocks, heap end %u KiB, in use %u KiB", (unsigned)(g_heap_end >> 10), (unsigned)(((size_t)mi.uordblks + g_big.used) >> 10));
 	for (int k = 0; k < owners; k++) {
 		bust_log("mem: live %u %u %p", owner[k].bytes, owner[k].blocks, owner[k].from);
 	}
@@ -305,10 +446,10 @@ static void gaps_report(void)
 	qsort(at, (size_t)n, sizeof *at, live_by_address);
 	bust_log("mem: gaps among %d blocks, heap end %u KiB", n, (unsigned)(g_heap_end >> 10));
 	for (int i = 0; i + 1 < n; i++) {
-		uintptr_t const end = (uintptr_t)at[i].p + malloc_usable_size(at[i].p);
+		uintptr_t const end = (uintptr_t)at[i].p + block_bytes(at[i].p);
 		if ((uintptr_t)at[i + 1].p >= end + GAP) {
 			bust_log("mem: gap %u KiB at %p, below it %u bytes from %p, above it %u bytes from %p", (unsigned)(((uintptr_t)at[i + 1].p - end) >> 10),
-				(void *)end, (unsigned)malloc_usable_size(at[i].p), at[i].from, (unsigned)malloc_usable_size(at[i + 1].p), at[i + 1].from);
+				(void *)end, (unsigned)block_bytes(at[i].p), at[i].from, (unsigned)block_bytes(at[i + 1].p), at[i + 1].from);
 		}
 	}
 	bust_log("mem: gaps end");
@@ -334,8 +475,8 @@ static int mem_log(void *const unused)
 		if (top >= told + 64 * 1024) {
 			struct mallinfo const mi = mallinfo();
 			told = top;
-			bust_log("mem: heap top %u KiB, end %u KiB, in use %u KiB, system free %u KiB, main stack never used %d KiB, for %u bytes from %p",
-				(unsigned)(top >> 10), (unsigned)(g_heap_end >> 10), (unsigned)((size_t)mi.uordblks >> 10),
+			bust_log("mem: heap top %u KiB, end %u KiB (%u under %d large blocks), in use %u KiB, system free %u KiB, main stack never used %d KiB, for %u bytes from %p",
+				(unsigned)(top >> 10), (unsigned)(g_heap_end >> 10), (unsigned)((g_big.top - bust_bigheap_low(&g_big)) >> 10), g_big.count, (unsigned)(((size_t)mi.uordblks + g_big.used) >> 10),
 				(unsigned)(sceKernelTotalFreeMemSize() >> 10), sceKernelGetThreadStackFreeSize(g_main_thread) >> 10, g_reach_bytes, g_reach_from);
 		}
 		if (g_heap_refused != refused) {

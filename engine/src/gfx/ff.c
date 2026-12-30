@@ -755,6 +755,11 @@ void bust_ff_texels(bust_ff *const f, u32 const id, bust_texture const *const t,
 	}
 }
 
+bool bust_ff_texture_read(bust_ff *const f, u32 const id, u8 *const out)
+{
+	return f && f->d.texture_read && f->d.texture_read(f->d.self, id, out);
+}
+
 void bust_ff_palette(bust_ff *const f, u32 const id, bust_texture const *const t, u32 const row)
 {
 	forget(f, id, (s32)row);

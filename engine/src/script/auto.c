@@ -13,6 +13,8 @@
 #include "../app/shader_test.h"
 #include "../game/matcher.h"
 #include "../gfx/gfx.h"
+#include "content.h"
+#include "host.h"
 #include "script.h"
 
 /* the shoulder buttons' logical bits (platform/pad.h BUST_PHYS_*) */
@@ -298,11 +300,18 @@ static int l_state(lua_State *const L)
 		lua_setfield(L, -2, "players");
 		lua_setfield(L, -2, "battle");
 	}
-	if (v->setup && v->r) {   /* what is held: state().held.round, state().held.textures (the renderer's slots) */
-		lua_createtable(L, 0, 2);
+	if (v->setup && v->r) {
+		/* what is held: state().held.round, .textures (the renderer's slots), .instances (the scripts' instances alive),
+		 * .scripts and .script_pool (the content's Lua state: its heap as the collector counts it, and the slabs its
+		 * small blocks come from, in KiB) */
+		lua_createtable(L, 0, 5);
+		set_int(L, "instances", bust_host_instances());
 		lua_pushboolean(L, bust_setup_round_held(v->setup));
 		lua_setfield(L, -2, "round");
 		set_int(L, "textures", bust_gfx_texture_slots((bust_renderer const *)v->r));
+		lua_State *const content = bust_host_state();
+		set_int(L, "scripts", content ? lua_gc(content, LUA_GCCOUNT, 0) : 0);
+		set_int(L, "script_pool", (lua_Integer)(bust_script_pool_bytes(bust_content_runtime()) >> 10));
 		lua_setfield(L, -2, "held");
 	}
 	if (v->setup) {

@@ -980,6 +980,163 @@ static void test_nibble_planes(void)
 	bust_gfx_destroy(chip);
 }
 
+/* A plane of bytes under a driver that cannot read it where the renderer holds it and keeps a copy of its own (rows of
+ * another length), which it can give back: the renderer's plane goes two frames after the upload; a read brings it back
+ * from the driver's copy, the same texels, and it stays from then on; a plane asked to be kept stays from the start. */
+enum { COPIES = 8, COPY_PAD = 11 };
+typedef struct {
+	u8 *copy[COPIES];
+	u32 w[COPIES], h[COPIES];
+	int reads, lost;
+} copier;
+
+static void cop_texture(void *const self, u32 const id, bust_texture const *const t)
+{
+	copier *const c = self;
+	if (id >= COPIES) {
+		return;
+	}
+	if (t && !t->index && !t->nib && c->copy[id] && c->w[id] == t->w && c->h[id] == t->h) {
+		return;   /* the renderer's plane was given up to this copy */
+	}
+	free(c->copy[id]);
+	c->copy[id] = NULL;
+	if (!t || t->nib) {
+		return;
+	}
+	if (!t->index) {
+		c->lost++;
+		return;
+	}
+	c->w[id] = t->w; c->h[id] = t->h;
+	c->copy[id] = calloc((size_t)(t->w + COPY_PAD) * t->h, 1);
+	for (u32 y = 0; y < t->h; y++) {
+		memcpy(c->copy[id] + (size_t)y * (t->w + COPY_PAD), t->index + (size_t)y * t->w, t->w);
+	}
+}
+
+static void cop_texels(void *const self, u32 const id, bust_texture const *const t, int const x, int const y, int const w, int const h)
+{
+	copier *const c = self;
+	if (id >= COPIES || !c->copy[id] || !t->index) {
+		c->lost++;
+		return;
+	}
+	for (int j = y; j < y + h; j++) {
+		memcpy(c->copy[id] + (size_t)j * (t->w + COPY_PAD) + (size_t)x, t->index + (size_t)j * t->w + (size_t)x, (size_t)w);
+	}
+}
+
+static bool cop_read(void *const self, u32 const id, u8 *const out)
+{
+	copier *const c = self;
+	if (id >= COPIES || !c->copy[id]) {
+		return false;
+	}
+	if (out) {
+		c->reads++;
+		for (u32 y = 0; y < c->h[id]; y++) {
+			memcpy(out + (size_t)y * c->w[id], c->copy[id] + (size_t)y * (c->w[id] + COPY_PAD), c->w[id]);
+		}
+	}
+	return true;
+}
+
+static u32 wide_texture(bust_renderer *const r, int const w, int const h)
+{
+	bust_texture t;
+	memset(&t, 0, sizeof t);
+	t.w = (u32)w; t.h = (u32)h;
+	t.index = malloc((size_t)w * h);
+	for (int i = 0; i < w * h; i++) {
+		t.index[i] = (u8)((i * 7 + i / w * 3) % 200);
+	}
+	t.clut_count = 1;
+	t.clut = calloc(256, sizeof(u16));
+	for (int i = 1; i < 256; i++) {
+		t.clut[i] = (u16)(i * 0x21);
+	}
+	return bust_gfx_upload_texture(r, &t);
+}
+
+static bool copy_is(copier const *const c, bust_renderer *const r, u32 const id, int const w, int const h)
+{
+	u8 *const x = calloc((size_t)w * h, 1);
+	bool ok = bust_gfx_texture_read_block(r, id, 0, 0, w, h, x) && id < COPIES && c->copy[id];
+	for (int y = 0; ok && y < h; y++) {
+		ok = !memcmp(x + (size_t)y * w, c->copy[id] + (size_t)y * (w + COPY_PAD), (size_t)w);
+	}
+	free(x);
+	return ok;
+}
+
+static void frames(bust_renderer *const r, int const n)
+{
+	for (int f = 0; f < n; f++) {
+		bust_gfx_begin(r, 0);
+		bust_gfx_end(r);
+	}
+}
+
+static void test_copied_planes(void)
+{
+	printf("test: a plane of bytes the driver holds a copy of\n");
+	enum { TW = 37, TH = 21 };
+	copier c;
+	memset(&c, 0, sizeof c);
+	bust_ff_driver const d = { .self = &c, .caps = { .nibble_planes = true }, .texture = cop_texture, .texels = cop_texels, .texture_read = cop_read };
+	bust_ff *const ff = bust_ff_create(&d);
+	bust_renderer *const plain = bust_gfx_create(W, H), *const chip = bust_gfx_create(W, H);
+	bust_gfx_attach_ff(chip, ff);
+	u32 const pt = wide_texture(plain, TW, TH), gone = wide_texture(chip, TW, TH), kept = wide_texture(chip, TW, TH), few = small_texture(chip, TW, TH);
+	bust_gfx_texture_keep(chip, kept);
+	bust_texture const *t = bust_gfx_texture_palette(chip, gone);
+	CHECK(t && t->index && !t->nib, "a plane of indices past 15 is held as bytes");
+	frames(chip, 3);
+	t = bust_gfx_texture_palette(chip, gone);
+	CHECK(t && !t->index && !t->nib && t->clut, "two frames unread, the renderer's plane is gone: the driver's copy is the one");
+	t = bust_gfx_texture_palette(chip, kept);
+	CHECK(t && t->index, "a plane asked to be kept stays");
+	t = bust_gfx_texture_palette(chip, few);
+	CHECK(t && t->nib && !t->index, "a plane of 16 colours is four bits a texel, as without the copies");
+	CHECK(c.reads == 0, "nothing was read back yet (%d)", c.reads);
+	CHECK(same_texels(plain, pt, chip, gone, TW, TH) && c.reads == 1, "a read brings it back from the driver's copy, the upload's texels (%d reads)", c.reads);
+	frames(chip, 3);
+	t = bust_gfx_texture_palette(chip, gone);
+	CHECK(t && t->index, "a plane read back once stays");
+	u8 block[9 * 5];
+	for (int i = 0; i < 9 * 5; i++) {
+		block[i] = (u8)(250 - i);
+	}
+	CHECK(bust_gfx_texture_write_block(plain, pt, 28, 3, block, 9, 9, 5) && bust_gfx_texture_write_block(chip, gone, 28, 3, block, 9, 9, 5)
+		&& same_texels(plain, pt, chip, gone, TW, TH) && copy_is(&c, chip, gone, TW, TH), "a block written into it reaches the driver's copy");
+	CHECK(bust_gfx_texture_revert(plain, pt) && bust_gfx_texture_revert(chip, gone) && same_texels(plain, pt, chip, gone, TW, TH)
+		&& copy_is(&c, chip, gone, TW, TH), "and a revert gives the upload back, in both");
+	/* a plane given up, then written without a read first */
+	u32 const late = wide_texture(chip, TW, TH), plate = wide_texture(plain, TW, TH);
+	frames(chip, 3);
+	t = bust_gfx_texture_palette(chip, late);
+	CHECK(t && !t->index, "another plane given up");
+	CHECK(bust_gfx_texture_write_block(plain, plate, 0, 0, block, 9, 9, 5) && bust_gfx_texture_write_block(chip, late, 0, 0, block, 9, 9, 5)
+		&& same_texels(plain, plate, chip, late, TW, TH) && copy_is(&c, chip, late, TW, TH), "a block written into a plane given up: the rest is the upload's");
+	CHECK(bust_gfx_texture_revert(plain, plate) && bust_gfx_texture_revert(chip, late) && same_texels(plain, plate, chip, late, TW, TH)
+		&& copy_is(&c, chip, late, TW, TH), "and its revert too");
+	/* the driver goes: every plane is the renderer's again */
+	u32 const last = wide_texture(chip, TW, TH);
+	frames(chip, 3);
+	bust_gfx_attach_ff(chip, NULL);
+	t = bust_gfx_texture_palette(chip, last);
+	CHECK(t && t->index, "without the driver a plane given up is bytes here again");
+	CHECK(same_texels(plain, pt, chip, last, TW, TH), "the upload's");
+	CHECK(c.lost == 0, "the driver was never given a texture without texels it had no copy of (%d)", c.lost);
+	bust_ff_destroy(ff);
+	bust_gfx_destroy(plain);
+	bust_gfx_destroy(chip);
+	for (int i = 0; i < COPIES; i++) {
+		free(c.copy[i]);
+	}
+}
+
 int main(void)
 {
 	static u16 const both[256] = { 0, 0x0001, 0x8001 }, clear[256] = { 0, 0x0001 }, set[256] = { 0x8000 }, none[256] = { 0 };
@@ -997,6 +1154,7 @@ int main(void)
 	CHECK(words[0] == 0 && words[1] == 0x80030201u && words[2] == 0xff030201u, "a direct plane as 8888, the kind in the alpha");
 	test_runs();
 	test_nibble_planes();
+	test_copied_planes();
 	test_frames();
 	test_whole();
 	for (int k = 0; k < 4; k++) {

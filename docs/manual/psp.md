@@ -8,7 +8,7 @@ The port is built on the engine's platform layer, described in [porting.md](port
 
 ## What you need
 
-- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB: a round fits it in the emulator, with little to spare, but a title left running through its demo and movie many times does not yet, and the program has not been tried on one.
+- **A PSP-2000 (Slim), PSP-3000, PSP Go or PSP Street.** The program asks for the extra memory these models have. The first model (PSP-1000) gives a program 24 MB: the game fits it in the emulator, a round and a title left running through its demo and movie alike, with about 1.5 MB to spare, but the program has not been tried on one.
 - **Custom firmware** on a real device, since the program is not signed by Sony.
 - **About 300 MB free** on the memory stick: about 256 MB for the game's pack, 22 MB for the program, and the saves.
 - **Your own disc**, dumped as `.cue` / `.bin`.
@@ -123,7 +123,7 @@ The port is three source files in `engine/ports/psp/src/`. The shared engine cod
 | File | What |
 |---|---|
 | `psp_machine.h` | The PSP's answers to the engine's questions about its machine |
-| `main.c` | Start-up: the folders beside `EBOOT.PBP`, `env.txt`, the clocks |
+| `main.c` | Start-up: the folders beside `EBOOT.PBP`, `env.txt`, the clocks, the heap |
 | `gu.c` | The driver that turns the engine's frames into commands for the graphics chip |
 
 SDL3 supplies the buttons, sound output and threads. The build script compiles it without its video part: the port's graphics driver owns the screen, so there is no SDL window, and the engine's software renderer is not in the program either. The graphics chip has no shaders, so the OpenGL and Vulkan renderers cannot run; the [fixed-function pipeline](porting.md#drawing-without-shaders) takes their place.
@@ -133,6 +133,13 @@ Three things brought a round to 60 at 222 MHz:
 - **Moving the mesh work to the graphics chip and the vector unit.** With the processor doing it, a round needed 300 MHz.
 - **Removing hidden costs:** double-precision arithmetic in the drawing code, tables created by scripts every frame, sounds decoded whole when they start.
 - **Timing frames by the screen's own refresh** rather than by a clock.
+
+A PSP has no paged memory, so what the heap once reached stays the program's need. Four things keep it inside the first model's 24 MB:
+
+- **Large blocks apart from small ones.** The heap is one region. Blocks under 4 KB grow up from its start in the C library's heap; larger ones are placed from its end down by the port's own allocator (`util/bigheap.h`). A small block that stays for the whole run can then never sit between two large ones that come and go, which is what cut the free memory into pieces no large block fitted.
+- **Nothing held twice.** A texture is kept either by the renderer, where the chip reads it in place, or as the driver's copy in the chip's row layout, never as both. A movie's picture is read in place.
+- **One round at a time.** The last round's models, textures, files and script tables go before the next round's are read, and before the menus or a movie take over.
+- **Buffers sized to their use:** the display list, the stacks, a load's scratch memory.
 
 For debugging, `env.txt` beside `EBOOT.PBP` holds `KEY=VALUE` lines for the engine's environment variables, and `BUST_ARGS` there is the command line. For example, `BUST_ARGS=--battle --stage 2 --autoplay` starts a round directly.
 
@@ -153,7 +160,7 @@ In the port:
 In the engine:
 
 - **Movies without the second compression** in a quick pack: about 5 MB larger, and less work a second while they play.
-- **The PSP-1000.** The program's code and fixed tables take about 10 MB, a round's heap about 12 MB and the threads' stacks under 1 MB, within the first model's 24 MB. Left at the title through many turns of demo and opening movie, the heap climbs to about 14 MB: the memory in use stays near 11 MB, but freed blocks leave gaps that later, larger blocks cannot use. Holding less at the title (its pictures are held twice, once by the renderer and once in the chip's format) and keeping the movie's and the round's blocks apart from the long-lived ones are the next steps. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory". The Lua scripts are not a large part: they hold 0.4 to 1 MB.
+- **The PSP-1000.** The program's code and fixed tables take about 10 MB, the heap about 12 MB at the most (a round, or the title left through many turns of demo and opening movie) and the threads' stacks under 1 MB, within the first model's 24 MB. This is measured in the emulator; it has not run on a PSP-1000. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory".
 - **Netplay between two PSPs** over their ad hoc Wi-Fi. This needs a new connection type, since the PSP's network functions lack what the current ones use.
 
 Measurements and the driver's details are in the research record, [PSP.md](../../.claude/docs/engine/PSP.md).

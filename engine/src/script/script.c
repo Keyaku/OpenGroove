@@ -12,7 +12,8 @@
 /* The Lua state's allocator: blocks up to POOL_MAX bytes from per-size free lists carved out of slabs, larger ones from
  * malloc. The scripts' per-frame tables (hundreds of small blocks a game frame) through the C library's malloc
  * cost locking and checks of about 8 % of a slow device's main thread (.claude/docs/engine/RESOURCES.md). A state
- * is used by one thread at a time, so the pool takes no lock. Freed blocks stay on their list (the heap's peak). */
+ * is used by one thread at a time, so the pool takes no lock. Freed blocks stay on their list (the heap's peak) until
+ * bust_script_trim, which gives back the slabs that hold free blocks alone. */
 enum {
 	POOL_STEP = 16,
 	POOL_MAX = 512,
@@ -20,12 +21,16 @@ enum {
 	POOL_SLAB = 64 * 1024,
 };
 
-typedef struct pool_slab { struct pool_slab *next; } pool_slab;
+/* A slab's head, in the POOL_STEP bytes before its blocks. */
+typedef struct pool_slab {
+	struct pool_slab *next;
+	u32 carved;   /* the bytes of it made into blocks */
+} pool_slab;
 
 typedef struct {
 	void *free[POOL_CLASSES];   /* a free block holds the next one's address */
 	pool_slab *slabs;
-	char *cur;                  /* the current slab's unused part */
+	char *cur;                  /* the unused part of the slab last made (`slabs`) */
 	size_t left;
 } lua_pool;
 
@@ -42,6 +47,7 @@ static void *pool_take(lua_pool *const p, size_t const cls)
 			return NULL;
 		}
 		sl->next = p->slabs;
+		sl->carved = 0;
 		p->slabs = sl;
 		p->cur = (char *)sl + POOL_STEP;   /* the link's 16 bytes, so the blocks keep their alignment */
 		p->left = POOL_SLAB - POOL_STEP;
@@ -49,7 +55,90 @@ static void *pool_take(lua_pool *const p, size_t const cls)
 	b = p->cur;
 	p->cur += sz;
 	p->left -= sz;
+	p->slabs->carved += (u32)sz;
 	return b;
+}
+
+/* The slabs by address, for the slab of a block. */
+static int slab_by_address(void const *const a, void const *const b)
+{
+	pool_slab const *const x = *(pool_slab *const *)a, *const y = *(pool_slab *const *)b;
+	return x < y ? -1 : x > y;
+}
+
+static int slab_of(pool_slab *const *const slab, int const count, void const *const block)
+{
+	int lo = 0, hi = count - 1;
+	while (lo < hi) {
+		int const mid = lo + (hi - lo + 1) / 2;
+		if ((void const *)slab[mid] <= block) {
+			lo = mid;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return lo;
+}
+
+/* The slabs whose every block is free go back to the heap, their blocks out of the lists first. The count of them. */
+static int pool_trim(lua_pool *const p)
+{
+	u32 const DEAD = UINT32_MAX;   /* in free_bytes: the slab goes */
+	int count = 0;
+	for (pool_slab const *sl = p->slabs; sl; sl = sl->next) {
+		count++;
+	}
+	pool_slab **const slab = count ? malloc((size_t)count * sizeof *slab) : NULL;
+	u32 *const free_bytes = count ? calloc((size_t)count, sizeof *free_bytes) : NULL;
+	int gone = 0;
+	if (slab && free_bytes) {
+		int n = 0;
+		for (pool_slab *sl = p->slabs; sl; sl = sl->next) {
+			slab[n++] = sl;
+		}
+		qsort(slab, (size_t)count, sizeof *slab, slab_by_address);
+		for (size_t c = 0; c < POOL_CLASSES; c++) {
+			void *b = p->free[c];
+			while (b) {
+				free_bytes[slab_of(slab, count, b)] += (u32)((c + 1) * POOL_STEP);
+				memcpy(&b, b, sizeof b);
+			}
+		}
+		for (int i = 0; i < count; i++) {
+			if (slab[i]->carved && free_bytes[i] == slab[i]->carved) {
+				free_bytes[i] = DEAD;
+				gone++;
+			}
+		}
+		for (size_t c = 0; gone && c < POOL_CLASSES; c++) {
+			void **link = &p->free[c];
+			while (*link) {
+				void *const b = *link;
+				if (free_bytes[slab_of(slab, count, b)] == DEAD) {
+					memcpy(link, b, sizeof b);   /* out of the list */
+				} else {
+					link = b;
+				}
+			}
+		}
+		pool_slab **from = &p->slabs;
+		while (gone && *from) {
+			pool_slab *const sl = *from;
+			if (free_bytes[slab_of(slab, count, sl)] != DEAD) {
+				from = &sl->next;
+				continue;
+			}
+			if (sl == p->slabs) {   /* the one being carved: its unused part goes with it */
+				p->cur = NULL;
+				p->left = 0;
+			}
+			*from = sl->next;
+			free(sl);
+		}
+	}
+	free(slab);
+	free(free_bytes);
+	return gone;
 }
 
 static void pool_give(lua_pool *const p, void *const b, size_t const cls)
@@ -221,6 +310,20 @@ void bust_script_destroy(bust_script *const s)
 		sl = nx;
 	}
 	free(s);
+}
+
+int bust_script_trim(bust_script *const s)
+{
+	return s ? pool_trim(&s->pool) : 0;
+}
+
+size_t bust_script_pool_bytes(bust_script const *const s)
+{
+	size_t n = 0;
+	for (pool_slab const *sl = s ? s->pool.slabs : NULL; sl; sl = sl->next) {
+		n += POOL_SLAB;
+	}
+	return n;
 }
 
 bool bust_script_has_module(bust_script *const s, char const *const module)

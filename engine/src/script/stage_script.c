@@ -1327,6 +1327,25 @@ static bool stage_call(int const inst, char const *const fn, int const nargs, in
 	return stage_call_sub(inst, fn, nargs, nres, r, view, tier, 0.0f);
 }
 
+bool bust_stage_scripts_out(bust_battle_setup *const s)
+{
+	if (!state()) {
+		return false;
+	}
+	bool const any = g_inst_count > 0;
+	for (int k = 0; k < g_inst_count; k++) {
+		bust_host_free(bust_host_stage_key(k));
+	}
+	bust_objects_reset();
+	g_pano_count = 0;   /* the round's panorama lists go */
+	g_inst_count = 0;
+	g_draw_hooks = 0;
+	memset(g_inst_draws, 0, sizeof g_inst_draws);
+	s->scene->stage_draw = NULL;
+	s->scene->pano_content = NULL;
+	return any;
+}
+
 void bust_stage_scripts_init(bust_battle_setup *const s, bust_battle_state *const b)
 {
 	lua_State *const L = state();
@@ -1336,18 +1355,9 @@ void bust_stage_scripts_init(bust_battle_setup *const s, bust_battle_state *cons
 	}
 	install(L);
 	int const top = lua_gettop(L);
-	for (int k = 0; k < g_inst_count; k++) {
-		bust_host_free(bust_host_stage_key(k));   /* the previous round's go */
-	}
+	bust_stage_scripts_out(s);   /* the previous round's go, where its way out did not take them */
 	bust_host_round(s, b);   /* the round every call's ctx reads (script/host.h) */
-	bust_objects_reset();
-	g_pano_count = 0;   /* the previous round's panorama lists go */
-	g_inst_count = 0;
-	g_draw_hooks = 0;
-	memset(g_inst_draws, 0, sizeof g_inst_draws);
 	bust_stage_def const *const sd = bust_content_stage(b->stage);
-	s->scene->stage_draw = NULL;
-	s->scene->pano_content = NULL;
 	if (!sd) {
 		return;
 	}

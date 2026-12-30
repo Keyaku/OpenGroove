@@ -39,6 +39,14 @@ lua_State *bust_host_state(void);
  * this, in a round whose hooks make next to nothing (RESOURCES.md mechanism 7), none falls in play. */
 void bust_host_collect(void);
 
+/* A round's instances were freed (stage_script.h bust_stage_scripts_out, effect.h bust_effect_free): what they held is
+ * collected and the memory left free goes back to the heap (script.h bust_script_trim), so the state holds one round at
+ * the most, and none under the menus and the movies. */
+void bust_host_round_out(void);
+
+/* The instances alive (a test's measure: none outside a round). */
+int bust_host_instances(void);
+
 /* Makes instance `key` from module `script`: self = { params = the value at stack index `params` (0: none) }, the entry
  * kept until bust_host_free; the caller adds its kind's self fields and calls init(self, ctx). False (and no instance) when
  * the module does not load. */

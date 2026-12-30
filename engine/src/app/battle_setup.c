@@ -1412,6 +1412,18 @@ void bust_setup_round_out(bust_battle_setup *const s)
 	if (s->round_mark >= 0) {
 		bust_assets_release_since(s->assets, s->round_mark);
 	}
+	/* and its scripts' instances, the stage's and the attacks' (the look-ahead copies' too): the Lua state holds no round
+	 * under the menus and the movies, and one alone while the next is loaded */
+	bool scripts = bust_stage_scripts_out(s);
+	for (int side = 0; side < 2; side++) {
+		scripts = scripts || s->attack[side].scripted || s->attack_next[side].scripted || s->attack_mid[side].scripted;
+		bust_effect_free(&s->attack[side]);
+		bust_effect_free(&s->attack_next[side]);
+		bust_effect_free(&s->attack_mid[side]);
+	}
+	if (scripts) {
+		bust_host_round_out();
+	}
 }
 
 bool bust_setup_round_held(bust_battle_setup const *const s)

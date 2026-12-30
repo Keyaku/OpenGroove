@@ -39,6 +39,10 @@
 /* The round's load: the stage's scripts are made and their init run. */
 void bust_stage_scripts_init(bust_battle_setup *s, bust_battle_state *b);
 
+/* The round goes: its stage instances, their object sets and panorama lists are freed, and the scene draws none of them.
+ * True when there were instances. */
+bool bust_stage_scripts_out(bust_battle_setup *s);
+
 /* The hooks, at the registry's points (app/stage_behaviours.c). */
 enum { BUST_STAGE_HOOK_TICK, BUST_STAGE_HOOK_FRAME, BUST_STAGE_HOOK_BEFORE_LIGHTS, BUST_STAGE_HOOK_AFTER_LIGHTS };
 void bust_stage_scripts_run(bust_battle_setup *s, bust_battle_state *b, bust_renderer *r, int tier, int hook);

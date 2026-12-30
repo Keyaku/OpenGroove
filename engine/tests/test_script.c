@@ -41,6 +41,30 @@ int main(void)
 	CHECK(!bust_script_require(s, "missing_module"), "a missing module fails");
 	CHECK(bust_script_run_string(s, "x = 1", "=after"), "the state survives errors");
 
+	/* the block pools: a round's worth of small blocks made, kept beside a few that stay, then let go and collected; the
+	 * slabs left with free blocks alone go back to the heap, and the state runs on what stays and takes slabs again */
+	size_t const rest = bust_script_pool_bytes(s);
+	CHECK(bust_script_run_string(s, "round = {} for i = 1, 20000 do round[i] = { i, tostring(i), { x = i } } end kept = { round[1], round[20000] }", "=fill"),
+		"a round's tables");
+	size_t const full = bust_script_pool_bytes(s);
+	CHECK(full >= rest + (1u << 20), "the pools grew by a megabyte or more (%zu to %zu)", rest, full);
+	CHECK(bust_script_trim(s) == 0 && bust_script_pool_bytes(s) == full, "nothing goes while the tables are held");
+	CHECK(bust_script_run_string(s, "round = nil collectgarbage() collectgarbage()", "=drop"), "the tables let go and collected");
+	CHECK(bust_script_pool_bytes(s) == full, "a collection alone gives no slab back");
+	int const gone = bust_script_trim(s);
+	size_t const after = bust_script_pool_bytes(s);
+	CHECK(gone > 0 && after + (size_t)gone * 65536 == full, "the trim gives slabs back (%d of them, %zu bytes left)", gone, after);
+	CHECK(after <= rest + (1u << 19), "all but the slabs something still lies in (%zu at rest, %zu now)", rest, after);
+	CHECK(bust_script_run_string(s, "assert(kept[1][1] == 1 and kept[1][2] == '1' and kept[2][3].x == 20000 and x == 1)", "=kept"),
+		"what stayed is whole");
+	CHECK(bust_script_run_string(s, "round = {} for i = 1, 20000 do round[i] = { i, tostring(i), { x = i } } end assert(round[777][3].x == 777)", "=again"),
+		"and the pools grow again");
+	CHECK(bust_script_pool_bytes(s) >= after + (1u << 20), "from new slabs");
+	CHECK(bust_script_run_string(s, "round = nil kept = nil collectgarbage() collectgarbage()", "=drop2"), "let go again");
+	int const first = bust_script_trim(s), second = bust_script_trim(s);
+	CHECK(first > 0 && second == 0, "a second trim after the first finds nothing more (%d, %d)", first, second);
+	CHECK(bust_script_run_string(s, "t = {} for i = 1, 5000 do t[i] = { i } end assert(#t == 5000)", "=more"), "the state still runs");
+
 	bust_script_destroy(s);
 	(void)remove(path);
 	printf("%s\n", failures ? "FAILURES" : "OK");

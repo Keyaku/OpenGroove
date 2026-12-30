@@ -53,6 +53,12 @@ void bust_host_collect(void)
 	}
 }
 
+void bust_host_round_out(void)
+{
+	bust_host_collect();
+	bust_script_trim(bust_content_runtime());
+}
+
 /* The registry's instance table on the stack's top, made when missing. */
 static void push_instances(lua_State *const L)
 {
@@ -63,6 +69,21 @@ static void push_instances(lua_State *const L)
 	lua_newtable(L);
 	lua_pushvalue(L, -1);
 	lua_setfield(L, LUA_REGISTRYINDEX, INSTANCES);
+}
+
+int bust_host_instances(void)
+{
+	lua_State *const L = bust_host_state();
+	int n = 0;
+	if (L && lua_getfield(L, LUA_REGISTRYINDEX, INSTANCES) == LUA_TTABLE) {
+		for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) {
+			n++;
+		}
+	}
+	if (L) {
+		lua_pop(L, 1);
+	}
+	return n;
 }
 
 bool bust_host_push_entry(lua_State *const L, void const *const key)
