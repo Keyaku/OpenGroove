@@ -55,10 +55,21 @@ typedef struct {
 	bool eye_above;      /* the overlay draws it only while the camera's eye y (0x80061474) is not negative */
 	u8 rgb[3];
 	s16 normal[3];
-	u8 uv[BUST_CONTENT_FLOOR_TILES * 8];
-	u8 clut_rows[BUST_CONTENT_FLOOR_TILES];
-	u8 bins[BUST_CONTENT_FLOOR_TILES];   /* the tile's word +0x1e: the overlay links it at bin 4095 - word (FRIE 0x801e1be8) */
+	/* the tiles' arrays, one block of 10 bytes a tile at `uv` (bust_floor_def_tiles; the definition's own) */
+	u8 *uv;              /* 8 a tile */
+	u8 *clut_rows;
+	u8 *bins;            /* the tile's word +0x1e: the overlay links it at bin 4095 - word (FRIE 0x801e1be8) */
 } bust_floor_def;
+
+/* The block of a floor's `tiles` tiles, zeroed, in place of the one it had; false without memory (no arrays then). */
+static inline bool bust_floor_def_tiles(bust_floor_def *const d, int const tiles)
+{
+	bust_free(d->uv);
+	d->uv = tiles > 0 && tiles <= BUST_CONTENT_FLOOR_TILES ? bust_calloc((size_t)tiles, 10) : NULL;
+	d->clut_rows = d->uv ? d->uv + 8 * (size_t)tiles : NULL;
+	d->bins = d->uv ? d->uv + 9 * (size_t)tiles : NULL;
+	return d->uv != NULL;
+}
 
 enum {
 	BUST_CONTENT_RETARGETS = 8,
@@ -168,11 +179,11 @@ typedef struct {
 	/* the overlay's light retargets: target values it copies for lights 1 and 2 on a trigger (extract/extract_lights.c) */
 	bust_light_retarget retargets[BUST_CONTENT_RETARGETS];
 	int retarget_count;
-	bust_table_def tables[BUST_CONTENT_TABLES];
+	bust_table_def *tables;         /* a block of table_count (BUST_CONTENT_TABLES at the most), the definition's own */
 	int table_count;
 	bust_disc_bytes disc;           /* the disc descriptors' bytes (extract/extract.c) */
 	/* VRAM schedules a custom stage writes ([cycler], [texel_moves]): CLUT cycles and texel moves */
-	bust_clut_cycler cyclers[BUST_CONTENT_CYCLERS];
+	bust_clut_cycler *cyclers;      /* a block of cycler_count (BUST_CONTENT_CYCLERS at the most), the definition's own */
 	int cycler_count;
 	/* data/stages [layer]: node `under` is painted under the nodes `over` whatever the sort says, under the REFINED
 	 * depth (scene.h bust_scene.layers) */

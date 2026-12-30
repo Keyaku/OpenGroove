@@ -87,9 +87,34 @@ static bust_stage_def *stage_new(bust_content *const c, int const id)
 	return c->stage[id] ? c->stage[id] : &spill;
 }
 
+/* The blocks a stage's definition owns: its floor's tiles, its cyclers, its tables. */
+static void stage_parts_free(bust_stage_def *const d)
+{
+	if (!d) {
+		return;
+	}
+	bust_free(d->floor.uv); bust_free(d->cyclers); bust_free(d->tables);
+	d->floor.uv = d->floor.clut_rows = d->floor.bins = NULL;
+	d->cyclers = NULL; d->tables = NULL;
+}
+
+/* A definition's block as the content read has it: the old block with the new one's bytes when both are of one length
+ * (what reads it through a round keeps its address, as the definition keeps its own), else the new block. */
+static void *part_kept(void *const old, size_t const old_bytes, void *const new, size_t const new_bytes)
+{
+	if (old && new && old_bytes == new_bytes) {
+		memcpy(old, new, new_bytes);
+		bust_free(new);
+		return old;
+	}
+	bust_free(old);
+	return new;
+}
+
 static void stage_drop(bust_content *const c, int const id)
 {
 	if (id >= 0 && id < BUST_STAGES_MAX) {
+		stage_parts_free(c->stage[id]);
 		bust_free(c->stage[id]);
 		c->stage[id] = NULL;
 	}
@@ -119,9 +144,17 @@ static void content_commit(bust_content *const c)
 			continue;
 		}
 		if (c->stage[i]) {
-			*stage_was[i] = *c->stage[i];
-			bust_free(c->stage[i]);
+			bust_stage_def *const o = stage_was[i], *const n = c->stage[i];
+			size_t const ot = (size_t)o->floor.cols * o->floor.rows, nt = (size_t)n->floor.cols * n->floor.rows;
+			n->floor.uv = part_kept(o->floor.uv, ot * 10, n->floor.uv, nt * 10);
+			n->floor.clut_rows = n->floor.uv ? n->floor.uv + 8 * nt : NULL;
+			n->floor.bins = n->floor.uv ? n->floor.uv + 9 * nt : NULL;
+			n->cyclers = part_kept(o->cyclers, (size_t)o->cycler_count * sizeof *o->cyclers, n->cyclers, (size_t)n->cycler_count * sizeof *n->cyclers);
+			n->tables = part_kept(o->tables, (size_t)o->table_count * sizeof *o->tables, n->tables, (size_t)n->table_count * sizeof *n->tables);
+			*o = *n;
+			bust_free(n);
 		} else {
+			stage_parts_free(stage_was[i]);
 			memset(stage_was[i], 0, sizeof *stage_was[i]);
 		}
 		g_content.stage[i] = stage_was[i];
@@ -2187,6 +2220,7 @@ static void lay_chart(layers *L, char const *sec, char const *const sections, bu
 
 static void lay_floor(layers *L, bust_floor_def *const d)
 {
+	bust_free(d->uv);
 	memset(d, 0, sizeof *d);
 	if (!lay_has(L, "floor")) {
 		return;
@@ -2231,6 +2265,9 @@ static void lay_floor(layers *L, bust_floor_def *const d)
 	int const cols = ts >= 0 ? bdat_columns(f, ts) : 0;   /* 9, or 10 with each tile's bin word */
 	if (ts < 0 || bdat_rows(f, ts) != n || (cols != 9 && cols != 10)) {
 		bdat_fail(f ? f : L->f[0], 0, L->err, sizeof L->err, "[floor_tiles]: one row of 9 or 10 per tile"); return;
+	}
+	if (!bust_floor_def_tiles(d, n)) {
+		bdat_fail(L->f[0], 0, L->err, sizeof L->err, "[floor]: no memory for the tiles"); return;
 	}
 	for (int t = 0; t < n; t++) {
 		s64 r[10] = { 0 };
@@ -2439,15 +2476,14 @@ static void lay_layers(layers *L, bust_stage_def *const d)
 	}
 }
 
-static void lay_cyclers(layers *L, bust_stage_def *const d)
+static void lay_cyclers_into(layers *L, bust_stage_def *const d, bust_clut_cycler *const all)
 {
-	d->cycler_count = 0;
 	bdat const *f = lay_repeated(L, "cycler");
 	for (int s = bdat_section_next(f, -1, "cycler"); f && s >= 0 && !L->err[0]; s = bdat_section_next(f, s, "cycler")) {
 		if (d->cycler_count >= BUST_CONTENT_CYCLERS) {
 			bdat_fail(f, 0, L->err, sizeof L->err, "too many [cycler] sections"); return;
 		}
-		bust_clut_cycler *const c = &d->cyclers[d->cycler_count];
+		bust_clut_cycler *const c = &all[d->cycler_count];
 		memset(c, 0, sizeof *c);
 		static s64 v[2 * BUST_ANIM_MAX_SRC];
 		if (!sec_ints(L, f, s, "dst", v, 2, true, 0, 255, true)) {
@@ -2513,16 +2549,15 @@ static void lay_texel(layers *L, bust_stage_def *d)
 	}
 }
 
-static void lay_tables(layers *L, bust_stage_def *d)
+static void lay_tables_into(layers *L, bust_stage_def *d, bust_table_def *const all)
 {
-	d->table_count = 0;
 	bdat const *f = lay_repeated(L, "tables");
 	int s = f ? bdat_section(f, "tables") : -1;
 	for (int i = 0; s >= 0 && i < bdat_keys(f, s); i++) {
 		if (d->table_count >= BUST_CONTENT_TABLES) {
 			bdat_fail(f, 0, L->err, sizeof L->err, "too many tables"); return;
 		}
-		bust_table_def *const x = &d->tables[d->table_count++];
+		bust_table_def *const x = &all[d->table_count++];
 		memset(x, 0, sizeof *x);
 		bdat_key_name(f, s, i, x->name, sizeof x->name);
 		static s64 v[BUST_CONTENT_TABLE_MAX + 1];
@@ -2542,6 +2577,40 @@ static void lay_tables(layers *L, bust_stage_def *d)
 }
 
 static int hex_digit(char const c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/* A definition's list read at its limit, kept as a block of its count (NULL for none). */
+static void *list_kept(void *const all, int const count, size_t const each)
+{
+	if (!count) {
+		bust_free(all); return NULL;
+	}
+	void *const cut = bust_realloc(all, (size_t)count * each);
+	return cut ? cut : all;
+}
+
+static void lay_cyclers(layers *L, bust_stage_def *const d)
+{
+	bust_free(d->cyclers);
+	d->cyclers = NULL; d->cycler_count = 0;
+	bust_clut_cycler *const all = bust_calloc(BUST_CONTENT_CYCLERS, sizeof *all);
+	if (!all) {
+		bdat_fail(L->f[0], 0, L->err, sizeof L->err, "no memory for the cyclers"); return;
+	}
+	lay_cyclers_into(L, d, all);
+	d->cyclers = list_kept(all, d->cycler_count, sizeof *all);
+}
+
+static void lay_tables(layers *L, bust_stage_def *const d)
+{
+	bust_free(d->tables);
+	d->tables = NULL; d->table_count = 0;
+	bust_table_def *const all = bust_calloc(BUST_CONTENT_TABLES, sizeof *all);
+	if (!all) {
+		bdat_fail(L->f[0], 0, L->err, sizeof L->err, "no memory for the tables"); return;
+	}
+	lay_tables_into(L, d, all);
+	d->tables = list_kept(all, d->table_count, sizeof *all);
+}
 
 static void lay_disc_bytes(layers *L, bust_stage_def *d)
 {
@@ -3138,6 +3207,7 @@ bool bust_content_load(bust_script *s)
 		bust_free(c->character[i]);
 	}
 	for (int i = 0; c && !ok && i < BUST_STAGES_MAX; i++) {
+		stage_parts_free(c->stage[i]);
 		bust_free(c->stage[i]);
 	}
 	if (c && !ok) {

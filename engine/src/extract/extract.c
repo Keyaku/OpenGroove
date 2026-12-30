@@ -926,6 +926,7 @@ bool bust_content_extract_shared(bust_assets *assets, char const *const dir)
 		static bust_light_retarget retargets[BUST_CONTENT_RETARGETS];
 		int nret = 0, ntab = 0;
 		static bust_table_def tables[BUST_CONTENT_TABLES];
+		bust_free(fl.uv);
 		memset(&fl, 0, sizeof fl);
 		{
 			char dfs_path[48], err[128] = "";

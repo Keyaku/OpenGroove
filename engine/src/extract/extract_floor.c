@@ -213,6 +213,9 @@ static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe
 		out->step = step;
 		out->x0 = xs[0];
 		out->z0 = zs[0];
+		if (!bust_floor_def_tiles(out, n)) {
+			return fail(err, err_size, "no memory for the tiles");
+		}
 		memset(out->clut_rows, BUST_CONTENT_FLOOR_SKIP, (size_t)n);
 		for (int k = 0; k < n; k++) {
 			int const ia = base + k;
@@ -304,6 +307,7 @@ static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe
 bool bust_extract_floor(u8 const *exe, size_t exe_size, u8 const *dbi, size_t dbi_size, int const stage_id, bust_floor_def *const out,
 	char *const err, size_t const err_size)
 {
+	bust_free(out->uv);
 	memset(out, 0, sizeof *out);
 	bust_mips m;
 	if (!bust_mips_init(&m, BUST_GTE_TAG)) {
