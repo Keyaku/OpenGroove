@@ -126,6 +126,8 @@ The only `jal` site is `0x80037db0`, inside `stage_draw` (`0x80037af8`), a gener
 
 Byte-exact from the strides of `node_layout_build` (`0x800296f4`); the u16 flag at the record's end: b0 = the material in its low five bits (a dancer's own TIM, a stage's TIM list index; `Rendering.md` "A dancer's own texture pages") and the blend mode above them, b1 = the CLUT row.
 
+A record's uv are its TIM's own, from the TIM's first texel. `prim_template_build` (`0x80028148`) adds the TIM's place in its texture page to them for the packets (the material's `+0x0e` / `+0x0f`), so a reader that holds each TIM as a texture of its own takes them as they are. One stage's mesh names a TIM off its page's origin: HAM's TIM 2 (120 x 40 texels at row 130), 224 faces with v 0 to 39 in the file and 130 to 169 in the packets of the real game's RAM (`engine/tests/test_stage_texels.c`, which also checks that every textured face of every stage lies on its TIM). An overlay's own packets (the floor, the sky) hold the page's texels.
+
 | Slot | Stride | Prim | Layout |
 |---|---|---|---|
 | `0x94` | 20 | GT3 textured tri | `pad u8@0 (≡0) · idx u8[3]@1 · col u16[3]@4 · uv u8[6]@0xc · flag@0x12` |

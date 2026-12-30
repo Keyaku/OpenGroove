@@ -104,8 +104,9 @@ def dfs_tim_table(db):
 	"""TIM list from a stage DFS: (tim_res, tim_uv0, tim_page, tim_cluty, tim_clut).
 
 	DFS-index order (CLUT-only palette-cycling banks keep their slot); tim_uv0 =
-	each TIM's tpage-relative UV origin from its VRAM placement (sub-page prop
-	TIMs); tim_page/tim_cluty/tim_clut locate it for tpage/CLUT resolution."""
+	each TIM's place in its texture page (a sub-page prop TIM's), which the overlay's
+	packets (the floor, the sky) hold added and the mesh's faces do not;
+	tim_page/tim_cluty/tim_clut locate it for tpage/CLUT resolution."""
 	u32 = lambda o: struct.unpack_from("<I", db, o)[0]
 	u16 = lambda o: struct.unpack_from("<H", db, o)[0]
 	tim_res, tim_uv0, tim_page, tim_cluty, tim_clut = [], [], [], [], []
@@ -198,7 +199,7 @@ def main():
 		help="dfs_unpack'd stage dir holding the per-CLUT-row TIM PNGs (<res>_p<row>.png)")
 	ap.add_argument("--gltf", required=True, metavar="OUT.glb")
 	ap.add_argument("--dfs", help="the ST_<CODE>.DFS itself; enables exact TIM indexing "
-		"(CLUT-only TIMs keep their slot) + tpage-relative UV correction for sub-page TIMs")
+		"(CLUT-only TIMs keep their slot) + the place of sub-page TIMs, for the overlay's packets")
 	ap.add_argument("--scale", type=float, default=1.0)
 	ap.add_argument("--no-bake", action="store_true",
 		help="bind the raw per-row palette PNGs instead of baking per-TIM atlases")
@@ -225,9 +226,9 @@ def main():
 	# m >= 1 semi-transparent with GPU ABR = m - 1); b1 is the CLUT row.
 	# With --dfs the list is read from the DFS itself, so CLUT-only TIMs (0-dim
 	# palette-cycling banks, e.g. HIRO e5) keep their index slot, and each TIM's
-	# VRAM placement gives the tpage-relative UV origin (u0, v0): stage UVs address
-	# the 256x256 texture PAGE, but small prop TIMs (HAM/SYOW) sit at a sub-page
-	# VRAM offset, so their PNGs must be sampled at (u - u0, v - v0).
+	# VRAM placement gives its origin in the texture page (u0, v0). A mesh face's UVs
+	# are the TIM's own (prim_template_build 0x80028148 adds the origin to them); the
+	# overlay's packets (floor, sky) address the page, so theirs are taken off it.
 	if args.dfs:
 		tim_res, tim_uv0, tim_page, tim_cluty, tim_clut = dfs_tim_table(
 			open(args.dfs, "rb").read())
@@ -311,9 +312,6 @@ def main():
 						print("WARN: flag %04x -> TIM %d out of range (%d TIMs)"
 							% (flag, tim, len(tim_res)))
 						tim, row = 0, 0
-					u0, v0 = tim_uv0[tim]
-					if u0 or v0:
-						uv = [(u - u0, v - v0) for u, v in uv]
 					# One material (and one baked atlas) per (TIM, CLUT row):
 					# stages reuse the same texels under several rows (palette-
 					# cycling animation, e.g. HIRO/KAPO/KERY lights), so a single

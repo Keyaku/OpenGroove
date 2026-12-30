@@ -962,8 +962,8 @@ int bust_mesh_faces(bust_mesh const *const m, mat4 const *const pose, bust_face_
 					}
 					if (stage) {
 						/* extract_stage_mesh: b0 & 0x1f = the TIM, b1 = its CLUT row, b0 >> 5 = the blend mode
-						 * (0 opaque, m >= 1 ABR m - 1); a TIM past the list falls back to TIM 0 row 0. The UVs
-						 * address the texture page; the texture is the TIM alone, so its page offset comes off. */
+						 * (0 opaque, m >= 1 ABR m - 1); a TIM past the list falls back to TIM 0 row 0. The UVs are
+						 * the TIM's own: the original adds the TIM's place in its page (prim_template_build). */
 						int tim = rec.flag & 0x1f;
 						u32 row = (rec.flag >> 8) & 0xff;
 						int const mb = (rec.flag >> 5) & 7;
@@ -974,11 +974,6 @@ int bust_mesh_faces(bust_mesh const *const m, mat4 const *const pose, bust_face_
 						f.clut_row = row;
 						f.abr = mb ? mb - 1 : -1;
 						f.texture = tm && tim < tm->tim_count && tm->tim_texture ? tm->tim_texture[tim] : 0;
-						if (tm && tim < tm->tim_count && tm->tim_uv0) {
-							for (int k = 0; k < sd->corners; k++) {
-								f.u[k] -= tm->tim_uv0[tim][0]; f.v[k] -= tm->tim_uv0[tim][1];
-							}
-						}
 						/* a composite slot (0x9c / 0x9e) is the same pair on a stage: the gouraud underlay (col), then the
 						 * textured decal modulated by col2, whose transparent texels show the underlay (KERY's, HAM's and
 						 * SYOW's backdrops drew the decal alone, the clear colour through its holes) */

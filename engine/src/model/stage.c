@@ -111,28 +111,6 @@ bool bust_cam_sample(bust_cam_path const *const cam, int const section, f32 cons
 	return true;
 }
 
-/* A TIM's texture-page-relative UV origin from its VRAM placement (extract_stage_mesh.dfs_tim_table's tim_uv0): the
- * image's x within its 64-halfword page times the texels per halfword (4 at 4bpp, 2 at 8bpp, 1 at 16bpp), and its y
- * within its 256-line page. The stage prims' UVs address the page; a prop TIM placed off the page origin (HAM, KITY,
- * SYOW) is sampled at (u - u0, v - v0). (0, 0) when the header is not readable (a CLUT-only TIM, or a pack, whose
- * textures carry no VRAM placement). */
-static void tim_uv0_place(u32 const flags, u16 const px, u16 const py, s16 out[2])
-{
-	u32 const tpw = (flags & 7) == 0 ? 4 : (flags & 7) == 1 ? 2 : 1;
-	out[0] = (s16)((px & 0x3f) * tpw);
-	out[1] = (s16)(py & 0xff);
-}
-
-static void tim_uv0(u8 const *const d, size_t const n, s16 out[2])
-{
-	u32 flags;
-	u16 r[4];
-	out[0] = out[1] = 0;
-	if (bust_tim_place(d, n, &flags, r)) {
-		tim_uv0_place(flags, r[0], r[1], out);
-	}
-}
-
 /* The floor's per-stage parameters, from the overlay's own tables (model/floor_tables.h): the tile step, the
  * half-span of the grid's longer side (so 2 * extent / step is its tile count: HIRO's 12), the terrain TIM's index in
  * the stage's TIM list, and the CLUT row offset (0: the tiles carry their own rows).
@@ -177,13 +155,11 @@ bool bust_stage_load(bust_stage *const s, bust_archive *ar)
 		bust_entry_kind const kind = bust_archive_kind(ar, i);
 		if (kind == BUST_ENTRY_TEXTURE) {
 			if (s->tim_count < BUST_MAX_STAGE_TIM) {
-				/* the TIM's VRAM place: the TIM's header on a disc, the archive index in a pack */
+				/* the TIM's header on a disc, the archive index in a pack */
 				u32 flags;
 				u16 r[4];
-				s->tim_uv0[s->tim_count][0] = s->tim_uv0[s->tim_count][1] = 0;
 				s->tims[s->tim_count].px_per_hw = 4;
 				if (bust_archive_tim_place(ar, i, &flags, r)) {
-					tim_uv0_place(flags, r[0], r[1], s->tim_uv0[s->tim_count]);
 					s->tims[s->tim_count].px_per_hw = (flags & 3) == 0 ? 4 : (flags & 3) == 1 ? 2 : 1;   /* the TIM's pixel mode */
 				}
 				s->tims[s->tim_count++].res_index = i;
@@ -203,7 +179,6 @@ bool bust_stage_load(bust_stage *const s, bust_archive *ar)
 			 * overlay's TIM index (the panorama composes these, KITY's billboard and HIRO's screen index past them).
 			 * Its texture stays 0. */
 			if (s->tim_count < BUST_MAX_STAGE_TIM) {
-				tim_uv0(p, sz, s->tim_uv0[s->tim_count]);
 				s->tims[s->tim_count++].res_index = i;
 			}
 			continue;
@@ -246,7 +221,6 @@ void bust_stage_face_texmap(bust_stage const *const s, bust_face_texmap *const t
 	tm->is_stage = true;
 	tm->tim_count = s->tim_count;
 	tm->tim_texture = s->tim_texture;
-	tm->tim_uv0 = (s16 const (*)[2])s->tim_uv0;
 }
 
 void bust_stage_free(bust_stage *const s)

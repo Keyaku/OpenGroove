@@ -84,8 +84,6 @@ typedef struct {
 	bust_stage_tim tims[BUST_MAX_STAGE_TIM];
 	/* Renderer texture ids, parallel to `tims` (0 = not uploaded). */
 	u32 tim_texture[BUST_MAX_STAGE_TIM];
-	/* Each TIM's texture-page-relative UV origin (stage.c tim_uv0): the mesh UVs minus it address the TIM's texture. */
-	s16 tim_uv0[BUST_MAX_STAGE_TIM][2];
 
 	bust_cam_path cam;
 	bool has_cam;

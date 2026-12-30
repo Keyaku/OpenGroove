@@ -1336,7 +1336,6 @@ typedef struct {
 	u32 generation;
 	bust_face_texmap tm;
 	u32 tim_texture[FACE_LIST_TIMS];
-	s16 tim_uv0[FACE_LIST_TIMS][2];
 	bust_mesh_face *faces;
 	int count, cap;
 	u32 used;   /* the pass it last served, for the replacement */
@@ -1373,15 +1372,11 @@ static bool same_texmap(face_list const *const fl, bust_face_texmap const *const
 {
 	if (fl->tm.is_stage != tm->is_stage || fl->tm.char_texture != tm->char_texture || fl->tm.char_texture2 != tm->char_texture2
 		|| fl->tm.char_texture3 != tm->char_texture3
-		|| fl->tm.tim_count != tm->tim_count || (fl->tm.tim_texture == NULL) != (tm->tim_texture == NULL)
-		|| (fl->tm.tim_uv0 == NULL) != (tm->tim_uv0 == NULL)) {
+		|| fl->tm.tim_count != tm->tim_count || (fl->tm.tim_texture == NULL) != (tm->tim_texture == NULL)) {
 		return false;
 	}
 	for (int i = 0; i < tm->tim_count; i++) {
 		if (tm->tim_texture && fl->tim_texture[i] != tm->tim_texture[i]) {
-			return false;
-		}
-		if (tm->tim_uv0 && (fl->tim_uv0[i][0] != tm->tim_uv0[i][0] || fl->tim_uv0[i][1] != tm->tim_uv0[i][1])) {
 			return false;
 		}
 	}
@@ -1413,8 +1408,6 @@ static face_list *faces_of(bust_mesh const *m, bust_face_texmap const *const tm)
 	slot->tm = *tm;
 	for (int i = 0; i < tm->tim_count; i++) {
 		slot->tim_texture[i] = tm->tim_texture ? tm->tim_texture[i] : 0;
-		slot->tim_uv0[i][0] = tm->tim_uv0 ? tm->tim_uv0[i][0] : 0;
-		slot->tim_uv0[i][1] = tm->tim_uv0 ? tm->tim_uv0[i][1] : 0;
 	}
 	slot->count = 0;
 	if (slot->cap < 0) {
@@ -1463,7 +1456,6 @@ typedef struct {
 	bust_mesh const *m;
 	bust_face_texmap tm;
 	u32 tim_texture[FACE_LIST_TIMS];
-	s16 tim_uv0[FACE_LIST_TIMS][2];
 	int handle;        /* the renderer's; 0: not on the GPU */
 	int nodes;
 	u32 drawn;         /* the frame that last drew it: the next draw of the same mesh in that frame takes another */
@@ -1513,15 +1505,11 @@ static bool gpu_same_texmap(gpu_mesh const *const g, bust_face_texmap const *con
 {
 	if (g->tm.is_stage != tm->is_stage || g->tm.char_texture != tm->char_texture || g->tm.char_texture2 != tm->char_texture2
 		|| g->tm.char_texture3 != tm->char_texture3
-		|| g->tm.tim_count != tm->tim_count || (g->tm.tim_texture == NULL) != (tm->tim_texture == NULL)
-		|| (g->tm.tim_uv0 == NULL) != (tm->tim_uv0 == NULL)) {
+		|| g->tm.tim_count != tm->tim_count || (g->tm.tim_texture == NULL) != (tm->tim_texture == NULL)) {
 		return false;
 	}
 	for (int i = 0; i < tm->tim_count; i++) {
 		if (tm->tim_texture && g->tim_texture[i] != tm->tim_texture[i]) {
-			return false;
-		}
-		if (tm->tim_uv0 && (g->tim_uv0[i][0] != tm->tim_uv0[i][0] || g->tim_uv0[i][1] != tm->tim_uv0[i][1])) {
 			return false;
 		}
 	}
@@ -1888,8 +1876,6 @@ static gpu_mesh *gpu_mesh_for(bust_renderer *const r, bust_mesh const *m, bust_f
 	g->tm = *tm;
 	for (int i = 0; i < tm->tim_count; i++) {
 		g->tim_texture[i] = tm->tim_texture ? tm->tim_texture[i] : 0;
-		g->tim_uv0[i][0] = tm->tim_uv0 ? tm->tim_uv0[i][0] : 0;
-		g->tim_uv0[i][1] = tm->tim_uv0 ? tm->tim_uv0[i][1] : 0;
 	}
 	g->drawn = frame;
 	bool const built = gpu_build(r, g, m, fl, tm->is_stage, shifted);
@@ -3555,7 +3541,7 @@ static void emit_actor(bust_renderer *const r, bust_scene const *const s, bust_a
 	}
 	bust_mesh_blend_poses(&a->mesh, pose);
 	/* a glTF body's faces name its own images (bust_actor.gltf_tex) */
-	bust_face_texmap const tm = { false, a->texture, a->gltf_tex_count, a->gltf_tex_count ? a->gltf_tex : NULL, NULL, a->texture2, a->texture3 };
+	bust_face_texmap const tm = { false, a->texture, a->gltf_tex_count, a->gltf_tex_count ? a->gltf_tex : NULL, a->texture2, a->texture3 };
 	s16 llm[BUST_MAX_NODES][3][3];
 	bool const lit = s->light_on && s->light_enabled && !s->broken;
 	if (lit) {

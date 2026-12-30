@@ -4,15 +4,15 @@
 Dumps, per character (costume A) and per stage, the faces the validated extractors build:
 the node rest world matrices, then per face its slot, the resolved world-space corner
 positions (rest pose, after the seam export/import resolution), the per-corner UVs as the
-extractor finally uses them (after the quad permutation; stages minus the TIM's tpage-relative
-UV origin), the texture and CLUT row, the blend mode and the colour source.
+extractor finally uses them (after the quad permutation; the TIM's own), the texture and
+CLUT row, the blend mode and the colour source.
 
 Everything is computed by the extractors' own functions: walk_cmd_stream.Mesh,
 extract_char_mesh.{Layout, world_matrices, SLOTS, build_prim_rows_disc, xform},
 extract_stage_mesh.{STAGE_SLOTS, stage_faces, dfs_tim_table}. Two pieces live inline in the
 extractors' main() and are restated here line for line: the seam resolution (glob_slot / seam /
 pool_vert, identical in both extractors) and the stage material rule (tim / row / mode, the
-out-of-range fallback, the tim_uv0 subtraction).
+out-of-range fallback).
 
 Frame: the battle RAM's (--python-root-scale turns it off). The loader's root placement scales the
 root's rotation by the same 0.375 it applies to the translation: every FRIE stage root's node+0x6c
@@ -26,7 +26,8 @@ characters and the stages alike; nothing else of the extractors changes.
 
 Line format (whitespace separated; the C test parses it):
   A <name> <kind char|stage>
-  T <k> <res> <u0> <v0>                                   stage TIM list (DFS index order)
+  T <k> <res> <u0> <v0>                                   stage TIM list (DFS index order), each TIM's
+                                                          place in its texture page (match_stage_packets.py)
   N <node> <type> <state_off> <parent> <m00 m01 m02 m03 m10 .. m23>   rest world matrix rows 0..2
   F <node> <slot> <prim> <part> <nv> <tex> <row> <abr> <ckind> <c0 c1 c2 c3> <x y z>x4 <u v>x4
     part : 0 = the face; 1 = a composite slot's gouraud underlay (0x9c / 0x9e; characters and stages)
@@ -225,9 +226,6 @@ def dump_stage(m, db, name):
 					mode = flag >> 5 & 7
 					if tim >= len(tim_res):
 						tim, row = 0, 0
-					u0, v0 = tim_uv0[tim]
-					if u0 or v0:
-						uv = [(u - u0, v - v0) for u, v in uv]
 					if off in (0x9c, 0x9e) and ckind == 1:
 						# composite pair on a stage too: the gouraud underlay (col), then the
 						# textured decal modulated by col2 (reversed for quads like col/uv)
@@ -256,9 +254,6 @@ def dump_stage(m, db, name):
 				tim, row, mode = flag & 0x1f, (flag >> 8) & 0xff, flag >> 5 & 7
 				if tim >= len(tim_res):
 					tim, row = 0, 0
-				u0, v0 = tim_uv0[tim]
-				if u0 or v0:
-					uv = [(u - u0, v - v0) for u, v in uv]
 				out.append(face_line(node, off, i, 0, pos, uv, tim, row, mode - 1 if mode else -1, ckind, cols))
 			else:
 				out.append(face_line(node, off, i, 0, pos, None, -1, 0, abr, ckind, cols))

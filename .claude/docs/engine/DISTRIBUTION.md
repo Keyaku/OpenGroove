@@ -296,7 +296,7 @@ An image given as `--disc` is extracted to a tree beside the output, and only th
 - Each reader has a test against known vectors (`tests/test_pack.c`: inflate against zlib streams, PNG and FLAC round trips, the pack against hand-built files; the vectors are made by `tests/gen_pack_vectors.py`) and `tools/pack/xcheck.py` reads the engine's encoders' output with zlib, PIL and ffmpeg and theirs with the engine's readers.
 - `bustpack verify` over the real disc is the integration test of the whole pipeline.
 - **Pack-only equals disc:** with a pack built from the `.cue` and no disc tree, the headless `--battle` frame on every stage and the front end's frames are byte-identical to the disc tree's, the content scripts it writes equal the disc-extracted ones, and the suite passes. The oracle tests (the frozen battle RAM, the EXE tables) run against the pack-backed engine; a test that fails after a format change is a conversion bug.
-- A pack holds a texture's TIM place in its index, which the stage's UV origins (`model/stage.c`) and the panorama's image/CLUT pairing (`app/battle_setup.c` `tim_rect`) read (`bust_archive_tim_place`); `disc_params.c` reads a stage overlay's entry 0 through `bust_archive_raw`.
+- A pack holds a texture's TIM place in its index, which the stage's TIM list (`model/stage.c`: its pixel mode) and the panorama's image/CLUT pairing (`app/battle_setup.c` `tim_rect`) read (`bust_archive_tim_place`); `disc_params.c` reads a stage overlay's entry 0 through `bust_archive_raw`.
 
 ## Application icons
 

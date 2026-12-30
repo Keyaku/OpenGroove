@@ -54,7 +54,7 @@ def subtree(m, root):
 
 def build_crowd_glb(out_path, m, rows, lays, keep, clips, gmap, tex_dir,
 		tim_tbl, scale, fps):
-	tim_res, tim_uv0 = tim_tbl[0], tim_tbl[1]
+	tim_res = tim_tbl[0]
 	world = world_matrices(m, rows)
 	shade_tab = build_normals(m, rows)
 
@@ -108,9 +108,6 @@ def build_crowd_glb(out_path, m, rows, lays, keep, clips, gmap, tex_dir,
 					tim, row = flag & 0x1f, (flag >> 8) & 0xff
 					if tim >= len(tim_res):
 						tim, row = 0, 0
-					u0, v0 = tim_uv0[tim]
-					if u0 or v0:
-						uv = [(u - u0, v - v0) for u, v in uv]
 					mtl = "t%dp%d" % (tim, row)
 					crgb = ([rgb] * len(idx) if rgb is not None
 						else [rec_rgb(k) for k in col])

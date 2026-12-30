@@ -82,7 +82,7 @@ int main(int const argc, char **const argv)
 					t.have[k] = (u32)(atlas + k) < bust_archive_count(tar) && bust_archive_kind(tar, (u32)(atlas + k)) == BUST_ENTRY_TEXTURE
 						&& bust_archive_texture(tar, (u32)(atlas + k), &t.tim[k]);
 				}
-				bust_face_texmap const tm = { false, 1, 0, NULL, NULL, 2, 3 };
+				bust_face_texmap const tm = { false, 1, 0, NULL, 2, 3 };
 				bust_mesh_faces(&m, NULL, &tm, NULL, face, &t);
 				int const top = bust_mesh_char_materials(&m);
 				files++;

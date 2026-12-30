@@ -179,15 +179,13 @@ static int check_asset(char const *const name, FILE *const fp, bust_mesh const *
 				bad_nodes++;
 			}
 		} else if (line[0] == 'T') {
-			int k, res, u0, v0;
-			if (sscanf(line, "T %d %d %d %d", &k, &res, &u0, &v0) != 4) {
+			int k, res;
+			if (sscanf(line, "T %d %d", &k, &res) != 2) {
 				continue;
 			}
-			if (!stage || k >= stage->tim_count || (int)stage->tims[k].res_index != res || stage->tim_uv0[k][0] != u0 ||
-				stage->tim_uv0[k][1] != v0) {
-				printf("  %s TIM %d: engine res %d uv0 (%d, %d), ref res %d uv0 (%d, %d)\n", name, k,
-					stage && k < stage->tim_count ? (int)stage->tims[k].res_index : -1, stage && k < stage->tim_count ? stage->tim_uv0[k][0] : 0,
-					stage && k < stage->tim_count ? stage->tim_uv0[k][1] : 0, res, u0, v0);
+			if (!stage || k >= stage->tim_count || (int)stage->tims[k].res_index != res) {
+				printf("  %s TIM %d: engine res %d, ref res %d\n", name, k,
+					stage && k < stage->tim_count ? (int)stage->tims[k].res_index : -1, res);
 				bad_tims++;
 			}
 		} else if (line[0] == 'F') {

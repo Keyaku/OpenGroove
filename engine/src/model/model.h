@@ -249,14 +249,13 @@ typedef enum { BUST_FACE_SHADE = 1, BUST_FACE_RGB = 2 } bust_face_colour;
 /* Where a face's texture comes from. Characters: the flag's b0 & 0x1f is the material, an index into the dancer's own TIMs
  * (prim_template_build 0x80028148): 0 the atlas, 1 the second TIM (PINK's eyes: their packets sample the page left of
  * the atlas, with that TIM's palette), 2 the third (HIRO's costume B); the CLUT row = the flag's b1 & 0x1f. Stages: the TIM
- * list index = the flag's b0 & 0x1f (out of range: TIM 0, row 0), the row = b1, and the UVs (texture-page relative)
- * made TIM-local by subtracting the TIM's page offset `tim_uv0` (dfs_tim_table's tim_uv0). */
+ * list index = the flag's b0 & 0x1f (out of range: TIM 0, row 0), the row = b1. The UVs are the TIM's own, of either: the
+ * same routine adds the TIM's place in its texture page to them for the packets. */
 typedef struct {
 	bool is_stage;
 	u32 char_texture;
 	int tim_count;
 	u32 const *tim_texture;
-	s16 const (*tim_uv0)[2];
 	u32 char_texture2;   /* characters: the second TIM (the entry after the atlas), the faces of material 1 */
 	u32 char_texture3;   /* characters: the third TIM, the faces of material 2 */
 } bust_face_texmap;

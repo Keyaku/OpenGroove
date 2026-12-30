@@ -154,7 +154,6 @@ bool bust_setup_apply_custom_stage(bust_battle_setup *const s, char const *code)
 			bust_errorf("custom stage %s: image %d is not a readable PNG or JPEG\n", code, i); continue;
 		}
 		st->tim_texture[st->tim_count] = id;
-		st->tim_uv0[st->tim_count][0] = st->tim_uv0[st->tim_count][1] = 0;
 		tim[i] = st->tim_count++;
 	}
 	bust_mesh m;
