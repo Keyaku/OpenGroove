@@ -83,9 +83,9 @@ A cooked `.iso` holds neither the music nor the movies, in which case the game r
 | | Minimum |
 |---|---|
 | **System** | Linux (x86-64), Windows 10 or 11 (x86-64), macOS 11 (Apple silicon or Intel), Android 5.0, iOS 11. |
-| **Graphics** | None for the software renderer. OpenGL 3.3, OpenGL ES 3.0 or ES 2.0 (no shader effects on ES 2.0), or Vulkan 1.3. |
-| **Memory** | ~150 MB of RAM, and 50-150 MB of video memory depending on the resolution (tested at 8K, not that you'd want to though). Importing a disc image needs ~220 MB of RAM while it packs: on a device with less than 512 MB, make the pack on a computer and import the pack instead ([how](docs/manual/platforms.md#android)). |
-| **Storage** | ~15 MB for the program/app and ~200 MB for the imported game in a pack; 500 MB free while a disc is imported. |
+| **Graphics** | OpenGL 3.3, OpenGL ES 3.0 or ES 2.0 (no shader effects on ES 2.0), or Vulkan 1.3. |
+| **Memory** | ~100 MB of RAM. Video memory depends on the resolution: 50-150 MB at 720p, 100-200 MB at 1440p, 200-300 MB at 4K and up to ~1 GB at 8K (tested, not that you'd want to though). Importing a disc image needs ~220 MB of RAM while it packs: on a device with less than 512 MB, make the pack on a computer and import the pack instead ([how](docs/manual/platforms.md#android)). |
+| **Storage** | 15-35 MB for the program/app and ~200 MB for the imported game in a pack; 500 MB free while a disc is imported. |
 | **Disc** | Your own dump of a [supported disc](#supported-discs). |
 
 The engine in general is well-optimized, being capable to run at 720p60 on 2016 phones. Low-end hardware (single-board computers, older phones) has not been measured yet.

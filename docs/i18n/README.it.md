@@ -83,9 +83,9 @@ Un `.iso` semplice non contiene né la musica né i filmati; in quel caso il gio
 | | Minimo |
 |---|---|
 | **Sistema** | Linux (x86-64), Windows 10 o 11 (x86-64), macOS 11 (Apple silicon o Intel), Android 5.0, iOS 11. |
-| **Grafica** | Nessuna per il renderer software. OpenGL 3.3, OpenGL ES 3.0 o ES 2.0 (senza effetti shader su ES 2.0), oppure Vulkan 1.3. |
-| **Memoria** | ~150 MB di RAM e 50-150 MB di memoria video a seconda della risoluzione (provato in 8K, ma perché?). L'importazione di un'immagine del disco richiede ~220 MB di RAM mentre crea il pack: su un dispositivo con meno di 512 MB, crea il pack su un computer e importa il pack ([come](../manual/platforms.md#android)). |
-| **Spazio** | ~15 MB per il programma o l'app e ~200 MB per il gioco importato in un pacchetto; 500 MB liberi mentre si importa un disco. |
+| **Grafica** | OpenGL 3.3, OpenGL ES 3.0 o ES 2.0 (senza effetti shader su ES 2.0), oppure Vulkan 1.3. |
+| **Memoria** | ~100 MB di RAM. La memoria video dipende dalla risoluzione: 50-150 MB a 720p, 100-200 MB a 1440p, 200-300 MB in 4K e fino a ~1 GB in 8K (provato, ma perché?). L'importazione di un'immagine del disco richiede ~220 MB di RAM mentre crea il pack: su un dispositivo con meno di 512 MB, crea il pack su un computer e importa il pack ([come](../manual/platforms.md#android)). |
+| **Spazio** | 15-35 MB per il programma o l'app e ~200 MB per il gioco importato in un pacchetto; 500 MB liberi mentre si importa un disco. |
 | **Disco** | Una tua copia di un [disco supportato](#dischi-supportati). |
 
 Nel complesso il motore è ben ottimizzato, capace di girare a 720p60 su smartphone del 2016. L'hardware di fascia bassa (computer a scheda singola, smartphone meno recenti) non è ancora stato misurato.

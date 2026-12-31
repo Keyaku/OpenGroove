@@ -83,9 +83,9 @@ Ein reines `.iso` enthält weder die Musik noch die Videos; das Spiel läuft dan
 | | Minimum |
 |---|---|
 | **System** | Linux (x86-64), Windows 10 oder 11 (x86-64), macOS 11 (Apple Silicon oder Intel), Android 5.0, iOS 11. |
-| **Grafik** | Keine für den Software-Renderer. OpenGL 3.3, OpenGL ES 3.0 oder ES 2.0 (ohne Shader-Effekte unter ES 2.0) oder Vulkan 1.3. |
-| **Speicher** | ~150 MB RAM und 50-150 MB Grafikspeicher, je nach Auflösung (getestet in 8K, wunderbar). Der Import eines Disc-Abbilds braucht beim Packen ~220 MB RAM: auf einem Gerät mit weniger als 512 MB das Pack am Computer erstellen und das Pack importieren ([wie](../manual/platforms.md#android)). |
-| **Speicherplatz** | ~15 MB für das Programm bzw. die App und ~200 MB für das importierte Spiel als Paket; 500 MB frei während des Importierens einer Disc. |
+| **Grafik** | OpenGL 3.3, OpenGL ES 3.0 oder ES 2.0 (ohne Shader-Effekte unter ES 2.0) oder Vulkan 1.3. |
+| **Speicher** | ~100 MB RAM. Der Grafikspeicher hängt von der Auflösung ab: 50-150 MB in 720p, 100-200 MB in 1440p, 200-300 MB in 4K und bis zu ~1 GB in 8K (getestet, wunderbar). Der Import eines Disc-Abbilds braucht beim Packen ~220 MB RAM: auf einem Gerät mit weniger als 512 MB das Pack am Computer erstellen und das Pack importieren ([wie](../manual/platforms.md#android)). |
+| **Speicherplatz** | 15-35 MB für das Programm bzw. die App und ~200 MB für das importierte Spiel als Paket; 500 MB frei während des Importierens einer Disc. |
 | **Disc** | Dein eigenes Abbild einer [unterstützten Disc](#unterstützte-discs). |
 
 Die Engine ist insgesamt gut optimiert und schafft 720p60 auf Smartphones von 2016. Schwache Hardware (Einplatinencomputer, ältere Smartphones) wurde noch nicht gemessen.
