@@ -21,8 +21,11 @@ typedef struct {
 	char const *echo;       /* a further output line kept in the test's log (NULL none); auto: and renderer: always are */
 } auto_runs;
 
-/* 0 when both runs pass; argv[1] the disc tree (none: skipped, 0). */
-static int auto_runs_main(auto_runs const *const t, int const argc, char **const argv)
+/* 0 when both runs pass; argv[1] the disc tree (none: skipped, 0). `env` is what each game's environment has besides
+ * ("NAME=value ..."), where BUST_AUTO_DIR names the run's directory for a script's files; `check` (NULL none) looks at a
+ * finished run's directory and returns how many things it found wrong. */
+static int auto_runs_checked(auto_runs const *const t, char const *const env, int (*const check)(char const *dir, char const *run), int const argc,
+	char **const argv)
 {
 	char exe[1200];
 	struct stat st;
@@ -53,9 +56,9 @@ static int auto_runs_main(auto_runs const *const t, int const argc, char **const
 		size_t const n = strlen(cmd);
 		/* the driver's shader cache in the run's own directory: empty at each run, so a program linked on the thread
 		 * that draws shows as a long pass every time, not only on a machine that never ran the game */
-		snprintf(cmd + n, sizeof cmd - n, "( SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy BUST_STRICT_DATA=1 MESA_SHADER_CACHE_DIR='%s/driver-cache' "
+		snprintf(cmd + n, sizeof cmd - n, "( SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy BUST_STRICT_DATA=1 BUST_AUTO_DIR='%s' %s MESA_SHADER_CACHE_DIR='%s/driver-cache' "
 			"timeout %d ./build/bust_a_groove --disc '%s' --settings '%s' --auto scripts/auto/%s.lua > '%s/out.txt' 2>&1; echo $? > '%s/rc.txt' ) & ",
-			dir[k], t->timeout_s, argv[1], path, t->script, dir[k], dir[k]);
+			dir[k], env, dir[k], t->timeout_s, argv[1], path, t->script, dir[k], dir[k]);
 	}
 	snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "wait");
 	if (system(cmd) == -1) {
@@ -90,10 +93,14 @@ static int auto_runs_main(auto_runs const *const t, int const argc, char **const
 		if (rc != 0 || !ended) {
 			printf("FAIL: %s: %s\n", runs[k].name, !ended ? "the script did not finish" : "a step failed (above)");
 			failed++;
+		} else if (check && check(dir[k], runs[k].name)) {
+			failed++;
 		}
 	}
 	printf(failed ? "test_%s: FAILED\n" : "test_%s: ok\n", t->name);
 	return failed ? 1 : 0;
 }
+
+static inline int auto_runs_main(auto_runs const *const t, int const argc, char **const argv) { return auto_runs_checked(t, "", NULL, argc, argv); }
 
 #endif

@@ -1016,9 +1016,43 @@ static void test_flat_layer(void)
 	bust_gfx_destroy(r);
 }
 
+/* The software renderer scales no texture: with TEXTURE UPSCALING on, a scene texture drawn leaves nothing to wait for (a
+ * round's loading page waits while the renderer is busy). */
+static void test_upscale_idle(void)
+{
+	printf("test: no upscaling to wait for\n");
+	bust_renderer *const r = bust_gfx_create(64, 32);
+	if (!r) {
+		return;
+	}
+	bust_gfx_set_upscale(r, 4);
+	bust_texture t;
+	memset(&t, 0, sizeof t);
+	t.w = t.h = 16;
+	t.clut_count = 1;
+	t.scene = BUST_SCENE_DANCER;
+	t.index = bust_calloc(16 * 16, 1);
+	t.clut = bust_calloc(256 * 4, 1);
+	CHECK(t.index && t.clut, "the texture's memory");
+	u32 const id = bust_gfx_upload_texture(r, &t);
+	bust_texture_free(&t);
+	CHECK(id != 0, "the texture");
+	for (int k = 0; k < 2; k++) {
+		bust_poly p;
+		bust_gfx_begin(r, 0);
+		bust_poly_quad(&p, 0, 0, 16, 16);
+		bust_poly_window(&p, id, 0, 0, 0, 16, 16);
+		bust_gfx_submit(r, &p);
+		bust_gfx_end(r);
+		CHECK(!bust_gfx_upscale_busy(r), "frame %d: the renderer waits for a plane nobody scales", k);
+	}
+	bust_gfx_destroy(r);
+}
+
 int main(void)
 {
 	test_back_face();
+	test_upscale_idle();
 	test_flat_layer();
 	test_view_y0();
 	test_texture_updates();

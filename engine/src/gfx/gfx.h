@@ -613,7 +613,9 @@ extern int bust_gfx_dump_face[3];   /* written after the tag: the mesh face's sl
 extern int bust_gfx_dump_col[4];    /* then the corners' shade-table indices (-1 none) */
 void bust_gfx_end(bust_renderer *r);            /* sort + rasterize */
 /* The GPU atlas packed again now when it asked for it (gfx.c bust_gfx_repack; the frame's end does it otherwise): true
- * when it did. A round's load runs it behind its page, the textures given up read back from the GPU there. */
+ * when it did. A round's load runs it behind its page, the textures given up read back from the GPU there. Between a
+ * frame's present and the next frame's begin only: the layers' polygons keep their textures' places from the frame's end
+ * to its present, and one packed between the two shows other textures' texels in them for that frame. */
 bool bust_gfx_repack(bust_renderer *r);
 /* Marks the polygons submitted from now on as the 3D scene's (the stage, its floor and sky, the shadows, the dancers) or
  * not: a GL shader effect's shade stage applies to those alone (gfx_gl.h bust_gl_effect). Off at each bust_gfx_begin.

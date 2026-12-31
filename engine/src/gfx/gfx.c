@@ -1402,7 +1402,7 @@ static void up_frame(bust_renderer *const r)
 	}
 }
 
-bool bust_gfx_upscale_busy(bust_renderer const *const r) { return r && (r->up_jobs > 0 || r->rows_new); }
+bool bust_gfx_upscale_busy(bust_renderer const *const r) { return r && r->gpu && (r->up_jobs > 0 || r->rows_new); }
 
 void bust_gfx_upscale_counts(bust_renderer const *const r, int *const planes, int *const stale)
 {

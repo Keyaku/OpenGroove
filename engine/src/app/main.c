@@ -2287,6 +2287,7 @@ static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *
 	volume_bar(r);
 	bust_gfx_end(r);
 	present_frame(plat, r);
+	g_touch.ctx = BUST_TOUCH_CTX_NONE;   /* the page's from its first frame: the select's touch bar stood over that one */
 	bust_setup_round_out(setup);   /* the last round, before the next one's files are read beside it */
 	char files[BUST_ROUND_FILES_MAX][BUST_SETUP_PATH_MAX], tex[2][BUST_SETUP_PATH_MAX];
 	int ids[2] = { 0, 0 };
@@ -6125,6 +6126,78 @@ static void draw_credits(app *a)
 	end_frame(a->r);
 }
 
+/* The round's reads are in memory: it is built on the drawing thread (its textures upload), behind its page. Between two
+ * frames, never after a frame's end and before its present: the flat layer's polygons are drawn at the present with the
+ * places their textures had in the GPU's atlas at the frame's end, and the build packs that atlas again (bust_gfx_repack).
+ * False: it cannot be built, and the front end is up again. */
+static bool loading_build(app *a)
+{
+	bust_round_loader_join(&round_loader);
+	u64 const tb = bust_platform_micros();
+	bool const round_ok = bust_setup_load_round(&a->setup, &a->battle);
+	bust_pack_prefetch_drop(bust_assets_pack(a->assets));
+	bust_assets_drop_files(a->assets);   /* the executable, whose tables the round's load read: not held through the round */
+	if (round_ok) {
+		bust_hud_warm_faces(a->r);   /* the prompts' icons: here, not in the pass that first shows one */
+	}
+	if (round_ok && bust_gfx_repack(a->r) && getenv("BUST_TIMING_LOG")) {   /* the atlas the round's textures crowded: here, not in its first frame */
+		bust_infof("timing: the GPU atlas packed again behind the loading page\n");
+	}
+	if (!round_ok) {
+		/* the round cannot be built (a stage's or a dancer's files are missing or broken): back to the main menu with
+		 * a notice (the attract demo: to the title, silently); the game goes on */
+		bool const was_demo = a->battle.demo;
+		drop_page_sfx();
+		bust_loading_page_close(&loading_page, a->r);
+		round_pending = false;
+		round_line = false;
+		round_dview = false;
+		a->dview.active = false;
+		a->setup.dview = false;
+		a->prac_state = a->versus_state = a->free_state = a->demo_state = 0;
+		a->run.result.state = BUST_RUN_LOST;   /* the run is over, without its result screens */
+		a->scene.actor_count = 0;
+		bust_music_stop(a->music);
+		a->music_playing = -1;
+		bust_platform_stop_voices(&a->plat);
+		bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
+		if (!was_demo) {
+			bust_fe_open_menu(&a->fe);
+			if (a->setup.no_stage) {   /* a character without a stage: one line, its name and the words */
+				char line[160];
+				snprintf(line, sizeof line, "%s %s", a->setup.load_error, bust_tr_text("notice.has_no_stage"));
+				notice_set(line, NULL, NULL);
+			} else {
+				notice_set(bust_tr_text("notice.this_round_cannot_be_loaded"), a->setup.load_error, bust_tr_text("notice.its_files_are_missing_or_broken"));
+			}
+		}
+		a->fe_active = true;
+		bust_gfx_begin(a->r, 0x00000000u);   /* this pass's picture: the page's art is gone */
+		end_frame(a->r);
+		return false;
+	}
+	set_sfx_players(a->setup.sfx, &a->plat, a->battle.stage);
+	a->sfx_ctx.sfx = a->setup.sfx;
+	drop_page_sfx();
+	if (getenv("BUST_TIMING_LOG")) {
+		bust_infof("timing: the round's reads took %.1f ms (on the loader's thread), its build %.1f ms\n",
+			(double)round_loader.took_us / 1000.0, (double)(bust_platform_micros() - tb) / 1000.0);
+	}
+	if (round_line) {
+		printf("round %d: stage %s, %s vs %s%s\n", (int)a->battle.round_index + 1, bust_stage_code(a->battle.stage),
+			bust_roster_codes[a->setup.dancer_id[0]], bust_roster_codes[a->setup.dancer_id[1]], a->setup.costume[1] ? " (costume B)" : "");
+	}
+	if (round_actors >= 0 && round_actors < a->scene.actor_count) {
+		a->scene.actor_count = round_actors;
+	}
+	if (round_dview) {
+		bust_dview_start(&a->dview, &a->battle, &a->setup);
+	}
+	round_line = false;
+	round_prime = 1;   /* the next pass draws its first frame behind the page, then waits for the planes */
+	return true;
+}
+
 /* The loading page before every round (round_load_begin); the round and its music start when it ends. */
 static void draw_loading(app *a, int elapsed)
 {
@@ -6146,12 +6219,16 @@ static void draw_loading(app *a, int elapsed)
 		}
 		round_prime = 0;
 		round_pending = false;
+	} else if (!round_prime && round_pending && loading_page.shown && bust_loading_page_done(&loading_page) && bust_round_loader_done(&round_loader)
+		&& bust_gfx_load_done(a->r) && !bust_shaders_busy() && !loading_build(a)) {
+		return;
 	}
 	bust_gfx_begin(a->r, 0x00000000u);
 	bust_gfx_flat_begin(a->r);
 	bust_loading_page_draw(&loading_page, a->r, &a->fe_art.font);
 	end_frame(a->r);
 	bust_loading_page_draw_text(&loading_page, a->r);
+	loading_page.shown = true;
 	loading_page.frames -= elapsed;
 	{
 		bust_sfx *const ps = page_sfx ? page_sfx : a->setup.sfx;
@@ -6160,72 +6237,7 @@ static void draw_loading(app *a, int elapsed)
 			loading_page.announce = 4;   /* no bank has the cue: nothing to wait for */
 		}
 	}
-	bool const page_done = bust_loading_page_done(&loading_page);
-	if (page_done && round_pending && !round_prime && bust_round_loader_done(&round_loader) && bust_gfx_load_done(a->r) && !bust_shaders_busy()) {
-		/* the reads are in memory: the round is built here, on the drawing thread (its textures upload) */
-		bust_round_loader_join(&round_loader);
-		u64 const tb = bust_platform_micros();
-		bool const round_ok = bust_setup_load_round(&a->setup, &a->battle);
-		bust_pack_prefetch_drop(bust_assets_pack(a->assets));
-		bust_assets_drop_files(a->assets);   /* the executable, whose tables the round's load read: not held through the round */
-		if (round_ok) {
-			bust_hud_warm_faces(a->r);   /* the prompts' icons: here, not in the pass that first shows one */
-		}
-		if (round_ok && bust_gfx_repack(a->r) && getenv("BUST_TIMING_LOG")) {   /* the atlas the round's textures crowded: here, not in its first frame */
-			bust_infof("timing: the GPU atlas packed again behind the loading page\n");
-		}
-		if (!round_ok) {
-			/* the round cannot be built (a stage's or a dancer's files are missing or broken): back to the main menu with
-			 * a notice (the attract demo: to the title, silently); the game goes on */
-			bool const was_demo = a->battle.demo;
-			drop_page_sfx();
-			bust_loading_page_close(&loading_page, a->r);
-			round_pending = false;
-			round_line = false;
-			round_dview = false;
-			a->dview.active = false;
-			a->setup.dview = false;
-			a->prac_state = a->versus_state = a->free_state = a->demo_state = 0;
-			a->run.result.state = BUST_RUN_LOST;   /* the run is over, without its result screens */
-			a->scene.actor_count = 0;
-			bust_music_stop(a->music);
-			a->music_playing = -1;
-			bust_platform_stop_voices(&a->plat);
-			bust_fe_init(&a->fe, a->progress ? &a->progress->records : NULL, true);
-			if (!was_demo) {
-				bust_fe_open_menu(&a->fe);
-				if (a->setup.no_stage) {   /* a character without a stage: one line, its name and the words */
-					char line[160];
-					snprintf(line, sizeof line, "%s %s", a->setup.load_error, bust_tr_text("notice.has_no_stage"));
-					notice_set(line, NULL, NULL);
-				} else {
-					notice_set(bust_tr_text("notice.this_round_cannot_be_loaded"), a->setup.load_error, bust_tr_text("notice.its_files_are_missing_or_broken"));
-				}
-			}
-			a->fe_active = true;
-			return;
-		}
-		set_sfx_players(a->setup.sfx, &a->plat, a->battle.stage);
-		a->sfx_ctx.sfx = a->setup.sfx;
-		drop_page_sfx();
-		if (getenv("BUST_TIMING_LOG")) {
-			bust_infof("timing: the round's reads took %.1f ms (on the loader's thread), its build %.1f ms\n",
-				(double)round_loader.took_us / 1000.0, (double)(bust_platform_micros() - tb) / 1000.0);
-		}
-		if (round_line) {
-			printf("round %d: stage %s, %s vs %s%s\n", (int)a->battle.round_index + 1, bust_stage_code(a->battle.stage),
-				bust_roster_codes[a->setup.dancer_id[0]], bust_roster_codes[a->setup.dancer_id[1]], a->setup.costume[1] ? " (costume B)" : "");
-		}
-		if (round_actors >= 0 && round_actors < a->scene.actor_count) {
-			a->scene.actor_count = round_actors;
-		}
-		if (round_dview) {
-			bust_dview_start(&a->dview, &a->battle, &a->setup);
-		}
-		round_line = false;
-		round_prime = 1;   /* the next pass draws its first frame behind the page, then waits for the planes */
-	}
-	if (page_done && !round_pending && net_start_ready(a)) {   /* netplay: the page stays until both devices start the song */
+	if (bust_loading_page_done(&loading_page) && !round_pending && net_start_ready(a)) {   /* netplay: the page stays until both devices start the song */
 		bust_loading_page_close(&loading_page, a->r);
 		start_round_music(a->music, &a->plat, a->music_song, a->battle.stage, &a->music_playing);
 		if (a->net_state == 2) {

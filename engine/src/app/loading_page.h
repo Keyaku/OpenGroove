@@ -12,6 +12,7 @@ enum { BUST_LOADING_PAGE_FRAMES = 250 };   /* game frames on screen (the real lo
 
 typedef struct {
 	bool active;
+	bool shown;              /* a frame of it was drawn: the round is built behind it from then on (main.c draw_loading) */
 	int frames;              /* game frames left */
 	u32 art[2], name[2], label[2];
 	int art_w[2], art_h[2], name_w[2], name_h[2];
