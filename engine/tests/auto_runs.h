@@ -51,7 +51,8 @@ static int auto_runs_checked(auto_runs const *const t, char const *const env, in
 			printf("FAIL: %s: the settings file %s cannot be written\n", runs[k].name, path);
 			return 1;
 		}
-		fprintf(f, "renderer %d\n%s", runs[k].renderer, t->settings);
+		/* renderer_mobile: a run that plays a phone (BUST_MOBILE_SIM) reads that one */
+		fprintf(f, "renderer %d\nrenderer_mobile %d\n%s", runs[k].renderer, runs[k].renderer, t->settings);
 		fclose(f);
 		size_t const n = strlen(cmd);
 		/* the driver's shader cache in the run's own directory: empty at each run, so a program linked on the thread

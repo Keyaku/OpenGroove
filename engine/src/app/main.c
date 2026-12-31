@@ -2283,11 +2283,14 @@ static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *
 		bust_gfx_set_upscale(r, tex_scale_of(g_upscale_settings, r));
 	}
 	bust_gfx_begin(r, 0x00000000u);   /* the black frame */
+	bust_touch_overlay_set_on_menu(false);
 	controller_under(plat, r);        /* an upright phone's controller stays through it (it flashed off between screens) */
 	volume_bar(r);
 	bust_gfx_end(r);
 	present_frame(plat, r);
-	g_touch.ctx = BUST_TOUCH_CTX_NONE;   /* the page's from its first frame: the select's touch bar stood over that one */
+	if (!g_title_controller) {
+		g_touch.ctx = BUST_TOUCH_CTX_NONE;   /* the page's from its first frame: the select's bar or the last round's buttons stood over that one */
+	}
 	bust_setup_round_out(setup);   /* the last round, before the next one's files are read beside it */
 	char files[BUST_ROUND_FILES_MAX][BUST_SETUP_PATH_MAX], tex[2][BUST_SETUP_PATH_MAX];
 	int ids[2] = { 0, 0 };
@@ -6143,6 +6146,7 @@ static bool loading_build(app *a)
 	if (round_ok && bust_gfx_repack(a->r) && getenv("BUST_TIMING_LOG")) {   /* the atlas the round's textures crowded: here, not in its first frame */
 		bust_infof("timing: the GPU atlas packed again behind the loading page\n");
 	}
+	bust_gfx_upscale_finish(a->r);   /* the page's lettering, sent again unsmoothed by the repack: smoothed before the page's next frame */
 	if (!round_ok) {
 		/* the round cannot be built (a stage's or a dancer's files are missing or broken): back to the main menu with
 		 * a notice (the attract demo: to the title, silently); the game goes on */
@@ -6198,6 +6202,15 @@ static bool loading_build(app *a)
 	return true;
 }
 
+static void loading_frame(app *a)
+{
+	bust_gfx_begin(a->r, 0x00000000u);
+	bust_gfx_flat_begin(a->r);
+	bust_loading_page_draw(&loading_page, a->r, &a->fe_art.font);
+	end_frame(a->r);
+	bust_loading_page_draw_text(&loading_page, a->r);
+}
+
 /* The loading page before every round (round_load_begin); the round and its music start when it ends. */
 static void draw_loading(app *a, int elapsed)
 {
@@ -6223,11 +6236,13 @@ static void draw_loading(app *a, int elapsed)
 		&& bust_gfx_load_done(a->r) && !bust_shaders_busy() && !loading_build(a)) {
 		return;
 	}
-	bust_gfx_begin(a->r, 0x00000000u);
-	bust_gfx_flat_begin(a->r);
-	bust_loading_page_draw(&loading_page, a->r, &a->fe_art.font);
-	end_frame(a->r);
-	bust_loading_page_draw_text(&loading_page, a->r);
+	loading_frame(a);
+	if (!loading_page.shown && bust_gfx_upscale_busy(a->r)) {
+		/* the page's first frame tells which of its lettering is to be smoothed (gfx.h bust_gfx_upscale_busy): a few small
+		 * sheets, waited for, and the frame shown is the one drawn with them */
+		bust_gfx_upscale_finish(a->r);
+		loading_frame(a);
+	}
 	loading_page.shown = true;
 	loading_page.frames -= elapsed;
 	{
