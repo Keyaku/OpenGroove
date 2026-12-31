@@ -1037,8 +1037,16 @@ typedef struct mesh_cache {
 	/* each node's matrix in the projection's integers (bust_projection.matrix), made at its first vertex of the pass */
 	s32 node_im[BUST_MAX_NODES][3][4];
 	u32 node_im_stamp[BUST_MAX_NODES];
+	u32 listed;   /* mesh_caches.set when it was entered there */
 } mesh_cache;
 static _Thread_local mesh_cache t_mesh_cache;
+/* The threads' caches, for caches_out: a thread enters its own at its first mesh. `set` is raised when the list is emptied
+ * (the pool's threads end, and their caches with them). */
+static struct {
+	mesh_cache *of[BUST_POOL_MAX + 1];
+	_Atomic u32 count;
+	u32 set;
+} mesh_caches = { .set = 1 };
 static u32 g_mesh_pass;        /* the running pass's stamp, never 0 */
 static u32 g_mesh_epoch = 1;   /* raised when the stamps wrap: every thread's cache then forgets its entries */
 
@@ -1064,6 +1072,19 @@ static bool cache_reserve(void **const buf, u32 *const cap, u32 n, size_t const 
 	*buf = nb;
 	*cap = n;
 	return true;
+}
+
+/* The buffers of every thread's cache freed, for a caller no piece of a mesh runs under: each is made again at its thread's
+ * next mesh. */
+static void caches_out(void)
+{
+	u32 const n = mesh_caches.count;
+	for (u32 i = 0; i < n && i < BUST_ARRAY_LEN(mesh_caches.of); i++) {
+		mesh_cache *const mc = mesh_caches.of[i];
+		bust_free(mc->proj); bust_free(mc->lit);
+		mc->proj = NULL; mc->lit = NULL;
+		mc->proj_cap = mc->lit_cap = 0;
+	}
 }
 
 /* The light model of this render (bust_scene.light_model): 0 the original's NCDS, 1 SOFT. */
@@ -1381,6 +1402,37 @@ static bool same_texmap(face_list const *const fl, bust_face_texmap const *const
 		}
 	}
 	return true;
+}
+
+/* What the renderer does not hold of the round's meshes, freed: their decoded faces (a list is 230 bytes a face, and an old
+ * round's stayed until its place was wanted), the threads' caches and the pieces' polygons. */
+static void lists_out(void)
+{
+	for (int i = 0; i < FACE_LISTS; i++) {
+		bust_free(face_lists[i].faces);
+	}
+	memset(face_lists, 0, sizeof face_lists);
+	caches_out();
+	for (int j = 0; j < MESH_PIECES; j++) {
+		bust_free(g_mesh_out[j].p);
+	}
+	memset(g_mesh_out, 0, sizeof g_mesh_out);
+}
+
+size_t bust_scene_mesh_bytes(void)
+{
+	size_t n = 0;
+	for (int i = 0; i < FACE_LISTS; i++) {
+		n += face_lists[i].cap > 0 ? (size_t)face_lists[i].cap * sizeof *face_lists[i].faces : 0;
+	}
+	for (u32 i = 0; i < mesh_caches.count && i < BUST_ARRAY_LEN(mesh_caches.of); i++) {
+		mesh_cache const *const mc = mesh_caches.of[i];
+		n += (size_t)mc->proj_cap * sizeof *mc->proj + (size_t)mc->lit_cap * sizeof *mc->lit;
+	}
+	for (int j = 0; j < MESH_PIECES; j++) {
+		n += (size_t)g_mesh_out[j].cap * sizeof *g_mesh_out[j].p;
+	}
+	return n;
 }
 
 /* The mesh's faces under the texture map: the kept list, else decoded now; NULL when it cannot be kept (the caller walks
@@ -1827,6 +1879,7 @@ static void gpu_forget(void)
 
 void bust_scene_meshes_out(bust_renderer *const r)
 {
+	lists_out();
 	if (gpu_renderer != r) {
 		return;
 	}
@@ -2074,6 +2127,13 @@ static bool gpu_emit(bust_renderer *const r, bust_mesh const *m, mat4 const *con
 static mesh_cache *cache_begin(bust_mesh const *m)
 {
 	mesh_cache *mc = &t_mesh_cache;
+	if (mc->listed != mesh_caches.set) {
+		u32 const at = mesh_caches.count++;
+		if (at < BUST_ARRAY_LEN(mesh_caches.of)) {   /* the pool's most threads and the caller: never past it */
+			mesh_caches.of[at] = mc;
+		}
+		mc->listed = mesh_caches.set;
+	}
 	if (mc->epoch != g_mesh_epoch) {   /* the stamps wrapped since: forget every entry */
 		if (mc->proj) {
 			memset(mc->proj, 0, (size_t)mc->proj_cap * sizeof *mc->proj);
@@ -2136,6 +2196,9 @@ static u64 mesh_clock_us(void)
 void bust_scene_set_mesh_threads(int threads)
 {
 	if (g_mesh_pool) {
+		caches_out();   /* the pool's threads take their caches with them, not the buffers */
+		mesh_caches.count = 0;
+		mesh_caches.set++;
 		bust_pool_destroy(g_mesh_pool); g_mesh_pool = NULL;
 	}
 	if (threads > BUST_POOL_MAX) {

@@ -304,19 +304,17 @@ static void free_tab(slot *const t)
 	bust_free(t);
 }
 
-/* The tables a language change replaced: kept until bust_tr_free, a text they handed out may still be held. */
-enum { RETIRED_MAX = 8 };
+/* The tables the last language changes replaced, the newest first: a text they handed out may still be held for the change
+ * that replaces it, so a table goes two changes after its own, or at bust_tr_free. */
+enum { RETIRED_MAX = 2 };
 static slot *g_retired[RETIRED_MAX];
-static int g_retired_n;
 
 int bust_tr_reload(char const *const scripts_dir)
 {
 	if (g_tab) {
-		if (g_retired_n < RETIRED_MAX) {
-			g_retired[g_retired_n++] = g_tab;
-		} else {
-			free_tab(g_tab);
-		}
+		free_tab(g_retired[RETIRED_MAX - 1]);
+		memmove(g_retired + 1, g_retired, (RETIRED_MAX - 1) * sizeof *g_retired);
+		g_retired[0] = g_tab;
 	}
 	g_tab = NULL;
 	free_tab(g_sent);   /* the sentences are copied where they are drawn */
@@ -330,10 +328,10 @@ void bust_tr_free(void)
 	g_tab = NULL;
 	free_tab(g_sent);
 	g_sent = NULL;
-	for (int i = 0; i < g_retired_n; i++) {
+	for (int i = 0; i < RETIRED_MAX; i++) {
 		free_tab(g_retired[i]);
+		g_retired[i] = NULL;
 	}
-	g_retired_n = 0;
 }
 
 char const *bust_tr_text(char const *const id) { return bust_tr(bust_text(id)); }

@@ -52,6 +52,12 @@ int main(void)
 	}
 	CHECK(strstr(buf, "GAME OPTIONS=\n") != NULL, "the missing string is in the template");
 	CHECK(!strstr(buf, "1920X1080") && !strstr(buf, "LANGUAGE="), "numbers and translated strings are not");
+	/* a language change keeps the text the table before it handed out, however many changes came first */
+	for (int n = 1; n <= 12; n++) {
+		char const *const held = bust_tr("PC SETTINGS");
+		CHECK(bust_tr_reload(dir) == 5, "change %d loads", n);
+		CHECK(!strcmp(held, "R}EGLAGES PC"), "a text held over change %d still reads", n);
+	}
 	bust_tr_free();
 	bust_lang_set(0);
 	remove(p);

@@ -1,5 +1,6 @@
 /* test_mesh_threads.c — a mesh's faces shared between threads (app/scene.c emit_mesh, bust_scene_set_mesh_threads): a
- * battle's frames on three stages are the same pixels with one thread and with two, three and four.
+ * battle's frames on three stages are the same pixels with one thread and with two, three and four; and nothing the mesh
+ * pass keeps between draws (the decoded faces, each thread's cache, the pieces' polygons) outlives the round.
  *   build/test_test_mesh_threads <disc tree>   (skips without one) */
 #include "../src/app/battle_setup.h"
 #include "../src/game/chart.h"
@@ -46,6 +47,9 @@ static bool frames(bust_assets *const as, char const *const stage, char const *c
 			memcpy(out + (size_t)k++ * W * H, bust_gfx_pixels(r), (size_t)W * H * sizeof(u32));
 		}
 	}
+	size_t const kept = bust_scene_mesh_bytes();
+	bust_setup_round_out(&s);
+	CHECK(kept > 0 && !bust_scene_mesh_bytes(), "%s: the round's mesh lists go with it (%zu bytes in play, %zu after it)", stage, kept, bust_scene_mesh_bytes());
 	bust_setup_free(&s);
 	bust_gfx_destroy(r);
 	return true;

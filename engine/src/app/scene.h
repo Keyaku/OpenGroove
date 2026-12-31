@@ -377,8 +377,11 @@ extern bool bust_scene_pano_halves_flip;
  * console's `sky interleave off` draws them half by half to compare. */
 extern bool bust_scene_pano_interleave;
 
-/* The meshes kept for the draws given back to the renderer `r` now (they are made again at their next draw): for a
- * caller whose models are going, which would otherwise hold them until the next ones are first drawn. */
+/* The meshes kept for the draws given back to the renderer `r` now, and what the processor's own mesh pass keeps of them
+ * freed (they are made again at their next draw): for a caller whose models are going, which would otherwise hold them
+ * until the next ones are first drawn. */
 void bust_scene_meshes_out(bust_renderer *r);
+/* The bytes the processor's mesh pass keeps between draws: the meshes' decoded faces, the threads' caches, their output. */
+size_t bust_scene_mesh_bytes(void);
 
 #endif
