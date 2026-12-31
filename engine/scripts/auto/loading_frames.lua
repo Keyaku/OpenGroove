@@ -1,6 +1,7 @@
 -- The loading page's every frame: Free Play from the menus, then a round straight after that one; a shot of each pass until
 -- the round is up, and the numbers of the shots that are the page's (a "loading frames:" line a page). The page stands
--- still, so they are one picture; tests/test_loading_frames.c compares them.
+-- still, so they are one picture; tests/test_loading_frames.c compares them. The round's first state after the page has
+-- the HUD on: nothing of the round comes up piece by piece.
 --   BUST_AUTO_DIR=<dir> bust_a_groove --disc <disc> --auto scripts/auto/loading_frames.lua
 local DIR = env("BUST_AUTO_DIR")
 expect(DIR ~= nil, "BUST_AUTO_DIR is set")
@@ -43,6 +44,9 @@ local function page(go)
 		wait(1)
 	end
 	expect(state().screen == "battle", "the round (" .. state().screen .. ")")
+	-- the page goes when the round can be shown whole: its first frame has the HUD, the dancers stand in their idle
+	local b = state().battle
+	expect(b and b.hud and b.tick >= 4 and b.tick < 25, string.format("the round opens with its HUD (tick %d, HUD %s)", b and b.tick or -1, tostring(b and b.hud)))
 	expect(first and last > first + 20, "the page was up for more than twenty frames")
 	print(string.format("loading frames: %d to %d", first or 0, last or -1))
 end

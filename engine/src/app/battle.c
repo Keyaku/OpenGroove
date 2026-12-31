@@ -920,7 +920,7 @@ bool bust_practice_select_shown(bust_battle_state const *const b)
 
 bool bust_battle_hud_on(bust_battle_state const *const b)
 {
-	return b && b->phase == BUST_PHASE_PLAY && b->intro[0] >= 2;
+	return b && b->phase == BUST_PHASE_PLAY && b->intro[0] >= BUST_INTRO_HUD;
 }
 
 int bust_battle_vs_stage(int const dancer)

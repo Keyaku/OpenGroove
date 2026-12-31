@@ -174,6 +174,7 @@ Every round's load goes one way (`main.c` `round_load_begin`), whatever asked fo
 2. The round loader thread (`app/round_loader.c`) reads the round's archives ahead (the stage's, each dancer's mesh and texture archives, the shared battle archives) into the pack's read-ahead store or the system's cache, and reads the song's sectors. The announcer's and both dancers' voice banks load for the page, which plays the name lines from a player of its own.
 3. The renderer starts its share: the Vulkan back end compiles the mesh pipelines on a thread of its own.
 4. When the page's own time, the loader's reads and the renderer's share are all done, the main thread builds the round from memory (`bust_setup_load_round`): it frees the previous round's stage, dancers, textures and sound banks, loads the new ones, uploads the textures, and starts the song with the frame clock reset, so no load time counts as game time.
+5. The page covers the round's first 4 ticks (80 ms), its clock and song running: the HUD comes up two game frames into a round, and the dancers settle into their idle before it. When the page goes, the stage, the dancers and the HUD are there together.
 
 There is no fixed wait: the page stays up as long as the announcer speaks or the reads last, whichever is longer. Work a round's first frames would otherwise stall on belongs to this load. See [content](content.md) for what a round reads.
 

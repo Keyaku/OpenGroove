@@ -2236,6 +2236,9 @@ static bool round_pending;    /* the reads run, or the round waits to be built *
  * (draw_loading waits for what the draws gave TEXTURE UPSCALING to scale, at most ROUND_PRIME_FRAMES). */
 static int round_prime;
 enum { ROUND_PRIME_FRAMES = 240 };
+/* The round runs, its song with it, and the page still covers it: its first game frames, before the HUD
+ * is up (battle.h BUST_ROUND_COVERED_TICKS). battle_frame closes the page. */
+static bool round_covered;
 static bool round_line;       /* the ladder's next round: its "round n" line after the build */
 static bust_sfx *page_sfx;    /* the page's player while the round's own is not built: the announcer's bank and both dancers' voices */
 static bust_sound_bank page_voices[4];   /* the dancers' voice banks it plays the name lines from (0x20xx) */
@@ -2331,6 +2334,7 @@ static void round_load_begin(bust_battle_setup *setup, bust_battle_state const *
 	bust_gfx_load_begin(r);   /* the renderer's share of the load, behind the same page */
 	round_pending = true;
 	round_prime = 0;
+	round_covered = false;
 	round_actors = -1;
 	round_dview = false;
 }
@@ -6219,9 +6223,13 @@ static void draw_loading(app *a, int elapsed)
 		 * draw costs several times another's (the meshes' faces gathered, their records made for the GPU), which the page
 		 * takes instead of the round's first frame. Under TEXTURE UPSCALING a texture is scaled by the palette rows its
 		 * parts are drawn with, which a frame's draws tell (gfx.h bust_gfx_upscale_busy): the planes are made off this
-		 * thread while the page stays up, and the round opens with them. */
+		 * thread while the page stays up, and the round opens with them. With the HUD, which the round's first shown frame
+		 * has: its gate (bust_battle_hud_on) is opened for this draw alone. */
 		pose_dancers(&a->setup, &a->battle);
-		draw_battle_scene(a, false);
+		u8 const intro = a->battle.intro[0];
+		a->battle.intro[0] = BUST_INTRO_HUD;
+		draw_battle_scene(a, !g_con.hide_hud && !round_dview);
+		a->battle.intro[0] = intro;
 		bust_gfx_end(a->r);
 		round_prime = 2;
 	} else if (round_prime >= 2 && (!bust_gfx_upscale_busy(a->r) || ++round_prime > ROUND_PRIME_FRAMES)) {
@@ -6253,7 +6261,10 @@ static void draw_loading(app *a, int elapsed)
 		}
 	}
 	if (bust_loading_page_done(&loading_page) && !round_pending && net_start_ready(a)) {   /* netplay: the page stays until both devices start the song */
-		bust_loading_page_close(&loading_page, a->r);
+		round_covered = a->prac_state != 1;   /* practice's level select stands before its play: no round's clock yet */
+		if (!round_covered) {
+			bust_loading_page_close(&loading_page, a->r);
+		}
 		start_round_music(a->music, &a->plat, a->music_song, a->battle.stage, &a->music_playing);
 		if (a->net_state == 2) {
 			bust_net_pace_reset(&a->net_pace);
@@ -7092,6 +7103,20 @@ static void dance_view_leave(app *const a)
 	a->fe_active = true;
 }
 
+/* The page goes: the next pass draws the round. */
+static void round_uncover(app *const a)
+{
+	round_covered = false;
+	bust_loading_page_close(&loading_page, a->r);
+}
+
+/* Whether the page stays for another pass: the round's clock is in the ticks it covers, and runs (a round that something
+ * holds is shown as it stands). */
+static bool round_stays_covered(app const *const a, bool const held)
+{
+	return !held && (a->battle.running || a->dview.active) && !a->net_paused && !a->net_hold && !a->net_stall_us && a->battle.clock.tick < BUST_ROUND_COVERED_TICKS;
+}
+
 static bool battle_frame(app *a, int elapsed)
 {
 	/* The pause menu (mode substate 100, 0x8001f318): only the camera driver (0x80018634) and the stage's draw
@@ -7284,6 +7309,13 @@ static bool battle_frame(app *a, int elapsed)
 		freecam_step(&a->plat, elapsed, &a->fc, &a->setup, &a->scene);
 	}
 	release_round_music(a->music, &a->plat, &a->battle);
+	if (round_covered) {
+		loading_frame(a);
+		if (!round_stays_covered(a, in_pause || lesson)) {
+			round_uncover(a);
+		}
+		return true;
+	}
 	if (ps1_hold(a, ps1_second(a, (a->battle.clock.tick & 1u) && clock_moving))) {
 		return false;
 	}
@@ -7435,12 +7467,15 @@ static void loop_draw(app *a, int const elapsed)
 	a->battle.render_sub = 0.0f;   /* battle_frame's own: the other screens pose on the ticks */
 	a->scene.draw_sub = 0.0f;
 	a->fe.draw_sub = a->fe_active && scene_between_ticks(a) ? bust_platform_game_fraction() : 0.0f;   /* the menus' moves between ticks */
+	if (round_covered && (a->fe_active || a->credits_active)) {
+		round_uncover(a);   /* the round was left behind its page */
+	}
 	if (a->fe_active) {
 		draw_frontend(a, elapsed);
 		shader_test_step(a);   /* the BENCHMARK's next step, its screen's frame now shown */
 	} else if (a->credits_active) {
 		draw_credits(a);
-	} else if (loading_page.active) {
+	} else if (loading_page.active && !round_covered) {
 		draw_loading(a, elapsed);
 	} else if (a->prac_state == 1) {
 		if (!draw_practice_idle(a, elapsed)) {

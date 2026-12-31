@@ -4,7 +4,8 @@
  * round_load_begin), none drawn with the places its textures had before the round's build packed the GPU's atlas again
  * (main.c loading_build), and the lettering smoothed in all of them. With a touch screen's buttons, on a screen on its side
  * and an upright one, and with the settings that fill the atlas: the textures and the lettering at 4X. Under Vulkan the
- * window's own picture is compared too (its pixels, with the buttons' layer). */
+ * window's own picture is compared too (its pixels, with the buttons' layer). The script checks that the round then opens
+ * with its HUD (battle.h BUST_ROUND_COVERED_TICKS). */
 #include "auto_runs.h"
 
 /* The whole file, its length in *n; NULL when it cannot be read. */

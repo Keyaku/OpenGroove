@@ -268,6 +268,7 @@ static int l_state(lua_State *const L)
 		set_int(L, "gate", b->ctx.gate);
 		set_int(L, "fin_state", b->fin_state);
 		lua_pushboolean(L, b->fin_due); lua_setfield(L, -2, "fin_due");
+		lua_pushboolean(L, bust_battle_hud_on(b)); lua_setfield(L, -2, "hud");   /* the HUD's gate (the settings may hide it still) */
 		set_int(L, "cd_state", b->cd_state);   /* the continue countdown: 1 counting, 2 GAME OVER, 3 done, 4 the loss prompt asks */
 		set_int(L, "cd_step", b->cd_step);     /* its steps left (a digit is 50) */
 		set_int(L, "phase", (lua_Integer)b->phase);

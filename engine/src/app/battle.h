@@ -265,6 +265,12 @@ int bust_battle_dancer_div(bust_battle_state const *b, int p);
 
 /* The stage a dancer's practice and Dance View use (mode22_init; data/dancers vs_stage, else its own id). */
 int bust_battle_vs_stage(int dancer);
+/* A round's first game ticks, which the loading page still covers (main.c round_covered; the port's): the HUD's gate below
+ * opens two game frames into the round, and until then the dancers rise into their idle. The original shows them, the
+ * stage alone for two game frames after two black ones (mechanics/FrontEnd.md "When the HUD is drawn"); here the round
+ * appears whole. The clock and the song run as they would. */
+enum { BUST_ROUND_COVERED_TICKS = 4, BUST_INTRO_HUD = 2 };
+
 /* Whether hud_frame (0x800230e0) runs: mode13_run calls it in the play substate, and in the intro once player 1's intro
  * state (PlayerState +0xa) reaches 2; after the stream ends (the result, the end machine) it does not, so the plates, the
  * gauges, the stock icons, the prompts and the combo are gone. */
