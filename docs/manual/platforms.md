@@ -183,4 +183,4 @@ On a device with a touch screen, or on the desktop under `--touch-sim`, the menu
 
 Android's audio opens the device at the output's own sample rate and buffer burst, in low-latency mode with the game usage; at a rate other than the output's own the low-latency mode is not granted.
 
-Which platforms are tested: the Linux build is built and tested in CI, with the tests that need no game data. Windows and macOS are built in CI; macOS is tested on Apple silicon (M1), the Intel build and Windows are not played there. On Android only arm64 is exercised on a device; the other ABIs and the versions down to 5.0 are built, not run. The release notes name the platforms that are untested.
+Which platforms are tested: the Linux build is built and tested in CI, with the tests that need no game data. Windows is built in CI and macOS at each release; macOS is tested on Apple silicon (M1), the Intel build and Windows are not played there. On Android only arm64 is exercised on a device; the other ABIs and the versions down to 5.0 are built, not run. The release notes name the platforms that are untested.

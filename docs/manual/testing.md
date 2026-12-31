@@ -190,7 +190,7 @@ The developer's tools are one switch. On, they give the debug keys and the conso
 
 ## Checks CI runs
 
-Four jobs run on every push to `main` and on every pull request (`.github/workflows/ci.yml`); the release workflow runs the redaction check and the Linux build and tests again.
+Four jobs run on every push to `main` and on every pull request (`.github/workflows/ci.yml`). The release workflow (`release.yml`) runs the redaction check and the Linux build and tests again, and is the only one that builds macOS, Android, iOS and the Flatpak; started by hand it builds them all and publishes nothing.
 
 | Check | Command | What it enforces |
 |---|---|---|
@@ -198,8 +198,8 @@ Four jobs run on every push to `main` and on every pull request (`.github/workfl
 | Documentation links | `python3 tools/dev/check_doc_links.py` | Every referenced document resolves, and every quoted heading (`"SAVES"` after a document name) exists in it |
 | Scripts' API documentation | `python3 tools/dev/check_api_doc.py` | The engine's scripts API (declared once in `engine/src/script/api_list.h`) and its documentation name the same functions |
 | Python compile | `python -m compileall -q tools engine/tools engine/tests` | Every Python tool compiles |
-| Linux build and tests | `make -j`, `make pack`, `make test-nodata`, then the CMake build, with the dummy SDL drivers | The engine builds, and every test that needs no game data passes |
-| macOS and Windows | a build only | The engine builds and links; failures are reported without blocking |
+| Linux build and tests | `make -j`, `make test-nodata`, then the CMake build, with the dummy SDL drivers | The engine builds, and every test that needs no game data passes |
+| Windows | a build only | The engine builds and links; failures are reported without blocking |
 
 One check runs by hand and belongs before a commit that touches the reconstruction:
 

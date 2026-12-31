@@ -44,12 +44,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: .github/scripts/install_sdl3.sh
-      - name: Build with SDL
+      - name: Build
         working-directory: engine
         run: make -j"$(nproc)"
-      - name: Build headless and the asset packer
-        working-directory: engine
-        run: make clean && make -j"$(nproc)" && make pack -j"$(nproc)"
       - name: Tests
         working-directory: engine
         run: make -j"$(nproc)" test-nodata
@@ -57,28 +54,18 @@ jobs:
         working-directory: engine
         run: cmake -B build-cmake -DBUST_SDL=ON && cmake --build build-cmake -j"$(nproc)"
 
-  other:
-    name: ${{ matrix.name }} (build only)
-    runs-on: ${{ matrix.os }}
+  # macOS, Android, iOS and the Flatpak are built by the release workflow alone.
+  windows:
+    name: Windows (MSYS2) (build only)
+    runs-on: windows-latest
     # Not play-tested yet: a failure here is reported but does not block.
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macOS arm64, os: macos-latest, shell: bash }
-          - { name: macOS x86-64, os: macos-15-intel, shell: bash }
-          - { name: Windows (MSYS2), os: windows-latest, shell: "msys2 {0}" }
     defaults:
       run:
-        shell: ${{ matrix.shell }}
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v7
-      - name: Toolchain (macOS)
-        if: runner.os == 'macOS'
-        run: brew install sdl3 pkg-config vulkan-headers
-      - name: Toolchain (Windows)
-        if: runner.os == 'Windows'
+      - name: Toolchain
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
