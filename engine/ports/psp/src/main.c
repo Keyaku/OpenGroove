@@ -23,9 +23,10 @@
 #include "util/bigheap.h"
 #include "util/bust_a_groove.h"
 
-/* The engine's deepest frames fit 512 KiB (IOS.md), and a start, the title, a demo, the movies and a round use 290 of
- * them there (BUST_MEM_LOG's "main stack never used"); the SDK's default for the main thread is 256. */
-PSP_MAIN_THREAD_STACK_SIZE_KB(512);
+/* A start, the title, a demo, the movies, the menus and their pages, the selects, practice, the Tutorial and a round use 49
+ * KiB at the most (BUST_MEM_LOG's "main stack never used"), and the largest frame of one function is 36; the SDK's default
+ * for the main thread is 256. */
+PSP_MAIN_THREAD_STACK_SIZE_KB(192);
 
 /* KEY=VALUE lines (# comments) into the environment, overriding: the only way to give a PSP program BUST_* variables. */
 static void read_env(char const *const path)

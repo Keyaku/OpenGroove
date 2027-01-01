@@ -6,12 +6,17 @@
 #include <string.h>
 
 #include "../util/jobs.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 /* One request and its answer, owned by the queue from bust_cheevos_http_send to bust_cheevos_http_pump. */
 typedef struct {
 	bust_cheevos_http *http;
 	u32 id;
 	char *url, *post, *content_type, *user_agent;
+	bust_cheevos_http_file *file_done;   /* a file's (bust_cheevos_http_fetch), `id` its tag; NULL: the client's request */
+	void *file_ctx;
 	int status;      /* the HTTP status; 0 when no answer came */
 	char *body;
 	size_t size, room;
@@ -24,11 +29,14 @@ enum { RA_HTTP_THREADS = 2, RA_HTTP_FAILED = 16, RA_HTTP_BODY_MAX = 8 << 20 };
 #define RA_CLIENT_CURL 1
 #define RA_CLIENT_WINHTTP 2
 #define RA_CLIENT_ANDROID 3
+#define RA_CLIENT_IOS 4
 #if !defined(BUST_CHEEVOS)
 #define RA_CLIENT RA_CLIENT_NONE
 #elif defined(__ANDROID__)
 #define RA_CLIENT RA_CLIENT_ANDROID
-#elif defined(__linux__)
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+#define RA_CLIENT RA_CLIENT_IOS
+#elif defined(__linux__) || defined(__APPLE__)
 #define RA_CLIENT RA_CLIENT_CURL
 #elif defined(_WIN32)
 #define RA_CLIENT RA_CLIENT_WINHTTP
@@ -65,6 +73,8 @@ typedef struct {
 #include <SDL3/SDL.h>
 
 #include "../util/android_jni.h"
+#elif RA_CLIENT == RA_CLIENT_IOS
+#include "cheevos_http_ios.h"
 #endif
 
 struct bust_cheevos_http {
@@ -108,9 +118,13 @@ static char *copy(char const *const text)
 #if RA_CLIENT == RA_CLIENT_CURL
 static bool curl_load(ra_curl *const c)
 {
-	/* the name the library has carried since 2006; an override for a build's own copy */
-	char const *const name = getenv("BUST_LIBCURL");
-	c->lib = dlopen(name && *name ? name : "libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+#ifdef __APPLE__
+	char const *const system_copy = "/usr/lib/libcurl.4.dylib";   /* macOS's own; no file there since 11, the loader has it */
+#else
+	char const *const system_copy = "libcurl.so.4";   /* the name the library has carried since 2006 */
+#endif
+	char const *const name = getenv("BUST_LIBCURL");   /* an override for a build's own copy */
+	c->lib = dlopen(name && *name ? name : system_copy, RTLD_NOW | RTLD_LOCAL);
 	if (!c->lib) {
 		return false;
 	}
@@ -337,6 +351,18 @@ static bool client_load(bust_cheevos_http *const h)
 	(void)h;
 	return true;
 }
+#elif RA_CLIENT == RA_CLIENT_IOS
+static void call_run(void *const work)
+{
+	ra_call *const c = work;
+	c->status = bust_ios_http_request(c->url, c->post, c->content_type, c->user_agent, RA_HTTP_BODY_MAX, &c->body, &c->size);
+}
+
+static bool client_load(bust_cheevos_http *const h)
+{
+	(void)h;
+	return true;
+}
 #else
 static void call_run(void *const work)
 {
@@ -398,6 +424,26 @@ void bust_cheevos_http_send(void *const ctx, u32 const id, bust_cheevos_request 
 	}
 }
 
+bool bust_cheevos_http_fetch(bust_cheevos_http *const h, char const *const url, char const *const user_agent, bust_cheevos_http_file *const done,
+	void *const ctx, u32 const tag)
+{
+	ra_call *const c = h && done ? calloc(1, sizeof(*c)) : NULL;
+	if (!c) {
+		return false;
+	}
+	c->http = h;
+	c->id = tag;
+	c->url = copy(url);
+	c->user_agent = copy(user_agent);
+	c->file_done = done;
+	c->file_ctx = ctx;
+	if (c->url && c->user_agent && bust_jobs_add(h->jobs, call_run, c)) {
+		return true;
+	}
+	call_free(c);
+	return false;
+}
+
 int bust_cheevos_http_pump(bust_cheevos_http *const h, bust_cheevos *const ra)
 {
 	int handed = 0;
@@ -410,7 +456,11 @@ int bust_cheevos_http_pump(bust_cheevos_http *const h, bust_cheevos *const ra)
 		bust_cheevos_answer(ra, failed[i], 0, NULL, 0);
 	}
 	for (ra_call *c; (c = bust_jobs_take(h->jobs)) != NULL; handed++) {
-		bust_cheevos_answer(ra, c->id, c->status, c->body, c->size);
+		if (c->file_done) {
+			c->file_done(c->file_ctx, c->id, c->status, c->body, c->size);
+		} else {
+			bust_cheevos_answer(ra, c->id, c->status, c->body, c->size);
+		}
 		call_free(c);
 	}
 	return handed;

@@ -156,6 +156,9 @@ int main(void)
 	CHECK(same, "the same nodes, ids and addresses");
 	bust_dht_load(&loaded, "not a pool");
 	bust_dht_load(&loaded, "OGD1\nzz 1.2.3.4:5\n0123\n");
+	bust_dht_free(&loaded);
+	bust_dht_stop(&loaded, 0);   /* a slot kept past the client's end */
+	CHECK(loaded.pool_count == 0 && bust_dht_done(&loaded, 0) && bust_dht_peers(&loaded, 0, found, BUST_DHT_PEERS) == 0, "freed: empty, its slots done");
 
 	/* random and cut datagrams: never a fault, the lookups unharmed */
 	int const sf = bust_dht_start(&dev[1].d, other, false, 0, now);

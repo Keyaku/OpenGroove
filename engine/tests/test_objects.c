@@ -371,7 +371,9 @@ int main(void)
 	printf("test: rigs\n");
 	bust_objects_reset();
 	st.stage_loaded = true;
-	st.stage.mesh.node_count = 1;
+	if (!bust_mesh_nodes_make(&st.stage.mesh, 1)) {
+		return 1;
+	}
 	st.stage.mesh.nodes[0].world = mat_identity();
 	st.stage.mesh.nodes[0].world.m[2][3] = 1000;
 	at(10, 0, false);

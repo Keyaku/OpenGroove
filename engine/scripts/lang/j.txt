@@ -423,3 +423,4 @@ THE GAME CLOSES: OPEN IT AGAIN=ゲームを終了します。もう一度開い�
 A MOD ALONE IS NOT A DISC=MODだけではディスクになりません
 NO PACK IN THAT FOLDER=そのフォルダにパックがありません
 THE FOLDER IS NOT KEPT=フォルダは登録されません
+THE WLAN SWITCH IS OFF=WLANスイッチがオフです

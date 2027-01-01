@@ -92,13 +92,12 @@ bool bust_stage_geometry_build(char const *const code, bust_mesh *m, int const *
 	int const nf = lua_istable(L, faces) ? (int)luaL_len(L, faces) : 0;
 	m->native = true;
 	bust_mesh_generation++;
-	m->node_count = nn;
 	m->root_scale = 1.0f;
 	m->native_local = bust_calloc((size_t)nn, sizeof *m->native_local);
 	m->native_faces = bust_calloc((size_t)(2 * nf + 1), sizeof *m->native_faces);
 	m->shade = bust_calloc((size_t)(6 * nf + 1), sizeof *m->shade);
-	if (!m->native_local || !m->native_faces || !m->shade) {
-		lua_settop(L, top); return fail(err, err_size, "out of memory");
+	if (!m->native_local || !m->native_faces || !m->shade || !bust_mesh_nodes_make(m, nn)) {
+		bust_mesh_free(m); lua_settop(L, top); return fail(err, err_size, "out of memory");
 	}
 	/* the nodes */
 	int npoints = 0, last_root = -1;

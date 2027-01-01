@@ -46,7 +46,7 @@ OpenGroove es un motor nuevo escrito a partir del estudio del original. Lee los 
 - **Resaltado al pulsar**: una opción inspirada en Bust a Groove 2 atenúa los pasos ya introducidos, para que destaquen los que faltan.
 - **Seis ranuras de guardado**, con guardado automático.
 - **Dos dispositivos, un duelo (beta)**: versus entre dos dispositivos por Bluetooth, la red local o internet, entre amigos y sin servidor ([Netplay](../manual/netplay.md)). Solo se ha probado en parte: habrá errores; avísanos si los encuentras.
-- **RetroAchievements (beta)**: los logros del sitio para el juego, conseguidos en tu propia cuenta en modo casual ([RetroAchievements](../manual/retroachievements.md)). Por ahora solo con el disco americano: el sitio aún no tiene un conjunto enlazado al disco europeo ni al japonés. Linux, Android y Windows.
+- **RetroAchievements (beta)**: los logros del sitio para el juego, conseguidos en tu propia cuenta en modo casual ([RetroAchievements](../manual/retroachievements.md)). Por ahora solo con el disco americano: el sitio aún no tiene un conjunto enlazado al disco europeo ni al japonés. Linux, Android, Windows, macOS e iOS; aún sin probar en los dos últimos.
 - **Mods**: bailarines y escenarios propios, modelos glTF, traducciones y scripts en Lua.
 
 ## Capturas
@@ -110,7 +110,7 @@ Las consolas, de sobremesa o portátiles, se diferencian de un ordenador o un m�
 - **No hacen falta shaders.** El motor prepara cada imagen y la versión añade un controlador que la pasa al chip gráfico de la máquina. El chip también puede encargarse del trabajo 3D.
 - **Ligero en memoria y procesador.** La música, los sonidos y los vídeos se decodifican mientras se reproducen, y las partidas se guardan en segundo plano.
 
-La de **PSP** es la primera versión hecha así: tres archivos de código sobre el motor común. En el emulador PPSSPP mantiene 60 fps en los duelos de todos los escenarios, con el procesador a 222 MHz de los 333 posibles. Aún no se ha probado en una PSP real. [La página de la PSP](../manual/psp.md) (en inglés) explica cómo compilarla y ejecutarla, y cómo aprovecha el hardware.
+La de **PSP** es la primera versión hecha así: cinco archivos de código sobre el motor común. En el emulador PPSSPP mantiene 60 fps en los duelos de todos los escenarios, con el procesador a 222 MHz de los 333 posibles. Aún no se ha probado en una PSP real. [La página de la PSP](../manual/psp.md) (en inglés) explica cómo compilarla y ejecutarla, y cómo aprovecha el hardware.
 
 ## Primeros pasos
 

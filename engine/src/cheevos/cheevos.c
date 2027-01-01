@@ -442,6 +442,17 @@ int bust_cheevos_achievements(bust_cheevos *const ra, bust_cheevos_achievement *
 	rc_client_destroy_achievement_list(list);
 	return n;
 }
+
+bool bust_cheevos_badge(bust_cheevos const *const ra, u32 const id, char *const name, size_t const name_size, char *const url, size_t const url_size)
+{
+	rc_client_achievement_t const *const a = ra ? rc_client_get_achievement_info(ra->client, id) : NULL;
+	if (!a || !a->badge_name[0] || !a->badge_url || strlen(a->badge_name) >= name_size || strlen(a->badge_url) >= url_size) {
+		return false;
+	}
+	snprintf(name, name_size, "%s", a->badge_name);
+	snprintf(url, url_size, "%s", a->badge_url);
+	return true;
+}
 #else
 /* Built without RetroAchievements: no client opens, and every call on none does nothing. */
 bool bust_cheevos_hash(char const *const boot_name, u8 const *const exe, size_t const n, char out[33])
@@ -481,4 +492,9 @@ void bust_cheevos_frame(bust_cheevos *const ra) { (void)ra; }
 void bust_cheevos_idle(bust_cheevos *const ra) { (void)ra; }
 bool bust_cheevos_next_event(bust_cheevos *const ra, bust_cheevos_event *const out) { (void)ra; (void)out; return false; }
 int bust_cheevos_achievements(bust_cheevos *const ra, bust_cheevos_achievement *const out, int const max) { (void)ra; (void)out; (void)max; return 0; }
+bool bust_cheevos_badge(bust_cheevos const *const ra, u32 const id, char *const name, size_t const name_size, char *const url, size_t const url_size)
+{
+	(void)ra; (void)id; (void)name; (void)name_size; (void)url; (void)url_size;
+	return false;
+}
 #endif

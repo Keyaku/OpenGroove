@@ -1752,6 +1752,79 @@ static void touch_bar(bust_renderer *r)
  * (.claude/docs/engine/CONTENT.md "Fallbacks"). Drawn with the built-in font, so it needs no disc art. */
 static char g_notice[4][72];
 static u64 g_notice_until;
+/* Its picture at the box's left (an achievement's badge), when it has one: the texels until the first draw takes them as
+ * a texture (`fresh`), at its size and at half of it, and the renderer that texture is on. */
+static struct { u8 *rgba[2]; int w, h; bool fresh; u32 tex[2]; bust_renderer *owner; } g_notice_pic;
+
+/* The picture's texels taken over (RGBA, w x h); NULL: the next notice has none. */
+static void notice_picture(u8 *const rgba, int const w, int const h)
+{
+	for (int k = 0; k < 2; k++) {
+		bust_free(g_notice_pic.rgba[k]);
+		g_notice_pic.rgba[k] = NULL;
+	}
+	g_notice_pic.rgba[0] = rgba;
+	g_notice_pic.w = rgba ? w : 0;
+	g_notice_pic.h = rgba ? h : 0;
+	g_notice_pic.fresh = true;
+	u8 *const half = rgba && w > 1 && h > 1 ? bust_alloc((size_t)(w / 2) * (size_t)(h / 2) * 4 + 4) : NULL;
+	for (int y = 0; half && y < h / 2; y++) {   /* each texel the mean of four: what a low resolution shows of it */
+		for (int x = 0; x < w / 2; x++) {
+			u8 const *const p = rgba + ((size_t)(2 * y) * (size_t)w + (size_t)(2 * x)) * 4, *const q = p + (size_t)w * 4;
+			for (int c = 0; c < 4; c++) {
+				int const sum = p[c] + p[c + 4] + q[c] + q[c + 4];
+				half[((size_t)y * (size_t)(w / 2) + (size_t)x) * 4 + (size_t)c] = (u8)(c == 3 ? (sum >= 510 ? 255 : 0) : sum / 4);
+			}
+		}
+	}
+	g_notice_pic.rgba[1] = half;
+}
+
+/* The picture drawn in the box, `size` lines tall at (x, y): the half-size one where the screen has no more pixels for it. */
+static void notice_picture_draw(bust_renderer *const r, int const x, int const y, int const w, int const size)
+{
+	f32 ux, uy;
+	bust_gfx_unit_pixels(r, &ux, &uy);
+	int const k = g_notice_pic.rgba[1] && (f32)size * uy < 0.75f * (f32)g_notice_pic.h, pw = g_notice_pic.w >> k, ph = g_notice_pic.h >> k;
+	if (!g_notice_pic.tex[k] && g_notice_pic.rgba[k]) {
+		bust_texture t;
+		memset(&t, 0, sizeof t);
+		t.w = (u32)pw;
+		t.h = (u32)ph;
+		t.direct = true;
+		t.rgba = bust_alloc((size_t)pw * (size_t)ph * 4);
+		if (!t.rgba) {
+			return;
+		}
+		memcpy(t.rgba, g_notice_pic.rgba[k], (size_t)pw * (size_t)ph * 4);
+		g_notice_pic.tex[k] = bust_gfx_upload_texture(r, &t);
+	}
+	if (!g_notice_pic.tex[k]) {
+		return;
+	}
+	bust_poly q;
+	bust_poly_quad(&q, (f32)x, (f32)y, (f32)(x + w), (f32)(y + size));
+	bust_poly_window(&q, g_notice_pic.tex[k], 0, 0, 0, (f32)pw, (f32)ph);
+	bust_poly_flat(&q, 128, 128, 128, 0);
+	bust_gfx_submit(r, &q);
+}
+
+/* The textures of the picture before, dropped as the notice changes or goes. */
+static void notice_picture_sync(bust_renderer *const r)
+{
+	if (g_notice_pic.owner != r) {   /* another renderer: the textures were the old one's */
+		g_notice_pic.tex[0] = g_notice_pic.tex[1] = 0;
+		g_notice_pic.owner = r;
+	}
+	if (!g_notice_pic.fresh) {
+		return;
+	}
+	g_notice_pic.fresh = false;
+	for (int k = 0; k < 2; k++) {
+		bust_gfx_free_texture(r, g_notice_pic.tex[k]);
+		g_notice_pic.tex[k] = 0;
+	}
+}
 
 /* Up to four lines: a title and three below it (NULL none). */
 static void notice_set4(char const *const a, char const *const b, char const *const c, char const *const d)
@@ -1760,19 +1833,41 @@ static void notice_set4(char const *const a, char const *const b, char const *co
 	snprintf(g_notice[1], sizeof g_notice[1], "%.71s", b ? b : "");
 	snprintf(g_notice[2], sizeof g_notice[2], "%.71s", c ? c : "");
 	snprintf(g_notice[3], sizeof g_notice[3], "%.71s", d ? d : "");
+	notice_picture(NULL, 0, 0);
 	g_notice_until = bust_platform_micros() + 7000000u;
 	bust_infof("notice: %s%s%s%s%s%s%s\n", g_notice[0], b ? " / " : "", g_notice[1], c ? " / " : "", g_notice[2], d ? " / " : "", g_notice[3]);
 }
 
 static void notice_set(char const *const a, char const *const b, char const *const c) { notice_set4(a, b, c, NULL); }
 
-static void notice_draw(bust_renderer *r)
+/* The sound of an achievement earned, made with the first thing the site's client tells (the set loaded, on a menu): its
+ * sines are milliseconds of work, which an unlock inside a round would show. */
+static bust_sound g_unlock_sound;
+
+/* What the client tells, shown; an achievement earned is heard too, over whatever plays. */
+static void cheevos_notice(bust_platform *const p, bust_cheevos_notice const *const n)
 {
-	if (!g_notice_until) {
+	notice_set4(n->lines[0], n->lines[1][0] ? n->lines[1] : NULL, n->lines[2][0] ? n->lines[2] : NULL, NULL);
+	notice_picture(n->badge, n->badge_w, n->badge_h);
+	if (!g_unlock_sound.pcm && !bust_ui_sound_unlock(&g_unlock_sound)) {
 		return;
 	}
-	if (bust_platform_micros() >= g_notice_until) {
-		g_notice_until = 0; return;
+	if (n->unlock) {
+		bust_platform_play(p, g_unlock_sound.pcm, g_unlock_sound.frames, g_unlock_sound.rate, 128);
+	}
+}
+
+static void notice_draw(bust_renderer *r)
+{
+	if (g_notice_until && bust_platform_micros() >= g_notice_until) {
+		g_notice_until = 0;
+	}
+	if (!g_notice_until && g_notice_pic.rgba[0]) {
+		notice_picture(NULL, 0, 0);
+	}
+	notice_picture_sync(r);
+	if (!g_notice_until) {
+		return;
 	}
 	int lines = 0, wide = 0;
 	for (int i = 0; i < 4; i++) {
@@ -1784,12 +1879,20 @@ static void notice_draw(bust_renderer *r)
 		}
 	}
 	s16 const *const nb = bust_layv("notice.box");   /* padding x y, line pitch, text dy, the gap above the bottom, the font's cell */
-	int const w = bust_gfx_width(r), bw = wide * nb[5] + nb[0], bh = lines * nb[2] + nb[1], x = (w - bw) / 2, bar = bust_fe_bar_drawn() || touch_bar_on() ? BUST_FE_BAR_H : 0,
+	/* a picture stands left of the lines, as tall as three of them; a console line is 1.5 units wide */
+	int const size = g_notice_pic.rgba[0] ? 3 * nb[2] : 0, pic_w = size ? size * g_notice_pic.w * 3 / (2 * g_notice_pic.h) : 0, beside = size ? pic_w + nb[0] / 2 : 0;
+	if (size && lines < 3) {
+		lines = 3;
+	}
+	int const w = bust_gfx_width(r), bw = wide * nb[5] + nb[0] + beside, bh = lines * nb[2] + nb[1], x = (w - bw) / 2, bar = bust_fe_bar_drawn() || touch_bar_on() ? BUST_FE_BAR_H : 0,
 		y = bust_gfx_view_bottom(r) - bh - (nb[4] > bar + 4 ? nb[4] : bar + 4);   /* above the bottom bar */
 	bust_gfx_draw_rect(r, x - 2, y - 2, bw + 4, bh + 4, 0x00e0b020u);   /* the stroke */
 	bust_gfx_draw_rect(r, x, y, bw, bh, 0x00101018u);                   /* the fill */
 	for (int i = 0; i < lines; i++) {
-		bust_hud_text(r, x + (bw - (int)strlen(g_notice[i]) * nb[5]) / 2, y + nb[3] + i * nb[2], g_notice[i], i ? 0x00c0c0c0u : 0x00ffffffu);
+		bust_hud_text(r, x + beside + (bw - beside - (int)strlen(g_notice[i]) * nb[5]) / 2, y + nb[3] + i * nb[2], g_notice[i], i ? 0x00c0c0c0u : 0x00ffffffu);
+	}
+	if (size) {
+		notice_picture_draw(r, x + nb[0] / 2, y + (bh - size) / 2, pic_w, size);
 	}
 }
 
@@ -5756,6 +5859,7 @@ static void frame_size(app *a)
 		/* under GL too, and by whole texels whatever FILTER says: RENDER RESOLUTION is
 		 * the 3D picture's, the menus are the art's own pixels scaled to the window */
 		bust_platform_set_flat(&a->plat, flat);
+		bust_ff_set_flat(g_chip, flat);
 		int fw = 0, fh = 0;
 		bust_settings_resolution(a->settings, &fw, &fh);
 		int tw = fw, th = fh;
@@ -6110,7 +6214,9 @@ static void draw_frontend(app *a, int elapsed)
 	bust_slot_screen_draw(&a->slot_screen, a->r);
 	bust_option_page_draw(&a->opage, a->r);
 	bust_shader_test_draw(&a->stest, a->r);   /* the BENCHMARK's screen in plain text when the disc's art did not draw it */
-	notice_draw(a->r);   /* again over the template's words (they hid the notice: no dancers, the content-less build) */
+	if (!g_notice_pic.rgba[0]) {   /* a notice with a picture is an achievement's: there is a disc, and no template's words */
+		notice_draw(a->r);   /* again over the template's words (they hid the notice: no dancers, the content-less build) */
+	}
 }
 
 /* The credits: the staff list scrolling up over black. */
@@ -9817,7 +9923,7 @@ static void net_identity(app *const a)
 	a->net_cut_arg = getenv("BUST_NET_CUT");
 	/* friends on the internet (the DHT): not in the command line's sessions, automated runs or BUST_NET_OFFLINE's */
 	char const *const offline = getenv("BUST_NET_OFFLINE");
-	a->np.no_presence = (a->net_auto && !a->net_friend_arg) || bust_auto_active() || (offline && *offline && *offline != '0');
+	a->np.no_presence = (a->net_auto && !a->net_friend_arg) || bust_auto_active() || (offline && *offline && *offline != '0') || BUST_NET_ADHOC;
 	/* the encryption's identity: net_key beside the settings, made on first use */
 	if (!a->np.identity_on) {
 		char key_path[1200];
@@ -9939,7 +10045,10 @@ static void net_round_start(app *const a, bust_msg_round const *const r)
 		bust_battle_free(&a->battle);
 		bust_battle_start_versus(&a->battle, a->assets, r->seed, r->dancer[0], r->dancer[1], r->costume[0], r->costume[1], r->stage);
 		bust_battle_set_lead(&a->battle, r->lead != 0);
-		bust_battle_net_begin(&a->battle, np->watch ? -1 : np->session.side);   /* a spectator plays neither side */
+		if (!bust_battle_net_begin(&a->battle, np->watch ? -1 : np->session.side)) {   /* a spectator plays neither side */
+			bust_log("net: no memory for the round's record");
+			bust_session_leave(&np->session, BUST_NET_WHY_QUIT);   /* both devices leave: a round out of step is none (net_pass) */
+		}
 		bust_battle_net_mixed(&a->battle, np->session.mixed);
 		round_load_begin(&a->setup, &a->battle, a->assets, a->r, &a->plat, a->music, a->music_song, -1, bust_settings_announce(a->settings));
 	}
@@ -10195,10 +10304,13 @@ static void net_auto_pass(app *const a)
 	}
 	if (a->net_state == 2 && a->versus_state == 2 && a->vs_prompt.active) {
 		bust_battle_state const *const b = &a->battle;
-		printf("net round %d: side %d: scores %d - %d, gauges %d - %d, pulses %u, desyncs %u, late %u, held %u\n", a->net_auto_rounds + 1,
+		char told[160];
+		snprintf(told, sizeof told, "net round %d: side %d: scores %d - %d, gauges %d - %d, pulses %u, desyncs %u, late %u, held %u", a->net_auto_rounds + 1,
 			a->np.session.side, b->ctx.score[0], b->ctx.score[1], b->ctx.gauge[0], b->ctx.gauge[1], b->net.pulse, b->net.desyncs,
 			b->net.late_max, b->net.stall_ticks);
+		printf("%s\n", told);
 		fflush(stdout);
+		bust_log("%s", told);   /* where no one reads the program's output (a PSP's) */
 		a->vs_prompt.active = false;
 		a->net_auto_rounds++;
 		net_end_choice(a, !a->net_auto_max || a->net_auto_rounds < a->net_auto_max);
@@ -11236,6 +11348,9 @@ static int app_close(app *a)
 	bust_tpl_release(a->r);
 	bust_font_text_release(a->r);
 	bust_shaders_shutdown();   /* an effect's builds still being made on their thread */
+	notice_picture(NULL, 0, 0);
+	bust_free(g_unlock_sound.pcm);
+	g_unlock_sound.pcm = NULL;
 	bust_gfx_destroy(a->r);
 	bust_assets_close(a->assets);
 	return bust_auto_failures() ? 1 : 0;
@@ -11451,12 +11566,12 @@ int main(int const argc, char **const argv)
 		}
 		cheevos_login(a);
 		if (a->cheevos) {
-			char lines[3][BUST_CHEEVOS_NOTICE];
+			bust_cheevos_notice note;
 			cheevos_game(a);
 			bust_cheevos_app_serve(a->cheevos, &a->ra_game, NULL);
 			bust_cheevos_app_pass(a->cheevos, a->assets, bust_platform_micros(), bust_region_hz());
-			if (bust_cheevos_app_notice(a->cheevos, lines)) {
-				notice_set4(lines[0], lines[1][0] ? lines[1] : NULL, lines[2][0] ? lines[2] : NULL, NULL);
+			if (bust_cheevos_app_notice(a->cheevos, &note)) {
+				cheevos_notice(&a->plat, &note);
 			}
 		}
 		BUST_SECT("draw", loop_draw(a, elapsed));

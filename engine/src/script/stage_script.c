@@ -29,6 +29,7 @@
 #define M_PI 3.14159265358979323846   /* strict C11 <math.h> does not define it; defined here */
 #endif
 
+static void pano_lists_free(void);
 static int g_pano_count, g_inst_count;   /* the panorama lists the scripts wrote (f_pano), the round's instances */
 /* The instances whose module has a draw(self, ctx) or a late_draw(self, ctx) hook ([0] and [1]), and how many: a round
  * with none calls no Lua in a draw. */
@@ -1337,7 +1338,7 @@ bool bust_stage_scripts_out(bust_battle_setup *const s)
 		bust_host_free(bust_host_stage_key(k));
 	}
 	bust_objects_reset();
-	g_pano_count = 0;   /* the round's panorama lists go */
+	pano_lists_free();
 	g_inst_count = 0;
 	g_draw_hooks = 0;
 	memset(g_inst_draws, 0, sizeof g_inst_draws);
@@ -1623,12 +1624,22 @@ int bust_stage_pano_quads(lua_State *const L, int idx, bust_pano_quad *const out
  * index & 3), the quads and each one's scroll (0 none); the list it replaced (prev, pn quads) and the ticks of the last
  * two writes (pt, ppt), so a list is drawn between ticks as the retained sets are (pano_content). */
 enum { PANO_LISTS = 16 };
-static struct {
+typedef struct {
 	int owner, layer, key, n, pn;
 	u32 pt, ppt;
 	bust_pano_quad q[BUST_PANO_MAX_QUADS], prev[BUST_PANO_MAX_QUADS];
 	s16 scroll[BUST_PANO_MAX_QUADS];
-} g_pano[PANO_LISTS];
+} pano_list;
+static pano_list *g_pano[PANO_LISTS];   /* g_pano_count of them, each made at its first write, gone with the round */
+
+static void pano_lists_free(void)
+{
+	for (int e = 0; e < g_pano_count; e++) {
+		bust_free(g_pano[e]);
+		g_pano[e] = NULL;
+	}
+	g_pano_count = 0;
+}
 
 /* pano(layer, key, list): this instance's quads for band layer `layer` and half key `key` (scripts/stages/horizon/quads.lua
  * has the format), kept until written again; a quad with `scroll = d` is moved along the band by the drawn time's
@@ -1645,30 +1656,30 @@ static int f_pano(lua_State *const L)
 		return 0;
 	}
 	int e = 0;
-	while (e < g_pano_count && !(g_pano[e].owner == C.inst && g_pano[e].layer == layer && g_pano[e].key == key)) {
+	while (e < g_pano_count && !(g_pano[e]->owner == C.inst && g_pano[e]->layer == layer && g_pano[e]->key == key)) {
 		e++;
 	}
 	u32 const tick = C.s && C.s->battle ? C.s->battle->clock.tick : 0;
 	if (e == g_pano_count) {
-		if (again || g_pano_count == PANO_LISTS) {
+		if (again || g_pano_count == PANO_LISTS || (g_pano[e] = bust_calloc(1, sizeof *g_pano[e])) == NULL) {
 			return 0;
 		}
 		g_pano_count++;
-		g_pano[e].owner = C.inst; g_pano[e].layer = layer; g_pano[e].key = key;
-		g_pano[e].n = 0;
-		g_pano[e].pt = tick;
+		g_pano[e]->owner = C.inst; g_pano[e]->layer = layer; g_pano[e]->key = key;
+		g_pano[e]->n = 0;
+		g_pano[e]->pt = tick;
 	}
-	g_pano[e].pn = g_pano[e].n;
-	memcpy(g_pano[e].prev, g_pano[e].q, (size_t)g_pano[e].n * sizeof g_pano[e].q[0]);
-	g_pano[e].ppt = g_pano[e].pt;
-	g_pano[e].pt = tick;
+	g_pano[e]->pn = g_pano[e]->n;
+	memcpy(g_pano[e]->prev, g_pano[e]->q, (size_t)g_pano[e]->n * sizeof g_pano[e]->q[0]);
+	g_pano[e]->ppt = g_pano[e]->pt;
+	g_pano[e]->pt = tick;
 	if (again) {
 		return 0;
 	}
-	g_pano[e].n = bust_stage_pano_quads(L, 3, g_pano[e].q, BUST_PANO_MAX_QUADS);
-	for (int k = 0; k < g_pano[e].n; k++) {
+	g_pano[e]->n = bust_stage_pano_quads(L, 3, g_pano[e]->q, BUST_PANO_MAX_QUADS);
+	for (int k = 0; k < g_pano[e]->n; k++) {
 		lua_rawgeti(L, 3, k + 1);
-		g_pano[e].scroll[k] = (s16)(s64)bust_lua_int_field(L, -1, "scroll", 0);
+		g_pano[e]->scroll[k] = (s16)(s64)bust_lua_int_field(L, -1, "scroll", 0);
 		lua_pop(L, 1);
 	}
 	return 0;
@@ -1705,30 +1716,30 @@ static int pano_content(void *const user, int const layer, int const odd, bust_p
 	}
 	int owner = -1;   /* the first instance that wrote any */
 	for (int e = 0; e < g_pano_count; e++) {
-		if (owner < 0 || g_pano[e].owner < owner) {
-			owner = g_pano[e].owner;
+		if (owner < 0 || g_pano[e]->owner < owner) {
+			owner = g_pano[e]->owner;
 		}
 	}
 	for (int e = 0; e < g_pano_count; e++) {
-		if (g_pano[e].owner != owner || g_pano[e].layer != layer || g_pano[e].key != odd) {
+		if (g_pano[e]->owner != owner || g_pano[e]->layer != layer || g_pano[e]->key != odd) {
 			continue;
 		}
-		int const n = g_pano[e].n < max ? g_pano[e].n : max;
+		int const n = g_pano[e]->n < max ? g_pano[e]->n : max;
 		f64 const sub = s->battle && s->scene->smooth_props && s->battle->render_sub > 0.0f && s->battle->render_sub < 1.0f ? s->battle->render_sub : 0.0;
 		u32 const tick = s->battle ? s->battle->clock.tick : 0;
 		/* drawn between its last two lists (the retained sets' rule, STAGES.md "Smooth stage motion"): w of the way from the
 		 * list before to this one, for a gap of one or two ticks, when the two match quad for quad */
 		f64 w = 1.0;
-		u32 const gap = g_pano[e].pt - g_pano[e].ppt;
-		if (s->battle && s->scene->smooth_props && g_pano[e].pn == g_pano[e].n && gap >= 1 && gap <= 2) {
-			w = ((f64)(tick - g_pano[e].pt) + sub) / (f64)gap;
+		u32 const gap = g_pano[e]->pt - g_pano[e]->ppt;
+		if (s->battle && s->scene->smooth_props && g_pano[e]->pn == g_pano[e]->n && gap >= 1 && gap <= 2) {
+			w = ((f64)(tick - g_pano[e]->pt) + sub) / (f64)gap;
 		}
 		for (int k = 0; k < n; k++) {
-			out[k] = g_pano[e].q[k];
+			out[k] = g_pano[e]->q[k];
 			if (w >= 0.0 && w < 1.0) {
-				pano_between(&out[k], &g_pano[e].prev[k], w);
+				pano_between(&out[k], &g_pano[e]->prev[k], w);
 			}
-			int const d = g_pano[e].scroll[k];
+			int const d = g_pano[e]->scroll[k];
 			if (d <= 0) {
 				continue;
 			}

@@ -64,8 +64,9 @@ If it does not start or misbehaves, a [compatibility report](https://github.com/
 
 ## What differs from the other versions
 
-- **One graphics set:** the PS1 look in 15-bit colour, drawn for the 480 x 272 screen. RENDER ASPECT (filled or 4:3), DITHERING and FRAME RATE are the only picture settings.
-- **Not included:** netplay, RetroAchievements, shader effects, importing a disc on the device, and the mod tools (checking, packing and installing a mod).
+- **One graphics set:** the PS1 look in 15-bit colour, drawn for the 480 x 272 screen. RENDER ASPECT (filled or 4:3), DITHERING and FRAME RATE are the only picture settings. The menus are wider than the screen (the original's are 512 columns in a 4:3 picture, 678 with the sides filled): they are drawn at their own size and blended down to it, so their lettering keeps every stroke.
+- **Two players:** two PSPs play each other over their own Wi-Fi, with no router: EXTRA > NETWORK, one picks HOST A GAME, the other JOIN A GAME (the WLAN switch on). It has been tried in an emulator only. The other ways of [network play](netplay.md) are not there: a PSP does not meet a phone or a computer.
+- **Not included:** RetroAchievements, shader effects, importing a disc on the device, and the mod tools (checking, packing and installing a mod).
 - **Changing packs** in GAME DATA closes the program; the new pack is used at the next start.
 - **The picture is close to the console's, not identical.** The PSP's chip maps textures with perspective, and mesh corners are not rounded to whole pixels.
 
@@ -118,13 +119,15 @@ PPSSPP does not count the time lost to cache misses or the graphics chip's own d
 
 ## How the port is built
 
-The port is three source files in `engine/ports/psp/src/`. The shared engine code does not mention the PSP.
+The port is five source files in `engine/ports/psp/src/`. The shared engine code does not mention the PSP.
 
 | File | What |
 |---|---|
 | `psp_machine.h` | The PSP's answers to the engine's questions about its machine |
 | `main.c` | Start-up: the folders beside `EBOOT.PBP`, `env.txt`, the clocks, the heap |
 | `gu.c` | The driver that turns the engine's frames into commands for the graphics chip |
+| `adhoc.c` | Play between two consoles over their own radio |
+| `random.c` | Random numbers for the encryption keys, from the console's own state |
 
 SDL3 supplies the buttons, sound output and threads. The build script compiles it without its video part: the port's graphics driver owns the screen, so there is no SDL window, and the engine's software renderer is not in the program either. The graphics chip has no shaders, so the OpenGL and Vulkan renderers cannot run; the [fixed-function pipeline](porting.md#drawing-without-shaders) takes their place.
 
@@ -161,6 +164,5 @@ In the engine:
 
 - **Movies without the second compression** in a quick pack: about 5 MB larger, and less work a second while they play.
 - **The PSP-1000.** The program's code and fixed tables take about 9 MB, the heap about 12 MB at the most (a round, or the title left through many turns of demo and opening movie) and the threads' stacks under 1 MB, within the first model's 24 MB. This is measured in the emulator; it has not run on a PSP-1000. What holds the memory is listed in `.claude/docs/engine/PSP.md` "Memory".
-- **Netplay between two PSPs** over their ad hoc Wi-Fi. This needs a new connection type, since the PSP's network functions lack what the current ones use.
 
 Measurements and the driver's details are in the research record, [PSP.md](../../.claude/docs/engine/PSP.md).

@@ -39,14 +39,14 @@ int bust_script_menu_action(char const *const name)
 
 /* The files, read once each (a missing one remembered as missing). */
 enum { FILES = 96 };
-static struct { char path[1200]; bdat *f; } g_files[FILES];
+static struct { char *path; bdat *f; } g_files[FILES];
 static int g_file_count;
 
 static bdat const *file_at(char const *const path)
 {
 	char err[300] = "";
 	for (int i = 0; i < g_file_count; i++) {
-		if (!strcmp(g_files[i].path, path)) {
+		if (g_files[i].path && !strcmp(g_files[i].path, path)) {
 			return g_files[i].f;
 		}
 	}
@@ -54,9 +54,16 @@ static bdat const *file_at(char const *const path)
 	if (err[0]) {
 		bust_errorf("menu: %s\n", err);
 	}
+	char *const name = bust_alloc(strlen(path) + 1);
+	if (!name) {
+		bdat_free(f);   /* kept without its name it would be read again at every look */
+		return NULL;
+	}
+	strcpy(name, path);
 	int const slot = g_file_count < FILES ? g_file_count++ : FILES - 1;
 	bdat_free(g_files[slot].f);
-	snprintf(g_files[slot].path, sizeof g_files[slot].path, "%s", path);
+	bust_free(g_files[slot].path);
+	g_files[slot].path = name;
 	g_files[slot].f = f;
 	return f;
 }
@@ -65,7 +72,9 @@ void bust_menu_files_reset(void)
 {
 	for (int i = 0; i < g_file_count; i++) {
 		bdat_free(g_files[i].f);
+		bust_free(g_files[i].path);
 		g_files[i].f = NULL;
+		g_files[i].path = NULL;
 	}
 	g_file_count = 0;
 }
@@ -151,13 +160,13 @@ bool bust_menu_condition(bdat const *f, int sec, char const *key, bust_fe_menu_c
 	} else if (!strcmp(cond, "bluetooth") && !arg[0]) {
 		v = g_bt_now;
 	} else if (!strcmp(cond, "retroachievements") && !arg[0]) {
-#if defined(BUST_CHEEVOS) && !defined(__APPLE__)   /* built in, on a system the requests have a client for (cheevos/cheevos_http.h) */
+#ifdef BUST_CHEEVOS   /* built in (every system that builds it has a client for its requests: cheevos/cheevos_http.h) */
 		v = true;
 #else
 		v = false;
 #endif
 	} else if (!strcmp(cond, "network") && !arg[0]) {
-		v = !BUST_NET_NONE;
+		v = !BUST_NET_NONE || BUST_NET_ADHOC;
 	} else if (!strcmp(cond, "shaders") && !arg[0]) {
 		v = g_shaders;
 	} else if (!strcmp(cond, "has_rows") && arg[0] && strcmp(arg, "?")) {

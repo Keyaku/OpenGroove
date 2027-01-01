@@ -50,6 +50,9 @@ void bust_net_multicast(bool on);
 /* The Wi-Fi's power saving off while a session runs on a network (Android's low latency lock; nothing elsewhere). */
 void bust_net_wifi_awake(bool on);
 
+/* The radio the links go by can be used: its switch is on (BUST_NET_ADHOC's; true elsewhere). */
+bool bust_net_radio_on(void);
+
 /* This device's own IPv4 addresses on its networks (not the loopback), as text: their count (at most `max`). */
 int bust_net_local_addresses(char out[][48], int max);
 

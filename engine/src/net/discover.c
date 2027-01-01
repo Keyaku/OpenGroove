@@ -177,6 +177,7 @@ void bust_discover_pump(bust_discover *const d, u64 const now_us)
 	}
 }
 
+#if !BUST_NET_ADHOC
 /* The address a socket aimed at a private network's far end would send from: the default route's interface (no datagram
  * goes out: a UDP connect only picks the route). */
 static int route_address(char out[][48], int const max)
@@ -209,11 +210,14 @@ static int route_address(char out[][48], int const max)
 	bust_sock_close(s);
 	return n;
 }
+#endif
 
 int bust_net_local_addresses(char out[][48], int const max)
 {
 	int n = 0;
-#if HAVE_IFADDRS
+#if BUST_NET_ADHOC
+	(void)out; (void)max;   /* none that a player types */
+#elif HAVE_IFADDRS
 	struct ifaddrs *list = NULL;
 	if (getifaddrs(&list) != 0) {
 		return route_address(out, max);
@@ -241,7 +245,10 @@ int bust_net_local_addresses(char out[][48], int const max)
 	return n;
 }
 
-#ifndef __ANDROID__
+#if !BUST_NET_ADHOC
+bool bust_net_radio_on(void) { return true; }
+#endif
+#if !defined(__ANDROID__) && !BUST_NET_ADHOC
 void bust_net_wifi_awake(bool const on) { (void)on; }
 void bust_net_multicast(bool const on) { (void)on; }   /* Android's are net/bt_android.c's (the Java side holds the lock) */
 #endif

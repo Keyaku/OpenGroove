@@ -1,7 +1,8 @@
 /* pack.c — see pack.h. */
 /* 64-bit file offsets: fseeko/ftello need these before any system header. Not on 32-bit Android before 7.0 (API 24),
- * whose C library has no 64-bit fseeko: a pack there is read with 32-bit offsets (up to 2 GB; the game's is ~300 MB). */
-#if defined(__ANDROID__) && !defined(__LP64__) && defined(__ANDROID_API__) && __ANDROID_API__ < 24
+ * whose C library has no 64-bit fseeko, nor on the PSP, whose off_t is 32 bits: a pack there is read with 32-bit offsets
+ * (up to 2 GB; the game's is ~200 MB). */
+#if defined(__PSP__) || defined(__ANDROID__) && !defined(__LP64__) && defined(__ANDROID_API__) && __ANDROID_API__ < 24
 #define BUST_PACK_OFF32 1
 #endif
 #ifndef _WIN32
@@ -36,11 +37,19 @@ enum {
 };
 #define MAGIC "BUSTPAK1"
 
+/* An entry's place and sizes as held: a pack has 8,000 entries, and a machine whose files stop at 2 GB (BUST_PACK_OFF32) is
+ * one that counts its memory. */
+#ifdef BUST_PACK_OFF32
+typedef u32 pack_len;
+#else
+typedef u64 pack_len;
+#endif
+
 typedef struct {
 	char *name;
-	u8 kind, codec;
-	u64 offset, packed, raw;
+	pack_len offset, packed, raw;
 	u32 crc;
+	u8 kind, codec;
 } entry;
 
 /* A 64-bit seek/tell: `long` is 32 bits on Windows. */
@@ -228,7 +237,11 @@ static bool pack_toc_read(bust_pack *const p, u8 const *const toc, size_t const 
 		pos += nl;
 		p->e[i].kind = toc[pos]; p->e[i].codec = toc[pos + 1];
 		pos += 4;
-		p->e[i].offset = rd64(toc + pos); p->e[i].packed = rd64(toc + pos + 8); p->e[i].raw = rd64(toc + pos + 16);
+		u64 const place[3] = { rd64(toc + pos), rd64(toc + pos + 8), rd64(toc + pos + 16) };
+		p->e[i].offset = (pack_len)place[0]; p->e[i].packed = (pack_len)place[1]; p->e[i].raw = (pack_len)place[2];
+		if (p->e[i].offset != place[0] || p->e[i].packed != place[1] || p->e[i].raw != place[2]) {
+			return false;   /* past what this machine reads */
+		}
 		pos += 24;
 		p->e[i].crc = rd32(toc + pos);
 		pos += 4;
@@ -379,7 +392,7 @@ char *bust_pack_get_text(bust_pack const *const p, char const *const name, size_
 bool bust_pack_stored_range(bust_pack const *const p, char const *const name, u64 *const offset, u64 *size)
 {
 	int i = p ? bust_pack_find(p, name) : -1;
-	if (i < 0 || p->e[i].codec != 0 || p->e[i].packed != p->e[i].raw || p->e[i].offset + p->e[i].raw > p->io.size) {
+	if (i < 0 || p->e[i].codec != 0 || p->e[i].packed != p->e[i].raw || (u64)p->e[i].offset + p->e[i].raw > p->io.size) {
 		return false;
 	}
 	fetched(p, i);
@@ -463,7 +476,7 @@ static u8 *read_entry(bust_pack const *p, int i, size_t *size)
 	if (!packed) {
 		return NULL;
 	}
-	if (e->offset + e->packed > p->io.size || p->io.read_at(p->io.user, e->offset, packed, (size_t)e->packed) != (size_t)e->packed) {
+	if ((u64)e->offset + e->packed > p->io.size || p->io.read_at(p->io.user, e->offset, packed, (size_t)e->packed) != (size_t)e->packed) {
 		bust_free(packed);
 		return NULL;
 	}

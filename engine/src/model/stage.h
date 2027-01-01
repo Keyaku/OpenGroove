@@ -32,7 +32,6 @@ enum {
 	BUST_MAX_STAGE_TIM = 32,   /* the face flag's b0 & 0x1f; a custom stage appends its images after the disc's TIMs */
 	BUST_MAX_CAM_SECTIONS = 24,
 	BUST_FLOOR_GRID = 26,
-	BUST_MAX_CAM_RECORDS = 512,
 };
 
 typedef struct {
@@ -45,7 +44,7 @@ typedef struct {
 typedef struct {
 	u16 flags;
 	u32 record_count;
-	bust_cam_record records[BUST_MAX_CAM_RECORDS];
+	bust_cam_record *records;   /* record_count, in the path's block */
 } bust_cam_section;
 
 /* The camera's playback.
@@ -65,6 +64,7 @@ enum {
 typedef struct {
 	u32 count;
 	bust_cam_section sections[BUST_MAX_CAM_SECTIONS];
+	bust_cam_record *records;   /* every section's, one after the other (bust_cam_free) */
 } bust_cam_path;
 
 /* A texture of the stage's archive. */
@@ -127,8 +127,9 @@ void bust_stage_face_texmap(bust_stage const *s, bust_face_texmap *tm);
 bool bust_stage_floor_params(char const *code, int *step, int *extent, int *tim,
 	int *row);
 
-/* Parses a camera-path bin. Returns the number of sections, 0 on failure. */
+/* Parses a camera-path bin. Returns the number of sections, 0 on failure (the path is then empty). */
 int bust_cam_parse(bust_cam_path *cam, u8 const *data, size_t size);
+void bust_cam_free(bust_cam_path *cam);
 
 /* Samples the camera path at normalised phase `t` in [0,1).
  * The engine LERPs record k -> k+1 with a 12-bit fraction; `t` is mapped

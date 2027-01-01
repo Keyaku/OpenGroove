@@ -300,7 +300,7 @@ static void same_round(outcome const *const ref, two_outcome const *const r, cha
 /* The queues and the checks on their own. */
 static void test_sync_parts(void)
 {
-	bust_net_sync n;
+	bust_net_sync n = { 0 };
 	bust_net_sync_init(&n, 1);
 	CHECK(n.on && n.local == 1, "on, side 1");
 	bust_net_decision d = { 3, true, { 50, true, 2 } }, got;
@@ -362,6 +362,7 @@ static void test_sync_parts(void)
 		"mixed: another field still is a desync");
 	bust_net_sync_round(&n);
 	CHECK(n.on && n.local == 1 && n.mixed && n.desyncs == 3 && n.pulse == 0 && n.out_count == 0, "a round clears all but the counts and the edition's mark");
+	bust_net_sync_free(&n);
 }
 
 int main(int const argc, char **const argv)

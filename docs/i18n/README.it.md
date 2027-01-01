@@ -46,7 +46,7 @@ OpenGroove è un nuovo motore scritto a partire dallo studio dell'originale. Leg
 - **Evidenziazione mentre premi**: un'opzione ispirata a Bust a Groove 2 attenua i passi già inseriti, così risaltano quelli che restano.
 - **Sei slot di salvataggio**, con salvataggio automatico.
 - **Due dispositivi, una sfida (beta)**: versus tra due dispositivi via Bluetooth, rete locale o internet, tra amici e senza server ([Netplay](../manual/netplay.md)). Finora provato solo in parte: aspettati dei bug e segnalali.
-- **RetroAchievements (beta)**: gli obiettivi del sito per il gioco, ottenuti sul tuo account in modalità casual ([RetroAchievements](../manual/retroachievements.md)). Per ora solo con il disco americano: il sito non ha ancora un set collegato al disco europeo o a quello giapponese. Linux, Android e Windows.
+- **RetroAchievements (beta)**: gli obiettivi del sito per il gioco, ottenuti sul tuo account in modalità casual ([RetroAchievements](../manual/retroachievements.md)). Per ora solo con il disco americano: il sito non ha ancora un set collegato al disco europeo o a quello giapponese. Linux, Android, Windows, macOS e iOS; non ancora provato sugli ultimi due.
 - **Mod**: ballerini e scenari personalizzati, modelli glTF, traduzioni e script Lua.
 
 ## Schermate
@@ -110,7 +110,7 @@ Le console, da casa o portatili, sono diverse da un computer o da uno smartphone
 - **Non servono shader.** Il motore prepara ogni immagine e il port aggiunge un driver che la passa al chip grafico della macchina. Il chip può occuparsi anche del lavoro 3D.
 - **Leggero su memoria e processore.** Musica, suoni e filmati vengono decodificati durante la riproduzione, e i salvataggi vengono scritti in background.
 
-La **PSP** è il primo port realizzato così: tre file sorgente sopra il motore comune. Nell'emulatore PPSSPP mantiene 60 fps nelle sfide su ogni palco, con il processore a 222 MHz sui 333 possibili. Non è ancora stato provato su una vera PSP. [La pagina sulla PSP](../manual/psp.md) (in inglese) spiega come compilarlo e avviarlo, e come usa l'hardware.
+La **PSP** è il primo port realizzato così: cinque file sorgente sopra il motore comune. Nell'emulatore PPSSPP mantiene 60 fps nelle sfide su ogni palco, con il processore a 222 MHz sui 333 possibili. Non è ancora stato provato su una vera PSP. [La pagina sulla PSP](../manual/psp.md) (in inglese) spiega come compilarlo e avviarlo, e come usa l'hardware.
 
 ## Per iniziare
 

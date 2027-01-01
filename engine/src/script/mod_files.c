@@ -23,7 +23,7 @@ typedef struct {
 	bust_mod_info info;
 } mod;
 
-static mod g_mod[BUST_MODS_MAX];
+static mod *g_mod;   /* g_count of them */
 static int g_count = -1;
 
 bool bust_modfiles_rel_fair(char const *const rel)
@@ -249,9 +249,17 @@ static void scan(void)
 		if (!strcmp(on, "false")) {
 			continue;
 		}
+		mod *const more = bust_realloc(g_mod, (size_t)(g_count + 1) * sizeof *more);
+		if (!more) {
+			break;
+		}
+		g_mod = more;
 		g_mod[g_count++] = m;
 	}
 	closedir(d);
+	if (!g_count) {
+		return;
+	}
 	qsort(g_mod, (size_t)g_count, sizeof g_mod[0], by_load);
 	/* the one that wins first */
 	for (int i = 0; i < g_count / 2; i++) {

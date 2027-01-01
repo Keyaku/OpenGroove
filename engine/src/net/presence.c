@@ -308,7 +308,11 @@ bool bust_presence_start(bust_presence *const pr, bust_net_identity const *const
 	if (!open_socket(pr, port)) {
 		return false;
 	}
-	bust_dht_init(&pr->dht, pr->sock, pr->v6);
+	if (!bust_dht_init(&pr->dht, pr->sock, pr->v6)) {
+		bust_sock_close(pr->sock);
+		pr->sock = BUST_SOCK_NONE;
+		return false;
+	}
 	bust_group_open(&pr->group);
 	pr->on = true;
 	return true;
@@ -334,6 +338,7 @@ void bust_presence_stop(bust_presence *const pr)
 		crypto_wipe(pr->f[i].pair, BUST_NET_KEY);
 	}
 	crypto_wipe(&pr->id, sizeof(pr->id));
+	bust_dht_free(&pr->dht);
 	pr->on = false;
 }
 

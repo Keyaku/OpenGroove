@@ -200,9 +200,21 @@ static bool usable(bust_addr const *const a)
 	return false;
 }
 
-void bust_dht_init(bust_dht *const d, bust_sock const sock, bool const v6)
+void bust_dht_free(bust_dht *const d)
+{
+	bust_free(d->pool);
+	bust_free(d->look);
+	memset(d, 0, sizeof(*d));
+}
+
+bool bust_dht_init(bust_dht *const d, bust_sock const sock, bool const v6)
 {
 	memset(d, 0, sizeof(*d));
+	d->pool = bust_calloc(BUST_DHT_POOL, sizeof(*d->pool));
+	d->look = bust_calloc(BUST_DHT_LOOKUPS, sizeof(*d->look));
+	if (!d->pool || !d->look) {
+		bust_dht_free(d); return false;
+	}
 	d->sock = sock;
 	d->v6 = v6;
 	if (!bust_net_random(d->id, sizeof(d->id))) {
@@ -211,6 +223,7 @@ void bust_dht_init(bust_dht *const d, bust_sock const sock, bool const v6)
 		}
 	}
 	bust_net_random(&d->next_tid, sizeof(d->next_tid));
+	return true;
 }
 
 void bust_dht_rebind(bust_dht *const d, bust_sock const sock, bool const v6)
@@ -453,19 +466,19 @@ int bust_dht_start(bust_dht *const d, u8 const key[BUST_DHT_ID], bool const anno
 
 void bust_dht_stop(bust_dht *const d, int const slot)
 {
-	if (slot >= 0 && slot < BUST_DHT_LOOKUPS) {
+	if (d->look && slot >= 0 && slot < BUST_DHT_LOOKUPS) {
 		d->look[slot].on = false;
 	}
 }
 
 bool bust_dht_done(bust_dht const *const d, int const slot)
 {
-	return slot < 0 || slot >= BUST_DHT_LOOKUPS || !d->look[slot].on || d->look[slot].done;
+	return !d->look || slot < 0 || slot >= BUST_DHT_LOOKUPS || !d->look[slot].on || d->look[slot].done;
 }
 
 int bust_dht_peers(bust_dht const *const d, int const slot, bust_addr *const out, int const max)
 {
-	if (slot < 0 || slot >= BUST_DHT_LOOKUPS || !d->look[slot].on) {
+	if (!d->look || slot < 0 || slot >= BUST_DHT_LOOKUPS || !d->look[slot].on) {
 		return 0;
 	}
 	bust_dht_lookup const *const l = &d->look[slot];

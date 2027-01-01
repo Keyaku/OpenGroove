@@ -546,6 +546,19 @@ static bool build_faces(rig *const r, bust_mesh *const m, bust_dancer_gltf_opts 
 
 /* ── clips ────────────────────────────────────────────────────────────────── */
 
+/* A clip's events as it keeps them. */
+static int clip_events(bust_gltf_animation const *const an)
+{
+	return an->event_count < BUST_MAX_CLIP_EVENTS ? an->event_count : BUST_MAX_CLIP_EVENTS;
+}
+
+/* Every clip moves every joint: group g is node g. */
+#define IDS_8(n) (n), (n) + 1, (n) + 2, (n) + 3, (n) + 4, (n) + 5, (n) + 6, (n) + 7
+#define IDS_32(n) IDS_8(n), IDS_8((n) + 8), IDS_8((n) + 16), IDS_8((n) + 24)
+static u8 const group_ids[] = { IDS_32(0), IDS_32(32), IDS_32(64), IDS_32(96) };
+_Static_assert(sizeof group_ids == BUST_MAX_GROUPS, "a group id for every joint");
+
+/* `c->events` is set by the caller, room for clip_events(an). */
 static bool build_clip(rig *const r, bust_mesh const *const m, bust_clip *c, bust_gltf_animation const *an)
 {
 	int const nn = r->count, nch = 3 + 3 * nn;
@@ -559,9 +572,7 @@ static bool build_clip(rig *const r, bust_mesh const *const m, bust_clip *c, bus
 	c->keyframes = (u16)(frames < 1 ? 1 : frames > 0xffff ? 0xffff : frames);
 	c->rate = (u8)rate;
 	c->ngroups = (u8)nn;
-	for (int g = 0; g < nn; g++) {
-		c->node_ids[g] = (u8)g;
-	}
+	c->node_ids = group_ids;
 	c->phase = an->phase > 0 ? (u16)an->phase : 0;
 	c->no_wrap = an->no_wrap > 0;
 	c->hold = an->hold > 0;
@@ -569,7 +580,7 @@ static bool build_clip(rig *const r, bust_mesh const *const m, bust_clip *c, bus
 	for (int k = 0; k + 1 < c->nsync; k++) {
 		c->sync[k] = an->sync[k];
 	}
-	for (int k = 0; k < an->event_count && c->nevents < BUST_MAX_CLIP_EVENTS; k++, c->nevents++) {
+	for (int k = 0; k < clip_events(an); k++, c->nevents++) {
 		c->events[k].type = an->event[k][0]; c->events[k].frame = an->event[k][1]; c->events[k].arg = an->event[k][2];
 	}
 	c->channels = bust_calloc((size_t)nch, sizeof *c->channels);
@@ -761,10 +772,9 @@ bool bust_dancer_from_gltf(bust_mesh *const m, bust_anim *const a, bust_gltf con
 	if (ok) {
 		m->native = true;
 		bust_mesh_generation++;
-		m->node_count = r.count;
 		m->root_scale = 1.0f;
 		m->native_local = bust_calloc((size_t)r.count, sizeof *m->native_local);
-		if (!m->native_local) {
+		if (!m->native_local || !bust_mesh_nodes_make(m, r.count)) {
 			ok = fail(err, err_size, "out of memory");
 		}
 	}
@@ -793,17 +803,27 @@ bool bust_dancer_from_gltf(bust_mesh *const m, bust_anim *const a, bust_gltf con
 			slot_anim[s] = o ? o->slot_anim[s] : -1;
 		}
 		bust_dancer_gltf_slots(g, slot_anim);
+		static bust_gltf_animation const rest = { .frames = 1, .rate = 1 };   /* no animations at all: the rest pose */
+		bust_gltf_animation const *from[BUST_DANCER_CLIP_SLOTS];
+		int events = 0;
+		for (int s = 0; s < BUST_DANCER_CLIP_SLOTS; s++) {
+			from[s] = slot_anim[s] >= 0 && slot_anim[s] < g->animation_count ? &g->animation[slot_anim[s]] : &rest;
+			events += clip_events(from[s]);
+		}
+		a->clips = bust_calloc(BUST_DANCER_CLIP_SLOTS, sizeof *a->clips);
+		a->events = bust_calloc((size_t)events + 1, sizeof *a->events);
+		if (!a->clips || !a->events) {
+			ok = fail(err, err_size, "out of memory");
+		}
+		bust_clip_event *ev = a->events;
 		for (int s = 0; s < BUST_DANCER_CLIP_SLOTS; s++) {
 			if (!ok) {
 				break;
 			}
 			bust_clip *const c = &a->clips[a->clip_count++];
-			if (slot_anim[s] >= 0 && slot_anim[s] < g->animation_count) {
-				ok = build_clip(&r, m, c, &g->animation[slot_anim[s]]);
-			} else {   /* no animations at all: the rest pose */
-				static bust_gltf_animation const rest = { .frames = 1, .rate = 1 };
-				ok = build_clip(&r, m, c, &rest);
-			}
+			c->events = ev;
+			ev += clip_events(from[s]);
+			ok = build_clip(&r, m, c, from[s]);
 			if (!ok) {
 				fail(err, err_size, "out of memory");
 			}

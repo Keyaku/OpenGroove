@@ -12,6 +12,7 @@
 #include "../cheevos/cheevos_http.h"
 #include "../game/exe.h"
 #include "../game/region.h"
+#include "cheevos_badge.h"
 #include "translate.h"
 
 #if defined(__ANDROID__)
@@ -36,6 +37,7 @@ enum { CHEEVOS_FRAMES_MAX = 8 };   /* the frames one pass makes up after a hitch
 struct bust_cheevos_app {
 	bust_cheevos *ra;
 	bust_cheevos_http *http;
+	bust_cheevos_badges *badges;
 	char path[1200];        /* cheevos.txt */
 	bool by_password;       /* this run's login came from --ra-login: its token is written */
 	bool asked;             /* the set was asked for, the memory map declared */
@@ -124,6 +126,7 @@ bust_cheevos_app *bust_cheevos_app_start(char const *const settings_path, char c
 		bust_cheevos_set_host(c->ra, host);
 	}
 	snprintf(c->path, sizeof(c->path), "%s", path);
+	c->badges = bust_cheevos_badges_open(c->http, bust_cheevos_user_agent(c->ra), host);
 	c->by_password = by_password;
 	bust_log("ra: logging in as %s (%s)", by_password ? login_user : user, bust_cheevos_user_agent(c->ra));
 	if (by_password) {
@@ -153,6 +156,7 @@ void bust_cheevos_app_stop(bust_cheevos_app *const c)
 	}
 	/* the workers end before the client their answers would reach */
 	bust_cheevos_http_close(c->http);
+	bust_cheevos_badges_close(c->badges);
 	bust_cheevos_close(c->ra);
 	free(c);
 }
@@ -193,8 +197,9 @@ static void ask_set(bust_cheevos_app *const c, bust_assets *const assets)
 	bust_cheevos_load(c->ra, hash);
 }
 
-/* The loaded set in the log: how many achievements, how many earned, how many the engine cannot judge yet. */
-static void log_set(bust_cheevos_app *const c)
+/* The loaded set in the log: how many achievements, how many earned, how many the engine cannot judge yet; their pictures
+ * asked for. */
+static void set_loaded(bust_cheevos_app *const c)
 {
 	static bust_cheevos_achievement list[256];
 	int const n = bust_cheevos_achievements(c->ra, list, 256);
@@ -202,6 +207,10 @@ static void log_set(bust_cheevos_app *const c)
 	for (int i = 0; i < n && i < 256; i++) {
 		unlocked += list[i].unlocked;
 		unsupported += list[i].unsupported;
+		char name[32], url[256];
+		if (bust_cheevos_badge(c->ra, list[i].id, name, sizeof name, url, sizeof url)) {
+			bust_cheevos_badges_want(c->badges, name, url);
+		}
 	}
 	bust_log("ra: %d achievements, %d earned, %d on memory the engine does not serve", n, unlocked, unsupported);
 }
@@ -212,6 +221,7 @@ void bust_cheevos_app_pass(bust_cheevos_app *const c, bust_assets *const assets,
 		return;
 	}
 	bust_cheevos_http_pump(c->http, c->ra);
+	bust_cheevos_badges_pass(c->badges);
 	if (!c->asked && bust_cheevos_logged_in(c->ra)) {
 		ask_set(c, assets);
 	}
@@ -251,7 +261,7 @@ void bust_cheevos_app_pass(bust_cheevos_app *const c, bust_assets *const assets,
 			break;
 		case BUST_CHEEVOS_EV_GAME:
 			bust_log("ra: the set of %s (game %u)", e.title, (unsigned)e.id);
-			log_set(c);
+			set_loaded(c);
 			notice_push(c, &e);
 			break;
 		case BUST_CHEEVOS_EV_NO_GAME:
@@ -351,8 +361,9 @@ void bust_cheevos_app_tick(bust_cheevos_app *const c, bust_cheevos_game const *c
 	}
 }
 
-bool bust_cheevos_app_notice(bust_cheevos_app *const c, char lines[3][BUST_CHEEVOS_NOTICE])
+bool bust_cheevos_app_notice(bust_cheevos_app *const c, bust_cheevos_notice *const out)
 {
+	memset(out, 0, sizeof *out);
 	if (!c || !c->notice_count) {
 		return false;
 	}
@@ -360,9 +371,14 @@ bool bust_cheevos_app_notice(bust_cheevos_app *const c, char lines[3][BUST_CHEEV
 	int const info = c->notice_info[c->notice_first];
 	c->notice_first = (c->notice_first + 1) % 8;
 	c->notice_count--;
-	lines[0][0] = lines[1][0] = lines[2][0] = 0;
+	char (*const lines)[BUST_CHEEVOS_NOTICE] = out->lines;
 	switch (e->kind) {
 	case BUST_CHEEVOS_EV_UNLOCK:
+		out->unlock = info == 0;
+		char name[32], url[256];
+		if (bust_cheevos_badge(c->ra, e->id, name, sizeof name, url, sizeof url)) {
+			out->badge = bust_cheevos_badge_read(name, info == 2, &out->badge_w, &out->badge_h);
+		}
 		snprintf(lines[0], BUST_CHEEVOS_NOTICE, "%s", bust_tr_plain(info == 1 ? "EARNED" : info == 2 ? "NOT EARNED YET" : "ACHIEVEMENT UNLOCKED"));
 		snprintf(lines[1], BUST_CHEEVOS_NOTICE, "%.60s (%u)", e->title, (unsigned)e->points);
 		snprintf(lines[2], BUST_CHEEVOS_NOTICE, "%.71s", e->text);

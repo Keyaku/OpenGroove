@@ -111,5 +111,7 @@ bool bust_cheevos_next_event(bust_cheevos *ra, bust_cheevos_event *out);
 
 /* The loaded set's achievements, at most `max` of them written; the whole count returned. */
 int bust_cheevos_achievements(bust_cheevos *ra, bust_cheevos_achievement *out, int max);
+/* The picture of achievement `id` of the loaded set: the server's name for it and its address; false without one. */
+bool bust_cheevos_badge(bust_cheevos const *ra, u32 id, char *name, size_t name_size, char *url, size_t url_size);
 
 #endif

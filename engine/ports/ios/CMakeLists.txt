@@ -95,7 +95,10 @@ target_link_options(OpenGroove PRIVATE -Wl,-adhoc_codesign -Wl,-dead_strip)
 target_link_libraries(OpenGroove PRIVATE lua monocypher qrcodegen miniupnpc SDL3::SDL3-static m)
 if(BUST_RETROACHIEVEMENTS)
 	target_compile_definitions(OpenGroove PRIVATE BUST_CHEEVOS)
-	target_link_libraries(OpenGroove PRIVATE rcheevos)
+	target_link_libraries(OpenGroove PRIVATE rcheevos "-framework Foundation")
+	# its requests through the system's NSURLSession
+	target_sources(OpenGroove PRIVATE ${ENGINE}/src/cheevos/cheevos_http_ios.m)
+	set_source_files_properties(${ENGINE}/src/cheevos/cheevos_http_ios.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 endif()
 # BUST_IOS_BLUETOOTH: netplay's Bluetooth through CoreBluetooth's LE (an L2CAP channel, else the game's GATT characteristics:
 # src/net/bt_apple.m, .claude/docs/engine/NETPLAY.md "Bluetooth"); without it the build has none (src/net/bt_none.c)

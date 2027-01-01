@@ -37,7 +37,13 @@ void bust_cheevos_app_serve(bust_cheevos_app *c, bust_cheevos_game const *g, bus
 void bust_cheevos_app_tick(bust_cheevos_app *c, bust_cheevos_game const *g, bust_cheevos_round const *r);
 
 /* The next thing to show the player: up to three lines (empty ones unused); false when nothing waits. */
-bool bust_cheevos_app_notice(bust_cheevos_app *c, char lines[3][BUST_CHEEVOS_NOTICE]);
+typedef struct {
+	char lines[3][BUST_CHEEVOS_NOTICE];
+	bool unlock;      /* an achievement was just earned: heard too (ui_sounds.h bust_ui_sound_unlock) */
+	u8 *badge;        /* its picture, RGBA badge_w x badge_h, the caller's to free with bust_free; NULL: none kept */
+	int badge_w, badge_h;
+} bust_cheevos_notice;
+bool bust_cheevos_app_notice(bust_cheevos_app *c, bust_cheevos_notice *out);
 
 /* The loaded set's achievements counted; 0 while none is loaded. */
 int bust_cheevos_app_count(bust_cheevos_app *c);

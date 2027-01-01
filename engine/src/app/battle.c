@@ -1043,6 +1043,7 @@ void bust_battle_free(bust_battle_state *const b)
 	}
 	if (b) {
 		b->rules = false;
+		bust_net_sync_free(&b->net);
 	}
 }
 
@@ -1830,12 +1831,15 @@ static void net_rules(bust_battle_state *const b)
 	net_resolve(b);
 }
 
-void bust_battle_net_begin(bust_battle_state *const b, int const local)
+bool bust_battle_net_begin(bust_battle_state *const b, int const local)
 {
-	bust_net_sync_init(&b->net, local < 0 ? 0 : local);
+	if (!bust_net_sync_init(&b->net, local < 0 ? 0 : local)) {
+		return false;
+	}
 	b->net.watching = local < 0;   /* a spectator: neither side is this device's (player 1's view) */
 	b->human = local < 0 ? 0 : local & 1;
 	b->ctx.active_player = b->human;
+	return true;
 }
 
 void bust_battle_net_watch(bust_battle_state *const b, bust_net_watch const *const w)

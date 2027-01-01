@@ -50,6 +50,7 @@ The engine follows the XDG base directories: the configuration directory holds w
 | Mods | `<config>/mods/`, or `$BUST_MODS` |
 | ENHANCED's renderer measurement | `<config>/renderer_bench.txt` |
 | The compiled shader effects (Vulkan) | `<cache>/shader_cache/`, made again when emptied |
+| The achievements' badges (RetroAchievements) | `<cache>/badges/`, fetched again when emptied |
 | The disc image's extracted tree | `<data>/discs/<image name>/` |
 | The content root | `<data>/scripts/<image name>/`, with `language-<letter>/` inside for each language |
 | Asset packs | `<data>/packs/<boot file>.bustpak`, or `$BUST_PACKS_DIR` |

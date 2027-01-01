@@ -71,11 +71,11 @@ typedef struct {
 	bust_sock sock;            /* the caller's */
 	bool v6;                   /* the socket is dual-stack: IPv6 nodes are asked too */
 	u8 id[BUST_DHT_ID];
-	bust_dht_node pool[BUST_DHT_POOL];
+	bust_dht_node *pool;       /* BUST_DHT_POOL; from bust_dht_init to bust_dht_free, as `look` */
 	int pool_count;
 	bust_addr boot[BUST_DHT_BOOT];
 	int boot_count;
-	bust_dht_lookup look[BUST_DHT_LOOKUPS];
+	bust_dht_lookup *look;     /* BUST_DHT_LOOKUPS */
 	u16 next_tid;
 	bust_addr external[2];     /* this device's address as the nodes see it: [0] IPv4, [1] IPv6 */
 	bool external_on[2];
@@ -83,8 +83,10 @@ typedef struct {
 	u64 now;
 } bust_dht;
 
-/* A client on `sock` (dual-stack when `v6`): a fresh random id, nothing in the pool. */
-void bust_dht_init(bust_dht *d, bust_sock sock, bool v6);
+/* A client on `sock` (dual-stack when `v6`): a fresh random id, nothing in the pool. False without memory. The record's
+ * tables are its own until bust_dht_free (`d` is not one in use: nothing is given back here). */
+bool bust_dht_init(bust_dht *d, bust_sock sock, bool v6);
+void bust_dht_free(bust_dht *d);
 /* A new socket for the same client (the last went to a link): the lookups go on from it. */
 void bust_dht_rebind(bust_dht *d, bust_sock sock, bool v6);
 void bust_dht_add_boot(bust_dht *d, bust_addr const *a);

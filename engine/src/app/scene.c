@@ -39,11 +39,14 @@ void bust_scene_init(bust_scene *const s)
 	s->camera = bust_camera_original();
 }
 
+static bool floor_pr_make(int corners);
+
 void bust_scene_free(bust_scene *const s)
 {
 	if (!s) {
 		return;
 	}
+	floor_pr_make(0);
 	bust_projection_destroy(&s->projection);
 	bust_projection_destroy(&s->overlay_projection);
 	bust_camera_destroy(&s->camera);
@@ -2552,8 +2555,29 @@ typedef struct {
 	bust_floor_table const *ft;
 	int cw;        /* corners a line; 0: a grid too large (or without a step), every corner projected as asked */
 } floor_corners;
-static bust_projected floor_pr[FLOOR_CORNERS];
-static u8 floor_pr_on[FLOOR_CORNERS];
+static bust_projected *floor_pr;   /* floor_pr_room corners, the largest floor's so far (bust_scene_free) */
+static u8 *floor_pr_on;
+static int floor_pr_room;
+
+/* Room for `corners` of them; 0: given back. */
+static bool floor_pr_make(int const corners)
+{
+	if (corners && corners <= floor_pr_room) {
+		return true;
+	}
+	bust_free(floor_pr);
+	bust_free(floor_pr_on);
+	floor_pr = NULL;
+	floor_pr_on = NULL;
+	floor_pr_room = 0;
+	if (!corners) {
+		return true;
+	}
+	floor_pr = bust_alloc((size_t)corners * sizeof *floor_pr);
+	floor_pr_on = bust_alloc((size_t)corners);
+	floor_pr_room = floor_pr && floor_pr_on ? corners : 0;
+	return floor_pr_room > 0;
+}
 
 static bust_projected const *floor_corner(floor_corners const *const fc, s32 x, s32 z, bust_projected *const tmp)
 {
@@ -2720,9 +2744,10 @@ static void emit_floor(bust_renderer *const r, bust_stage const *const st, mat4 
 	}
 	int const *const ring = floor_ring;
 	floor_corners fc = { proj, view, ft, 0 };
-	if (ft->step > 0 && (ft->cols + 1) * (ft->rows + 1) <= FLOOR_CORNERS) {
+	int const corners = (ft->cols + 1) * (ft->rows + 1);
+	if (ft->step > 0 && corners <= FLOOR_CORNERS && floor_pr_make(corners)) {
 		fc.cw = ft->cols + 1;
-		memset(floor_pr_on, 0, (size_t)fc.cw * (size_t)(ft->rows + 1));
+		memset(floor_pr_on, 0, (size_t)corners);
 	}
 	bust_projected tmp;
 	for (int k = 0; k < ft->cols * ft->rows; k++) {

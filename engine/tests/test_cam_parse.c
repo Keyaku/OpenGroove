@@ -46,6 +46,9 @@ int main(void)
 		"mode 3: eye and target per record at a stride of 14");
 	CHECK(s1->records[0].has_roll && s1->records[0].roll == 0x100 && s1->records[1].roll == 0x200, "mode 3: the roll");
 
+	bust_cam_free(&cam);
+	CHECK(cam.count == 0 && !cam.records, "freed: empty");
+
 	/* the detector stays strict: a size that does not fit the mode, trailing bytes */
 	u8 bad[256];
 	memcpy(bad, bin, o);
@@ -65,6 +68,8 @@ int main(void)
 	CHECK(bust_cam_parse(&cam, bin, 4 + (18 & ~3u) + 4) == 1 && cam.sections[0].records[0].eye[1] == 41
 		&& cam.sections[0].records[0].target[2] == 3 && cam.sections[0].records[0].has_roll && cam.sections[0].records[0].roll == 0,
 		"mode 2: the eye, the section's target and the roll at +6");
+
+	bust_cam_free(&cam);
 
 	printf("%s\n", failures ? "FAILURES" : "OK");
 	return failures ? 1 : 0;

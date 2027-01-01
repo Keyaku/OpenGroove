@@ -9,16 +9,17 @@
 /* The settings SYSTEM lists now, by row; their count. */
 static int system_rows(bust_option_ctx const *const c, int out[BUST_PAGE_ROWS])
 {
-	static bust_page_row rows[BUST_PAGE_ROWS];
+	bust_page_row *const rows = bust_calloc(BUST_PAGE_ROWS, sizeof *rows);
 	bust_page_ctx const ctx = { false };
 	char title[BUST_PAGE_TEXT];
-	int const count = bust_option_page_rows("system", c, &ctx, rows, title, (int)sizeof title);
+	int const count = rows ? bust_option_page_rows("system", c, &ctx, rows, title, (int)sizeof title) : 0;
 	int n = 0;
 	for (int i = 0; i < count; i++) {
 		if (rows[i].setting >= 0) {
 			out[n++] = rows[i].setting;
 		}
 	}
+	bust_free(rows);
 	return n;
 }
 

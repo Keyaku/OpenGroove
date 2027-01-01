@@ -19,4 +19,8 @@ bool bust_ui_sounds_bank(bust_sound_bank *b);
  * (0x13..0x1e, 0x21) play only from files. False when out of memory. */
 bool bust_announcer_fallback_bank(bust_sound_bank *b);
 
+/* The sound of an achievement earned (RetroAchievements), the engine's own: four quick rising notes and a held one, above
+ * the songs' voices. Resident PCM, freed with bust_free(s->pcm). False when out of memory. */
+bool bust_ui_sound_unlock(bust_sound *s);
+
 #endif

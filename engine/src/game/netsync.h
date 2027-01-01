@@ -97,7 +97,7 @@ typedef struct {
 	/* a spectator: no side of its own, both from the host's WATCH items, played behind the players */
 	bool mixed;               /* the other device's edition ticks at another rate: the checks leave the ticks out (timing error, countdown) */
 	bool watching;
-	bust_net_watch watch[BUST_NET_WATCHES];
+	bust_net_watch *watch;    /* BUST_NET_WATCHES; the record's own, as `out`, from bust_net_sync_init to bust_net_sync_free */
 	bool watch_on[BUST_NET_WATCHES];
 	u32 ready_tick;           /* the host's round has run this far (PROGRESS): ticks up to it may run */
 	/* the checks: this device's of both sides and the other device's of its side, by pulse */
@@ -107,7 +107,7 @@ typedef struct {
 	bool theirs_on[BUST_NET_CHECKS];
 	u32 done;                 /* pulses complete on this device */
 	/* what this device sends */
-	bust_net_out out[BUST_NET_OUT];
+	bust_net_out *out;        /* BUST_NET_OUT */
 	int out_head;
 	int out_count;
 	/* the counts */
@@ -119,8 +119,10 @@ typedef struct {
 	u32 lost;                 /* items dropped on a full queue */
 } bust_net_sync;
 
-/* Netplay on for side `local`; everything of a round cleared. */
-void bust_net_sync_init(bust_net_sync *n, int local);
+/* Netplay on for side `local`; everything of a round cleared. `n` is zeroed or was set by this before. Without memory the
+ * record is off and the answer false. */
+bool bust_net_sync_init(bust_net_sync *n, int local);
+void bust_net_sync_free(bust_net_sync *n);
 /* A round starts: the pulses, the queues and the checks cleared; on and local kept. */
 void bust_net_sync_round(bust_net_sync *n);
 

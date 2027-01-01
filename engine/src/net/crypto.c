@@ -22,7 +22,9 @@ void bust_net_wipe(void *const p, size_t const n) { crypto_wipe(p, n); }
 
 bool bust_net_random(void *const out, size_t const n)
 {
-#if defined(__APPLE__)
+#if BUST_MACHINE_RANDOM
+	return bust_machine_random(out, n);
+#elif defined(__APPLE__)
 	arc4random_buf(out, n);
 	return true;
 #elif defined(_WIN32)

@@ -74,6 +74,21 @@
 #define BUST_NET_NONE 0
 #endif
 
+/* 1 (beside BUST_NET_NONE): the machine has no internet sockets, but a radio of its own from console to console. The port
+ * defines the datagrams of net/sock.h over it, and bust_net_radio_on, bust_net_multicast and bust_net_wifi_awake
+ * (net/discover.h); the NETWORK screen then has those games alone (app/netplay.c). */
+#ifndef BUST_NET_ADHOC
+#define BUST_NET_ADHOC 0
+#endif
+
+/* 1: the port defines where the netplay keys' randomness comes from (net/crypto.c). */
+#ifndef BUST_MACHINE_RANDOM
+#define BUST_MACHINE_RANDOM 0
+#endif
+#if BUST_MACHINE_RANDOM
+bool bust_machine_random(void *out, size_t n);
+#endif
+
 /* BUST_NO_UPNP, defined: the build has no miniupnpc (net/portmap.c). */
 
 /* 1: the machine has a main of its own, which sets it up and runs the engine's (app/main.c's, under this name). */

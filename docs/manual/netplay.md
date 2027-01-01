@@ -9,7 +9,7 @@ Network play is only partly tested, and the NETWORK screen says so in its title 
 | | |
 |---|---|
 | Played between two real devices | a local network and Bluetooth LE, between Linux and Android; friends on the same router |
-| Tried from one machine only | friends over the internet (the real DHT, routers simulated), port forwarding on one home router, spectators, a drop and its recovery, PAL against NTSC-U |
+| Tried from one machine only | two PSPs over their own radio (emulated); friends over the internet (the real DHT, routers simulated), port forwarding on one home router, spectators, a drop and its recovery, PAL against NTSC-U |
 | Never run | two players on two different networks; Bluetooth on Windows, macOS and iOS; any network play on a real Windows PC, Mac or iPhone |
 
 ## Playing
@@ -33,6 +33,8 @@ EXTRA > NETWORK (the main menu's EXTRA row) opens the NETWORK screen:
 | | JOIN AN ADDRESS | asks for an address (`HOST`, `HOST:PORT`, an IPv6 address) and joins it |
 | PHONE AS CONTROLLER | LET A PHONE JOIN | waits for a phone to be one of this device's controllers, on the local network and over Bluetooth |
 | | BE A CONTROLLER | lists the devices waiting for a phone (local network and Bluetooth) and becomes the chosen one's controller |
+
+On a PSP the screen has one way, AD HOC: HOST A GAME, JOIN A GAME and WATCH A GAME between PSPs, over their own radio with no router ([PSP](psp.md)).
 
 The search of LOCAL NETWORK needs no port opened in either device's firewall, as long as it lets the usual device discovery in (SSDP, as UFW does by default). Joining by a typed address needs UDP port 37373 open at the host.
 

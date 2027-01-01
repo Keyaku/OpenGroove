@@ -248,13 +248,15 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 		bust_fe_art_load(&art, a, r, true);
 	}
 	static bust_shader_test st;
-	if (r && !strcmp(page, "shader_test")) {
+	enum { MAX = 1024 };
+	bust_ui_node *const nodes = bust_calloc(MAX, sizeof *nodes);
+	s16 (*const ink)[4] = bust_calloc(MAX, sizeof *ink);
+	if (!nodes || !ink) {
+		fprintf(stderr, "ui-dump: no memory\n");
+	} else if (r && !strcmp(page, "shader_test")) {
 		if (!shader_test_of(tab[0] ? tab : "loading", &st)) {
 			fprintf(stderr, "ui-dump: shader_test:STAGE: loading, without, compiling, with, done or failed\n");
 		} else {
-			enum { MAX = 1024 };
-			static bust_ui_node nodes[MAX];
-			static s16 ink[MAX][4];
 			int root;
 			int const n = bust_ui_probe_shader_test(&st, r, &art, nodes, MAX, ink, &root);
 			bust_ui_write_json(stdout, nodes, n, root, w, h, ink);
@@ -278,9 +280,6 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 			pg.ask_kind = ask;
 			pg.sub = 0;
 		}
-		enum { MAX = 1024 };
-		static bust_ui_node nodes[MAX];
-		static s16 ink[MAX][4];
 		int root;
 		int const n = bust_ui_probe_page(&pg, r, &art, nodes, MAX, ink, &root);
 		bust_ui_write_json(stdout, nodes, n, root, w, h, ink);
@@ -301,6 +300,8 @@ int bust_ui_dump_main(bust_assets *const a, int const argc, char **const argv, b
 	} else {
 		fprintf(stderr, "ui-dump: page \"%s\" does not open\n", page);
 	}
+	bust_free(nodes);
+	bust_free(ink);
 	if (r) {
 		bust_fe_art_free(&art, r);
 		bust_gfx_destroy(r);

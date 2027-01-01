@@ -120,10 +120,10 @@ bool bust_ui_sounds_bank(bust_sound_bank *b)
 static bool make_clap(bust_sound *s)
 {
 	enum { RATE = BUST_UI_SOUND_RATE, FRAMES = RATE * 30 / 100, LOUD = RATE * 4 / 100 };
-	static f64 v[FRAMES];
+	f64 *const v = bust_alloc(FRAMES * sizeof *v);
 	s16 *const pcm = bust_alloc(FRAMES * sizeof(s16));
-	if (!pcm) {
-		return false;
+	if (!pcm || !v) {
+		bust_free(pcm); bust_free(v); return false;
 	}
 	f64 const f = 2.0 * sin(M_PI * 1500.0 / RATE), damp = 0.9;
 	f64 low = 0.0, band = 0.0, sum = 0.0;
@@ -141,6 +141,7 @@ static bool make_clap(bust_sound *s)
 		f64 const fade = i + 64 > FRAMES ? (f64)(FRAMES - i) / 64.0 : 1.0;
 		pcm[i] = (s16)lrint(24000.0 * tanh(v[i] * gain * fade / 24000.0));
 	}
+	bust_free(v);
 	memset(s, 0, sizeof *s);
 	snprintf(s->name, sizeof s->name, "clap");
 	s->pcm = pcm;
@@ -171,6 +172,14 @@ static partial const back2[] = { { 0.000, 1175, 1175, 0.050, 0.26 }, { 0.000, 23
 	{ 0.070, 784, 784, 0.080, 0.28 }, { 0.070, 1568, 1568, 0.040, 0.05 } };
 static partial const n0[] = { { 0, 523, 523, 0.08, 0.3 } }, n1[] = { { 0, 587, 587, 0.08, 0.3 } }, n2[] = { { 0, 659, 659, 0.08, 0.3 } },
 	n3[] = { { 0, 784, 784, 0.08, 0.3 } }, n4[] = { { 0, 880, 880, 0.08, 0.3 } };
+
+bool bust_ui_sound_unlock(bust_sound *const s)
+{
+	/* B5 E6 G#6, then B6 held with its octave and its third below: an E major chord no cue of the game's makes */
+	static partial const unlock[] = { { 0.000, 988, 988, 0.060, 0.22 }, { 0.070, 1319, 1319, 0.060, 0.22 }, { 0.140, 1661, 1661, 0.060, 0.22 },
+		{ 0.210, 1976, 1976, 0.300, 0.26 }, { 0.210, 1661, 1661, 0.260, 0.10 }, { 0.210, 1319, 1319, 0.260, 0.10 }, { 0.210, 3951, 3951, 0.090, 0.05 } };
+	return make(s, "ra_unlock", 1.10, unlock, 7, 0, 0);
+}
 
 /* One clip from a file (a 16-bit FLAC or PCM WAVE), mixed to mono at its own rate. */
 static bool from_file(bust_sound *const s, char const *path)
@@ -219,13 +228,13 @@ bool bust_announcer_fallback_bank(bust_sound_bank *const b)
 	/* the files: data/sound_files.bdat [sounds: cue file volume] (a mod's first), relative to that table's directory */
 	u16 fcue[MAXF];
 	int fvol[MAXF], nf = 0;
-	static char fpath[MAXF][1024];
+	char (*const fpath)[1024] = bust_calloc(MAXF, sizeof *fpath);
 	{
 		char path[1200], err[300] = "";
 		bust_engine_file("data/sound_files.bdat", path, sizeof path);
 		bdat *const f = bdat_load(path, err, sizeof err);
 		int const sec = f ? bdat_section(f, "sounds") : -1;
-		int const nrows = sec >= 0 && bdat_columns(f, sec) == 3 ? bdat_rows(f, sec) : 0;
+		int const nrows = sec >= 0 && bdat_columns(f, sec) == 3 && fpath ? bdat_rows(f, sec) : 0;
 		for (int i = 0; i < nrows; i++) {
 			if (nf >= MAXF) {
 				break;
@@ -249,7 +258,7 @@ bool bust_announcer_fallback_bank(bust_sound_bank *const b)
 	b->sounds = bust_calloc((size_t)cap, sizeof(bust_sound));
 	b->cues = bust_calloc((size_t)cap, sizeof(bust_sound_cue));
 	if (!b->sounds || !b->cues) {
-		bust_sound_bank_free(b); return false;
+		bust_free(fpath); bust_sound_bank_free(b); return false;
 	}
 	/* the files first: a cue the files give is not made */
 	for (int i = 0; i < nf; i++) {
@@ -259,6 +268,7 @@ bool bust_announcer_fallback_bank(bust_sound_bank *const b)
 		b->cues[b->cue_count++] = (bust_sound_cue){ fcue[i], b->count, b->sounds[b->count].rate, fvol[i], 0, BUST_SOUND_GAIN_FULL, 64, 64 };
 		b->count++;
 	}
+	bust_free(fpath);
 	lcg = 0x2545f491u;
 	for (int i = 0; i < GEN; i++) {
 		bool given = false;

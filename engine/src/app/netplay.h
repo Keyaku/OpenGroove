@@ -115,6 +115,7 @@ typedef struct {
 	/* the ways */
 	bust_bt_state bt_state;
 	u64 bt_state_at;
+	bool radio_on;             /* the radio's switch (bust_net_radio_on), read with the Bluetooth's state */
 	bust_discover lan;
 	bool lan_on;
 	bool hearing, awake;       /* the Wi-Fi's multicasts asked for, its power saving off (bust_net_multicast, bust_net_wifi_awake) */

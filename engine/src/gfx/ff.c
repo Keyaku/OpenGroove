@@ -50,6 +50,7 @@ struct bust_ff {
 	bool in_frame;
 	bool open;   /* the frame's polygons are done: the 2D parts drawn over them still come */
 	int pic[4];  /* the frames' place on the driver's screen: x, y, w, h (w 0: none set) */
+	bool flat;   /* the frames are 2D screens' (bust_ff_set_flat) */
 	bool console, dither;   /* the last begun frame's colour: a picture's too */
 	tex_kinds *kinds;       /* by texture id */
 	u32 kinds_count;
@@ -186,6 +187,14 @@ static void flush(bust_ff *const f)
 static void place(bust_ff const *const f, bust_ff_frame *const frame)
 {
 	frame->px = f->pic[0]; frame->py = f->pic[1]; frame->pw = f->pic[2]; frame->ph = f->pic[3];
+	frame->flat = f->flat;
+}
+
+void bust_ff_set_flat(bust_ff *const f, bool const flat)
+{
+	if (f) {
+		f->flat = flat;
+	}
 }
 
 void bust_ff_begin(bust_ff *const f, bust_ff_frame const *const frame)

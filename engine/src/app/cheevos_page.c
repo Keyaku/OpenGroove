@@ -18,7 +18,16 @@ static bool g_system_dialog, g_dialog;    /* the fields are the system's dialog'
 static int g_edit;                         /* the field typed into: 1 the name, 2 the password; 0 none */
 static char g_user[64], g_pass[128];
 static bool g_login;                       /* LOG IN confirmed, not yet taken */
-static bust_cheevos_achievement g_list[PAGE_LIST];
+static bust_cheevos_achievement *g_list;   /* PAGE_LIST, made when a set is first listed */
+
+/* The set read into g_list: its count, which may pass PAGE_LIST. */
+static int list_read(bust_cheevos *const ra)
+{
+	if (!g_list) {
+		g_list = bust_calloc(PAGE_LIST, sizeof *g_list);
+	}
+	return g_list ? bust_cheevos_achievements(ra, g_list, PAGE_LIST) : 0;
+}
 
 void bust_cheevos_page_bind(bust_cheevos_app *const c)
 {
@@ -115,7 +124,7 @@ int bust_cheevos_page_rows_of(bust_cheevos *const ra, bust_cheevos_app_state con
 	} else if (state != BUST_CHEEVOS_APP_READY) {
 		row_add(rows, &n, max, BUST_PAGE_HEADER, stands[state]);
 	} else {
-		int const count = bust_cheevos_achievements(ra, g_list, PAGE_LIST);
+		int const count = list_read(ra);
 		int const listed = count < PAGE_LIST ? count : PAGE_LIST;
 		int earned = 0;
 		for (int i = 0; i < listed; i++) {
@@ -249,6 +258,8 @@ void bust_cheevos_page_leave(void)
 	g_edit = 0;
 	g_login = false;
 	memset(g_pass, 0, sizeof(g_pass));
+	bust_free(g_list);
+	g_list = NULL;
 }
 
 bool bust_cheevos_page_take_login(char user[64], char password[128])
@@ -270,7 +281,7 @@ bool bust_cheevos_page_help(char const *const key, char *const text, int const s
 		return false;
 	}
 	u32 const id = (u32)strtoul(key + 3, NULL, 10);
-	int const n = bust_cheevos_achievements(ra, g_list, PAGE_LIST);
+	int const n = list_read(ra);
 	for (int i = 0; i < n && i < PAGE_LIST; i++) {
 		if (g_list[i].id == id) {
 			snprintf(text, (size_t)size, "%s (%u)", g_list[i].text, (unsigned)g_list[i].points);
@@ -290,7 +301,7 @@ u32 bust_cheevos_page_fold(u32 h)
 	h = bust_fnv(h, typed, sizeof(typed));
 	h = bust_fnv(h, g_user, sizeof(g_user));
 	if (state == BUST_CHEEVOS_APP_READY) {
-		int const n = bust_cheevos_achievements(ra, g_list, PAGE_LIST);
+		int const n = list_read(ra);
 		for (int i = 0; i < n && i < PAGE_LIST; i++) {
 			u32 const of[2] = { g_list[i].id, g_list[i].unlocked };
 			h = bust_fnv(h, of, sizeof(of));

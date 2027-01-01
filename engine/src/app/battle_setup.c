@@ -821,13 +821,14 @@ static bool load_actor(bust_battle_setup *s, int side, int id, int costume)
 		}
 	}
 	if (cd && cd->sound_count > 0 && s->voice_count[side] < 2) {   /* a glTF dancer's own sounds: one more voice bank */
-		static char paths[BUST_DANCER_SOUNDS][1024];
+		char (*const paths)[1024] = bust_calloc(BUST_DANCER_SOUNDS, sizeof *paths);
 		int vols[BUST_DANCER_SOUNDS];
-		for (int k = 0; k < cd->sound_count; k++) {
+		for (int k = 0; paths && k < cd->sound_count; k++) {
 			snprintf(paths[k], sizeof paths[k], "%s", cd->sound_file[k]); vols[k] = cd->sound_volume[k];
 		}
 		bust_sound_bank *const vb = &s->voice[side][s->voice_count[side]];
-		bust_setup_sound_files(vb, cd->sound_cue, (char const (*)[1024])paths, vols, cd->sound_count, cd->code);
+		bust_setup_sound_files(vb, cd->sound_cue, (char const (*)[1024])paths, vols, paths ? cd->sound_count : 0, cd->code);
+		bust_free(paths);
 		if (vb->count) {
 			s->voice_count[side]++;
 		}

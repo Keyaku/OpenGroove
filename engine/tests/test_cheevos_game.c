@@ -32,6 +32,7 @@ int main(void)
 #include <unistd.h>
 
 #include "../src/cheevos/cheevos_http.h"
+#include "../src/pack/png.h"
 #include "testutil.h"
 
 static int failures;
@@ -44,18 +45,40 @@ static char awards[2048];       /* every award request's form */
 static int hardcore;            /* requests carrying h=1 */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-static char const SET[] = "{\"Success\":true,\"GameId\":4242,\"Title\":\"Sample\",\"ConsoleId\":12,\"ImageIconUrl\":\"http://server/Images/1.png\","
+static char const SET_FORM[] = "{\"Success\":true,\"GameId\":4242,\"Title\":\"Sample\",\"ConsoleId\":12,\"ImageIconUrl\":\"http://server/Images/1.png\","
 	"\"RichPresenceGameId\":4242,\"RichPresencePatch\":\"\",\"Sets\":[{\"AchievementSetId\":1,\"GameId\":4242,\"Title\":null,"
 	"\"Type\":\"core\",\"ImageIconUrl\":\"http://server/Images/1.png\",\"Achievements\":["
 	"{\"ID\":401,\"Title\":\"Costume\",\"Description\":\"\",\"Flags\":3,\"Points\":1,\"MemAddr\":\"0xH0615b8=1_d0xH068754=0_0xH068754=1\","
-	"\"Author\":\"A\",\"BadgeName\":\"00001\",\"Created\":1367266583,\"Modified\":1376929305},"
+	"\"Author\":\"A\",\"BadgeName\":\"00001\",\"BadgeURL\":\"@/Badge/00001.png\",\"Created\":1367266583,\"Modified\":1376929305},"
 	"{\"ID\":402,\"Title\":\"Bar\",\"Description\":\"\",\"Flags\":3,\"Points\":1,\"MemAddr\":\"0xH0615b8=1_0xH06875c=145.2.\","
-	"\"Author\":\"A\",\"BadgeName\":\"00002\",\"Created\":1367266583,\"Modified\":1376929305},"
+	"\"Author\":\"A\",\"BadgeName\":\"00002\",\"BadgeURL\":\"@/Badge/00002.png\",\"Created\":1367266583,\"Modified\":1376929305},"
 	"{\"ID\":404,\"Title\":\"Step\",\"Description\":\"\",\"Flags\":3,\"Points\":1,\"MemAddr\":\"0xH0615b8=1_d0xH068763=0_0xH068763=1\","
-	"\"Author\":\"A\",\"BadgeName\":\"00004\",\"Created\":1367266583,\"Modified\":1376929305},"
+	"\"Author\":\"A\",\"BadgeName\":\"00004\",\"BadgeURL\":\"@/Badge/00004.png\",\"Created\":1367266583,\"Modified\":1376929305},"
 	"{\"ID\":405,\"Title\":\"Marked\",\"Description\":\"\",\"Flags\":3,\"Points\":1,\"MemAddr\":\"0xH0615b8=0_d0xH068763=0_0xH068763=1\","
-	"\"Author\":\"A\",\"BadgeName\":\"00005\",\"Created\":1367266583,\"Modified\":1376929305}"
+	"\"Author\":\"A\",\"BadgeName\":\"00005\",\"BadgeURL\":\"@/Badge/00005.png\",\"Created\":1367266583,\"Modified\":1376929305}"
 	"],\"Leaderboards\":[]}]}";
+
+static char SET[4096];          /* SET_FORM with the server's own address at each @ */
+static u8 *badge;               /* a 64 x 64 picture, the same for each */
+static size_t badge_size;
+static int badges_asked;
+
+static void set_make(unsigned const port)
+{
+	size_t n = 0;
+	for (char const *p = SET_FORM; *p && n + 64 < sizeof SET; p++) {
+		if (*p == '@') {
+			n += (size_t)snprintf(SET + n, sizeof SET - n, "http://127.0.0.1:%u", port);
+		} else {
+			SET[n++] = *p;
+		}
+	}
+	static u8 pixels[64 * 64 * 3];
+	for (size_t i = 0; i < sizeof pixels; i++) {
+		pixels[i] = (u8)(i % 3 == 0 ? 255 : 0);
+	}
+	badge = bust_png_encode(pixels, 64, 64, 3, &badge_size);
+}
 
 /* One request read whole (its headers, then the body its Content-Length gives) and answered by its `r=` action. */
 static void answer(int const s)
@@ -94,11 +117,15 @@ static void answer(int const s)
 		snprintf(award, sizeof(award), "{\"Success\":true,\"Score\":0,\"SoftcoreScore\":1,\"AchievementID\":%lu,\"AchievementsRemaining\":1}", a ? strtoul(a + 2, NULL, 10) : 0ul);
 		out = award;
 	}
+	bool const picture = !strncmp(req, "GET /Badge/", 11);
+	badges_asked += picture;
 	pthread_mutex_unlock(&lock);
+	void const *const sent = picture ? (void const *)badge : out;
+	size_t const size = picture ? badge_size : strlen(out);
 	char head[160];
-	int const len = snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", strlen(out));
+	int const len = snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", picture ? "image/png" : "application/json", size);
 	(void)!send(s, head, (size_t)len, 0);
-	(void)!send(s, out, strlen(out), 0);
+	(void)!send(s, sent, size, 0);
 }
 
 static void *serve(void *arg)
@@ -139,6 +166,45 @@ static int run_game(char const *const dir, unsigned const port, char const *cons
 	return rc;
 }
 
+#ifdef BUST_CHEEVOS
+/* The notice's badge in a shot of the page: the test's picture is one red, which one not yet earned shows as the grey
+ * 38 (a console line is 1.5 units wide). */
+static void check_badge_drawn(char const *const path)
+{
+	static u8 data[8 << 20];
+	FILE *const f = fopen(path, "rb");
+	size_t const n = f ? fread(data, 1, sizeof data, f) : 0;
+	if (f) {
+		fclose(f);
+	}
+	bust_image im;
+	if (!n || !bust_png_decode(data, n, &im)) {
+		CHECK(false, "a shot of the notice (%zu bytes)", n);
+		return;
+	}
+	/* three of the notice's 12-line pitches tall, 54 units of the 683 wide: the lines with a run of that length */
+	int const across = (int)(im.width * 54 / 683);
+	int lines = 0;
+	for (u32 y = 0; y < im.height; y++) {
+		int run = 0;
+		bool found = false;
+		for (u32 x = 0; x <= im.width; x++) {
+			u8 const *const p = im.pixels + ((size_t)y * im.width + x) * (size_t)im.channels;
+			if (x < im.width && p[0] >= 33 && p[0] <= 41 && p[0] == p[1] && p[1] == p[2]) {
+				run++;
+			} else {
+				found |= run >= across - 1 && run <= across + 1;
+				run = 0;
+			}
+		}
+		lines += found;
+	}
+	int const tall = (int)(im.height * 36 / 256);
+	CHECK(lines >= tall - 1 && lines <= tall + 1, "the notice shows the badge (%d lines of %d across in %u x %u)", lines, across, im.width, im.height);
+	bust_free(im.pixels);
+}
+#endif
+
 int main(int const argc, char **const argv)
 {
 #if !defined(BUST_CHEEVOS)
@@ -164,6 +230,7 @@ int main(int const argc, char **const argv)
 	socklen_t len = sizeof(addr);
 	CHECK(listener >= 0 && bind(listener, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(listener, 8) == 0
 		&& getsockname(listener, (struct sockaddr *)&addr, &len) == 0, "a listener on the loopback");
+	set_make((unsigned)ntohs(addr.sin_port));
 	pthread_t thread;
 	pthread_create(&thread, NULL, serve, NULL);
 
@@ -181,6 +248,7 @@ int main(int const argc, char **const argv)
 	static char out[1 << 20];
 	int rc = run_game(dir, port, argv[1], "--auto scripts/auto/cheevos.lua", out, sizeof(out));
 	CHECK(rc == 0, "the game's run ends well (status %d)", rc);
+	CHECK(strstr(out, "ra: 4 of 4 badges fetched") != NULL && badges_asked == 4, "the set's badges are fetched once each (%d asked for)", badges_asked);
 	CHECK(strstr(out, "cheevos: the run went on") != NULL, "the script reached its end");
 	CHECK(strstr(out, "ra: unlocked 401 ") != NULL, "costume B in the ladder's scene unlocks");
 	CHECK(strstr(out, "ra: unlocked 402 ") != NULL, "a bar's gate in the round unlocks");
@@ -193,11 +261,16 @@ int main(int const argc, char **const argv)
 	CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600, "the login is kept beside the settings, the user's alone");
 
 	/* the page, on the kept login */
+	char shot[1200];
+	snprintf(shot, sizeof shot, "%s/badge.png", dir);
+	setenv("BUST_RA_SHOT", shot, 1);
 	rc = run_game(dir, port, argv[1], "--auto scripts/auto/cheevos_page.lua", out, sizeof(out));
+	check_badge_drawn(shot);
 	shutdown(listener, SHUT_RDWR);
 	close(listener);
 	pthread_join(thread, NULL);
 	CHECK(rc == 0, "the page's run ends well (status %d)", rc);
+	CHECK(badges_asked == 4, "the second run finds the badges kept (%d asked for in all)", badges_asked);
 	CHECK(strstr(out, "cheevos: logged out") != NULL, "its script reached its end");
 	CHECK(strstr(out, "notice: NOT EARNED YET / ") != NULL, "a press on an achievement's row shows it");
 	CHECK(strstr(out, "ra: logged out") != NULL && stat(path, &st) != 0, "LOG OUT deletes the kept login");

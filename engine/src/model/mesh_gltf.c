@@ -85,10 +85,9 @@ bool bust_mesh_from_gltf(bust_mesh *m, bust_gltf const *const g, f32 const unit,
 	}
 	m->native = true;
 	bust_mesh_generation++;
-	m->node_count = n;
 	m->root_scale = 1.0f;
 	m->native_local = bust_calloc((size_t)n, sizeof *m->native_local);
-	if (!m->native_local) {
+	if (!m->native_local || !bust_mesh_nodes_make(m, n)) {
 		return fail(err, err_size, "out of memory");
 	}
 	int last_root = -1, faces = 0, points = 0;

@@ -342,8 +342,8 @@ void bust_battle_set_pad2(bust_battle_state *b, u32 held);
 
 /* Netplay (game/netsync.h, .claude/docs/engine/NETPLAY.md "The round"): the versus round's side `local` is this device's
  * (set_pad's buttons), the other side's judgements come from the other device. Call after bust_battle_start_versus; a
- * restart keeps it (its pulses start again). */
-void bust_battle_net_begin(bust_battle_state *b, int local);
+ * restart keeps it (its pulses start again). False without memory: the round would run on its own. */
+bool bust_battle_net_begin(bust_battle_state *b, int local);
 /* A spectator's round (bust_battle_net_begin with side -1): the host's resolved pulses, and how far its round has run
  * (bust_battle_net_waits holds past it). The host's side: the tick up to which every pulse is resolved (its WATCH items
  * out), for its spectators' PROGRESS; all ticks once the stream is over; 0 for no host. */

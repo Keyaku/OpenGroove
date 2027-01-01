@@ -225,6 +225,11 @@ static void test_png(void)
 	memcpy(bad, vec_png_rgba, sizeof(bad));
 	bad[40] ^= 0x01;
 	CHECK(!bust_png_decode(bad, sizeof(bad), &im), "a chunk with a bad CRC is refused");
+	enum { HEAD = 8, IHDR = 25 };   /* the signature, the first chunk */
+	u8 twice[sizeof(vec_png_rgba) + IHDR];
+	memcpy(twice, vec_png_rgba, HEAD + IHDR);
+	memcpy(twice + HEAD + IHDR, vec_png_rgba + HEAD, sizeof(vec_png_rgba) - HEAD);
+	CHECK(!bust_png_decode(twice, sizeof(twice), &im), "a second size (IHDR) is refused");
 
 	/* Round trips, 1, 3 and 4 channels. */
 	static struct { u32 w, h; int c; } const shapes[] = { { 1, 1, 1 }, { 7, 5, 3 }, { 64, 33, 4 }, { 300, 20, 1 } };

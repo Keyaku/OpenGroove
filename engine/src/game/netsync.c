@@ -3,11 +3,25 @@
 
 #include <string.h>
 
-void bust_net_sync_init(bust_net_sync *const n, int const local)
+void bust_net_sync_free(bust_net_sync *const n)
 {
+	bust_free(n->watch);
+	bust_free(n->out);
 	memset(n, 0, sizeof(*n));
+}
+
+bool bust_net_sync_init(bust_net_sync *const n, int const local)
+{
+	bust_net_sync_free(n);
+	n->watch = bust_calloc(BUST_NET_WATCHES, sizeof(*n->watch));
+	n->out = bust_calloc(BUST_NET_OUT, sizeof(*n->out));
+	if (!n->watch || !n->out) {
+		bust_net_sync_free(n);
+		return false;
+	}
 	n->on = true;
 	n->local = local & 1;
+	return true;
 }
 
 void bust_net_sync_round(bust_net_sync *const n)
@@ -15,7 +29,11 @@ void bust_net_sync_round(bust_net_sync *const n)
 	bool const on = n->on, watching = n->watching, mixed = n->mixed;
 	int const local = n->local;
 	u32 const stalls = n->stalls, stall_ticks = n->stall_ticks, late_max = n->late_max, desyncs = n->desyncs, lost = n->lost;
+	bust_net_watch *const watch = n->watch;
+	bust_net_out *const out = n->out;
 	memset(n, 0, sizeof(*n));
+	n->watch = watch;
+	n->out = out;
 	n->on = on;
 	n->watching = watching;
 	n->mixed = mixed;

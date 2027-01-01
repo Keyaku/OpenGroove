@@ -28,7 +28,7 @@
 
 _Static_assert(BUST_SHADER_PARTS == BUST_PART_EFFECTS + 1, "the outline's widths are by gfx.h bust_gfx_part");
 
-static bust_shader_def g_def[BUST_SHADERS_MAX];
+static bust_shader_def *g_def;   /* g_count of them */
 static int g_count;
 static int g_current[BUST_SHADER_KINDS] = { -1, -1 };   /* each kind's chosen effect */
 static int g_param[BUST_SHADER_KINDS][BUST_GL_FX_PARAMS];   /* the chosen effects' parameters (an index into each one's values) */
@@ -417,6 +417,11 @@ static void scan_dir(char const *const dir, int const root)
 		if (g_count >= BUST_SHADERS_MAX) {
 			def_free(&d); continue;
 		}
+		bust_shader_def *const more = bust_realloc(g_def, (size_t)(g_count + 1) * sizeof *more);
+		if (!more) {
+			def_free(&d); continue;
+		}
+		g_def = more;
 		g_def[g_count++] = d;
 	}
 }

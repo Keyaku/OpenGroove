@@ -41,7 +41,7 @@ static bool png_decode_work(u8 const *const data, size_t const n, bust_image *co
 			return false;
 		}
 		if (!memcmp(type, "IHDR", 4)) {
-			if (len != 13) {
+			if (len != 13 || seen_ihdr || pos != 8) {   /* one, in front: a caller may have read the size there (app/cheevos_badge.c) */
 				return false;
 			}
 			w = be32(body); h = be32(body + 4);

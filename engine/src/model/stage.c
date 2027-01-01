@@ -14,57 +14,61 @@ int bust_cam_parse(bust_cam_path *const cam, u8 const *const data, size_t const 
 {
 	static u32 const STRIDE[4] = { 6, 12, 8, 14 };
 	memset(cam, 0, sizeof(*cam));
+	u32 at[BUST_MAX_CAM_SECTIONS], count = 0, records = 0;
 	size_t off = 0;
 	while (off + 4 <= size) {
 		u32 const sec_size = le32(data + off);
 		if (sec_size == 0) {
 			off += 4; break;
 		}
-		if (sec_size < 8 || off + 4 + sec_size > size) {
+		if (sec_size < 8 || off + 4 + sec_size > size || count >= BUST_MAX_CAM_SECTIONS) {
 			return 0;
 		}
-		u16 count = le16(data + off + 4);
-		u16 const flags = le16(data + off + 6);
-		u32 const mode = flags >> 14, stride = STRIDE[mode];
-		bool const own_target = flags & 0x4000, roll = flags & 0x8000;
-		u32 const hdr = own_target ? 4 : 10;
-		if (sec_size != hdr + count * stride) {
+		u32 const n = le16(data + off + 4), flags = le16(data + off + 6);
+		if (sec_size != (flags & 0x4000 ? 4u : 10u) + n * STRIDE[flags >> 14]) {
 			return 0;
 		}
-		if (cam->count >= BUST_MAX_CAM_SECTIONS) {
-			return 0;
-		}
-		bust_cam_section *const sec = &cam->sections[cam->count++];
-		sec->flags = flags;
-		sec->record_count = count;
-		if (count > BUST_MAX_CAM_RECORDS) {
-			count = BUST_MAX_CAM_RECORDS;
-		}
-		s16 target[3] = { 0, 0, 0 };
-		if (!own_target) {
-			for (int k = 0; k < 3; k++) {
-				target[k] = le16s(data + off + 8 + 2 * k);
-			}
-		}
-		u32 const base = (u32)off + 4 + hdr;
-		for (u32 i = 0; i < count; i++) {
-			u8 const *p = data + base + i * stride;
-			bust_cam_record *const r = &sec->records[i];
-			for (int k = 0; k < 3; k++) {
-				r->eye[k] = le16s(p + 2 * k);
-				r->target[k] = own_target ? le16s(p + 6 + 2 * k) : target[k];
+		at[count++] = (u32)off;
+		records += n;
+		off += 4 + (sec_size & ~3u);
+	}
+	if (count == 0 || off != size) {
+		return 0;
+	}
+	cam->records = bust_calloc((size_t)records + 1, sizeof *cam->records);
+	if (!cam->records) {
+		return 0;
+	}
+	bust_cam_record *r = cam->records;
+	for (u32 k = 0; k < count; k++) {
+		bust_cam_section *const sec = &cam->sections[k];
+		u8 const *const d = data + at[k];
+		sec->record_count = le16(d + 4);
+		sec->flags = le16(d + 6);
+		sec->records = r;
+		bool const own_target = sec->flags & 0x4000, roll = sec->flags & 0x8000;
+		u8 const *const first = d + (own_target ? 8 : 14);
+		for (u32 i = 0; i < sec->record_count; i++, r++) {
+			u8 const *const p = first + i * STRIDE[sec->flags >> 14];
+			u8 const *const target = own_target ? p + 6 : d + 8;
+			for (int c = 0; c < 3; c++) {
+				r->eye[c] = le16s(p + 2 * c);
+				r->target[c] = le16s(target + 2 * c);
 			}
 			if (roll) {
 				r->roll = le16s(p + (own_target ? 12 : 6));
 				r->has_roll = true;
 			}
 		}
-		off += 4 + (sec_size & ~3u);
 	}
-	if (cam->count == 0 || off != size) {
-		return 0;
-	}
-	return (int)cam->count;
+	cam->count = count;
+	return (int)count;
+}
+
+void bust_cam_free(bust_cam_path *const cam)
+{
+	bust_free(cam->records);
+	memset(cam, 0, sizeof *cam);
 }
 
 /* The camera path's records are in the world's own units: the battle RAM's
@@ -230,6 +234,8 @@ void bust_stage_free(bust_stage *const s)
 	}
 	bust_free(s->cam_owned);
 	s->cam_owned = NULL;
+	bust_cam_free(&s->cam);
+	s->has_cam = false;
 	bust_mesh_free(&s->mesh);
 	bust_free(s->clip.local);
 	memset(&s->clip, 0, sizeof s->clip);

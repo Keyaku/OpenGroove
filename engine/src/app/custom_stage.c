@@ -105,6 +105,7 @@ static void apply_camera(bust_battle_setup *const s, char const *code)
 	if (bust_cam_parse(&cam, raw, n) <= 0) {
 		bust_errorf("custom stage %s: a bad camera path\n", code); bust_free(raw); return;
 	}
+	bust_cam_free(&st->cam);
 	bust_free(st->cam_owned);
 	st->cam_owned = raw;
 	st->cam = cam;
@@ -216,15 +217,15 @@ void bust_setup_sound_files(bust_sound_bank *const b, u16 const *cues, char cons
 static void load_own_sounds(bust_battle_setup *const s, char const *code)
 {
 	enum { MAX = 64 };
-	static char paths[MAX][1024];
+	char (*const paths)[1024] = bust_calloc(MAX, sizeof *paths);
 	u16 cues[MAX];
 	int vols[MAX];
 	memset(&s->sound_bank, 0, sizeof s->sound_bank);   /* the last round's was freed with it (as the disc stage's) */
-	int const n = bust_custom_stage_sounds(code, cues, paths, vols, MAX);
-	if (n <= 0) {
-		return;
+	int const n = paths ? bust_custom_stage_sounds(code, cues, paths, vols, MAX) : 0;
+	if (n > 0) {
+		bust_setup_sound_files(&s->sound_bank, cues, (char const (*)[1024])paths, vols, n, code);
 	}
-	bust_setup_sound_files(&s->sound_bank, cues, (char const (*)[1024])paths, vols, n, code);
+	bust_free(paths);
 }
 
 bool bust_setup_load_own_stage(bust_battle_setup *const s, char const *code)
@@ -236,8 +237,8 @@ bool bust_setup_load_own_stage(bust_battle_setup *const s, char const *code)
 		snprintf(s->load_error, sizeof s->load_error, "NO DEFINITION OF STAGE %.40s", code); return false;
 	}
 	/* the definition's images: the stage's TIMs 0.. (custom_tim0 0: a floor or panorama names image k as -1 - k) */
-	static char paths[BUST_MAX_STAGE_TIM][1024];
-	int ni = bust_custom_stage_images(code, paths, BUST_MAX_STAGE_TIM);
+	char (*const paths)[1024] = bust_calloc(BUST_MAX_STAGE_TIM, sizeof *paths);
+	int const ni = paths ? bust_custom_stage_images(code, paths, BUST_MAX_STAGE_TIM) : 0;
 	int tim[BUST_MAX_STAGE_TIM], w[BUST_MAX_STAGE_TIM], h[BUST_MAX_STAGE_TIM];
 	for (int i = 0; i < ni; i++) {
 		tim[i] = -1; w[i] = h[i] = 1;
@@ -252,6 +253,7 @@ bool bust_setup_load_own_stage(bust_battle_setup *const s, char const *code)
 		st->tim_texture[st->tim_count] = id;
 		tim[i] = st->tim_count++;
 	}
+	bust_free(paths);
 	st->custom_tim0 = 0;
 	char err[200] = "";
 	bool ok;

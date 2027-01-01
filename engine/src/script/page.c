@@ -321,8 +321,8 @@ int bust_art_ints(char const *key, int *out, int max)
 char const *bust_text(char const *id)
 {
 	enum { SLOTS = 1024 };
-	static struct { char const *id; char text[64]; bool used; } slot[SLOTS];
-	static char ids[SLOTS][48];
+	typedef struct { char text[64]; char id[]; } text_row;
+	static text_row *slot[SLOTS];   /* a row an id asked for, kept: what was returned stays valid */
 	if (!id) {
 		return "";
 	}
@@ -332,16 +332,19 @@ char const *bust_text(char const *id)
 	}
 	for (int probe = 0; probe < SLOTS; probe++) {
 		int const k = (int)((h + (u32)probe) & (SLOTS - 1));
-		if (slot[k].used && !strcmp(slot[k].id, id)) {
-			return slot[k].text;
+		if (slot[k] && !strcmp(slot[k]->id, id)) {
+			return slot[k]->text;
 		}
-		if (slot[k].used) {
+		if (slot[k]) {
 			continue;
 		}
-		slot[k].used = true;
-		snprintf(ids[k], sizeof ids[k], "%s", id);
-		slot[k].id = ids[k];
-		snprintf(slot[k].text, sizeof slot[k].text, "%s", id);
+		size_t const id_size = strlen(id) + 1;
+		slot[k] = bust_alloc(sizeof *slot[k] + id_size);
+		if (!slot[k]) {
+			return id;
+		}
+		memcpy(slot[k]->id, id, id_size);
+		snprintf(slot[k]->text, sizeof slot[k]->text, "%s", id);
 		bdat const *const f = bust_data_file("text");
 		int const sec = f ? bdat_section(f, "text") : -1;
 		bool found = false;
@@ -352,13 +355,13 @@ char const *bust_text(char const *id)
 			}
 			char name[48];
 			if (bdat_row_text(f, sec, i, 0, name, sizeof name) && !strcmp(name, id)) {
-				found = bdat_row_text(f, sec, i, 1, slot[k].text, sizeof slot[k].text);
+				found = bdat_row_text(f, sec, i, 1, slot[k]->text, sizeof slot[k]->text);
 			}
 		}
 		if (!found) {
 			bust_warnf("text: no %s in scripts/data/text.bdat\n", id);
 		}
-		return slot[k].text;
+		return slot[k]->text;
 	}
 	return id;
 }

@@ -46,7 +46,7 @@ OpenGroove est un nouveau moteur écrit à partir de l'étude de l'original. Il 
 - **Surbrillance à la saisie** : une option inspirée de Bust a Groove 2 atténue les pas déjà saisis, pour que ceux qui restent ressortent.
 - **Six emplacements de sauvegarde**, avec sauvegarde automatique.
 - **Deux appareils, un duel (bêta)** : le versus entre deux appareils en Bluetooth, sur le réseau local ou par internet, entre amis et sans serveur ([Netplay](../manual/netplay.md)). Testé en partie seulement : attendez-vous à des bugs, et signalez-les.
-- **RetroAchievements (bêta)** : les succès du site pour le jeu, gagnés sur votre propre compte en mode casual ([RetroAchievements](../manual/retroachievements.md)). Pour l'instant avec le disque américain seulement : le site n'a pas encore de série liée au disque européen ni au disque japonais. Linux, Android et Windows.
+- **RetroAchievements (bêta)** : les succès du site pour le jeu, gagnés sur votre propre compte en mode casual ([RetroAchievements](../manual/retroachievements.md)). Pour l'instant avec le disque américain seulement : le site n'a pas encore de série liée au disque européen ni au disque japonais. Linux, Android, Windows, macOS et iOS ; pas encore essayé sur les deux derniers.
 - **Mods** : danseurs et scènes personnalisés, modèles glTF, traductions et scripts Lua.
 
 ## Captures d'écran
@@ -110,7 +110,7 @@ Les consoles, de salon ou portables, diffèrent d'un ordinateur ou d'un téléph
 - **Pas besoin de shaders.** Le moteur prépare chaque image, et le portage ajoute un pilote qui la transmet à la puce graphique de la machine. Celle-ci peut aussi se charger du travail 3D.
 - **Léger en mémoire et en calcul.** La musique, les sons et les vidéos sont décodés au fil de la lecture, et les sauvegardes sont écrites en arrière-plan.
 
-La **PSP** est le premier portage réalisé ainsi : trois fichiers source par-dessus le moteur commun. Dans l'émulateur PPSSPP, il tient 60 images par seconde en duel dans toutes les scènes, avec le processeur à 222 MHz sur les 333 possibles. Il n'a pas encore été testé sur une vraie PSP. [La page PSP](../manual/psp.md) (en anglais) explique comment le compiler, le lancer, et comment il utilise la machine.
+La **PSP** est le premier portage réalisé ainsi : cinq fichiers source par-dessus le moteur commun. Dans l'émulateur PPSSPP, il tient 60 images par seconde en duel dans toutes les scènes, avec le processeur à 222 MHz sur les 333 possibles. Il n'a pas encore été testé sur une vraie PSP. [La page PSP](../manual/psp.md) (en anglais) explique comment le compiler, le lancer, et comment il utilise la machine.
 
 ## Pour commencer
 

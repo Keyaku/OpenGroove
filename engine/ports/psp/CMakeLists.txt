@@ -84,7 +84,7 @@ string(REPLACE "{ *(.sceStub.text) *(SORT(.sceStub.text.*)) }" "{ KEEP (*(.sceSt
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/keep.ld "${BUST_LD_SCRIPT}\n")
 target_link_options(bust_a_groove PRIVATE -Wl,--gc-sections -Wl,-T,${CMAKE_CURRENT_BINARY_DIR}/keep.ld)
 # atomic: the 64-bit atomics of src/util/pool.c, which a 32-bit MIPS has no instructions for
-target_link_libraries(bust_a_groove PRIVATE lua monocypher qrcodegen SDL3::SDL3 atomic pthread m)
+target_link_libraries(bust_a_groove PRIVATE lua monocypher qrcodegen SDL3::SDL3 atomic pthread m pspnet_adhocctl pspnet_adhoc pspnet pspwlan)
 # The compiler's own library asks for the threads' (its thread-local storage: util/pool.c's and scene.c's; at -O3 the
 # mutex around it too), which a link-time optimised link only finds out after the threads' library was read: they are
 # asked for from the start.

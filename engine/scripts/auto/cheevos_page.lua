@@ -54,6 +54,8 @@ expect(listed() == set, "a row for each achievement (" .. listed() .. " of " .. 
 expect(state().page.rows[1].kind == "header" and state().page.rows[1].label == "LOGGED IN AS PLAYER", "the login's heading (" .. state().page.rows[1].label .. ")")
 expect(page_row("ra_401"), "the cursor reaches an achievement")
 press("cross") wait(20)
+local picture = env("BUST_RA_SHOT")   -- the notice with its badge, for the test to look at
+if picture then shot(picture) wait(2) end
 expect(page_row("ra_logout"), "the cursor reaches LOG OUT")
 press("cross")
 expect(wait_until(function(s) return s.page and s.page.asking end, 100), "LOG OUT asks first")

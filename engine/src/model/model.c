@@ -66,12 +66,10 @@ static void build_layout(bust_mesh *const m, int const node)
 
 	for (int i = 0; i < 24; i++) {
 		s16 n = le16s(d + s + slot_count_off[i]);
-		L->slots[i].off = a1;
-		L->slots[i].count = n;
-		L->slots[i].stride = slot_stride[i];
+		L->slot_off[i] = a1;
+		L->slot_count[i] = n;
 		a1 += (u32)n * slot_stride[i];
 	}
-	L->end = a1;
 }
 
 /* Global gouraud shade table: concatenating the per-node normal records in
@@ -178,8 +176,8 @@ static void compute_world(bust_mesh *const m)
 	 * >> 12; comp = CompMatrix(parent's comp, local), the children's parent; the drawn matrix is comp after ScaleMatrix
 	 * by the accumulated scale (parent's x the node's >> 12). A root's parent is the loader's seed: identity, T = the
 	 * root's translation x 1536 / 4096 (towards zero: the RAM's negative roots), scale (1536 for root_scale 0.375) on each axis. */
-	static bust_gte_matrix comp[BUST_MAX_NODES];
-	static s32 acc[BUST_MAX_NODES][3];
+	bust_gte_matrix *const comp = m->gcomp;
+	s32 (*const acc)[3] = m->gacc;
 	memset(done, 0, sizeof done);
 	s32 const seed = (s32)lrintf(m->root_scale * 4096.0f);
 	for (int w = 0; w < m->walk_count; w++) {
@@ -222,8 +220,6 @@ static void compute_world(bust_mesh *const m)
 		}
 		m->gworld[n] = comp[n];
 		bust_gte_scale(&m->gworld[n], acc[n]);
-		m->gcomp[n] = comp[n];
-		memcpy(m->gacc[n], acc[n], sizeof acc[n]);
 		done[n] = true;
 	}
 }
@@ -328,21 +324,55 @@ bool bust_mesh_load(bust_mesh *const m, u8 const *const data, size_t const size)
 
 u32 bust_mesh_generation = 1;
 
+bool bust_mesh_nodes_make(bust_mesh *const m, int const n)
+{
+	size_t const count = (size_t)n;
+	size_t const size[] = { sizeof *m->nodes, sizeof *m->layouts, sizeof *m->walk, sizeof *m->gworld, sizeof *m->gcomp, sizeof *m->gacc,
+		sizeof *m->native_point_first, sizeof *m->native_point_count };
+	enum { ARRAYS = sizeof size / sizeof size[0], ALIGN = 16 };
+	size_t at[ARRAYS], total = 0;
+	for (int i = 0; i < ARRAYS; i++) {
+		at[i] = total;
+		total += (size[i] * count + ALIGN - 1) & ~(size_t)(ALIGN - 1);
+	}
+	u8 *const b = bust_calloc(1, total);
+	if (!b) {
+		return false;
+	}
+	m->nodes = (bust_node *)(void *)(b + at[0]);
+	m->layouts = (bust_geom_layout *)(void *)(b + at[1]);
+	m->walk = (int *)(void *)(b + at[2]);
+	m->gworld = (bust_gte_matrix *)(void *)(b + at[3]);
+	m->gcomp = (bust_gte_matrix *)(void *)(b + at[4]);
+	m->gacc = (s32 (*)[3])(void *)(b + at[5]);
+	m->native_point_first = (int *)(void *)(b + at[6]);
+	m->native_point_count = (int *)(void *)(b + at[7]);
+	m->node_count = n;
+	return true;
+}
+
+static bool mesh_read(bust_mesh *const m, u8 const *const data, size_t const size, f32 const root_scale);
+
 bool bust_mesh_load_scaled(bust_mesh *const m, u8 const *const data, size_t const size, f32 const root_scale)
 {
-	bust_mesh_generation++;
 	memset(m, 0, sizeof(*m));
+	bust_mesh_generation++;
+	if (!mesh_read(m, data, size, root_scale)) {
+		bust_mesh_free(m); return false;
+	}
+	return true;
+}
+
+static bool mesh_read(bust_mesh *const m, u8 const *const data, size_t const size, f32 const root_scale)
+{
 	m->root_scale = root_scale;
 	if (size < 4) {
 		return false;
 	}
 	m->data = data;
 	m->size = size;
-	m->node_count = (int)le32(data);
-	if (m->node_count <= 0 || m->node_count > BUST_MAX_NODES) {
-		return false;
-	}
-	if ((size_t)4 + (size_t)m->node_count * 16 > size) {
+	s32 const nodes = le32s(data);
+	if (nodes <= 0 || nodes > BUST_MAX_NODES || (size_t)4 + (size_t)nodes * 16 > size || !bust_mesh_nodes_make(m, nodes)) {
 		return false;
 	}
 
@@ -498,30 +528,19 @@ void bust_mesh_free(bust_mesh *const m)
 		return;
 	}
 	bust_mesh_generation++;
-	for (int i = 0; i < BUST_MAX_NODES; i++) {
+	for (int i = 0; m->nodes && i < m->node_count; i++) {
 		bust_free(m->layouts[i].exports);
 		bust_free(m->layouts[i].imports);
-		m->layouts[i].exports = m->layouts[i].imports = NULL;
 	}
+	bust_free(m->nodes);
 	bust_free(m->shade);
-	m->shade = NULL;
 	bust_free(m->seam);
-	m->seam = NULL;
 	bust_free(m->native_faces);
 	bust_free(m->native_local);
 	bust_free(m->native_points);
 	bust_free(m->native_blend);
-	m->native_blend = NULL;
 	bust_free(m->native_morph);
-	m->native_morph = NULL;
-	m->native_morph_count = m->native_morph_delta_count = m->native_vert_count = 0;
-	m->native_blend_count = 0;
-	m->native_shadow_count = 0;
-	m->native_faces = NULL;
-	m->native_local = NULL;
-	m->native_points = NULL;
-	m->native_face_count = 0;
-	m->native = false;
+	memset(m, 0, sizeof *m);
 }
 
 bust_svector bust_mesh_vert(bust_mesh const *const m, int const node, int i)
@@ -747,8 +766,8 @@ int bust_mesh_slot_faces_mode(bust_mesh const *m, int const node, u32 const slot
 	}
 	bust_geom_layout const *const L = &m->layouts[node];
 	int n = 0;
-	for (s32 i = 0; i < L->slots[si].count && n < max; i++) {
-		read_face(m, sd, L->slots[si].off + (u32)i * sd->stride, mode, &out[n++]);
+	for (s32 i = 0; i < L->slot_count[si] && n < max; i++) {
+		read_face(m, sd, L->slot_off[si] + (u32)i * sd->stride, mode, &out[n++]);
 	}
 	return n;
 }
@@ -910,9 +929,9 @@ int bust_mesh_faces(bust_mesh const *const m, mat4 const *const pose, bust_face_
 		for (int s = 0; s < nslots; s++) {
 			int const si = (slots[s] - 0x8c) / 2;
 			slot_desc const *const sd = &slot_desc_tbl[si];
-			for (s32 i = 0; i < L->slots[si].count; i++) {
+			for (s32 i = 0; i < L->slot_count[si]; i++) {
 				bust_face rec;
-				read_face(m, sd, L->slots[si].off + (u32)i * sd->stride, mode, &rec);
+				read_face(m, sd, L->slot_off[si] + (u32)i * sd->stride, mode, &rec);
 				bust_mesh_face f;
 				memset(&f, 0, sizeof f);
 				f.node = n;
@@ -1254,6 +1273,59 @@ bool bust_clip_hold(bust_clip *const c)
 	return curves_decode(c->packed, c->packed_size, c->nchannels, &c->channels, &c->values_block);
 }
 
+/* The clip block at or after `*off`: its offset, `*off` moved past it; -1 at the list's end. */
+static s64 clip_block_next(u8 const *const data, size_t const size, size_t *const off)
+{
+	while (*off + 8 <= size) {
+		u32 const bs = le32(data + *off);
+		if (bs == 0) {
+			*off += 0x10;
+			*off = (*off + 3) & ~(size_t)3;
+			if (*off + 8 > size || le32(data + *off) == 0) {
+				return -1;
+			}
+			continue;
+		}
+		if (*off + bs > size) {
+			return -1;
+		}
+		s64 const base = (s64)*off;
+		*off += (size_t)bs + 4;
+		return base;
+	}
+	return -1;
+}
+
+/* The offset of the clip header of the block at `base` (phase, sync points, then the event records up to type 0); 0 when
+ * the block has none within the data. */
+static u32 clip_header(u8 const *const data, size_t const size, u32 const base)
+{
+	u32 const hp = base + 4 + le32(data + base + 4);
+	if (hp + 4 > size) {
+		return 0;
+	}
+	u32 const hdr = hp + le32(data + hp);
+	return hdr + 4 <= size ? hdr : 0;
+}
+
+/* The event records of a clip header, at most BUST_MAX_CLIP_EVENTS, into `out` (NULL: counted alone). */
+static int clip_events_read(u8 const *const data, size_t const size, u32 const hdr, bust_clip_event *const out)
+{
+	int n = 0;
+	u32 const ev = hdr + 4 + 2 * (u32)le16(data + hdr + 2);
+	while (n < BUST_MAX_CLIP_EVENTS) {
+		u32 const at = ev + 6 * (u32)n;
+		if (at + 6 > size || le16(data + at) == 0) {
+			break;
+		}
+		if (out) {
+			out[n] = (bust_clip_event){ le16(data + at), le16(data + at + 2), le16(data + at + 4) };
+		}
+		n++;
+	}
+	return n;
+}
+
 bool bust_anim_load(bust_anim *const a, u8 const *const data, size_t const size)
 {
 	memset(a, 0, sizeof(*a));
@@ -1262,25 +1334,26 @@ bool bust_anim_load(bust_anim *const a, u8 const *const data, size_t const size)
 	pthread_mutex_lock(&g_curves_mu);
 	u32 const serial = ++g_curves_serial;
 	pthread_mutex_unlock(&g_curves_mu);
+	int clips = 0, events = 0;
 	size_t off = 0;
-	while (off + 8 <= size) {
-		u32 const bs = le32(data + off);
-		if (bs == 0) {
-			off += 0x10;
-			off = (off + 3) & ~(size_t)3;
-			if (off + 8 > size || le32(data + off) == 0) {
-				break;
-			}
-			continue;
-		}
-		if (off + bs > size) {
-			break;
-		}
-		if (a->clip_count >= BUST_MAX_CLIPS) {
-			break;
-		}
-		bust_clip *c = &a->clips[a->clip_count++];
-		u32 const base = (u32)off;
+	for (s64 b = clip_block_next(data, size, &off); b >= 0 && clips < BUST_MAX_CLIPS; b = clip_block_next(data, size, &off)) {
+		u32 const hdr = clip_header(data, size, (u32)b);
+		events += hdr ? clip_events_read(data, size, hdr, NULL) : 0;
+		clips++;
+	}
+	if (!clips) {
+		return false;
+	}
+	a->clips = bust_calloc((size_t)clips, sizeof *a->clips);
+	a->events = bust_calloc((size_t)events + 1, sizeof *a->events);
+	if (!a->clips || !a->events) {
+		bust_anim_free(a); return false;
+	}
+	bust_clip_event *next_event = a->events;
+	off = 0;
+	while (a->clip_count < clips) {
+		bust_clip *const c = &a->clips[a->clip_count++];
+		u32 const base = (u32)clip_block_next(data, size, &off);
 		u32 const hdrlen = le32(data + base + 4);
 		c->keyframes = le16(data + base + 8);
 		c->rate = data[base + 0x0a];
@@ -1291,43 +1364,27 @@ bool bust_anim_load(bust_anim *const a, u8 const *const data, size_t const size)
 		if (c->ngroups > BUST_MAX_GROUPS) {
 			c->ngroups = BUST_MAX_GROUPS;
 		}
-		for (u8 i = 0; i < c->ngroups; i++) {
-			c->node_ids[i] = data[base + 0x0c + i];
-		}
+		c->node_ids = data + base + 0x0c;
 
 		u32 rec = base + 4 + hdrlen + 4;
-		/* The clip header (phase, sync points, then the event records up to type 0). */
-		if (base + 4 + hdrlen + 4 <= size) {
-			u32 const hp = base + 4 + hdrlen;
-			u32 const hdr = hp + le32(data + hp);
-			if (hdr + 4 <= size) {
-				u32 const nsync = le16(data + hdr + 2);
-				c->hold = data[hdr + 5] != 0;   /* hold_at_end: the clip clamps at its last frame instead of wrapping */
-				c->phase = le16(data + hdr);
-				c->no_wrap = data[hdr + 4] != 0;
-				c->nsync = (u16)(nsync > BUST_MAX_SYNC ? BUST_MAX_SYNC : nsync);
-				for (u32 i = 0; i + 1 < c->nsync; i++) {
-					c->sync[i] = le16(data + hdr + 6 + 2 * i);
-				}
-				u32 ev = hdr + 4 + 2 * nsync;
-				while (ev + 6 <= size && c->nevents < BUST_MAX_CLIP_EVENTS) {
-					u16 const type = le16(data + ev);
-					if (type == 0) {
-						break;
-					}
-					c->events[c->nevents].type = type;
-					c->events[c->nevents].frame = le16(data + ev + 2);
-					c->events[c->nevents].arg = le16(data + ev + 4);
-					c->nevents++;
-					ev += 6;
-				}
+		u32 const hdr = clip_header(data, size, base);
+		c->events = next_event;
+		if (hdr) {
+			u32 const nsync = le16(data + hdr + 2);
+			c->hold = data[hdr + 5] != 0;   /* hold_at_end: the clip clamps at its last frame instead of wrapping */
+			c->phase = le16(data + hdr);
+			c->no_wrap = data[hdr + 4] != 0;
+			c->nsync = (u16)(nsync > BUST_MAX_SYNC ? BUST_MAX_SYNC : nsync);
+			for (u32 i = 0; i + 1 < c->nsync; i++) {
+				c->sync[i] = le16(data + hdr + 6 + 2 * i);
 			}
+			c->nevents = (u8)clip_events_read(data, size, hdr, next_event);
+			next_event += c->nevents;
 		}
 		c->nchannels = 3 + c->ngroups * 3;
 		c->packed = rec <= size ? data + rec : NULL;
 		c->packed_size = rec <= size ? (u32)(size - rec) : 0;
 		c->serial = serial;
-		off = base + bs + 4;
 	}
 	return a->clip_count > 0;
 }
@@ -1359,6 +1416,8 @@ void bust_anim_free(bust_anim *const a)
 		}
 		bust_free(a->clips[c].morph_channels);
 	}
+	bust_free(a->clips);
+	bust_free(a->events);
 	memset(a, 0, sizeof(*a));
 }
 

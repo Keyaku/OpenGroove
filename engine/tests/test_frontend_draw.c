@@ -76,6 +76,28 @@ static int side_lit(bust_renderer *const r, int x0, int const x1)
 	return n ? lit * 100 / n : 0;
 }
 
+/* How far the brightness of a column near x (4 either side) is from its two neighbours' mean, at the most, in tenths of a
+ * level: a vertical line there shows as a peak. */
+static int column_peak(bust_renderer *const r, int const x)
+{
+	enum { NEAR = 5, COLUMNS = 2 * NEAR + 1 };
+	u32 const *const px = bust_gfx_pixels(r);
+	int const pw = bust_gfx_pixel_width(r), ph = bust_gfx_pixel_height(r);
+	int mean[COLUMNS] = { 0 }, peak = 0;
+	for (int i = 0; i < COLUMNS; i++) {
+		for (int y = 0; y < ph; y++) {
+			u32 const c = px[y * pw + x - NEAR + i];
+			mean[i] += (int)((c >> 16 & 0xff) + (c >> 8 & 0xff) + (c & 0xff));
+		}
+		mean[i] = mean[i] * 10 / (3 * ph);
+	}
+	for (int i = 1; i + 1 < COLUMNS; i++) {
+		int const d = abs(mean[i] - (mean[i - 1] + mean[i + 1]) / 2);
+		peak = d > peak ? d : peak;
+	}
+	return peak;
+}
+
 /* Draws f in a 768-unit view (16:9-ish at 256 high) and returns the sides' lit share. */
 static int wide_sides(bust_frontend const *const f, bust_fe_art const *const art, bust_renderer *const r, char const *const name)
 {
@@ -169,6 +191,15 @@ int main(int const argc, char **const argv)
 	{
 		int lit = wide_sides(&f, &art, r, "title_wide");
 		CHECK(lit > 80, "a wide frame's sides are filled on the title (%d%%)", lit);
+		/* drawn a pixel a unit, no line stands where the picture ends and its mirrored sides begin */
+		bust_renderer *const wide = bust_gfx_create(768, 256);
+		bust_fe_art wide_art;
+		bust_fe_art_load(&wide_art, a, wide, true);
+		wide_sides(&f, &wide_art, wide, "title_wide_1x");
+		int const left = column_peak(wide, 128), right = column_peak(wide, 640);
+		CHECK(left < 30 && right < 30, "no line at the title picture's edges on a wide frame (left %d, right %d tenths of a level)", left, right);
+		bust_fe_art_free(&wide_art, wide);
+		bust_gfx_destroy(wide);
 	}
 
 	bust_fe_tick(&f, 0x08);   /* Start */

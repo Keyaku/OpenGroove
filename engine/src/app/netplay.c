@@ -85,7 +85,7 @@ static char const *title_of(bust_netplay const *const np)
 {
 	switch (np->way) {
 	case BUST_NP_BLUETOOTH: return bust_text("net.bluetooth");
-	case BUST_NP_LAN: return bust_text("net.lan");
+	case BUST_NP_LAN: return bust_text(BUST_NET_ADHOC ? "net.adhoc" : "net.lan");
 	default: return bust_text("net.internet");
 	}
 }
@@ -397,6 +397,17 @@ static int build(bust_netplay const *const np, np_row *const rows, char *const t
 			}
 			row_add(rows, &n, bust_text("net.add_friend"), ACT_ADD, np->friend_count < BUST_FRIENDS);
 			row_add(rows, &n, bust_text("net.my_code"), ACT_MY_CODE, np->pr.on);
+		}
+		if (BUST_NET_ADHOC) {   /* the radio's games alone: no router, no internet, no Bluetooth there */
+			row_heading(rows, &n, bust_text("net.adhoc"));
+			if (np->radio_on) {
+				row_add(rows, &n, bust_text("net.host"), ACT_LAN_HOST, true);
+				row_add(rows, &n, bust_text("net.join"), ACT_LAN_JOIN, true);
+				row_add(rows, &n, bust_text("net.watch"), ACT_LAN_WATCH, true);
+			} else {
+				row_line(rows, &n, bust_text("net.radio_off"));
+			}
+			break;
 		}
 		int joinable = 0;
 		for (int i = 0; i < np->recents.count; i++) {
@@ -883,6 +894,7 @@ void bust_netplay_open(bust_netplay *const np)
 	np->cue = 0;
 	np->bt_state_at = 0;
 	np->bt_state = bust_bt_state_now();
+	np->radio_on = bust_net_radio_on();
 	go(np, BUST_NP_MENU);
 }
 
@@ -972,6 +984,9 @@ static void host_addresses(bust_netplay *const np, u16 const port)
 	char list[4][48];
 	int const n = bust_net_local_addresses(list, 4);
 	np->address_count = 0;
+	if (BUST_NET_ADHOC) {   /* the other console finds this one; nothing is typed */
+		return;
+	}
 	for (int i = 0; i < n && np->address_count < 4; i++) {
 		snprintf(np->addresses[np->address_count++], sizeof(np->addresses[0]), "%.15s %.24s:%u", bust_tr_text("net.address"), list[i], (unsigned)port);
 	}
@@ -1087,7 +1102,9 @@ static void act(bust_netplay *const np, np_row const *const r)
 				np->bt_scanning = false;
 			}
 			begin_session(np, l, 1);
-			bust_addr_text(&h.addr, np->joined, sizeof(np->joined));
+			if (!BUST_NET_ADHOC) {   /* there a player met before is found again, not called at an address */
+				bust_addr_text(&h.addr, np->joined, sizeof(np->joined));
+			}
 			go(np, BUST_NP_JOIN);
 		}
 		return;
@@ -1894,7 +1911,9 @@ void bust_netplay_pump(bust_netplay *const np, u64 const now_us)
 		np->bt_state_at = now_us;
 		bust_bt_state const was = np->bt_state;
 		np->bt_state = bust_bt_state_now();
-		if (was != np->bt_state) {
+		bool const radio_was = np->radio_on;
+		np->radio_on = bust_net_radio_on();
+		if (was != np->bt_state || radio_was != np->radio_on) {
 			cursor_fix(np);
 		}
 	}

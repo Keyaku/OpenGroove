@@ -185,6 +185,9 @@ typedef struct {
 	/* Where it goes on the driver's screen, the corners scaled into the rectangle (bust_ff_set_picture; the layer's, not
 	 * read from what bust_ff_begin is given). pw 0: none was set, the driver's choice (centred, a pixel a pixel). */
 	int px, py, pw, ph;
+	/* A 2D screen's (bust_ff_set_flat): no mesh is drawn in it, and it may be wider than where it goes. A driver may
+	 * then draw it at its own size and shrink the finished picture, so no column of its lettering is skipped. */
+	bool flat;
 } bust_ff_frame;
 
 /* A chip's driver. `texture`: id's texture made or sent whole again (t NULL: freed). `texels`: a block of one
@@ -336,6 +339,8 @@ bool bust_ff_read(bust_ff *f, u32 *out);
 /* Where the frames go on the driver's screen (caps.screen_w x screen_h), from the next begin or picture: a rectangle the
  * frame is scaled into. w or h 0: none, the driver's choice. */
 void bust_ff_set_picture(bust_ff *f, int x, int y, int w, int h);
+/* The frames from the next begin on are 2D screens' (bust_ff_frame.flat), or a picture with the stage in it. */
+void bust_ff_set_flat(bust_ff *f, bool flat);
 /* A picture made outside the renderer (w x h of 0xffRRGGBB) for the next show, which puts it on the screen in the frame's
  * place, in the colour of the last frame begun. The frame is left as it is: what is read back and what the next frame's
  * polygons of the last frame draw from. False when the driver takes none. */

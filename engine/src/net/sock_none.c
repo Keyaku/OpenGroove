@@ -1,7 +1,7 @@
 /* sock_none.c — sock.h where the system has no sockets the links can use: nothing opens, no address resolves. */
 #include "sock.h"
 
-#if BUST_NET_NONE
+#if BUST_NET_NONE && !BUST_NET_ADHOC
 
 #include <string.h>
 

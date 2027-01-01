@@ -66,19 +66,29 @@ static bool fail(char *const err, size_t const n, char const *const what)
 	return false;
 }
 
-/* The floor read back from the overlay's setup and frame passes run on `m`. */
-static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe_size, u8 const *const dbi, size_t const dbi_size, int const stage_id,
+/* What a read works in: its memory only while it runs. */
+typedef struct {
+	ncds_log ncds;
+	bust_ovl_prim prims[MAX_PRIMS], setup_prims[MAX_PRIMS];
+	u16 setup_clut[MAX_PRIMS];
+	s16 world[MAX_PRIMS][4][3];
+	bool flat[MAX_PRIMS];
+	s16 xs_all[MAX_PRIMS * 4], zs_all[MAX_PRIMS * 4], xs[MAX_PRIMS * 4], zs[MAX_PRIMS * 4];
+	int tcol[MAX_PRIMS], trow[MAX_PRIMS];
+} floor_work;
+
+/* The floor read back from the overlay's setup and frame passes run on `m`. `w` is zeroed. */
+static bool read_floor(floor_work *const w, bust_mips *const m, u8 const *const exe, size_t const exe_size, u8 const *const dbi, size_t const dbi_size, int const stage_id,
 	bust_floor_def *const out, char *const err, size_t const err_size)
 {
-	static ncds_log ncds;
-	memset(&ncds, 0, sizeof ncds);
+	ncds_log const *const ncds = &w->ncds;
 	m->hook = ncds_hook;
-	m->hook_user = &ncds;
+	m->hook_user = &w->ncds;
 	u32 code_size = 0;
-	static bust_ovl_prim prims[MAX_PRIMS], setup_prims[MAX_PRIMS];
-	static u16 setup_clut[MAX_PRIMS];
-	static s16 world[MAX_PRIMS][4][3];
-	static bool flat[MAX_PRIMS];
+	bust_ovl_prim *const prims = w->prims, *const setup_prims = w->setup_prims;
+	u16 *const setup_clut = w->setup_clut;
+	s16 (*const world)[4][3] = w->world;
+	bool *const flat = w->flat;
 	if (!bust_ovl_load(m, exe, exe_size, dbi, dbi_size, BUST_OVL_STAGE_LOAD, &code_size)) {
 		return fail(err, err_size, "no overlay");
 	}
@@ -126,7 +136,7 @@ static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe
 		int const np = bust_ovl_prims(m, BUST_OVL_BUF, prims, MAX_PRIMS);
 
 		/* the floor: the textured quads whose four corners are tagged at y = 0 */
-		static s16 xs_all[MAX_PRIMS * 4], zs_all[MAX_PRIMS * 4], xs[MAX_PRIMS * 4], zs[MAX_PRIMS * 4];
+		s16 *const xs_all = w->xs_all, *const zs_all = w->zs_all, *const xs = w->xs, *const zs = w->zs;
 		int nall = 0;
 		for (int i = 0; i < np; i++) {
 			flat[i] = false;
@@ -172,7 +182,7 @@ static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe
 		}
 		/* the grid is row-major in the buffer, double-buffered: index = base + row * cols + col, the copy n on */
 		int base = 1 << 30;
-		static int tcol[MAX_PRIMS], trow[MAX_PRIMS];
+		int *const tcol = w->tcol, *const trow = w->trow;
 		for (int i = 0; i < np; i++) {
 			if (!flat[i]) {
 				continue;
@@ -276,13 +286,13 @@ static bool read_floor(bust_mips *const m, u8 const *const exe, size_t const exe
 			}
 			out->bins[t] = (u8)word;
 			u32 const rgb = bust_mips_r(m, a + 4, 4) & 0xffffff;
-			bool const is_ncds = (rgb & 0xff0000) == TAG && (int)(rgb & 0xffff) < ncds.count;
+			bool const is_ncds = (rgb & 0xff0000) == TAG && (int)(rgb & 0xffff) < ncds->count;
 			s16 nrm[3] = { 0, 0, 0 };
 			u32 col_rgb = rgb;
 			if (is_ncds) {
 				int c = (int)(rgb & 0xffff);
-				memcpy(nrm, ncds.normal[c], sizeof nrm);
-				col_rgb = ncds.base[c];
+				memcpy(nrm, ncds->normal[c], sizeof nrm);
+				col_rgb = ncds->base[c];
 			}
 			if (!colour_set) {
 				colour_set = true;
@@ -310,10 +320,12 @@ bool bust_extract_floor(u8 const *exe, size_t exe_size, u8 const *dbi, size_t db
 	bust_free(out->uv);
 	memset(out, 0, sizeof *out);
 	bust_mips m;
-	if (!bust_mips_init(&m, BUST_GTE_TAG)) {
-		return fail(err, err_size, "no memory");
+	floor_work *const w = bust_calloc(1, sizeof *w);
+	if (!w || !bust_mips_init(&m, BUST_GTE_TAG)) {
+		bust_free(w); return fail(err, err_size, "no memory");
 	}
-	bool const ok = read_floor(&m, exe, exe_size, dbi, dbi_size, stage_id, out, err, err_size);
+	bool const ok = read_floor(w, &m, exe, exe_size, dbi, dbi_size, stage_id, out, err, err_size);
 	bust_mips_free(&m);
+	bust_free(w);
 	return ok;
 }

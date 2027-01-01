@@ -10,7 +10,7 @@ The evidence (the memory the set reads and how each value is served, the request
 |---|---|
 | Disc | The American disc (`SCUS_942.63`) has a set. RetroAchievements knows no set for the European or the Japanese disc: logged in with one of them, the page says the disc has no achievements and nothing is earned. |
 | Mode | Casual (softcore) only. Hardcore asks for guarantees a port's settings do not give, so the engine never asks for it. |
-| Systems | Linux, Android and Windows. macOS and iOS have no HTTPS client in the engine yet: EXTRA has no RETROACHIEVEMENTS row there. |
+| Systems | Linux, Android, Windows, macOS and iOS, each through the system's own HTTPS client. The macOS and iOS ones have not been tried on a device. |
 | Checked | Linux and Android against the real site: the login, the kept login, the set loaded and listed, a refused password. The Windows client is compiled and never run. |
 | Emulator | The site lists clients it knows. Until it knows this engine, its answer carries a warning entry, which the page leaves out. |
 
@@ -25,7 +25,7 @@ EXTRA > RETROACHIEVEMENTS is the page. Without a login it holds USER, PASSWORD a
 - A refused login says why in a notice, with the site's own words.
 - LOG OUT, behind a question, ends the session and deletes the kept login.
 
-On Linux the requests use the system's libcurl, loaded when the first one is made (`libcurl.so.4`; nothing links against it). Without it the page says the device has no HTTPS client.
+On Linux and macOS the requests use the system's libcurl, loaded at the login (nothing links against it). Without it the page says the device has no HTTPS client.
 
 No request is made before a login: no client, no thread, no connection.
 
@@ -35,7 +35,7 @@ The page names the user, then how many of the disc's achievements are earned, th
 
 An achievement that reads memory the engine does not serve is dimmed and cannot be earned. The American disc's set has none.
 
-An unlock shows as a notice during play: the title, the points and the description. The site records it at once.
+An unlock shows as a notice during play, with a sound: the achievement's badge, its title, the points and the description. The site records it at once. The badges are fetched from the site when the set is loaded and kept in the cache directory; an achievement not earned yet shows its badge in grey.
 
 ## Runs that earn nothing
 

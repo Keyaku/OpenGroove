@@ -797,12 +797,15 @@ static void key_of(lua_State *const L, row_fields const *const f, row_key *const
 }
 
 typedef struct { op_list ops; u8 key[ROW_KEY]; int key_n, y; bool kept, drawn; } kept_row;
-static kept_row g_kept[ROW_SLOTS];   /* by the row's index */
+static kept_row *g_kept[ROW_SLOTS];   /* by the row's index, each made when a row first takes it */
 
 void bust_style_reset(void)
 {
 	g_failed[0] = 0;
-	memset(g_kept, 0, sizeof g_kept);
+	for (int i = 0; i < ROW_SLOTS; i++) {
+		bust_free(g_kept[i]);
+		g_kept[i] = NULL;
+	}
 }
 
 /* Calls the function on the stack's top with the row, noting into k->ops; false when it failed (reported). */
@@ -853,13 +856,18 @@ bool bust_style_row(char const *const name, bust_lst_row const *const row)
 		row_key key;
 		fields_of(row, kind, &f);
 		key_of(L, &f, &key);
-		kept_row *const k = &g_kept[(unsigned)row->index % ROW_SLOTS];
+		static kept_row again;
+		kept_row **const slot = &g_kept[(unsigned)row->index % ROW_SLOTS];
+		if (!*slot) {
+			*slot = bust_calloc(1, sizeof **slot);
+		}
+		kept_row *const k = *slot ? *slot : &again;
+		k->kept = k->kept && *slot;
 		g_row = row;
 		g_kind = kind;
 		bust_ui_set_role(kind, NULL, false, 0);
 		bool ok = true;
 		if (k->kept && k->key_n == key.n && !memcmp(k->key, key.b, (size_t)key.n) && ops_hold(&k->ops)) {
-			static kept_row again;
 			if (checked()) {   /* the function's drawing now against the one kept */
 				lua_pushvalue(L, -1);
 				ok = call_row(L, name, &f, &again);

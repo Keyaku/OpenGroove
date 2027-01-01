@@ -655,13 +655,16 @@ static void draw_title(bust_frontend const *const f, bust_fe_art const *const ar
 	}
 	/* A wide frame: the picture's edge strips mirrored outward from the composition's edges, darkening as (1 - t)^2 to black
 	 * at the frame's edge (the picture's own vignette runs from about 160 in the middle to 40 at its edges; a plain mirror
-	 * would brighten again). */
-	for (int k = 0; ox > 0 && k < ox && k < 256; k += 4) {
-		int const sw = ox - k < 4 ? ox - k : 4, tt = 256 - k * 256 / ox, sh = shade * tt * tt >> 16;
+	 * would brighten again). The fold is TITLE_FOLD columns inside the picture, over its outermost ones: every disc's
+	 * picture ends in a dark column and a bright one, which a mirror at the edge itself would show as a line. */
+	enum { TITLE_FOLD = 2 };
+	int const out = ox + TITLE_FOLD;
+	for (int k = 0; ox > 0 && k < out && k + TITLE_FOLD + 4 <= 256; k += 4) {
+		int const sw = out - k < 4 ? out - k : 4, tt = 256 - k * 256 / out, sh = shade * tt * tt >> 16;
 		/* the picture's own rows (NTSC-U 240) over the frame's 256, as the halves (256 texel rows would read
 		 * 16 past NTSC-U's picture) */
-		sprite_uvs_th(r, art->title[0], 0, ox - k - sw, 0, k, 0, sw, 256, art->title_h, true, sh);
-		sprite_uvs_th(r, art->title[1], 0, ox + 512 + k, 0, 256 - k - sw, 0, sw, 256, art->title_h, true, sh);
+		sprite_uvs_th(r, art->title[0], 0, out - k - sw, 0, TITLE_FOLD + k, 0, sw, 256, art->title_h, true, sh);
+		sprite_uvs_th(r, art->title[1], 0, ox + 512 - TITLE_FOLD + k, 0, 256 - TITLE_FOLD - k - sw, 0, sw, 256, art->title_h, true, sh);
 	}
 	/* the copyright strip, on the title picture's scale */
 	for (int k = 0, b = legal; lg && k + 6 <= nl; k += 6, b++) {

@@ -46,7 +46,7 @@ OpenGroove ist eine neue Engine, geschrieben nach der Untersuchung des Originals
 - **Hervorhebung beim Drücken**: eine von Bust a Groove 2 inspirierte Option dimmt die bereits eingegebenen Schritte, damit die übrigen hervortreten.
 - **Sechs Speicherplätze**, mit automatischem Speichern.
 - **Zwei Geräte, ein Duell (Beta)**: Versus zwischen zwei Geräten über Bluetooth, das lokale Netzwerk oder das Internet, unter Freunden und ohne Server ([Netplay](../manual/netplay.md)). Bisher nur teilweise getestet: Mit Fehlern ist zu rechnen, bitte melden.
-- **RetroAchievements (Beta)**: die Achievements der Website für das Spiel, auf dem eigenen Konto im Casual-Modus verdient ([RetroAchievements](../manual/retroachievements.md)). Vorerst nur mit der amerikanischen Disc: Für die europäische und die japanische ist auf der Website noch kein Set verknüpft. Linux, Android und Windows.
+- **RetroAchievements (Beta)**: die Achievements der Website für das Spiel, auf dem eigenen Konto im Casual-Modus verdient ([RetroAchievements](../manual/retroachievements.md)). Vorerst nur mit der amerikanischen Disc: Für die europäische und die japanische ist auf der Website noch kein Set verknüpft. Linux, Android, Windows, macOS und iOS; auf den beiden letzten noch nicht ausprobiert.
 - **Mods**: eigene Tänzer und Bühnen, glTF-Modelle, Übersetzungen und Lua-Skripte.
 
 ## Screenshots
@@ -110,7 +110,7 @@ Konsolen und Handhelds unterscheiden sich von Computern und Smartphones so, dass
 - **Keine Shader nötig.** Die Engine bereitet jedes Bild vor, und die Portierung ergänzt einen Treiber, der es an den Grafikchip des Geräts weitergibt. Der Chip kann auch die 3D-Arbeit übernehmen.
 - **Sparsam mit Speicher und Prozessor.** Musik, Töne und Filme werden beim Abspielen dekodiert, und Spielstände werden im Hintergrund geschrieben.
 
-Die **PSP** ist die erste Portierung dieser Art: drei Quelldateien auf der gemeinsamen Engine. Im Emulator PPSSPP hält sie in den Duellen auf jeder Bühne 60 Bilder pro Sekunde, mit dem Prozessor bei 222 von möglichen 333 MHz. Auf einer echten PSP wurde sie noch nicht getestet. [Die PSP-Seite](../manual/psp.md) (auf Englisch) erklärt, wie man sie baut und startet und wie sie die Hardware nutzt.
+Die **PSP** ist die erste Portierung dieser Art: fünf Quelldateien auf der gemeinsamen Engine. Im Emulator PPSSPP hält sie in den Duellen auf jeder Bühne 60 Bilder pro Sekunde, mit dem Prozessor bei 222 von möglichen 333 MHz. Auf einer echten PSP wurde sie noch nicht getestet. [Die PSP-Seite](../manual/psp.md) (auf Englisch) erklärt, wie man sie baut und startet und wie sie die Hardware nutzt.
 
 ## Erste Schritte
 

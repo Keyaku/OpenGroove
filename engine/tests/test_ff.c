@@ -455,7 +455,12 @@ static void test_frames(void)
 	bust_gfx_end(r);
 	CHECK(c.runs == 1 && c.s[0].shaded, "a shaded run under the dither");
 	bust_gfx_set_dither(r, false);
+	bust_ff_set_flat(ff, true);
+	CHECK(!c.frame.flat, "a 2D screen waits for the next frame");
 	bust_gfx_begin(r, 0);
+	CHECK(c.frame.flat, "a 2D screen's frame says so");
+	bust_ff_set_flat(ff, false);
+	bust_ff_set_flat(NULL, true);
 	CHECK(c.frame.console && !c.frame.dither, "the dither off under the console's colour");
 	bust_gfx_submit(r, &p);
 	c.runs = 0;

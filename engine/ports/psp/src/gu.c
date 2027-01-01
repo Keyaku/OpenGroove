@@ -59,7 +59,16 @@ enum {
 	CMD_PMSKC = 0xe8, CMD_PMSKA = 0xe9,
 	/* the chip's own transform (gfx/mesh_chip.h): the depth buffer after the frames' and the pictures', a
 	 * mesh's corners, and the commands of its draws */
-	DEPTH_AT = BUFFERS_BYTES,
+	DEPTH_AT = BUFFERS_BYTES,             /* of 8888 buffers */
+	/* of 5551 ones the depth follows the five buffers, and after it there is room for a 2D screen drawn at its own size
+	 * (reduce): rows a texture can have too */
+	DEPTH16_AT = (FRAME_SLOTS + PICTURE_SLOTS) * (FRAME_BYTES / 2),
+	WIDE_AT = DEPTH16_AT + BUF_W * SCREEN_H * 2,
+	WIDE_W = 704, WIDE_H = 256,
+	WIDE_HALF = 256,                      /* the texel column the right part of it is read from (a texture has 512) */
+	WIDE_STRIP = 32,                      /* the screen's columns a strip: one the chip's texel cache holds */
+	REDUCE_BYTES = 8192,                  /* more of the list than that takes */
+	CMD_CLEAR = 0xd3,
 	MESH_VTYPE = GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
 	JOINT_VTYPE = MESH_VTYPE | GU_WEIGHT_8BIT | GU_WEIGHTS(BUST_FF_JOINTS),   /* bust_ff_jvtx */
 	JOINT_WORDS = 1 + BUST_FF_JOINTS * 12,
@@ -169,7 +178,10 @@ typedef struct bust_gu {
 	bool unscaled;      /* BUST_GU_FIT=0: a frame centred, a pixel a pixel, whatever the picture's rectangle */
 	f32 sx, sy;         /* the frame's pixels to the screen's: the scale, then the place */
 	int ox, oy;
-	int pw, ph;         /* the frame's rectangle on the screen */
+	int pw, ph;         /* the frame's rectangle where it is drawn: on the screen, or the whole of the wide buffer */
+	int at[4];          /* the frame's rectangle on the screen */
+	bool wide;          /* the frame is drawn at its own size in the buffer at WIDE_AT, and shrunk to the screen's at its end */
+	bool last_wide;     /* the last finished frame was, and that buffer still holds it */
 	f32 last_sx, last_sy;   /* the same of the last finished frame (the last frame as a texture) */
 	int last_ox, last_oy;
 	gu_tex *tex;        /* by id */
@@ -225,7 +237,7 @@ static u32 state_flags(u32 const tex_on, u32 const tcc, u32 const alpha, u32 con
 /* The list draws into the frame's buffer (the library's own idea of it is the first one's). */
 static void target(bust_gu const *const g)
 {
-	sceGuDrawBufferList(g->deep ? GU_PSM_8888 : GU_PSM_5551, (void *)(uintptr_t)g->draw, BUF_W);
+	sceGuDrawBufferList(g->deep ? GU_PSM_8888 : GU_PSM_5551, (void *)(uintptr_t)(g->wide ? WIDE_AT : g->draw), g->wide ? WIDE_W : BUF_W);
 }
 
 static void list_open(bust_gu *const g)
@@ -1336,7 +1348,7 @@ static void buffers_set(bust_gu *const g, bool const deep)
 	g->draw = g->frame_at[0];
 	g->last = g->frame_at[1];
 	bust_ff_screen_reset(&g->screen, g->last);
-	g->in_frame = g->picture = false;
+	g->in_frame = g->picture = g->wide = g->last_wide = false;
 	sceGuStart(GU_DIRECT, g->list);
 	sceGuDrawBuffer(deep ? GU_PSM_8888 : GU_PSM_5551, (void *)(uintptr_t)g->draw, BUF_W);
 	sceGuDispBuffer(SCREEN_W, SCREEN_H, (void *)(uintptr_t)g->last, BUF_W);
@@ -1363,18 +1375,81 @@ static void frame_set(bust_gu *const g, bust_ff_frame const *const f)
 	g->dither = f->dither && !g->deep;
 	g->fw = f->w;
 	g->fh = f->h;
-	int at[4];
-	place_of(g, f, at);
-	g->sx = (f32)at[2] / (f32)f->w;
-	g->sy = (f32)at[3] / (f32)f->h;
-	g->ox = at[0];
-	g->oy = at[1];
-	g->pw = at[2];
-	g->ph = at[3];
+	place_of(g, f, g->at);
+	g->wide = f->flat && !g->deep && f->w > g->at[2] && f->w <= WIDE_W && f->h == WIDE_H;
+	g->last_wide = g->last_wide && !g->wide;
+	g->ox = g->wide ? 0 : g->at[0];
+	g->oy = g->wide ? 0 : g->at[1];
+	g->pw = g->wide ? f->w : g->at[2];
+	g->ph = g->wide ? f->h : g->at[3];
+	g->sx = (f32)g->pw / (f32)f->w;
+	g->sy = (f32)g->ph / (f32)f->h;
 	if (!g->in_frame) {   /* a frame begun again without a show stays where it was */
 		g->draw = bust_ff_screen_draw(&g->screen, g->frame_at, g->frames, g->last);
 	}
 	g->in_frame = true;
+}
+
+/* The wide buffer all of a colour (0xAABBGGRR), no pixel marked: the library's clear covers the screen's size alone. */
+static void wide_clear(u32 const colour)
+{
+	enum { STRIP = 64, STRIPS = WIDE_W / STRIP };
+	gu_vtx *const v = sceGuGetMemory(2 * STRIPS * (int)sizeof *v);
+	for (int i = 0; i < STRIPS; i++) {
+		v[2 * i] = (gu_vtx){ .colour = colour, .x = (f32)(i * STRIP) };
+		v[2 * i + 1] = (gu_vtx){ .colour = colour, .x = (f32)((i + 1) * STRIP), .y = (f32)WIDE_H };
+	}
+	sceGuSendCommandi(CMD_CLEAR, (GU_COLOR_BUFFER_BIT | GU_STENCIL_BUFFER_BIT) << 8 | 1);
+	sceGuDrawArray(GU_SPRITES, VTYPE, 2 * STRIPS, NULL, v);
+	sceGuSendCommandi(CMD_CLEAR, 0);
+}
+
+/* The frame drawn in the wide buffer put where it goes on the screen, every pixel of it a mix of the two columns (and
+ * lines) it lies between: taken one each, a third of a menu's columns would be skipped, and with them the stems of its
+ * letters. At the list's end: the switches it turns are set again by the next one's begin and runs. */
+static void reduce(bust_gu *const g)
+{
+	if (g->open && sceGuCheckList() + REDUCE_BYTES > LIST_BYTES) {
+		settle(g);
+		g->counts.full++;
+	}
+	list_open(g);
+	seg_close(g);
+	sceGuDrawBufferList(GU_PSM_5551, (void *)(uintptr_t)g->draw, BUF_W);
+	sceGuPixelMask(0);
+	sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
+	sceGuClearColor(0);
+	sceGuClearStencil(0);
+	sceGuClear(GU_COLOR_BUFFER_BIT | GU_STENCIL_BUFFER_BIT);
+	sceGuDisable(GU_DEPTH_TEST);
+	sceGuDisable(GU_ALPHA_TEST);
+	sceGuDisable(GU_STENCIL_TEST);
+	sceGuDisable(GU_BLEND);
+	sceGuDisable(GU_DITHER);
+	sceGuEnable(GU_TEXTURE_2D);
+	sceGuTexMode(GU_PSM_5551, 0, 0, GU_FALSE);
+	sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
+	sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+	sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+	f32 const across = (f32)g->fw / (f32)g->at[2];
+	int const strips = (g->at[2] + WIDE_STRIP - 1) / WIDE_STRIP;
+	int half = -1;
+	for (int i = 0; i < strips; i++) {
+		int const x0 = i * WIDE_STRIP, x1 = x0 + WIDE_STRIP < g->at[2] ? x0 + WIDE_STRIP : g->at[2];
+		f32 const u0 = (f32)x0 * across, u1 = (f32)x1 * across;
+		int const from = u1 < (f32)(BUF_W - 1) ? 0 : WIDE_HALF;
+		if (from != half) {
+			sceGuTexImage(0, BUF_W, WIDE_H, WIDE_W, (void *)(uintptr_t)(g->vram_addr + WIDE_AT + (u32)from * 2));
+			sceGuTexFlush();
+			half = from;
+		}
+		gu_vtx *const v = sceGuGetMemory(2 * (int)sizeof *v);
+		v[0] = (gu_vtx){ .u = u0 - (f32)from, .colour = 0xff7f7f7fu, .x = (f32)(g->at[0] + x0), .y = (f32)g->at[1] };
+		v[1] = (gu_vtx){ .u = u1 - (f32)from, .v = (f32)g->fh, .colour = 0xff7f7f7fu, .x = (f32)(g->at[0] + x1), .y = (f32)(g->at[1] + g->at[3]) };
+		sceGuDrawArray(GU_SPRITES, VTYPE, 2, NULL, v);
+	}
+	sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+	sceGuTexWrap(GU_REPEAT, GU_REPEAT);
 }
 
 static void gu_begin(void *const self, bust_ff_frame const *const f)
@@ -1393,11 +1468,23 @@ static void gu_begin(void *const self, bust_ff_frame const *const f)
 	/* the whole screen black with no pixel marked, then the picture's rectangle the frame's colour */
 	sceGuPixelMask(0);
 	g->st_mask = g->st_flags = NONE;
+	if (g->wide) {   /* no depth: its rows are not this buffer's, and a 2D screen has no mesh */
+		sceGuScissor(0, 0, f->w, f->h);
+		sceGuDisable(GU_DEPTH_TEST);
+		sceGuDepthMask(GU_TRUE);
+		sceGuDisable(GU_CULL_FACE);
+		g->st_zmsk = 1;
+		g->st_cull = 0;
+		g->meshed = false;
+		wide_clear((f->clear & 0xff) << 16 | (f->clear & 0xff00) | ((f->clear >> 16) & 0xff));
+		g->st_vtype = NONE;
+		return;
+	}
 	sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
 	sceGuClearColor(0);
 	sceGuClearStencil(0);
 	if (g->depth_on) {   /* every pixel at the farthest depth; from then on a draw is tested and writes none, unless a mesh's */
-		sceGuDepthBuffer((void *)(uintptr_t)DEPTH_AT, BUF_W);
+		sceGuDepthBuffer((void *)(uintptr_t)(g->deep ? DEPTH_AT : DEPTH16_AT), BUF_W);
 		sceGuClearDepth(65535);
 		sceGuClear(GU_COLOR_BUFFER_BIT | GU_STENCIL_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 		sceGuDepthFunc(GU_LEQUAL);
@@ -1463,17 +1550,19 @@ static void gu_read(void *const self, u32 *const out)
 {
 	bust_gu *const g = self;
 	settle(g);
-	u8 const *const base = g->vram + (g->in_frame ? g->draw : g->last);
-	f32 const sx = g->in_frame ? g->sx : g->last_sx, sy = g->in_frame ? g->sy : g->last_sy;
-	int const ox = g->in_frame ? g->ox : g->last_ox, oy = g->in_frame ? g->oy : g->last_oy;
+	bool const wide = g->in_frame ? g->wide : g->last_wide;
+	int const stride = wide ? WIDE_W : BUF_W, rows = wide ? WIDE_H : SCREEN_H, columns = wide ? WIDE_W : SCREEN_W;
+	u8 const *const base = g->vram + (wide ? WIDE_AT : g->in_frame ? g->draw : g->last);
+	f32 const sx = wide ? 1.0f : g->in_frame ? g->sx : g->last_sx, sy = wide ? 1.0f : g->in_frame ? g->sy : g->last_sy;
+	int const ox = wide ? 0 : g->in_frame ? g->ox : g->last_ox, oy = wide ? 0 : g->in_frame ? g->oy : g->last_oy;
 	for (int y = 0; y < g->fh; y++) {
 		int py = oy + (int)(((f32)y + 0.5f) * sy);
-		py = py < 0 ? 0 : py >= SCREEN_H ? SCREEN_H - 1 : py;
-		u32 const *const row = (u32 const *)(void const *)base + (size_t)py * BUF_W;
-		u16 const *const row16 = (u16 const *)(void const *)base + (size_t)py * BUF_W;
+		py = py < 0 ? 0 : py >= rows ? rows - 1 : py;
+		u32 const *const row = (u32 const *)(void const *)base + (size_t)py * (size_t)stride;
+		u16 const *const row16 = (u16 const *)(void const *)base + (size_t)py * (size_t)stride;
 		for (int x = 0; x < g->fw; x++) {
 			int qx = ox + (int)(((f32)x + 0.5f) * sx);
-			qx = qx < 0 ? 0 : qx >= SCREEN_W ? SCREEN_W - 1 : qx;
+			qx = qx < 0 ? 0 : qx >= columns ? columns - 1 : qx;
 			u32 c = 0;
 			if (g->deep) {
 				c = row[qx];
@@ -1513,9 +1602,13 @@ static bool finished(bust_gu *const g, u32 *const at)
 	if (!g->in_frame) {
 		return false;
 	}
+	if (g->wide) {
+		reduce(g);
+	}
 	BUST_SECT("chip sync", settle(g));
 	g->last = g->draw;
-	g->last_sx = g->sx; g->last_sy = g->sy; g->last_ox = g->ox; g->last_oy = g->oy;
+	g->last_wide = g->wide;
+	g->last_sx = (f32)g->at[2] / (f32)g->fw; g->last_sy = (f32)g->at[3] / (f32)g->fh; g->last_ox = g->at[0]; g->last_oy = g->at[1];
 	g->in_frame = false;
 	*at = g->last;
 	return true;

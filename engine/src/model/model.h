@@ -83,13 +83,8 @@ typedef struct {
 	u32 import_count;
 	u32 *exports;        /* dst_global<<16 | src_local */
 	u32 *imports;        /* dst_local<<16 | src_global */
-	/* per slot: byte offset in source, prim count, record stride */
-	struct {
-		u32 off;
-		s32 count;
-		u32 stride;
-	} slots[24];
-	u32 end;
+	u32 slot_off[24];    /* per slot: its records' byte offset in the source */
+	s16 slot_count[24];  /* and their count */
 } bust_geom_layout;
 
 typedef struct {
@@ -159,18 +154,20 @@ typedef struct {
 	u8 const *data;
 	size_t size;
 	int   node_count;
-	bust_node nodes[BUST_MAX_NODES];
-	bust_geom_layout layouts[BUST_MAX_NODES];
+	/* The arrays an entry of which is a node's (node_count entries each, this one to gacc and the native points' two) are
+	 * one block, `nodes` its start: bust_mesh_nodes_make. None while the mesh holds no model (node_count 0). */
+	bust_node *nodes;
+	bust_geom_layout *layouts;
 	int   type1_count;
 	/* The walker's visiting order (fcn.80029a74: node, its sibling chain, then its child), each root of the root_link
 	 * chain from node 0 in turn. World matrices and the seam tables resolve in this order. */
-	int   walk[BUST_MAX_NODES];
+	int   *walk;
 	/* The original's integer chain (fcn.8002dd20): per node the drawn accumulant, node+0x2c after its ScaleMatrix (the
 	 * view-less GTE matrix; rest pose). */
-	bust_gte_matrix gworld[BUST_MAX_NODES];
+	bust_gte_matrix *gworld;
 	/* the same before its ScaleMatrix (the children's parent) and the accumulated scale */
-	bust_gte_matrix gcomp[BUST_MAX_NODES];
-	s32   gacc[BUST_MAX_NODES][3];
+	bust_gte_matrix *gcomp;
+	s32   (*gacc)[3];
 	int   walk_count;
 	/* The loader's root placement scale on the root's rotation (the translation always takes BUST_S5_SCALE). */
 	f32   root_scale;
@@ -195,7 +192,7 @@ typedef struct {
 	f32   native_morph_rest[BUST_MAX_MORPHS];   /* their weights without an animation's (the mesh's or node's) */
 	bust_morph_delta *native_morph;
 	int   native_morph_delta_count;
-	int   native_point_first[BUST_MAX_NODES], native_point_count[BUST_MAX_NODES];
+	int   *native_point_first, *native_point_count;
 } bust_mesh;
 
 /* The loader's default scale @0x800594ec (1536 = 0.375): the root placement's factor on the root's translation and on
@@ -209,7 +206,10 @@ typedef struct {
 bool bust_mesh_load(bust_mesh *m, u8 const *data, size_t size);
 /* The same with another root rotation scale. */
 bool bust_mesh_load_scaled(bust_mesh *m, u8 const *data, size_t size, f32 root_scale);
+/* Empties the mesh: what it holds goes and node_count is 0. */
 void bust_mesh_free(bust_mesh *m);
+/* A builder's start: the node arrays made for `n` nodes, zeroed, and node_count set. False without memory. */
+bool bust_mesh_nodes_make(bust_mesh *m, int n);
 /* Node k linked into the tree as a model's loader builds it: its parent's first child, else the last child's sibling; a
  * root (no parent) chained after the root before it through root_link when `last_root` is given (it holds the last
  * root, -1 before the first). */
@@ -340,11 +340,13 @@ typedef struct {
 	int  count;
 } bust_channel;
 
+typedef struct { u16 type, frame, arg; } bust_clip_event;
+
 typedef struct {
 	u16 keyframes;
 	u8  rate;
 	u8  ngroups;
-	u8  node_ids[BUST_MAX_GROUPS];
+	u8 const *node_ids;       /* ngroups: a disc clip's in the bytes bust_anim_load was given */
 	int nchannels;
 	/* nchannels, owned by the clip (bust_anim_free): a glTF clip's, and a disc clip's once held (bust_clip_hold). NULL for a
 	 * disc clip otherwise, whose curves the samplers below make from `packed` while it is played */
@@ -365,7 +367,7 @@ typedef struct {
 	 * in the clip's own frames (stored keyframe x rate). The header is found from the clip block: at base + 4 + hdrlen sits a
 	 * u32 offset to it, relative to that word (the EXE's 0x80015a68). */
 	u8  nevents;
-	struct { u16 type, frame, arg; } events[BUST_MAX_CLIP_EVENTS];
+	bust_clip_event *events;   /* nevents, in the anim's `events` */
 	bool hold;      /* the header's hold_at_end (+5): the clip clamps at its last frame instead of wrapping (dancer_clip_status bit 1) */
 	u16 phase;      /* the header's +0: the wrap test's frame offset (dancer_ctrl_tick: wrapped = (f + phase) % len < (prev + phase) % len) */
 	bool no_wrap;   /* the header's +4 non-zero: no wrap test (no rebase, no crossfade restart on a wrap) */
@@ -382,7 +384,8 @@ typedef struct {
 	u8 const *data;
 	size_t size;
 	int  clip_count;
-	bust_clip clips[BUST_MAX_CLIPS];
+	bust_clip *clips;          /* clip_count */
+	bust_clip_event *events;   /* the clips' events, one after the other */
 } bust_anim;
 
 /* A disc entry's clips. `data` stays the caller's and is read for as long as the clips are sampled: a clip's curves are
