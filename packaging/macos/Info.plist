@@ -26,6 +26,10 @@
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Play against a player on a nearby device.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find and host games of two players on this network.</string>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 </dict>

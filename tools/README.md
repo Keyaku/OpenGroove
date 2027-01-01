@@ -79,6 +79,7 @@ The frozen battle RAM `proprietary/re/SCES01313_battle_ram.bin` (FRIE against FR
 
 - `dev/c_braces.py`, `dev/c_east_const.py` and `dev/c_includes.py` put a C file's control bodies in braces, its `const` right of the type and its includes in their groups (`CONTRIBUTING.md`), changing nothing else; `--check` lists the files that would change.
 - `dev/bustctl.py` talks to a running build's debug console over its control socket (`--console` or `BUST_CONSOLE`; `.claude/docs/engine/TESTING.md`).
+- `dev/winrt_check.py [DIR]` compares the Windows Runtime interfaces declared in `engine/src/net/winrt_bt.h` with Microsoft's windows-rs, fetched into DIR (`.claude/docs/engine/NETPLAY.md` "Bluetooth").
 - `dev/build-frozen.sh` builds a snapshot of the working tree under `dist/`, to test while the sources keep changing.
 - `dev/controller_icons.py` rebuilds the engine's controller icons from Kenney's Input Prompts pack (CC0; the result is committed under `engine/scripts/assets/icons/`).
 - `dev/check_doc_links.py` checks that every reference to a document, and every quoted heading, resolves.

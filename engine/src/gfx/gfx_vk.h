@@ -46,6 +46,9 @@ bool bust_vk_best_gpu(bust_vk_getproc getproc, bust_vk_gpu *out);
 void *bust_vk_instance(bust_vk *v);
 /* The device's name and the Vulkan version, for the log. */
 char const *bust_vk_device_name(bust_vk const *v);
+/* Whether the GPU is a tile-based one (a phone's, a tablet's): it offers lazily allocated memory, for attachments that live
+ * in its tiles alone. */
+bool bust_vk_tiled(bust_vk const *v);
 /* The device's driver version, as the driver packs it (a number that changes with the driver). */
 u32 bust_vk_driver_version(bust_vk const *v);
 
@@ -75,9 +78,10 @@ void bust_vk_atlas_clear(bust_vk *v);
  * scene's pipelines, which a change makes again. */
 void bust_vk_set_filter(bust_vk *v, int filter, bool letters);
 /* The store on or off (gpu_draw.h bust_gpu_store: the palette textures' texels resolved, one read each): on where a texel
- * read costs as on a weak GPU (gfx.c bust_gfx_gpu_weak), which pays for it in the store's memory, 2 MB for a round's
- * unscaled textures; the same pixels either way. $BUST_VK_STORE=1 or 0 says it whatever this says. */
+ * read is a pass of the texture unit worth saving (gfx.c: a tile-based GPU, or one that counts as weak), which pays for it
+ * in the store's memory, 2 MB for a round's unscaled textures; the same pixels either way. $BUST_VK_STORE=1 or 0 says it whatever this says. */
 void bust_vk_set_store(bust_vk *v, bool on);
+bool bust_vk_store_on(bust_vk const *v);
 void bust_vk_frame_used(bust_vk *v);
 /* The draw calls and the vertices sent since the last call (BUST_TIMING_LOG), as bust_gl_take_stats. */
 void bust_vk_take_stats(bust_vk *v, u32 *draws, u32 *vertices);

@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<!-- netplay (.claude/docs/engine/NETPLAY.md): the local network's search and hosting, Bluetooth's LE channel -->
 	<key>NSLocalNetworkUsageDescription</key><string>Find and host games of two players on this network.</string>
-	<key>NSBluetoothAlwaysUsageDescription</key><string>Play against a player on a nearby device.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>Play against a player on a nearby device, and use Bluetooth controllers that the system does not support itself.</string>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>opengles-3</string></array>
 	<key>UILaunchScreen</key><dict><key>UIColorName</key><string></string></dict>
@@ -46,7 +46,6 @@
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key><true/>
-	<key>NSBluetoothAlwaysUsageDescription</key><string>Bluetooth controllers that the system does not support itself.</string>
 	<key>GCSupportsControllerUserInteraction</key><true/>
 	<key>GCSupportedGameControllers</key>
 	<array>

@@ -52,6 +52,9 @@ int main(void)
 	list[1].seen_us = now + 5000000u;   /* kept on purpose */
 	n = bust_bt_list_fresh(list, n, now);
 	CHECK(n == 3, "the ones not heard for too long go (%d left)", n);
+	CHECK(bust_bt_name_cut("PLAYER", 6, 13) == 6 && bust_bt_name_cut("PLAYER", 6, 4) == 4, "a name cut to its room");
+	CHECK(bust_bt_name_cut("AB\xc3\x89" "C", 5, 3) == 2 && bust_bt_name_cut("AB\xc3\x89" "C", 5, 4) == 4, "no character cut in two");
+	CHECK(bust_bt_name_cut("\xe3\x82\xa2", 3, 2) == 0, "a first character that does not fit leaves none");
 	printf("%s\n", failures ? "FAILED" : "OK");
 	return failures != 0;
 }

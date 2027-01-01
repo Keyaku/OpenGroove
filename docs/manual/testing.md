@@ -190,7 +190,7 @@ The developer's tools are one switch. On, they give the debug keys and the conso
 
 ## Checks CI runs
 
-Four jobs run on every push to `main` and on every pull request (`.github/workflows/ci.yml`). The release workflow (`release.yml`) runs the redaction check and the Linux build and tests again, and is the only one that builds macOS, Android, iOS and the Flatpak; started by hand it builds them all and publishes nothing.
+Five jobs run on every push to `main` and on every pull request (`.github/workflows/ci.yml`). The release workflow (`release.yml`) runs the redaction check and the Linux build and tests again, and is the only one that builds Android, the Flatpak and the macOS and iOS packages; started by hand it builds them all and publishes nothing.
 
 | Check | Command | What it enforces |
 |---|---|---|
@@ -200,6 +200,7 @@ Four jobs run on every push to `main` and on every pull request (`.github/workfl
 | Python compile | `python -m compileall -q tools engine/tools engine/tests` | Every Python tool compiles |
 | Linux build and tests | `make -j`, `make test-nodata`, then the CMake build, with the dummy SDL drivers | The engine builds, and every test that needs no game data passes |
 | Windows | a build only | The engine builds and links; failures are reported without blocking |
+| macOS and iOS | `.github/scripts/macos_cross.sh`, `engine/ports/ios/build.sh`, on a Linux machine | The sources compile and link for both; a break is a warning on the run, which stays green |
 
 One check runs by hand and belongs before a commit that touches the reconstruction:
 

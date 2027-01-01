@@ -1957,6 +1957,16 @@ bust_vk *bust_vk_create(bust_vk_getproc const getproc, char const *const *inst_e
 
 void *bust_vk_instance(bust_vk *const v) { return v ? (void *)v->inst : NULL; }
 char const *bust_vk_device_name(bust_vk const *const v) { return v ? v->name : ""; }
+bool bust_vk_tiled(bust_vk const *const v)
+{
+	for (u32 i = 0; v && i < v->memprops.memoryTypeCount; i++) {
+		if (v->memprops.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) {
+			return true;
+		}
+	}
+	return false;
+}
+
 u32 bust_vk_driver_version(bust_vk const *const v) { return v ? v->driver_version : 0; }
 
 static void swapchain_free(bust_vk *v);
@@ -2215,6 +2225,8 @@ static void atlas_sets_make(bust_vk *const v)
 	v->atlas_set = set_make(v, &v->atlas_index, &v->atlas_pal, v->store.image ? &v->store : NULL);
 	v->store_src_set = v->gpu.store.on ? set_make(v, &v->atlas_index, &v->atlas_pal, NULL) : VK_NULL_HANDLE;
 }
+
+bool bust_vk_store_on(bust_vk const *const v) { return v && v->gpu.store.on; }
 
 void bust_vk_set_store(bust_vk *const v, bool on)
 {

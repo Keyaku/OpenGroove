@@ -142,7 +142,17 @@ CFLAGS += -Ithird_party/rcheevos/include -Ithird_party/rcheevos/src
 CFLAGS += -DBUST_CHEEVOS
 endif
 
-OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ) $(MONO_OBJ) $(QR_OBJ) $(UPNP_OBJ) $(RC_OBJ)
+# netplay's Bluetooth on macOS (src/net/bt_apple.m: CoreBluetooth); APPLE_BT=0 leaves it out (a cross build without Apple's SDK)
+APPLE_BT ?= 1
+ifneq ($(IS_MACOS),)
+ifeq ($(APPLE_BT),1)
+APPLE_OBJ := build/net/bt_apple.o
+CFLAGS += -DBUST_APPLE_BT
+LDLIBS += -framework Foundation -framework CoreBluetooth
+endif
+endif
+
+OBJ := $(patsubst src/%.c,build/%.o,$(SRC)) $(LUA_OBJ) $(MONO_OBJ) $(QR_OBJ) $(UPNP_OBJ) $(RC_OBJ) $(APPLE_OBJ)
 DEP := $(OBJ:.o=.d)
 
 TESTS := $(patsubst tests/%.c,build/test_%,$(wildcard tests/*.c))
@@ -314,6 +324,10 @@ endif
 build/%.o: src/%.c build/.flags
 	@mkdir -p $(dir $@)
 	$(CCACHE) $(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+build/%.o: src/%.m build/.flags
+	@mkdir -p $(dir $@)
+	$(CCACHE) $(CC) $(CFLAGS) -fobjc-arc -MMD -MP -c $< -o $@
 
 build/third_party/lua/%.o: third_party/lua/%.c build/.flags
 	@mkdir -p $(dir $@)

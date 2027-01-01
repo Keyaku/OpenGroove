@@ -68,3 +68,15 @@ int bust_bt_list_fresh(bust_bt_device *const list, int const count, u64 const no
 	}
 	return n;
 }
+
+int bust_bt_name_cut(char const *const text, int const len, int const max)
+{
+	if (len <= max) {
+		return len;
+	}
+	int n = max;
+	while (n > 0 && ((u8)text[n] & 0xc0) == 0x80) {   /* a character's second byte or a later one */
+		n--;
+	}
+	return n;
+}

@@ -6,8 +6,8 @@
  * answers nearby), connects, reads PSM and opens the channel; a channel that does not open (or a PSM of 0: a Windows host,
  * an older Android) makes the two characteristics the stream (the GATT stream: TX's notifications in, RX's writes without
  * response out). The channel's streams, scheduled on the main run loop (SDL pumps it), or the characteristics' callbacks
- * feed a pipe (bust_stream_pipe). Built only with BUST_APPLE_BT (ports/ios/CMakeLists.txt's option), which needs Info.plist's
- * NSBluetoothAlwaysUsageDescription. .claude/docs/engine/NETPLAY.md "Bluetooth".
+ * feed a pipe (bust_stream_pipe). Built with BUST_APPLE_BT. The system ends a program that reaches for Bluetooth with no
+ * NSBluetoothAlwaysUsageDescription in its bundle's Info.plist: one without (the program run outside its .app) has none. .claude/docs/engine/NETPLAY.md "Bluetooth".
  */
 #include "bt.h"
 
@@ -62,7 +62,7 @@ static CBUUID *tx_uuid(void) { return [CBUUID UUIDWithString:@BUST_BT_TX_UUID]; 
 		_seen = [NSMutableDictionary dictionary];
 		_in = [NSMutableData data];
 		_out = [NSMutableData data];
-		_central = [[CBCentralManager alloc] initWithDelegate:self queue:nil];
+		_central = [[CBCentralManager alloc] initWithDelegate:self queue:nil options:@{ CBCentralManagerOptionShowPowerAlertKey: @NO }];
 	}
 	return self;
 }
@@ -137,6 +137,7 @@ static CBUUID *tx_uuid(void) { return [CBUUID UUIDWithString:@BUST_BT_TX_UUID]; 
 		self.failed = YES;
 		return;
 	}
+	[self.in setLength:0];
 	[p setNotifyValue:YES forCharacteristic:self.remoteTx];
 }
 
@@ -256,6 +257,7 @@ static CBUUID *tx_uuid(void) { return [CBUUID UUIDWithString:@BUST_BT_TX_UUID]; 
 {
 	if ([k.UUID isEqual:tx_uuid()] && self.hosting && self.readyWay == WAY_NONE && !self.subscriber) {
 		self.subscriber = c;
+		[self.in setLength:0];
 		self.readyWhat = @"Bluetooth LE (GATT)";
 		self.readyWay = WAY_GATT_HOST;
 	}
@@ -345,9 +347,9 @@ static CBUUID *tx_uuid(void) { return [CBUUID UUIDWithString:@BUST_BT_TX_UUID]; 
 	self.way = self.readyWay;
 	self.readyWay = WAY_NONE;
 	self.closed = NO;
-	[self.in setLength:0];
 	[self.out setLength:0];
-	if (self.way == WAY_CHANNEL) {
+	if (self.way == WAY_CHANNEL) {   /* the GATT stream's first bytes may have come before this */
+		[self.in setLength:0];
 		self.channel = self.readyChannel;
 		self.readyChannel = nil;
 		for (NSStream *st in @[ self.channel.inputStream, self.channel.outputStream ]) {
@@ -386,6 +388,9 @@ static CBUUID *tx_uuid(void) { return [CBUUID UUIDWithString:@BUST_BT_TX_UUID]; 
 
 static BustBT *B;
 
+/* The bundle says what Bluetooth is for (the head's comment). */
+static bool allowed_to_ask(void) { return [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSBluetoothAlwaysUsageDescription"] != nil; }
+
 static BustBT *bt(void)
 {
 	if (!B) {
@@ -398,6 +403,9 @@ bool bust_bt_permitted(void) { return true; }   /* nothing asked here before a h
 
 bust_bt_state bust_bt_state_now(void)
 {
+	if (!allowed_to_ask()) {
+		return BUST_BT_ABSENT;
+	}
 	switch (bt().central.state) {
 	case CBManagerStatePoweredOn: return BUST_BT_READY;
 	case CBManagerStateUnsupported: return BUST_BT_ABSENT;
@@ -410,6 +418,10 @@ char const *bust_bt_backend(void) { return "CoreBluetooth (LE L2CAP, GATT)"; }
 
 bool bust_bt_scan_start(char *const why, int const cap)
 {
+	if (!allowed_to_ask()) {
+		snprintf(why, (size_t)cap, "no Bluetooth outside the application's bundle");
+		return false;
+	}
 	BustBT *const b = bt();
 	if (b.central.state != CBManagerStatePoweredOn) {
 		snprintf(why, (size_t)cap, "Bluetooth is off");
@@ -426,6 +438,9 @@ bool bust_bt_scan_start(char *const why, int const cap)
 
 int bust_bt_nearby(bust_bt_device *const out, int const max)
 {
+	if (!B) {
+		return 0;
+	}
 	BustBT *const b = bt();
 	bust_bt_device list[BUST_BT_DEVICES];
 	int n = 0;
@@ -450,6 +465,9 @@ int bust_bt_nearby(bust_bt_device *const out, int const max)
 
 void bust_bt_scan_stop(void)
 {
+	if (!B) {
+		return;
+	}
 	BustBT *const b = bt();
 	b.scanning = NO;
 	[b.central stopScan];
@@ -457,6 +475,10 @@ void bust_bt_scan_stop(void)
 
 bool bust_bt_host_start(char const *const name, char *const why, int const cap)
 {
+	if (!allowed_to_ask()) {
+		snprintf(why, (size_t)cap, "no Bluetooth outside the application's bundle");
+		return false;
+	}
 	BustBT *const b = bt();
 	b.hosting = YES;
 	b.failed = NO;
@@ -468,8 +490,6 @@ bool bust_bt_host_start(char const *const name, char *const why, int const cap)
 	} else {
 		[b publish];
 	}
-	(void)why;
-	(void)cap;
 	return true;
 }
 
@@ -514,10 +534,13 @@ static bust_link *take(void)
 	return bust_stream_link_pipe(&p, b.readyWhat.UTF8String ?: "Bluetooth LE");
 }
 
-bust_link *bust_bt_host_accept(void) { return bt().hosting ? take() : NULL; }
+bust_link *bust_bt_host_accept(void) { return B && B.hosting ? take() : NULL; }
 
 void bust_bt_host_stop(void)
 {
+	if (!B) {
+		return;
+	}
 	BustBT *const b = bt();
 	b.hosting = NO;
 	if (b.peripheral) {
@@ -534,8 +557,8 @@ void bust_bt_host_stop(void)
 
 bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char *const why, int const cap)
 {
-	BustBT *const b = bt();
 	*done = false;
+	BustBT *const b = bt();   /* there since the search */
 	if (!b.joining) {
 		CBPeripheral *const p = b.found[[NSString stringWithUTF8String:d->id]];
 		if (!p) {
@@ -557,6 +580,8 @@ bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char
 		*done = true;
 		if (!l) {
 			snprintf(why, (size_t)cap, "%s", b.error.UTF8String ?: "the device does not answer");
+			[b.central cancelPeripheralConnection:b.target];
+			b.target = nil;
 		}
 	}
 	return l;
@@ -564,6 +589,9 @@ bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char
 
 void bust_bt_connect_cancel(void)
 {
+	if (!B) {
+		return;
+	}
 	BustBT *const b = bt();
 	if (b.target && b.way == WAY_NONE) {
 		[b.central cancelPeripheralConnection:b.target];

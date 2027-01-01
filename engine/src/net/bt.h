@@ -7,7 +7,8 @@
  *       UUID with three characteristics: PSM (read: the L2CAP connection-oriented channel it listens on, u16
  *       little-endian, 0 none), RX (written by the guest, without response) and TX (notified to the guest). The guest
  *       reads PSM and opens that channel when both ends have them (Bluetooth 4.1+: iOS, macOS, Android 10+, Linux);
- *       otherwise the two characteristics carry the bytes (the GATT stream: Windows, older Android).
+ *       otherwise the two characteristics carry the bytes (the GATT stream: Windows, whose applications have no such
+ *       channel, and older Android).
  *   Classic (BR/EDR, every version from 2.0): an RFCOMM channel under the UUID's SDP record, for a system without LE. The
  *       host makes itself discoverable while it hosts; the guest's search (an inquiry) finds it by the UUID.
  *
@@ -85,5 +86,7 @@ void bust_bt_connect_cancel(void);
  * sorted nearer first; those older than BUST_BT_GONE_US at `now` dropped. */
 int bust_bt_list_heard(bust_bt_device *list, int count, int max, bust_bt_device const *d);
 int bust_bt_list_fresh(bust_bt_device *list, int count, u64 now_us);
+/* The bytes of a UTF-8 name's first characters that fit in `max`. */
+int bust_bt_name_cut(char const *text, int len, int max);
 
 #endif

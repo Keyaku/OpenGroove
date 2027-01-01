@@ -54,7 +54,40 @@ jobs:
         working-directory: engine
         run: cmake -B build-cmake -DBUST_SDL=ON && cmake --build build-cmake -j"$(nproc)"
 
-  # macOS, Android, iOS and the Flatpak are built by the release workflow alone.
+  # macOS and iOS compiled on Linux (clang, lld and Apple's SDKs), so no Mac has to be found for them. Nobody can try a fix
+  # on those systems at once, so a break is an annotation on the run and never a failed one, which would be mailed: each
+  # step goes on by itself. The release workflow builds macOS on Macs, and tells when it fails.
+  apple:
+    name: macOS and iOS (compiled on Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        id: tools
+        continue-on-error: true
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld llvm ninja-build zip 7zip rsync pkg-config
+          echo "$(llvm-config --bindir)" >> "$GITHUB_PATH"
+      - name: macOS
+        id: macos
+        continue-on-error: true
+        run: .github/scripts/macos_cross.sh "$RUNNER_TEMP/mac"
+      - name: iOS
+        id: ios
+        continue-on-error: true
+        working-directory: engine
+        # an empty icon: the real ones come from a desktop build of the packer
+        run: |
+          mkdir -p "$RUNNER_TEMP/icons/ios" && touch "$RUNNER_TEMP/icons/ios/AppIcon60x60@2x.png"
+          ICONS="$RUNNER_TEMP/icons" VULKAN=0 ports/ios/build.sh
+      - name: What broke
+        if: always()
+        run: |
+          [ "${{ steps.tools.outcome }}" = success ] || echo "::warning::the toolchain for macOS and iOS did not install"
+          [ "${{ steps.macos.outcome }}" = success ] || echo "::warning::macOS does not compile"
+          [ "${{ steps.ios.outcome }}" = success ] || echo "::warning::iOS does not compile"
+
+  # Android and the Flatpak are built by the release workflow alone.
   windows:
     name: Windows (MSYS2) (build only)
     runs-on: windows-latest

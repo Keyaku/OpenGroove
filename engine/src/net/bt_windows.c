@@ -1,15 +1,14 @@
-/* bt_windows.c — Bluetooth for netplay on Windows: Winsock's RFCOMM sockets (AF_BTH), classic only.
+/* bt_windows.c — Bluetooth for netplay on Windows: LE through the Windows Runtime (bt_windows_le.c, Windows 10 and later) and
+ * classic Bluetooth through Winsock's RFCOMM sockets (AF_BTH).
  *
- * Hosting: an RFCOMM socket bound to any channel, listening, its SDP record published under the game's UUID with the
- * player's name as the service's (WSASetService: the system's stack answers the other device's SDP search), and the radio
- * made discoverable while it hosts (BluetoothEnableDiscovery, put back after). Joining: a thread runs inquiries
- * (WSALookupService over NS_BTH with LUP_FLUSHCACHE) and asks each phone and computer found for the game's service (an SDP
- * search under the UUID, its instance name the host's player); the connect goes to the device's address with the service
- * class UUID and no channel: the stack finds the channel through SDP. The socket becomes a stream link.
- *
- * LE is not here: the toolchain's headers (mingw-w64) carry no GATT server (GattServiceProvider) and no GATT service
- * enumeration, so a Windows device meets the others over classic Bluetooth, which Linux and Android hosts offer too.
- * .claude/docs/engine/NETPLAY.md "Bluetooth".
+ * Hosting offers both at once. Classic: an RFCOMM socket bound to any channel, listening, its SDP record published under the
+ * game's UUID with the player's name as the service's (WSASetService: the system's stack answers the other device's SDP
+ * search), and the radio made discoverable while it hosts (BluetoothEnableDiscovery, put back after). Joining: a thread
+ * listens for LE advertisements and, when none has come for LE_ALONE_US (or without LE), runs inquiries (WSALookupService
+ * over NS_BTH with LUP_FLUSHCACHE) and asks each phone and computer found for the game's service (an SDP search under the
+ * UUID, its instance name the host's player). The connect goes over LE to a device heard that way, else, or when that
+ * fails and an inquiry found it too, to the device's address with the service class UUID and no channel: the stack finds
+ * the channel through SDP. Either way becomes a stream link. .claude/docs/engine/NETPLAY.md "Bluetooth".
  */
 #include "bt.h"
 
@@ -22,13 +21,17 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bt_windows_le.h"
 #include "sock.h"
 #include "stream_link.h"
 
 /* BUST_BT_UUID as Windows' GUID. */
 static GUID const game_guid = { 0x7a2f3c1e, 0x5b4d, 0x4e8f, { 0x9a, 0x61, 0x0c, 0x2d, 0x8b, 0x3e, 0x4f, 0x51 } };
 
-enum { KEEP_US = 25000000 };   /* a device an inquiry found stays listed this long (an inquiry takes about 10 s) */
+enum {
+	KEEP_US = 25000000,      /* a device an inquiry found stays listed this long (an inquiry takes about 10 s) */
+	LE_ALONE_US = 8000000    /* the search listens over LE alone this long after the last host heard */
+};
 
 static struct {
 	SOCKET listener;
@@ -38,9 +41,13 @@ static struct {
 	SOCKADDR_BTH local;
 	wchar_t name[BUST_BT_NAME];
 	bool discoverable_set;
-	/* the search's thread and what it found */
-	HANDLE thread;
+	/* the search's thread and what it found; a search stopped in an inquiry leaves the thread to end with it, and one
+	 * started meanwhile goes on in the same thread */
+	bool thread;
 	volatile LONG searching;
+	u64 le_heard_us;         /* the last advertisement of a host, or the search's start */
+	bool le_joining;
+	bool le_failed;          /* this connect's LE way failed: classic is left */
 	CRITICAL_SECTION lock;
 	bool lock_made;
 	bust_bt_device heard[BUST_BT_DEVICES];
@@ -79,7 +86,7 @@ bust_bt_state bust_bt_state_now(void)
 	return on ? BUST_BT_READY : BUST_BT_OFF;
 }
 
-char const *bust_bt_backend(void) { return "Winsock (RFCOMM)"; }
+char const *bust_bt_backend(void) { return "Windows (LE GATT, RFCOMM)"; }
 
 /* ---- searching ---- */
 
@@ -168,11 +175,50 @@ static void inquire(void)
 	WSALookupServiceEnd(h);
 }
 
+/* An advertisement (bt_windows_le.h), on a thread of the system's. */
+static void le_heard(bust_bt_device const *const heard, bool const named)
+{
+	bust_bt_device d = *heard;
+	d.seen_us = now_us();
+	EnterCriticalSection(&W.lock);
+	bool known = !named;
+	for (int i = 0; i < W.heard_count && !known; i++) {
+		known = !strcmp(W.heard[i].id, d.id);
+	}
+	if (known) {
+		if (!named) {
+			W.le_heard_us = d.seen_us;
+		}
+		W.heard_count = bust_bt_list_heard(W.heard, W.heard_count, BUST_BT_DEVICES, &d);
+	}
+	LeaveCriticalSection(&W.lock);
+}
+
+/* Whether the search goes on; the thread's own end is told under the same lock. */
+static bool search_on(bool *const le_alone)
+{
+	EnterCriticalSection(&W.lock);
+	bool const on = W.searching != 0;
+	*le_alone = now_us() - W.le_heard_us < (u64)LE_ALONE_US;
+	W.thread = on;
+	LeaveCriticalSection(&W.lock);
+	return on;
+}
+
 static DWORD WINAPI search(LPVOID const arg)
 {
 	(void)arg;
-	while (W.searching) {
-		inquire();
+	bust_le_search *const le = bust_le_there() ? bust_le_search_begin(le_heard) : NULL;
+	bool le_alone;
+	while (search_on(&le_alone)) {
+		if (le && le_alone) {
+			Sleep(100);
+		} else {
+			inquire();
+		}
+	}
+	if (le) {
+		bust_le_search_end(le);
 	}
 	return 0;
 }
@@ -188,14 +234,25 @@ bool bust_bt_scan_start(char *const why, int const cap)
 		InitializeCriticalSection(&W.lock);
 		W.lock_made = true;
 	}
+	bust_le_there();   /* asked here first: the thread then only reads the answer */
+	EnterCriticalSection(&W.lock);
 	W.heard_count = 0;
+	W.le_heard_us = now_us();
 	InterlockedExchange(&W.searching, 1);
-	W.thread = CreateThread(NULL, 0, search, NULL, 0, NULL);
-	if (!W.thread) {
+	bool const going = W.thread;
+	W.thread = true;
+	LeaveCriticalSection(&W.lock);
+	if (going) {
+		return true;
+	}
+	HANDLE const t = CreateThread(NULL, 0, search, NULL, 0, NULL);
+	if (!t) {
 		InterlockedExchange(&W.searching, 0);
+		W.thread = false;
 		snprintf(why, (size_t)cap, "no thread for the search");
 		return false;
 	}
+	CloseHandle(t);
 	return true;
 }
 
@@ -209,23 +266,20 @@ int bust_bt_nearby(bust_bt_device *const out, int const max)
 	int const k = W.heard_count < max ? W.heard_count : max;
 	memcpy(out, W.heard, sizeof(out[0]) * (size_t)k);
 	LeaveCriticalSection(&W.lock);
+	for (int i = 0; i < k; i++) {
+		if (!out[i].name[0]) {   /* its scan response has not come */
+			snprintf(out[i].name, sizeof(out[i].name), "BLUETOOTH %.12s", out[i].id);
+		}
+	}
 	return k;
 }
 
-void bust_bt_scan_stop(void)
-{
-	if (!W.thread) {
-		return;
-	}
-	InterlockedExchange(&W.searching, 0);
-	WaitForSingleObject(W.thread, 15000);   /* an inquiry under way ends within its own time */
-	CloseHandle(W.thread);
-	W.thread = NULL;
-}
+void bust_bt_scan_stop(void) { InterlockedExchange(&W.searching, 0); }
 
 /* ---- hosting ---- */
 
-bool bust_bt_host_start(char const *const name, char *const why, int const cap)
+/* The classic offer. */
+static bool rfcomm_start(char const *const name, char *const why, int const cap)
 {
 	if (!bust_sock_init()) {
 		snprintf(why, (size_t)cap, "no Winsock");
@@ -277,8 +331,23 @@ bool bust_bt_host_start(char const *const name, char *const why, int const cap)
 	return true;
 }
 
+bool bust_bt_host_start(char const *const name, char *const why, int const cap)
+{
+	bool const le = bust_le_there() && bust_le_host_start(name);
+	bool const classic = rfcomm_start(name, why, cap);
+	if (le && !classic && bust_bt_state_now() != BUST_BT_READY) {   /* off: the LE offer would wait for nothing */
+		bust_le_host_stop();
+		return false;
+	}
+	return le || classic;
+}
+
 bust_link *bust_bt_host_accept(void)
 {
+	bust_link *const le = bust_le_host_accept();
+	if (le) {
+		return le;
+	}
 	if (W.listener == INVALID_SOCKET) {
 		return NULL;
 	}
@@ -296,6 +365,7 @@ bust_link *bust_bt_host_accept(void)
 
 void bust_bt_host_stop(void)
 {
+	bust_le_host_stop();
 	if (W.published) {
 		WSASetServiceW(&W.record, RNRSERVICE_DELETE, 0);
 		W.published = false;
@@ -312,15 +382,11 @@ void bust_bt_host_stop(void)
 
 /* ---- joining ---- */
 
-bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char *const why, int const cap)
+/* The classic connect to a device an inquiry found. */
+static bust_link *rfcomm_connect(bust_bt_device const *const d, char *const why, int const cap)
 {
-	*done = true;
 	if (!bust_sock_init()) {
 		snprintf(why, (size_t)cap, "no Winsock");
-		return NULL;
-	}
-	if (!d->classic) {
-		snprintf(why, (size_t)cap, "this system reaches devices over classic Bluetooth only");
 		return NULL;
 	}
 	SOCKET const s = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
@@ -345,6 +411,42 @@ bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char
 	return bust_stream_link_socket(s, true, what);   /* the stream link waits for the connect */
 }
 
-void bust_bt_connect_cancel(void) {}
+bust_link *bust_bt_connect(bust_bt_device const *const d, bool *const done, char *const why, int const cap)
+{
+	*done = true;
+	if (d->le && !W.le_failed) {
+		if (!W.le_joining) {
+			W.le_joining = bust_le_join_start(d);
+		}
+		if (W.le_joining) {
+			bust_link *const l = bust_le_join_poll(done, why, cap);
+			W.le_joining = !*done;
+			if (l || !*done) {
+				return l;
+			}
+			bust_log("net: Bluetooth LE to %s: %s", d->name, why);
+		}
+		if (!d->classic) {
+			return NULL;
+		}
+		W.le_failed = true;
+	}
+	if (W.lock_made) {   /* the radio is the inquiry's until it ends */
+		EnterCriticalSection(&W.lock);
+		*done = !W.thread;
+		LeaveCriticalSection(&W.lock);
+		if (!*done) {
+			return NULL;
+		}
+	}
+	W.le_failed = false;
+	return rfcomm_connect(d, why, cap);
+}
+
+void bust_bt_connect_cancel(void)
+{
+	bust_le_join_cancel();
+	W.le_joining = W.le_failed = false;
+}
 
 #endif

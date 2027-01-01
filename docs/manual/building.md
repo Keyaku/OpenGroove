@@ -110,7 +110,7 @@ PKG_CONFIG_LIBDIR=<SDL3>/x86_64-w64-mingw32/lib/pkgconfig make -j CC=x86_64-w64-
 
 The result, `build/bust_a_groove.exe`, runs with `SDL3.dll` from the same package beside it. Wine and Proton run it.
 
-For macOS with [zig](https://ziglang.org) as the compiler, which carries the macOS C library headers (no Apple SDK is needed), write an `sdl3.pc` for SDL3's macOS framework and build with `CC="zig cc -target aarch64-macos"` (or `x86_64-macos`). This checks that the sources compile and link; running the result needs a Mac. [DISTRIBUTION.md](../../.claude/docs/engine/DISTRIBUTION.md) gives the full recipe.
+For macOS, `.github/scripts/macos_cross.sh [WORKDIR]` downloads a macOS SDK and SDL3's macOS release into WORKDIR, and compiles and links the engine with clang and lld (`ARCH=arm64`, or `x86_64`), without the Vulkan back end. This checks that the sources build; running the result needs a Mac. [DISTRIBUTION.md](../../.claude/docs/engine/DISTRIBUTION.md) has the details.
 
 ## Android and iOS
 

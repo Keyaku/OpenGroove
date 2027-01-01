@@ -2359,7 +2359,7 @@ void bust_gfx_attach_vk(bust_renderer *const r, bust_vk *const vk)
 		return;
 	}
 	tex_planes(r);
-	bust_vk_set_store(vk, bust_gfx_gpu_weak(r));
+	bust_vk_set_store(vk, bust_gfx_gpu_weak(r) || bust_vk_tiled(vk));
 	bust_vk_set_ps1_colour(vk, r->ps1_colour);
 	bust_vk_set_frame16(vk, r->frame16);
 	bust_vk_set_dither(vk, !r->no_dither);

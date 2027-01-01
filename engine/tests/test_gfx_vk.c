@@ -26,6 +26,7 @@ static void attached_pictures(bust_vk *const vk, u8 const scene, bool const befo
 	u32 id = before ? part_upload(r, scene) : 0;
 	bust_gfx_attach_vk(r, vk);
 	CHECK(bust_gfx_gpu_weak(r) == weak, "BUST_WEAK_GPU answers for the GPU");
+	CHECK(getenv("BUST_VK_STORE") || bust_vk_store_on(vk) == (weak || bust_vk_tiled(vk)), "the store is a weak or tile-based GPU's");
 	if (!before) {
 		id = part_upload(r, scene);
 	}
